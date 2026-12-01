@@ -15,7 +15,7 @@ XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
 
-.PHONY: bootstrap generate
+.PHONY: bootstrap generate test-core
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -40,3 +40,6 @@ generate:
 		echo "error: $(PBXPROJ) must type Halo.icon as folder.iconcomposer.icon and contain no wrapper.icon" >&2; \
 		exit 1; \
 	fi
+
+test-core:
+	swift test --package-path Packages/HaloCore
