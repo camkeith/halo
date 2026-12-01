@@ -15,7 +15,7 @@ XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
 
-.PHONY: bootstrap generate resolve build run clean test-core design smoke
+.PHONY: bootstrap generate resolve build run clean test test-core design smoke
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -59,6 +59,10 @@ smoke:
 # Keeps .spm and .tools.
 clean:
 	rm -rf build
+
+test:
+	rm -rf build/Test.xcresult
+	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult
 
 test-core:
 	swift test --package-path Packages/HaloCore
