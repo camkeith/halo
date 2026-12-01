@@ -15,7 +15,7 @@ XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
 
-.PHONY: bootstrap generate test-core design
+.PHONY: bootstrap generate resolve build run clean test-core design
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -40,6 +40,21 @@ generate:
 		echo "error: $(PBXPROJ) must type Halo.icon as folder.iconcomposer.icon and contain no wrapper.icon" >&2; \
 		exit 1; \
 	fi
+
+# Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
+resolve:
+	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
+		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm
+
+build:
+	xcodebuild build $(XCODEBUILD_FLAGS)
+
+run: build
+	open $(APP)
+
+# Keeps .spm and .tools.
+clean:
+	rm -rf build
 
 test-core:
 	swift test --package-path Packages/HaloCore
