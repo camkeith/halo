@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halo Touchstone</title>
+<meta name="description" content="Halo design system preview: cool mineral stone, one matte gold signal, hallmarks instead of sparkles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#e9edeb; --surface:#f6f8f7; --sunken:#dee3e1; --rule:#d0d5d2; --border:#777d7a;
+  --ink:#141816; --ink-2:#474d4a; --ink-3:#5b625f; --selection:#e4e6e5;
+  --sidebar-sel:#ccd1cf; --control-pressed:#d6dbd8;
+  --graphite:#3b413e; --graphite-hover:#2c322f; --graphite-pressed:#1d2321; --on-graphite:#ffffff;
+  --gold-ink:#815923; --mark-shadow:#5f390d; --mark-light:#9e763e; --gold-wash:#efe6ce;
+  --success:#26704b; --warning:#af3400; --error:#b02448; --info:#2a669f; --on-error:#ffffff;
+  --bar-tint:rgba(226,231,228,.92); --band-a:#e9edeb; --band-b:#dee3e1;
+  --app-bg:#ffffff; --app-side:#2b2f33; --app-side-ink:#d7dadc; --app-ink:#1d1d1f; --app-ink-2:#616568; --app-rule:#e5e5e5;
+  --shadow-win:0 24px 60px rgba(16,20,18,.16),0 2px 6px rgba(16,20,18,.08);
+  --shadow-bar:0 6px 20px rgba(0,0,0,.18),0 1px 2px rgba(0,0,0,.12);
+  --f-display:"Archivo",sans-serif;
+  --f-ui:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --f-machine:ui-serif,"New York",Charter,Georgia,serif;
+  --f-mono:"Martian Mono",ui-monospace,monospace;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --ground:#101412; --surface:#171b19; --sunken:#202522; --rule:#2c322f; --border:#6d7370;
+  --ink:#e6ebe8; --ink-2:#acb3af; --ink-3:#8c928f; --selection:#252927;
+  --sidebar-sel:#323734; --control-pressed:#262b28;
+  --graphite:#6a706d; --graphite-hover:#6e7471; --graphite-pressed:#646a67; --on-error:#101412;
+  --gold-ink:#cfb077; --mark-shadow:#9e763e; --mark-light:#e4c98c; --gold-wash:#3c392c;
+  --success:#61c28e; --warning:#f7803f; --error:#ee7181; --info:#7cb0e5;
+  --bar-tint:rgba(32,37,34,.92); --band-a:#101412; --band-b:#151917;
+  --app-bg:#1e1e1e; --app-side:#141517; --app-side-ink:#c9cbcd; --app-ink:#ececec; --app-ink-2:#a0a3a6; --app-rule:#323232;
+  --shadow-win:0 24px 60px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.04);
+  --shadow-bar:0 6px 20px rgba(0,0,0,.45),0 1px 2px rgba(0,0,0,.3);
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#101412; --surface:#171b19; --sunken:#202522; --rule:#2c322f; --border:#6d7370;
+    --ink:#e6ebe8; --ink-2:#acb3af; --ink-3:#8c928f; --selection:#252927;
+    --sidebar-sel:#323734; --control-pressed:#262b28;
+    --graphite:#6a706d; --graphite-hover:#6e7471; --graphite-pressed:#646a67; --on-error:#101412;
+    --gold-ink:#cfb077; --mark-shadow:#9e763e; --mark-light:#e4c98c; --gold-wash:#3c392c;
+    --success:#61c28e; --warning:#f7803f; --error:#ee7181; --info:#7cb0e5;
+    --bar-tint:rgba(32,37,34,.92); --band-a:#101412; --band-b:#151917;
+    --app-bg:#1e1e1e; --app-side:#141517; --app-side-ink:#c9cbcd; --app-ink:#ececec; --app-ink-2:#a0a3a6; --app-rule:#323232;
+    --shadow-win:0 24px 60px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.04);
+    --shadow-bar:0 6px 20px rgba(0,0,0,.45),0 1px 2px rgba(0,0,0,.3);
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 15px/1.5 var(--f-ui);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1280px;margin:0 auto;padding:0 40px}
+.mono{font-family:var(--f-mono);font-stretch:87.5%;font-variant-numeric:tabular-nums}
+.machine{font-family:var(--f-machine)}
+.disp{font-family:var(--f-display);font-stretch:112%;letter-spacing:-.012em}
+.ink2{color:var(--ink-2)} .ink3{color:var(--ink-3)}
+.gold{color:var(--gold-ink)}
+.cap{font-size:11px;line-height:14px;color:var(--ink-2)}
+svg.mk{display:block;width:18px;height:18px}
+.f-gold{fill:url(#g-matte)} .f-idle{fill:var(--ink-3)} .f-settle{fill:var(--mark-light);opacity:.9}
+.f-ghost{fill:url(#g-matte);opacity:.22}
+svg.gloss{display:block}
+svg.ic{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+svg.ic.fill{fill:currentColor;stroke:none}
+.grain{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .55 0'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='.05'/></svg>")}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:20;background:color-mix(in oklab,var(--ground) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--rule)}
+.top .wrap{display:flex;align-items:center;gap:28px;height:60px}
+/* Lockup: mark height 1.6 x cap height, gap 0.6 x cap height (Archivo cap height is --cap em). The SVG viewBox is cropped to the ribbon so the gap is measured from the ribbon itself. */
+.lockup,.lk{--cap:.686;display:flex;align-items:center;gap:calc(var(--cap) * .6em);text-decoration:none;font:520 29px/1 var(--f-display);font-stretch:112%;letter-spacing:-.01em}
+.lockup svg.mk,.lk svg.mk{height:calc(var(--cap) * 1.6em);width:auto;aspect-ratio:570/800}
+.lk svg.mk{aspect-ratio:522/800}
+.lockup b,.lk b{font:inherit;font-stretch:inherit;letter-spacing:inherit}
+.top nav{display:flex;gap:18px;flex:1;overflow:auto;scrollbar-width:none}
+.top nav a{font-size:13px;color:var(--ink-2);text-decoration:none;white-space:nowrap}
+.top nav a:hover{color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;flex:none}
+.seg button{font:500 12px/1 var(--f-ui);color:var(--ink);background:var(--surface);border:0;padding:7px 11px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button[aria-pressed="true"]{background:var(--graphite);color:var(--on-graphite)}
+.seg button:focus-visible{outline:2px solid var(--graphite);outline-offset:2px}
+
+/* sections */
+section{padding:88px 0 0}
+section:last-of-type{padding-bottom:96px}
+.sh{display:grid;grid-template-columns:5fr 7fr;gap:40px;align-items:end;margin-bottom:36px}
+.sh h2{font:580 36px/40px var(--f-display);font-stretch:112%;letter-spacing:-.012em;margin:0}
+.sh p{margin:0;color:var(--ink-2);max-width:62ch}
+h3{font:600 20px/24px var(--f-ui);margin:0 0 14px}
+
+/* hero */
+.hero{display:grid;grid-template-columns:5fr 7fr;gap:48px;padding-top:56px;align-items:stretch}
+.plate{background-color:#101412;border:1px solid #2c322f;border-radius:12px;min-height:440px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.plate svg.gloss{width:58%;height:auto;aspect-ratio:1}
+.plate .hm{position:absolute;left:20px;bottom:18px;right:20px;color:#8c928f;font-size:11px}
+.plate .hm i{font-style:normal;color:#cfb077}
+.hero-copy{display:flex;flex-direction:column;justify-content:center;padding:8px 0}
+.hero-copy h1{font:560 clamp(40px,5.2vw,64px)/1.04 var(--f-display);font-stretch:112%;letter-spacing:-.015em;margin:0 0 24px;max-width:14ch}
+.hero-copy p{font-size:17px;line-height:27px;color:var(--ink-2);margin:0 0 32px;max-width:52ch}
+.actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.hero-foot{margin-top:40px;padding-top:20px;border-top:1px solid var(--rule);display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.hero-foot div{font-size:13px;color:var(--ink-2)}
+.hero-foot b{display:block;font:600 13px/18px var(--f-ui);color:var(--ink);margin-bottom:2px}
+
+/* buttons and controls */
+.btn{font:500 13px/16px var(--f-ui);height:28px;padding:0 14px;border-radius:6px;border:1px solid transparent;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.btn.lg{height:36px;padding:0 18px;font-size:14px}
+.btn.sm{height:22px;padding:0 9px;font-size:12px}
+.btn.pri{background:var(--graphite);color:var(--on-graphite)}
+.btn.pri:hover,.btn.pri.is-hover{background:var(--graphite-hover)}
+.btn.pri:active,.btn.pri.is-pressed{background:var(--graphite-pressed)}
+.btn.sec{background:var(--surface);color:var(--ink);border-color:var(--border)}
+.btn.sec:hover,.btn.sec.is-hover{background:var(--sunken)}
+.btn.sec:active,.btn.sec.is-pressed{background:var(--control-pressed)}
+.btn.des{background:var(--surface);color:var(--error);border-color:var(--border)}
+.btn.des:hover,.btn.des.is-hover{background:var(--sunken)}
+.btn.des:active,.btn.des.is-pressed{background:var(--control-pressed)}
+.btn.plain{background:transparent;color:var(--ink);padding:0 6px;text-decoration:underline;text-underline-offset:3px}
+.btn:focus-visible,.btn.is-focus{outline:2px solid var(--graphite);outline-offset:2px}
+.btn[disabled],.btn.is-disabled{background:var(--sunken);color:var(--ink-3);border-color:transparent;cursor:default;text-decoration:none}
+.btn.plain[disabled],.btn.plain.is-disabled{background:transparent}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field label{font:500 12px/15px var(--f-ui);color:var(--ink-2)}
+.input{font:400 13px/16px var(--f-ui);height:28px;padding:0 9px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--ink);width:100%;display:flex;align-items:center;gap:6px}
+.input .ph{color:var(--ink-3)}
+.input.is-focus{outline:2px solid var(--graphite);outline-offset:1px}
+.input.is-error{border-color:var(--error)}
+.input.is-disabled{background:var(--sunken);color:var(--ink-3);border-color:var(--rule)}
+.msg{display:flex;gap:6px;align-items:center;font-size:12px;line-height:15px;color:var(--ink)}
+.msg .g-err{color:var(--error)}
+.tg{width:32px;height:18px;border-radius:9px;background:var(--sunken);border:1px solid var(--border);position:relative;flex:none}
+.tg::after{content:"";position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.tg.on{background:var(--graphite);border-color:var(--graphite)}
+.tg.on::after{left:15px}
+.tg.dis{opacity:.45}
+.cb{width:14px;height:14px;border-radius:4px;border:1px solid var(--border);background:var(--surface);flex:none;display:inline-flex;align-items:center;justify-content:center}
+.cb.on{background:var(--graphite);border-color:var(--graphite);color:#fff}
+.cb svg{width:10px;height:10px;stroke:#fff;stroke-width:2;fill:none}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.tile{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:20px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.ask-grid{grid-template-columns:5fr 7fr}
+.ob-grid{grid-template-columns:minmax(0,760px) minmax(0,1fr);align-items:start}
+.grid2>*,.grid3>*,.mark-grid>*,.mark-big>*{min-width:0}
+.states{display:grid;grid-template-columns:96px repeat(5,minmax(0,1fr));gap:12px 14px;align-items:center}
+.states .h{font-size:11px;color:var(--ink-3)}
+.notice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--rule);font-size:13px;line-height:18px}
+.notice .g{flex:none;margin-top:2px}
+.nrows .notice{background:none;border:0;border-radius:0;border-top:1px solid var(--rule);padding:11px 0}
+.nrows .notice:last-child{border-bottom:1px solid var(--rule)}
+.notice b{font-weight:600}
+.g-warn{color:var(--warning)} .g-err{color:var(--error)} .g-ok{color:var(--success)} .g-info{color:var(--info)}
+
+/* hallmarks */
+.hallmark{display:inline-flex;align-items:center;gap:6px;height:20px;font:400 11px/14px var(--f-mono);font-stretch:87.5%;color:var(--gold-ink);background:var(--sunken);padding:0 8px 0 4px;clip-path:polygon(2px 0,calc(100% - 2px) 0,100% 2px,100% calc(100% - 2px),calc(100% - 2px) 100%,2px 100%,0 calc(100% - 2px),0 2px);box-shadow:inset 0 1px 0 rgba(0,0,0,.10)}
+.hallmark svg.mk{width:14px;height:14px;margin-right:2px}
+.hallmark .ic{width:12px;height:12px}
+.hallmark .sep{color:var(--ink-3)}
+.hallmark.out{color:var(--warning);background:var(--surface);box-shadow:inset 0 0 0 1px var(--warning)}
+.anchor{font:400 11px/1 var(--f-mono);font-stretch:87.5%;color:var(--gold-ink);text-decoration:none;border-bottom:1px solid currentColor;padding-bottom:1px;margin-left:6px;white-space:nowrap}
+.cited{background:var(--gold-wash);border-radius:4px;padding:0 2px}
+
+/* mark section */
+.mark-grid{display:grid;grid-template-columns:5fr 7fr;gap:20px}
+.mark-big{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.mark-big .tile{display:flex;flex-direction:column;justify-content:space-between;min-height:300px}
+.mark-big .stage{flex:1;display:flex;align-items:center;justify-content:center}
+.mark-big .stage svg.mk{width:150px;height:150px}
+.mark-big .light{background:#e9edeb;border-color:#d0d5d2;color:#474d4a}
+.mark-big .light .cap{color:#474d4a}
+.mark-big .dark{background:#101412;border-color:#2c322f;color:#acb3af}
+.mark-big .dark .cap{color:#acb3af}
+.ramp{display:flex;align-items:flex-end;gap:28px;padding:8px 0 4px;flex-wrap:wrap}
+.ramp figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.ramp figcaption{font-size:11px;color:var(--ink-3)}
+.wells{display:flex;gap:18px;flex-wrap:wrap}
+.wells figure{margin:0;display:flex;flex-direction:column;gap:8px;align-items:flex-start;width:96px}
+.well{width:28px;height:28px;border-radius:8px;background:var(--sunken);display:flex;align-items:center;justify-content:center;position:relative;flex:none}
+.well.big{width:56px;height:56px;border-radius:14px}
+.well.big svg.mk{width:32px;height:32px}
+.badge{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:50%;background:var(--ink-2);color:var(--surface);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px var(--surface)}
+.badge svg{width:6px;height:6px;fill:currentColor}
+.badge.err{background:var(--error);color:var(--on-error)}
+.well.big .badge{width:18px;height:18px;right:-4px;bottom:-4px}
+.well.big .badge svg{width:9px;height:9px}
+.lock-demo{display:flex;align-items:center;justify-content:flex-start;padding:28px;position:relative}
+.lock-demo .lk{font-size:34px;outline:1px dashed var(--border);outline-offset:14px}
+ul.rules{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+ul.rules li{display:grid;grid-template-columns:16px 1fr;gap:10px;font-size:13px;line-height:19px;color:var(--ink-2)}
+ul.rules li b{color:var(--ink);font-weight:600}
+ul.rules .bul{width:7px;height:7px;margin:6px 0 0 3px;background:var(--ink-3);clip-path:polygon(2px 0,5px 0,7px 2px,7px 5px,5px 7px,2px 7px,0 5px,0 2px)}
+
+/* type */
+.spec{display:grid;grid-template-columns:150px minmax(0,1fr) 220px;gap:24px;padding:22px 0;border-top:1px solid var(--rule);align-items:baseline}
+.spec:last-child{border-bottom:1px solid var(--rule)}
+.spec .role{font-size:13px;font-weight:600}
+.spec .role span{display:block;font-weight:400;color:var(--ink-3);font-size:11px;margin-top:2px}
+.spec .meta{font:400 11px/16px var(--f-mono);font-stretch:87.5%;color:var(--ink-3)}
+.t-word{font:520 56px/1 var(--f-display);font-stretch:112%;letter-spacing:-.01em}
+.t-disp{font:580 36px/40px var(--f-display);font-stretch:112%;letter-spacing:-.012em;max-width:22ch}
+.t-meet{font:580 28px/32px var(--f-display);letter-spacing:-.008em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seam{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.seam .human{font:400 14px/20px var(--f-ui)}
+.seam .mach{font:400 15px/22px var(--f-machine)}
+.seam .who{font:600 11px/14px var(--f-ui);color:var(--ink-2);margin-bottom:6px}
+
+/* color */
+.pal{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.pal .col{border-radius:12px;padding:24px;border:1px solid var(--rule)}
+.pal .col.lt{background:#f6f8f7;color:#141816;--c-rule:#d0d5d2;--c-3:#5b625f}
+.pal .col.dk{background:#171b19;color:#e6ebe8;border-color:#2c322f;--c-rule:#2c322f;--c-3:#8c928f}
+.pal h3{font:580 20px/24px var(--f-display);font-stretch:112%;margin:0 0 4px}
+.pal .lede{font-size:12px;color:var(--c-3);margin:0 0 16px}
+.sw{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:center;padding:7px 0;border-top:1px solid var(--c-rule)}
+.sw i{width:36px;height:24px;border-radius:4px;display:block;box-shadow:inset 0 0 0 1px rgba(127,127,127,.25)}
+.sw .n{font-size:13px;font-weight:500}
+.sw .n span{display:block;font-size:11px;font-weight:400;color:var(--c-3)}
+.sw .v{font:400 11px/14px var(--f-mono);font-stretch:87.5%;text-align:right;color:var(--c-3)}
+.sw .v b{font-weight:500}
+.logo-ramp{display:grid;grid-template-columns:repeat(8,1fr);height:44px;border-radius:8px;overflow:hidden;margin-top:12px}
+.logo-ramp + .row{margin-top:8px;justify-content:space-between}
+
+/* floating bar */
+.bar{display:inline-flex;align-items:center;gap:8px;height:36px;padding:4px;border-radius:12px;background:var(--bar-tint);backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1);box-shadow:var(--shadow-bar),inset 0 0 0 .5px rgba(255,255,255,.35);color:var(--ink);white-space:nowrap}
+.bar .lab{font:500 13px/16px var(--f-ui)}
+.bar .tm{font:500 12px/16px var(--f-mono);font-stretch:87.5%;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.bar .bb{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.bar .bb:hover,.bar .bb.hv{background:color-mix(in oklab,var(--ink) 9%,transparent);color:var(--ink)}
+.bar .spacer{width:2px}
+.bar .dot{width:8px;height:8px;border-radius:50%;background:var(--gold-ink);margin:0 2px 0 6px}
+.card{display:flex;gap:10px;align-items:center;width:320px;height:56px;padding:0 10px 0 4px;border-radius:12px;background:var(--bar-tint);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:var(--shadow-bar),inset 0 0 0 .5px rgba(255,255,255,.35);color:var(--ink)}
+.card .txt{flex:1;min-width:0;font:400 12px/16px var(--f-ui)}
+.card .txt b{font-weight:600;display:block;font-size:13px}
+.card .well{width:28px;height:28px}
+.scene{position:relative;border-radius:12px;overflow:hidden;background:#5d6661;min-height:560px;padding:36px 36px 120px}
+.scene.grain{background-color:#59625d}
+:root[data-theme="dark"] .scene{background-color:#262b29}
+.app{background:var(--app-bg);border-radius:12px;box-shadow:var(--shadow-win);display:grid;grid-template-columns:200px 1fr;overflow:hidden;max-width:880px;min-height:420px;color:var(--app-ink)}
+.app .side{background:var(--app-side);color:var(--app-side-ink);padding:44px 14px 14px;font-size:13px}
+.app .side p{margin:0 0 4px;padding:4px 8px;border-radius:6px;opacity:.8}
+.app .side p.on{background:rgba(255,255,255,.12);opacity:1}
+.app .side .grp{font-size:11px;opacity:.7;margin:16px 8px 6px}
+.app .main{display:flex;flex-direction:column}
+.app .head{padding:14px 20px;border-bottom:1px solid var(--app-rule);font-weight:600;font-size:14px}
+.app .msgs{flex:1;padding:16px 20px;display:flex;flex-direction:column;gap:14px;font-size:14px;line-height:20px}
+.app .m b{font-weight:600;margin-right:8px}
+.app .m .t{color:var(--app-ink-2);font-size:12px}
+.app .m p{margin:2px 0 0}
+.app .composer{margin:0 20px 20px;border:1px solid var(--app-rule);border-radius:8px;padding:12px 14px;font-size:14px;line-height:20px;min-height:72px}
+.app .composer .caret{display:inline-block;width:1.5px;height:17px;background:var(--app-ink);vertical-align:-3px;margin-left:1px}
+.scene .floating{position:absolute;left:50%;transform:translateX(-50%);bottom:28px}
+.scene .note{position:absolute;right:28px;bottom:28px;max-width:300px;font-size:12px;line-height:17px;color:#e6ebe8;background:rgba(16,20,18,.6);padding:10px 12px;border-radius:8px}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-radius:12px;overflow:hidden;border:1px solid var(--rule)}
+.board .bd{padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.board .bd.white{background:#ffffff;color:#1d1d1f}
+.board .bd.black{background:#0a0a0a;color:#e8e8e8}
+.board .bd.grey{background:#7d7f80;color:#111}
+.board .bd .lbl{font-size:11px;opacity:.7}
+.stt{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.stt .cap{color:inherit;opacity:.75}
+.board .bd.grey .lbl,.board .bd.grey .stt .cap{opacity:1}
+
+/* main window */
+.win{background:var(--surface);border-radius:14px;box-shadow:var(--shadow-win);overflow:hidden;border:1px solid var(--rule)}
+.tb{height:52px;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid var(--rule);background:var(--surface)}
+.lights{display:flex;gap:8px;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57;display:block}
+.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.vm{display:inline-flex;background:var(--sunken);border-radius:7px;padding:2px;gap:2px}
+.vm span{font:500 12px/1 var(--f-ui);padding:6px 10px;border-radius:5px;color:var(--ink-2)}
+.vm span.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--border)}
+.tb .ttl{font:600 13px/16px var(--f-ui)}
+.tb .ttl span{display:block;font-weight:400;font-size:11px;color:var(--ink-2)}
+.tb .grow{flex:1}
+.tb .tbtn{width:28px;height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.mw{display:grid;grid-template-columns:210px 330px minmax(0,1fr);min-height:760px}
+.sb{background:var(--sunken);padding:12px 10px;border-right:1px solid var(--rule);display:flex;flex-direction:column;font-size:13px}
+.sb .it{display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:6px;color:var(--ink)}
+.sb .it svg.ic{color:var(--ink-2)}
+.sb .it.on{background:var(--sidebar-sel)}
+.sb .grp{font-size:11px;font-weight:600;color:var(--ink-2);margin:16px 8px 4px}
+.sb .foot{margin-top:auto;border-top:1px solid var(--rule);padding:12px 8px 2px;font-size:11px;line-height:16px;color:var(--ink-2)}
+.sb .foot .mono{font-size:11px;color:var(--ink-2);display:block}
+.ledger{border-right:1px solid var(--rule);background:var(--surface);position:relative}
+.day{display:flex;justify-content:space-between;align-items:baseline;padding:14px 16px 6px;font:600 13px/16px var(--f-ui)}
+.day .mono{font-weight:400;font-size:11px;color:var(--ink-3)}
+.lr{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;padding:8px 16px;border-top:1px solid var(--rule);align-items:start;position:relative}
+.lr .tt{font:400 11px/18px var(--f-mono);font-stretch:87.5%;color:var(--ink-3)}
+.lr .nm{font:600 13px/18px var(--f-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lr .sub{font-size:11px;line-height:15px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lr .du{font:400 11px/18px var(--f-mono);font-stretch:87.5%;color:var(--ink-2);text-align:right}
+.lr .du span{display:block;color:var(--ink-3);font-family:var(--f-ui);font-size:11px;line-height:15px}
+.lr.sel{background:var(--selection)}
+.lr.sel.focus{background:var(--graphite);color:var(--on-graphite)}
+.lr.sel.focus .tt,.lr.sel.focus .sub,.lr.sel.focus .du,.lr.sel.focus .du span,.lr.sel.focus .du .rec{color:var(--on-graphite)}
+.lr.sel.focus .rec i{background:var(--on-graphite)}
+.lr .du .rec{display:flex;justify-content:flex-end;align-items:center;gap:6px;line-height:18px;color:var(--ink);font-family:var(--f-ui);font-size:11px}
+.lr .rec i{width:7px;height:7px;border-radius:50%;background:var(--gold-ink);display:block}
+.now{position:relative;z-index:1;height:1px;background:var(--gold-ink);margin:0}
+.now span{position:absolute;left:8px;top:-7px;font:500 11px/14px var(--f-mono);font-stretch:87.5%;color:var(--gold-ink);background:var(--surface);padding:0 4px}
+.detail{padding:28px 32px 40px;min-width:0}
+.detail .measure{max-width:680px}
+.detail h1{font:580 28px/32px var(--f-display);font-stretch:112%;letter-spacing:-.008em;margin:0 0 6px}
+.detail .subt{font-size:12px;color:var(--ink-2);margin-bottom:28px}
+.detail h2{font:600 20px/24px var(--f-ui);margin:32px 0 12px}
+.sum{margin:0;padding:0 0 0 18px;font:400 15px/22px var(--f-machine)}
+.sum li{margin:0 0 10px;padding-left:4px}
+.sum li::marker{color:var(--ink-3)}
+.blockfoot{margin-top:6px}
+.steps{display:grid;gap:0}
+.step{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:start;padding:9px 0;border-top:1px solid var(--rule);font:400 15px/22px var(--f-machine)}
+.step:last-child{border-bottom:1px solid var(--rule)}
+.step .cb{margin-top:4px}
+.step.done .t{color:var(--ink-3);text-decoration:line-through}
+.step.mine .t{font:400 14px/22px var(--f-ui)}
+.chip{font:500 11px/1 var(--f-ui);padding:4px 7px;border-radius:4px;background:var(--sunken);color:var(--ink);white-space:nowrap}
+.chip .mono{color:var(--ink-2);font-size:11px;margin-left:4px}
+.steno{font:400 14px/20px var(--f-ui)}
+.turn{display:grid;grid-template-columns:64px 96px minmax(0,1fr);padding:5px 0}
+.turn .ts{font:400 11px/20px var(--f-mono);font-stretch:87.5%;color:var(--ink-3)}
+.turn .sp{font:600 11px/20px var(--f-ui);color:var(--ink-2)}
+.turn .tx{color:var(--ink-2)}
+.turn.me .tx{color:var(--ink)}
+.turn.cont{padding-top:0}
+
+/* model browser */
+.mb .tb{gap:12px}
+.mb-body{padding:18px 20px 22px}
+.filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.fchip{font:500 12px/1 var(--f-ui);padding:6px 10px;border-radius:6px;border:1px solid var(--border);color:var(--ink);background:var(--surface);display:inline-flex;gap:6px;align-items:center}
+.fchip.on{background:var(--graphite);border-color:var(--graphite);color:var(--on-graphite)}
+.mrow{display:grid;grid-template-columns:minmax(0,1.6fr) 110px minmax(0,1fr) 150px;gap:16px;padding:12px 4px;border-top:1px solid var(--rule);align-items:center}
+.mrow:last-child{border-bottom:1px solid var(--rule)}
+.mrow .id{font:500 12px/16px var(--f-mono);font-stretch:87.5%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .d{font-size:11px;line-height:15px;color:var(--ink-2);margin-top:3px}
+.mrow .role{font-size:12px;color:var(--ink-2)}
+.mrow .st{font-size:12px;line-height:16px;color:var(--ink)}
+.mrow .st .msg{font-size:12px}
+.mrow .act{display:flex;gap:6px;justify-content:flex-end}
+.prog{height:4px;border-radius:2px;background:var(--sunken);overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;background:var(--graphite)}
+.radio{width:14px;height:14px;border-radius:50%;border:4px solid var(--graphite);display:inline-block;vertical-align:-2px;margin-right:6px}
+.mhead{display:grid;grid-template-columns:minmax(0,1.6fr) 110px minmax(0,1fr) 150px;gap:16px;padding:0 4px 8px;font-size:11px;color:var(--ink-3)}
+
+/* onboarding */
+.ob{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:520px}
+.ob .left{background-color:#101412;border-right:1px solid #2c322f;color:#acb3af;padding:26px 24px;display:flex;flex-direction:column;gap:22px}
+.ob .left svg.gloss{width:132px;height:132px;margin:6px 0 4px}
+.ob .left ol{margin:0;padding:0;list-style:none;display:grid;gap:10px;font-size:13px}
+.ob .left li{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:center}
+.ob .left li .n{width:20px;height:20px;border-radius:50%;border:1px solid #6d7370;display:flex;align-items:center;justify-content:center;font:500 11px/1 var(--f-mono);font-stretch:87.5%;color:#acb3af}
+.ob .left li.done .n{background:#6a706d;border-color:#6a706d;color:#fff}
+.ob .left li.cur{color:#e6ebe8}
+.ob .left li.cur .n{border-color:#e6ebe8;color:#e6ebe8}
+.ob .right{padding:40px 40px 32px;display:flex;flex-direction:column}
+.ob .right h2{font:580 34px/38px var(--f-display);font-stretch:112%;letter-spacing:-.012em;margin:0 0 14px;max-width:16ch}
+.ob .right p{margin:0 0 24px;color:var(--ink-2);font-size:14px;line-height:21px;max-width:50ch}
+.perm{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--rule)}
+.perm:last-of-type{border-bottom:1px solid var(--rule)}
+.perm .pi{width:28px;height:28px;border-radius:8px;background:var(--sunken);display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.perm b{font:600 13px/17px var(--f-ui);display:block}
+.perm span{font-size:12px;line-height:16px;color:var(--ink-2)}
+.perm .stt2{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+.ob .right .foot{margin-top:auto;padding-top:22px;display:flex;justify-content:space-between;align-items:center}
+
+/* ask + strata */
+.ask{display:flex;flex-direction:column;min-height:100%}
+.ask .body{padding:18px 20px;display:flex;flex-direction:column;gap:14px;flex:1}
+.q{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px}
+.q .sp{font:600 11px/20px var(--f-ui);color:var(--ink-2)}
+.q .tx{font:400 14px/20px var(--f-ui)}
+.q .tx.m{font:400 15px/22px var(--f-machine)}
+.tool{display:flex;align-items:center;gap:8px;font:400 11px/16px var(--f-mono);font-stretch:87.5%;color:var(--ink-2);padding:6px 8px;background:var(--sunken);border-radius:6px;flex-wrap:wrap}
+.tool .ok{color:var(--success)}
+.confirm{border:1px solid var(--rule);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}
+.composer2{margin:0 20px 20px;border:1px solid var(--border);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:8px;color:var(--ink-3);font-size:13px;background:var(--surface)}
+.strata{display:grid;grid-template-columns:minmax(0,1fr) 200px}
+.strata svg.g{width:100%;height:auto;display:block}
+.conn{border-left:1px solid var(--rule);padding:14px 14px;font-size:12px}
+.conn h3{font:600 15px/20px var(--f-ui);margin-bottom:2px}
+.conn .c{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--rule)}
+.conn .c span{color:var(--ink-2)}
+.conn .c{align-items:flex-start}
+.conn .c .anchor{margin-left:0;margin-top:2px}
+.conn .c b{font-weight:600}
+.ledger.mini{border-right:0;background:none;margin:0 -4px}
+.ledger.mini .lr{padding:8px 8px}
+.ledger.mini .lr:last-child{border-bottom:1px solid var(--rule)}
+
+.foot-note{margin-top:28px;font-size:12px;line-height:18px;color:var(--ink-3);max-width:90ch}
+
+@media (max-width:1180px){
+  .mw{grid-template-columns:190px 290px minmax(0,1fr)}
+  .states{grid-template-columns:80px repeat(5,minmax(0,1fr))}
+}
+@media (max-width:1020px){
+  .wrap{padding:0 24px}
+  .hero,.sh,.mark-grid{grid-template-columns:1fr}
+  .plate{min-height:320px}
+  .mw{grid-template-columns:260px minmax(0,1fr)}
+  .mw .sb{display:none}
+  .board{grid-template-columns:1fr}
+  .grid3{grid-template-columns:1fr 1fr}
+  .spec{grid-template-columns:120px minmax(0,1fr)}
+  .spec .meta{grid-column:2}
+  .strata{grid-template-columns:1fr}
+  .ask-grid,.ob-grid{grid-template-columns:1fr}
+  .conn{border-left:0;border-top:1px solid var(--rule)}
+}
+@media (max-width:760px){
+  .wrap{padding:0 16px}
+  .top nav{display:none}
+  .top .wrap{justify-content:space-between}
+  section{padding-top:64px}
+  .grid2,.grid3,.pal,.seam,.mark-big{grid-template-columns:1fr}
+  .hero-foot{grid-template-columns:1fr}
+  .mw{grid-template-columns:1fr}
+  .ledger{border-right:0;border-bottom:1px solid var(--rule)}
+  .detail{padding:22px 18px 28px}
+  .turn{grid-template-columns:1fr}
+  .turn .ts,.turn .sp{display:inline}
+  .states{grid-template-columns:1fr 1fr}
+  .states .h{display:none}
+  .states>.cap{grid-column:1/-1;margin-top:6px}
+  .tile .row[style*="space-between"]{flex-wrap:nowrap}
+  .ob{grid-template-columns:1fr}
+  .ob .right{padding:28px 20px}
+  .mrow,.mhead{grid-template-columns:minmax(0,1fr) auto}
+  .mrow .role,.mrow .st,.mhead span:nth-child(2),.mhead span:nth-child(3){display:none}
+  .tb .vm span:nth-child(n+3){display:none}
+  .scene{padding:16px 16px 120px}
+  .app{grid-template-columns:1fr}
+  .app .side{display:none}
+  .card{width:100%;max-width:300px}
+  .t-word{font-size:44px}
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+.live-trace path{animation:none}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- One gold set. Matte: vertical, mark-light (top) to mark-shadow (bottom); follows the theme. -->
+    <linearGradient id="g-matte" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:var(--mark-light)"/>
+      <stop offset="1" style="stop-color:var(--mark-shadow)"/>
+    </linearGradient>
+    <linearGradient id="g-matte-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9e763e"/>
+      <stop offset="1" stop-color="#5f390d"/>
+    </linearGradient>
+    <linearGradient id="g-matte-dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e4c98c"/>
+      <stop offset="1" stop-color="#9e763e"/>
+    </linearGradient>
+    <!-- Live draw: a mask that strokes the ribbon's centreline (length about 2451 units). -->
+    <mask id="m-draw" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path d="M512 170C640 170 738 195 738 272C738 360 600 440 512 512C424 584 286 664 286 752C286 830 384 854 512 854C640 854 738 830 738 752C738 664 600 584 512 512C424 440 286 360 286 272C286 195 384 170 512 170Z" fill="none" stroke="#fff" stroke-width="170" stroke-dasharray="1814 3000"/>
+    </mask>
+    <mask id="m-warm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path d="M512 170C640 170 738 195 738 272C738 360 600 440 512 512C424 584 286 664 286 752C286 830 384 854 512 854C640 854 738 830 738 752C738 664 600 584 512 512C424 440 286 360 286 272C286 195 384 170 512 170Z" fill="none" stroke="#fff" stroke-width="170" stroke-dasharray="760 3000"/>
+    </mask>
+    <!-- Small optical master (14 to 32pt): Design/Brand/logo/halo-mark-small.svg -->
+    <path id="hm-path" d="M512 228.8C498.7 228.8 485.1 229.3 468.9 230.6C460.8 231.3 452 232.1 442.8 233.3C433.5 234.4 423.8 235.9 414.2 237.7C404.6 239.5 395.1 241.7 386.7 244.3C378.2 246.9 370.7 249.9 365.3 252.8C359.9 255.7 356.6 258.4 355.2 260C354.5 260.7 354.3 261.2 354.3 261.3C354.2 261.5 354.4 261.4 354.5 261.2C354.5 261.1 354.6 261.1 354.6 261.1C354.6 261 354.6 260.9 354.6 261.1C354.6 261.1 354.6 261.1 354.6 261.1C354.6 261.4 354.6 261.9 354.6 263C354.8 265.3 355.7 270 358.5 276.8C361.3 283.5 366 292.1 372.5 301.5C379 311 387.4 321.4 397.1 332.2C406.8 342.9 417.8 354 429.6 365C441.4 376.1 454 387.2 467.1 398.3C493.2 420.4 521 442.1 549.2 464C577.5 485.9 606.4 508.1 635.1 531.7C663.9 555.2 692.5 580.2 718.2 607.4C731 621 743 635.1 753.8 650C764.5 664.9 774 680.6 781.3 697.3C788.6 714.1 793.8 732.1 795.3 751.1C796.1 760.6 795.9 770.3 794.6 780C793.2 789.7 790.7 799.3 787.2 808.4C783.6 817.6 778.9 826.2 773.4 834C768 841.8 761.8 848.8 755.2 855C742 867.3 727.4 876.2 712.9 883C698.3 889.8 683.8 894.5 669.6 898.1C655.5 901.6 641.8 904 628.9 905.8C616 907.6 603.9 908.7 592.7 909.6C581.4 910.4 571.2 910.9 561.7 911.2C542.8 911.9 527.3 912 512 912C496.7 912 481.2 911.9 462.3 911.2C452.8 910.9 442.6 910.4 431.3 909.6C420.1 908.7 408 907.6 395.1 905.8C382.2 904 368.5 901.6 354.4 898.1C340.2 894.5 325.7 889.8 311.1 883C296.6 876.2 282 867.3 268.8 855C262.2 848.8 256 841.8 250.6 834C245.1 826.2 240.4 817.6 236.8 808.4C233.3 799.3 230.8 789.7 229.4 780C228.1 770.3 227.9 760.6 228.7 751.1C230.2 732.1 235.4 714.1 242.7 697.3C250.1 680.6 259.5 664.9 270.2 650C281 635.1 293 621 305.8 607.4C325 587.1 345.8 568 367 549.9C391.5 569.6 415.6 588.1 438.9 606.2C448 613.2 456.9 620.1 465.6 627C453.1 637.6 441 648.3 429.6 659C417.8 670 406.8 681.1 397.1 691.8C387.4 702.6 379 713 372.5 722.5C366 731.9 361.3 740.5 358.5 747.2C355.7 754 354.8 758.7 354.6 761C354.6 762.1 354.6 762.6 354.6 762.9C354.6 762.9 354.6 762.9 354.6 762.9C354.6 763.1 354.6 763 354.6 762.9C354.6 762.9 354.5 762.9 354.5 762.8C354.4 762.6 354.2 762.5 354.3 762.7C354.3 762.8 354.5 763.3 355.2 764C356.6 765.6 359.9 768.3 365.3 771.2C370.7 774.1 378.2 777.1 386.7 779.7C395.1 782.3 404.6 784.5 414.2 786.3C423.8 788.1 433.5 789.6 442.8 790.7C452 791.9 460.8 792.7 468.9 793.4C485.1 794.7 498.7 795.2 512 795.2C525.3 795.2 538.9 794.7 555.1 793.4C563.2 792.7 572 791.9 581.2 790.7C590.5 789.6 600.2 788.1 609.8 786.3C619.4 784.5 628.9 782.3 637.3 779.7C645.8 777.1 653.3 774.1 658.7 771.2C664.1 768.3 667.4 765.6 668.8 764C669.5 763.3 669.7 762.8 669.7 762.7C669.8 762.5 669.6 762.6 669.5 762.8C669.5 762.9 669.4 762.9 669.4 762.9C669.4 763 669.4 763.1 669.4 762.9C669.4 762.9 669.4 762.9 669.4 762.9C669.4 762.6 669.4 762.1 669.4 761C669.2 758.7 668.3 754 665.5 747.2C662.7 740.5 658 731.9 651.5 722.5C645 713 636.6 702.6 626.9 691.8C617.2 681.1 606.2 670 594.4 659C582.6 647.9 570 636.8 556.9 625.7C530.8 603.6 503 581.9 474.8 560C446.5 538.1 417.6 515.9 388.9 492.3C360.1 468.8 331.5 443.8 305.8 416.6C293 403 281 388.9 270.2 374C259.5 359.1 250.1 343.4 242.7 326.7C235.4 309.9 230.2 291.9 228.7 272.9C227.9 263.4 228.1 253.7 229.4 244C230.8 234.3 233.3 224.7 236.8 215.6C240.4 206.4 245.1 197.8 250.6 190C256 182.2 262.2 175.2 268.8 169C282 156.7 296.6 147.8 311.1 141C325.7 134.2 340.2 129.5 354.4 125.9C368.5 122.4 382.2 120 395.1 118.2C408 116.4 420.1 115.3 431.3 114.4C442.6 113.6 452.8 113.1 462.3 112.8C481.2 112.1 496.7 112 512 112C527.3 112 542.8 112.1 561.7 112.8C571.2 113.1 581.4 113.6 592.7 114.4C603.9 115.3 616 116.4 628.9 118.2C641.8 120 655.5 122.4 669.6 125.9C683.8 129.5 698.3 134.2 712.9 141C727.4 147.8 742 156.7 755.2 169C761.8 175.2 768 182.2 773.4 190C778.9 197.8 783.6 206.4 787.2 215.6C790.7 224.7 793.2 234.3 794.6 244C795.9 253.7 796.1 263.4 795.3 272.9C793.8 291.9 788.6 309.9 781.3 326.7C774 343.4 764.5 359.1 753.8 374C743 388.9 731 403 718.2 416.6C699 436.9 678.2 456 657 474.1C632.5 454.4 608.4 435.9 585.1 417.8C576 410.8 567.1 403.9 558.4 397C570.9 386.4 583 375.7 594.4 365C606.2 354 617.2 342.9 626.9 332.2C636.6 321.4 645 311 651.5 301.5C658 292.1 662.7 283.5 665.5 276.8C668.3 270 669.2 265.3 669.4 263C669.4 261.9 669.4 261.4 669.4 261.1C669.4 261.1 669.4 261.1 669.4 261.1C669.4 260.9 669.4 261 669.4 261.1C669.4 261.1 669.5 261.1 669.5 261.2C669.6 261.4 669.8 261.5 669.7 261.3C669.7 261.2 669.5 260.7 668.8 260C667.4 258.4 664.1 255.7 658.7 252.8C653.3 249.9 645.8 246.9 637.3 244.3C628.9 241.7 619.4 239.5 609.8 237.7C600.2 235.9 590.5 234.4 581.2 233.3C572 232.1 563.2 231.3 555.1 230.6C538.9 229.3 525.3 228.8 512 228.8Z"/>
+    <!-- Master silhouette (33 to 63pt): Design/Brand/logo/halo-mark-mono.svg -->
+    <path id="hm-master" d="M512 139.5C497.9 139.5 483.7 141.2 466.6 144.8C458.1 146.6 448.9 148.8 439.2 151.7C429.5 154.5 419.2 157.9 408.8 162C388.1 170 367 180.8 351.8 192.9C344.2 199 338.1 205.3 333.8 211.3C329.5 217.3 326.9 223 325.3 228.8C323.7 234.6 323 240.6 323.5 248C324 255.4 325.8 264.2 329.5 274.3C333.2 284.4 338.7 295.6 345.9 307.6C353.2 319.5 362.1 332 372.3 344.7C392.6 370.1 417.7 395.9 444.3 420.7C470.9 445.5 499.1 469.3 527.7 492.7C556.4 516 585.8 539.1 614.9 563C644.1 586.9 673 611.7 698.4 638.2C723.8 664.8 745.7 693.1 758.9 723.6C765.5 738.9 769.9 754.8 771.1 770.9C772.3 786.9 770.2 803.2 764.7 817.9C759.2 832.7 750.5 845.8 740 856.5C729.6 867.3 717.5 875.8 704.8 882.6C679.4 896.1 651.9 902.9 626.9 906.8C614.4 908.7 602.5 909.9 591.4 910.7C580.4 911.4 570.2 911.7 560.9 911.9C548.3 912.1 537.4 912 526.9 911.9C521.9 911.9 516.9 911.9 512 911.9C507.1 911.9 502.1 911.9 497.1 911.9C486.6 912 475.7 912.1 463.1 911.9C453.8 911.7 443.6 911.4 432.6 910.7C421.5 909.9 409.6 908.7 397.1 906.8C372.1 902.9 344.6 896.1 319.2 882.6C306.5 875.8 294.4 867.3 284 856.5C273.5 845.8 264.8 832.7 259.3 817.9C253.9 803.2 251.8 786.9 253 770.9C254.2 754.8 258.6 738.9 265.3 723.7C278.7 693.3 301 665.3 327.1 639.6C353.3 613.8 383.2 590.3 413.2 567.7C428.2 556.4 443.3 545.2 458.1 533.9C460.4 532.1 462.7 530.3 465 528.5C471.8 534 478.5 539.4 485.2 544.8C489.6 548.4 493.9 551.9 498.2 555.4C493.9 559.2 489.5 563 485.2 566.7C471.3 578.7 457.6 590.9 444.3 603.3C417.7 628.1 392.6 653.9 372.3 679.3C362.1 692 353.2 704.5 345.9 716.4C338.7 728.4 333.2 739.6 329.5 749.7C325.8 759.8 324 768.6 323.5 776C323 783.4 323.7 789.4 325.3 795.2C326.9 801 329.5 806.7 333.8 812.7C338.1 818.7 344.2 825 351.8 831.1C367 843.2 388.1 854 408.8 862C419.2 866.1 429.5 869.5 439.2 872.3C448.9 875.2 458.1 877.4 466.6 879.2C483.7 882.8 497.9 884.5 512 884.5C526.1 884.5 540.3 882.8 557.4 879.2C565.9 877.4 575.1 875.2 584.8 872.3C594.5 869.5 604.8 866.1 615.2 862C635.9 854 657 843.2 672.2 831.1C679.8 825 685.9 818.7 690.2 812.7C694.5 806.7 697.1 801 698.7 795.2C700.3 789.4 701 783.4 700.5 776C700 768.6 698.2 759.8 694.5 749.7C690.8 739.6 685.3 728.4 678.1 716.4C670.8 704.5 661.9 692 651.7 679.3C631.4 653.9 606.3 628.1 579.7 603.3C553.1 578.5 524.9 554.7 496.3 531.3C467.6 508 438.2 484.9 409.1 461C379.9 437.1 351 412.3 325.6 385.8C300.2 359.2 278.3 330.9 265.1 300.4C258.5 285.1 254.1 269.2 252.9 253.1C251.7 237.1 253.8 220.8 259.3 206.1C264.8 191.3 273.5 178.2 284 167.5C294.4 156.7 306.5 148.2 319.2 141.4C344.6 127.9 372.1 121.1 397.1 117.2C409.6 115.3 421.5 114.1 432.6 113.3C443.6 112.6 453.8 112.3 463.1 112.1C475.7 111.9 486.6 112 497.1 112.1C502.1 112.1 507.1 112.1 512 112.1C516.9 112.1 521.9 112.1 526.9 112.1C537.4 112 548.3 111.9 560.9 112.1C570.2 112.3 580.4 112.6 591.4 113.3C602.5 114.1 614.4 115.3 626.9 117.2C651.9 121.1 679.4 127.9 704.8 141.4C717.5 148.2 729.6 156.7 740 167.5C750.5 178.2 759.2 191.3 764.7 206.1C770.1 220.8 772.2 237.1 771 253.1C769.8 269.2 765.4 285.1 758.7 300.3C745.3 330.7 723 358.7 696.9 384.4C670.7 410.2 640.8 433.7 610.8 456.3C595.8 467.6 580.7 478.8 565.9 490.1C563.6 491.9 561.3 493.7 559 495.5C552.2 490 545.5 484.6 538.8 479.2C534.4 475.6 530.1 472.1 525.8 468.6C530.1 464.8 534.5 461 538.8 457.3C552.7 445.3 566.4 433.1 579.7 420.7C606.3 395.9 631.4 370.1 651.7 344.7C661.9 332 670.8 319.5 678.1 307.6C685.3 295.6 690.8 284.4 694.5 274.3C698.2 264.2 700 255.4 700.5 248C701 240.6 700.3 234.6 698.7 228.8C697.1 223 694.5 217.3 690.2 211.3C685.9 205.3 679.8 199 672.2 192.9C657 180.8 635.9 170 615.2 162C604.8 157.9 594.5 154.5 584.8 151.7C575.1 148.8 565.9 146.6 557.4 144.8C540.3 141.2 526.1 139.5 512 139.5Z"/>
+  </defs>
+  <!-- Glossy master: Design/Brand/logo/halo-mark.svg, every stop recoloured to the one gold set (logo ramp, highlights capped at #f0e7ca, floor #5f390d on dark). -->
+  <symbol id="hm-gloss" viewBox="0 0 1024 1024"><defs><linearGradient id="gx-gold" gradientUnits="userSpaceOnUse" x1="0" y1="112.0" x2="0" y2="912.0"><stop offset="0" stop-color="#835b25"/><stop offset="0.1" stop-color="#b28c53"/><stop offset="0.24" stop-color="#e4c98c"/><stop offset="0.36" stop-color="#c29f66"/><stop offset="0.5" stop-color="#906832"/><stop offset="0.64" stop-color="#bd9a61"/><stop offset="0.77" stop-color="#ddc185"/><stop offset="0.9" stop-color="#a57e45"/><stop offset="1" stop-color="#704918"/></linearGradient><linearGradient id="gx-edge" gradientUnits="userSpaceOnUse" x1="252.6" y1="0" x2="771.4" y2="0"><stop offset="0" stop-color="#5f390d" stop-opacity="0.5"/><stop offset="0.14" stop-color="#5f390d" stop-opacity="0"/><stop offset="0.86" stop-color="#5f390d" stop-opacity="0"/><stop offset="1" stop-color="#5f390d" stop-opacity="0.3"/></linearGradient><linearGradient id="gx-under" gradientUnits="userSpaceOnUse" x1="0" y1="112.0" x2="0" y2="912.0"><stop offset="0" stop-color="#ead9ac"/><stop offset="0.5" stop-color="#dabe82"/><stop offset="1" stop-color="#c7a56c"/></linearGradient><radialGradient id="gx-facet" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(534.7 347.3) scale(227.9 252.6)"><stop offset="0.5" stop-color="#f0e7ca"/><stop offset="0.7" stop-color="#f0e7ca"/><stop offset="0.86" stop-color="#e8d4a3"/><stop offset="1" stop-color="#d2b37a"/></radialGradient><radialGradient id="gx-faceb" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(537.2 675.6) scale(223.3 250.8)"><stop offset="0.5" stop-color="#f0e7ca"/><stop offset="0.7" stop-color="#f0e7ca"/><stop offset="0.86" stop-color="#e8d4a3"/><stop offset="1" stop-color="#d2b37a"/></radialGradient><linearGradient id="gx-shade0" gradientUnits="userSpaceOnUse" x1="538.8" y1="479.2" x2="579.7" y2="428.9"><stop offset="0" stop-color="#6a4314" stop-opacity="0.55"/><stop offset="0.4" stop-color="#774f1c" stop-opacity="0.22"/><stop offset="1" stop-color="#855d27" stop-opacity="0"/></linearGradient><linearGradient id="gx-shade1" gradientUnits="userSpaceOnUse" x1="485.2" y1="544.8" x2="444.3" y2="595.1"><stop offset="0" stop-color="#6a4314" stop-opacity="0.55"/><stop offset="0.4" stop-color="#774f1c" stop-opacity="0.22"/><stop offset="1" stop-color="#855d27" stop-opacity="0"/></linearGradient><radialGradient id="gx-hl" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(512.0 512.0) rotate(39.17) scale(253.6 19.9)"><stop offset="0" stop-color="#f0e7ca" stop-opacity="0.92"/><stop offset="0.35" stop-color="#f0e7ca" stop-opacity="0.5"/><stop offset="1" stop-color="#f0e7ca" stop-opacity="0"/></radialGradient></defs><path d="M498.5 555.7C497.9 556.3 497.2 556.8 496.6 557.4C488.7 564.5 481 571.7 473.7 579.2C459 594.2 445.7 610.3 436 626.7C431.2 634.9 427.3 643.2 424.5 651.3C421.8 659.4 420.2 667.3 419.8 674.5C419.3 681.7 420 688.3 421.4 693.9C422.8 699.6 424.7 704.3 427.4 709.1C430 713.8 433.4 718.6 438.2 724C443 729.4 449.2 735.2 456.5 741.1C471.2 752.9 490.1 764.6 508.1 774.1C517.1 778.9 525.9 783.2 534.1 786.9C542.3 790.7 550 793.9 557 796.7C570.5 801.9 581.6 805.4 592 807.6C603.7 801.3 614.7 794.3 623.9 787C631.2 781.1 637.2 775.1 641.7 769.5C646.1 763.8 649 758.6 651.1 753.4C653.1 748.2 654.3 742.8 654.6 736.3C655 729.8 654.3 722.1 652.1 713.5C649.9 704.8 646.2 695.2 641 685.1C635.8 675.1 629.2 664.6 621.6 654.1C606.2 633 586.7 611.9 565.8 591.8C552.9 579.4 539.4 567.4 525.6 555.6L525.6 555.6C515.9 547.4 506.1 539.4 496.3 531.3C467.6 508 438.2 484.9 409.1 461C379.9 437.1 351 412.3 325.6 385.8C300.2 359.2 278.3 330.9 265.1 300.4C258.5 285.1 254.1 269.2 252.9 253.1C251.7 237.1 253.8 220.8 259.3 206.1C264.8 191.3 273.5 178.2 284 167.5C294.4 156.7 306.5 148.2 319.2 141.4C344.6 127.9 372.1 121.1 397.1 117.2C409.6 115.3 421.5 114.1 432.6 113.3C443.6 112.6 453.8 112.3 463.1 112.1C475.7 111.9 486.6 112 497.1 112.1C502.1 112.1 507.1 112.1 512 112.1C516.9 112.1 521.9 112.1 526.9 112.1C537.4 112 548.3 111.9 560.9 112.1C570.2 112.3 580.4 112.6 591.4 113.3C602.5 114.1 614.4 115.3 626.9 117.2C651.9 121.1 679.4 127.9 704.8 141.4C717.5 148.2 729.6 156.7 740 167.5C750.5 178.2 759.2 191.3 764.7 206.1C770.1 220.8 772.2 237.1 771 253.1C769.8 269.2 765.4 285.1 758.7 300.3C745.3 330.7 723 358.7 696.9 384.4C670.7 410.2 640.8 433.7 610.8 456.3C595.8 467.6 580.7 478.8 565.9 490.1C563.6 491.9 561.3 493.7 559 495.5C552.2 490 545.5 484.6 538.8 479.2C534.4 475.6 530.1 472.1 525.8 468.6L525.8 468.5L525.7 468.5C528.3 466.2 530.8 464 533.4 461.7C544.4 452 555.3 442.2 565.8 432.2C586.7 412.1 606.2 391 621.6 369.9C629.2 359.4 635.8 348.9 641 338.9C646.2 328.8 649.9 319.2 652.1 310.5C654.3 301.9 655 294.2 654.6 287.7C654.3 281.2 653.1 275.8 651.1 270.6C649 265.4 646.1 260.2 641.7 254.5C637.2 248.9 631.2 242.9 623.9 237C613.7 228.9 601.1 221.1 588 214.2C587.7 214.3 587.4 214.3 587.2 214.4C576.2 216.5 564.7 219.8 550.6 225.1C543.6 227.8 535.9 230.9 527.7 234.5C519.5 238.2 510.7 242.3 501.7 247C483.8 256.3 464.9 267.8 450.4 279.5C443.2 285.3 437 291.1 432.3 296.5C427.6 301.8 424.3 306.7 421.8 311.4C419.3 316.1 417.4 320.9 416.2 326.6C415 332.3 414.4 338.9 415.1 346.2C415.7 353.6 417.5 361.6 420.5 369.8C423.5 378 427.7 386.5 432.8 394.9C443.1 411.7 456.9 428.2 472.2 443.6C480.6 452.1 489.4 460.3 498.5 468.3L498.4 468.4C508.1 476.6 517.9 484.6 527.7 492.7C556.4 516 585.8 539.1 614.9 563C644.1 586.9 673 611.7 698.4 638.2C723.8 664.8 745.7 693.1 758.9 723.6C765.5 738.9 769.9 754.8 771.1 770.9C772.3 786.9 770.2 803.2 764.7 817.9C759.2 832.7 750.5 845.8 740 856.5C729.6 867.3 717.5 875.8 704.8 882.6C679.4 896.1 651.9 902.9 626.9 906.8C614.4 908.7 602.5 909.9 591.4 910.7C580.4 911.4 570.2 911.7 560.9 911.9C548.3 912.1 537.4 912 526.9 911.9C521.9 911.9 516.9 911.9 512 911.9C507.1 911.9 502.1 911.9 497.1 911.9C486.6 912 475.7 912.1 463.1 911.9C453.8 911.7 443.6 911.4 432.6 910.7C421.5 909.9 409.6 908.7 397.1 906.8C372.1 902.9 344.6 896.1 319.2 882.6C306.5 875.8 294.4 867.3 284 856.5C273.5 845.8 264.8 832.7 259.3 817.9C253.9 803.2 251.8 786.9 253 770.9C254.2 754.8 258.6 738.9 265.3 723.7C278.7 693.3 301 665.3 327.1 639.6C353.3 613.8 383.2 590.3 413.2 567.7C428.2 556.4 443.3 545.2 458.1 533.9C460.4 532.1 462.7 530.3 465 528.5C471.8 534 478.5 539.4 485.2 544.8C489.6 548.4 493.9 551.9 498.2 555.4Z" fill="url(#gx-gold)"/><path d="M498.5 555.7C497.9 556.3 497.2 556.8 496.6 557.4C488.7 564.5 481 571.7 473.7 579.2C459 594.2 445.7 610.3 436 626.7C431.2 634.9 427.3 643.2 424.5 651.3C421.8 659.4 420.2 667.3 419.8 674.5C419.3 681.7 420 688.3 421.4 693.9C422.8 699.6 424.7 704.3 427.4 709.1C430 713.8 433.4 718.6 438.2 724C443 729.4 449.2 735.2 456.5 741.1C471.2 752.9 490.1 764.6 508.1 774.1C517.1 778.9 525.9 783.2 534.1 786.9C542.3 790.7 550 793.9 557 796.7C570.5 801.9 581.6 805.4 592 807.6C603.7 801.3 614.7 794.3 623.9 787C631.2 781.1 637.2 775.1 641.7 769.5C646.1 763.8 649 758.6 651.1 753.4C653.1 748.2 654.3 742.8 654.6 736.3C655 729.8 654.3 722.1 652.1 713.5C649.9 704.8 646.2 695.2 641 685.1C635.8 675.1 629.2 664.6 621.6 654.1C606.2 633 586.7 611.9 565.8 591.8C552.9 579.4 539.4 567.4 525.6 555.6L525.6 555.6C515.9 547.4 506.1 539.4 496.3 531.3C467.6 508 438.2 484.9 409.1 461C379.9 437.1 351 412.3 325.6 385.8C300.2 359.2 278.3 330.9 265.1 300.4C258.5 285.1 254.1 269.2 252.9 253.1C251.7 237.1 253.8 220.8 259.3 206.1C264.8 191.3 273.5 178.2 284 167.5C294.4 156.7 306.5 148.2 319.2 141.4C344.6 127.9 372.1 121.1 397.1 117.2C409.6 115.3 421.5 114.1 432.6 113.3C443.6 112.6 453.8 112.3 463.1 112.1C475.7 111.9 486.6 112 497.1 112.1C502.1 112.1 507.1 112.1 512 112.1C516.9 112.1 521.9 112.1 526.9 112.1C537.4 112 548.3 111.9 560.9 112.1C570.2 112.3 580.4 112.6 591.4 113.3C602.5 114.1 614.4 115.3 626.9 117.2C651.9 121.1 679.4 127.9 704.8 141.4C717.5 148.2 729.6 156.7 740 167.5C750.5 178.2 759.2 191.3 764.7 206.1C770.1 220.8 772.2 237.1 771 253.1C769.8 269.2 765.4 285.1 758.7 300.3C745.3 330.7 723 358.7 696.9 384.4C670.7 410.2 640.8 433.7 610.8 456.3C595.8 467.6 580.7 478.8 565.9 490.1C563.6 491.9 561.3 493.7 559 495.5C552.2 490 545.5 484.6 538.8 479.2C534.4 475.6 530.1 472.1 525.8 468.6L525.8 468.5L525.7 468.5C528.3 466.2 530.8 464 533.4 461.7C544.4 452 555.3 442.2 565.8 432.2C586.7 412.1 606.2 391 621.6 369.9C629.2 359.4 635.8 348.9 641 338.9C646.2 328.8 649.9 319.2 652.1 310.5C654.3 301.9 655 294.2 654.6 287.7C654.3 281.2 653.1 275.8 651.1 270.6C649 265.4 646.1 260.2 641.7 254.5C637.2 248.9 631.2 242.9 623.9 237C613.7 228.9 601.1 221.1 588 214.2C587.7 214.3 587.4 214.3 587.2 214.4C576.2 216.5 564.7 219.8 550.6 225.1C543.6 227.8 535.9 230.9 527.7 234.5C519.5 238.2 510.7 242.3 501.7 247C483.8 256.3 464.9 267.8 450.4 279.5C443.2 285.3 437 291.1 432.3 296.5C427.6 301.8 424.3 306.7 421.8 311.4C419.3 316.1 417.4 320.9 416.2 326.6C415 332.3 414.4 338.9 415.1 346.2C415.7 353.6 417.5 361.6 420.5 369.8C423.5 378 427.7 386.5 432.8 394.9C443.1 411.7 456.9 428.2 472.2 443.6C480.6 452.1 489.4 460.3 498.5 468.3L498.4 468.4C508.1 476.6 517.9 484.6 527.7 492.7C556.4 516 585.8 539.1 614.9 563C644.1 586.9 673 611.7 698.4 638.2C723.8 664.8 745.7 693.1 758.9 723.6C765.5 738.9 769.9 754.8 771.1 770.9C772.3 786.9 770.2 803.2 764.7 817.9C759.2 832.7 750.5 845.8 740 856.5C729.6 867.3 717.5 875.8 704.8 882.6C679.4 896.1 651.9 902.9 626.9 906.8C614.4 908.7 602.5 909.9 591.4 910.7C580.4 911.4 570.2 911.7 560.9 911.9C548.3 912.1 537.4 912 526.9 911.9C521.9 911.9 516.9 911.9 512 911.9C507.1 911.9 502.1 911.9 497.1 911.9C486.6 912 475.7 912.1 463.1 911.9C453.8 911.7 443.6 911.4 432.6 910.7C421.5 909.9 409.6 908.7 397.1 906.8C372.1 902.9 344.6 896.1 319.2 882.6C306.5 875.8 294.4 867.3 284 856.5C273.5 845.8 264.8 832.7 259.3 817.9C253.9 803.2 251.8 786.9 253 770.9C254.2 754.8 258.6 738.9 265.3 723.7C278.7 693.3 301 665.3 327.1 639.6C353.3 613.8 383.2 590.3 413.2 567.7C428.2 556.4 443.3 545.2 458.1 533.9C460.4 532.1 462.7 530.3 465 528.5C471.8 534 478.5 539.4 485.2 544.8C489.6 548.4 493.9 551.9 498.2 555.4Z" fill="url(#gx-edge)"/><path d="M527.9 466.7L527.9 466.7C527.2 467.3 526.5 467.9 525.8 468.5L525.7 468.5C528.3 466.2 530.8 464 533.4 461.7C544.4 452 555.3 442.2 565.8 432.2C586.7 412.1 606.2 391 621.6 369.9C629.2 359.4 635.8 348.9 641 338.9C646.2 328.8 649.9 319.2 652.1 310.5C654.3 301.9 655 294.2 654.6 287.7C654.3 281.2 653.1 275.8 651.1 270.6C649 265.4 646.1 260.2 641.7 254.5C637.2 248.9 631.2 242.9 623.9 237C613.7 228.9 601.1 221.1 588 214.2C598.7 212.3 609.2 211.5 621.4 211.8C627.7 212 634.3 212.4 641.3 213.2C648.2 214 655.5 215.1 662.7 216.8C676.7 219.9 690.3 225 699.5 231.8C700.5 236.7 700.9 241.9 700.5 248C700 255.4 698.2 264.2 694.5 274.3C690.8 284.4 685.3 295.6 678.1 307.6C670.8 319.5 661.9 332 651.7 344.7C631.4 370.1 606.3 395.9 579.7 420.7C566.4 433.1 552.7 445.3 538.8 457.3C535.2 460.4 531.5 463.6 527.9 466.7ZM525.6 555.6L525.6 555.6C544.1 571.2 562.3 587 579.7 603.3C606.3 628.1 631.4 653.9 651.7 679.3C661.9 692 670.8 704.5 678.1 716.4C685.3 728.4 690.8 739.6 694.5 749.7C698.2 759.8 700 768.6 700.5 776C701 783.4 700.3 789.4 698.7 795.2C698.6 795.5 698.5 795.9 698.4 796.3C690 801 679.1 804.6 668 806.9C661 808.4 653.8 809.4 647 810.1C640.1 810.7 633.5 811 627.4 811.1C615 811.1 604.3 810.1 593.4 807.9C593 807.8 592.5 807.7 592 807.6C603.7 801.3 614.7 794.3 623.9 787C631.2 781.1 637.2 775.1 641.7 769.5C646.1 763.8 649 758.6 651.1 753.4C653.1 748.2 654.3 742.8 654.6 736.3C655 729.8 654.3 722.1 652.1 713.5C649.9 704.8 646.2 695.2 641 685.1C635.8 675.1 629.2 664.6 621.6 654.1C606.2 633 586.7 611.9 565.8 591.8C552.9 579.4 539.4 567.4 525.6 555.6Z" fill="url(#gx-under)"/><path d="M512 139.5C526.1 139.5 540.3 141.2 557.4 144.8C565.9 146.6 575.1 148.8 584.8 151.7C594.5 154.5 604.8 157.9 615.2 162C635.9 170 657 180.8 672.2 192.9C679.8 199 685.9 205.3 690.2 211.3C694.5 217.3 697.1 223 698.7 228.8C699 229.8 699.3 230.8 699.5 231.8C690.3 225 676.7 219.9 662.7 216.8C655.5 215.1 648.2 214 641.3 213.2C634.3 212.4 627.7 212 621.4 211.8C608.9 211.5 598.1 212.3 587.2 214.4C576.2 216.5 564.7 219.8 550.6 225.1C543.6 227.8 535.9 230.9 527.7 234.5C519.5 238.2 510.7 242.3 501.7 247C483.8 256.3 464.9 267.8 450.4 279.5C443.2 285.3 437 291.1 432.3 296.5C427.6 301.8 424.3 306.7 421.8 311.4C419.3 316.1 417.4 320.9 416.2 326.6C415 332.3 414.4 338.9 415.1 346.2C415.7 353.6 417.5 361.6 420.5 369.8C423.5 378 427.7 386.5 432.8 394.9C443.1 411.7 456.9 428.2 472.2 443.6C480.6 452.1 489.4 460.3 498.5 468.3C498.5 468.3 498.4 468.3 498.4 468.4C479.9 452.8 461.7 437 444.3 420.7C417.7 395.9 392.6 370.1 372.3 344.7C362.1 332 353.2 319.5 345.9 307.6C338.7 295.6 333.2 284.4 329.5 274.3C325.8 264.2 324 255.4 323.5 248C323 240.6 323.7 234.6 325.3 228.8C326.9 223 329.5 217.3 333.8 211.3C338.1 205.3 344.2 199 351.8 192.9C367 180.8 388.1 170 408.8 162C419.2 157.9 429.5 154.5 439.2 151.7C448.9 148.8 458.1 146.6 466.6 144.8C483.7 141.2 497.9 139.5 512 139.5ZM527.9 466.7C527.2 467.3 526.5 468 525.8 468.6C525.8 468.6 525.8 468.6 525.8 468.5C526.5 467.9 527.2 467.3 527.9 466.7Z" fill="url(#gx-facet)"/><path d="M498.5 555.7C497.9 556.3 497.2 556.8 496.6 557.4C488.7 564.5 481 571.7 473.7 579.2C459 594.2 445.7 610.3 436 626.7C431.2 634.9 427.3 643.2 424.5 651.3C421.8 659.4 420.2 667.3 419.8 674.5C419.3 681.7 420 688.3 421.4 693.9C422.8 699.6 424.7 704.3 427.4 709.1C430 713.8 433.4 718.6 438.2 724C443 729.4 449.2 735.2 456.5 741.1C471.2 752.9 490.1 764.6 508.1 774.1C517.1 778.9 525.9 783.2 534.1 786.9C542.3 790.7 550 793.9 557 796.7C571.1 802.1 582.6 805.7 593.4 807.9C604.3 810.1 615 811.1 627.4 811.1C633.5 811 640.1 810.7 647 810.1C653.8 809.4 661 808.4 668 806.9C679.1 804.6 690 801 698.4 796.3C696.8 801.7 694.2 807 690.2 812.7C685.9 818.7 679.8 825 672.2 831.1C657 843.2 635.9 854 615.2 862C604.8 866.1 594.5 869.5 584.8 872.3C575.1 875.2 565.9 877.4 557.4 879.2C540.3 882.8 526.1 884.5 512 884.5C497.9 884.5 483.7 882.8 466.6 879.2C458.1 877.4 448.9 875.2 439.2 872.3C429.5 869.5 419.2 866.1 408.8 862C388.1 854 367 843.2 351.8 831.1C344.2 825 338.1 818.7 333.8 812.7C329.5 806.7 326.9 801 325.3 795.2C323.7 789.4 323 783.4 323.5 776C324 768.6 325.8 759.8 329.5 749.7C333.2 739.6 338.7 728.4 345.9 716.4C353.2 704.5 362.1 692 372.3 679.3C392.6 653.9 417.7 628.1 444.3 603.3C457.6 590.9 471.3 578.7 485.2 566.7C489.5 563 493.9 559.2 498.2 555.4C498.3 555.5 498.4 555.6 498.5 555.7Z" fill="url(#gx-faceb)"/><path d="M538.8 457.3C551 446.7 563.2 436 575 425.1C576.5 426.4 578.1 427.6 579.7 428.9C590.4 437.6 601.3 446.4 612.3 455.2C611.8 455.6 611.3 455.9 610.8 456.3C595.8 467.6 580.7 478.8 565.9 490.1C563.6 491.9 561.3 493.7 559 495.5C552.2 490 545.5 484.6 538.8 479.2C534.4 475.6 530.1 472.1 525.8 468.6C530.1 464.8 534.5 461 538.8 457.3Z" fill="url(#gx-shade0)"/><path d="M449 598.9C447.5 597.6 445.9 596.4 444.3 595.1C433.6 586.4 422.7 577.6 411.7 568.8C412.2 568.4 412.7 568.1 413.2 567.7C428.2 556.4 443.3 545.2 458.1 533.9C460.4 532.1 462.7 530.3 465 528.5C471.8 534 478.5 539.4 485.2 544.8C489.6 548.4 493.9 551.9 498.2 555.4C493.9 559.2 489.5 563 485.2 566.7C473 577.3 460.8 588 449 598.9Z" fill="url(#gx-shade1)"/><path d="M353.3 319C362.9 333.3 374.7 348.3 387.9 363.3C401.1 378.3 415.6 393.2 430.8 407.9C446 422.6 461.9 437 478.1 451.1C494.4 465.2 510.9 479 527.7 492.7C561.3 520 596 546.9 629.9 575.3C663.7 603.7 696.8 633.6 723 666.2L670.7 705C661.1 690.7 649.3 675.7 636.1 660.7C622.9 645.7 608.4 630.8 593.2 616.1C578 601.4 562.1 587 545.9 572.9C529.6 558.8 513.1 545 496.3 531.3C462.7 504 428 477.1 394.1 448.7C360.3 420.3 327.2 390.4 301 357.8Z" fill="url(#gx-hl)"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-pause" viewBox="0 0 16 16"><rect x="4" y="3" width="2.6" height="10" rx=".8"/><rect x="9.4" y="3" width="2.6" height="10" rx=".8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2v9.6c0 .5.5.8 1 .5l7.4-4.8c.4-.3.4-.8 0-1L6 2.7c-.5-.3-1 0-1 .5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></symbol>
+  <symbol id="i-hide" viewBox="0 0 16 16"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M7.1 2.2a1 1 0 0 1 1.8 0l5.6 10.2a1 1 0 0 1-.9 1.5H2.4a1 1 0 0 1-.9-1.5z"/><rect x="7.25" y="5.6" width="1.5" height="4.4" rx=".7" fill="var(--surface)"/><circle cx="8" cy="11.8" r=".9" fill="var(--surface)"/></symbol>
+  <symbol id="i-err" viewBox="0 0 16 16"><path d="M5.3 1.5h5.4l3.8 3.8v5.4l-3.8 3.8H5.3l-3.8-3.8V5.3z"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" stroke="var(--surface)" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="var(--surface)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6"/><rect x="7.25" y="7" width="1.5" height="4.6" rx=".7" fill="var(--surface)"/><circle cx="8" cy="4.9" r=".9" fill="var(--surface)"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.5" y="1.8" width="5" height="8" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 16 16"><path d="M3 3h10v7H8l-3 3v-3H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="i-key" viewBox="0 0 16 16"><rect x="1.8" y="4" width="12.4" height="8" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.5 7h1M7.5 7h1M10.5 7h1M5 9.5h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 16 16"><path d="M8 1.8l5.6 3v6.4L8 14.2 2.4 11.2V4.8z M2.6 4.9L8 8l5.4-3.1M8 8v6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.8l5.5 4.7V13a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 13c.4-2.4 2-3.6 4.2-3.6S9.8 10.6 10.2 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="11" cy="6" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M11.3 9.4c1.6.2 2.6 1.3 2.9 3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-note" viewBox="0 0 16 16"><path d="M3.5 2h6l3 3v9h-9z M9.5 2v3h3 M5.5 8.5h5M5.5 11h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-text" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 7h11M2.5 10h7M2.5 13h4.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z M6 6.5h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-graph" viewBox="0 0 16 16"><circle cx="4" cy="4.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="10.2" y="2.8" width="3.4" height="3.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 10l2 2-2 2-2-2z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 5.2l4.4-.6M4.8 6.2L7.3 10.4M11.6 6.3L8.7 10.4" stroke="currentColor" stroke-width="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3A1 1 0 0 0 2 4.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L13.5 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-insp" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="i-share" viewBox="0 0 16 16"><path d="M8 2v8M5 5l3-3 3 3M3.5 8.5V13h9V8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M5 11L11 5M6 5h5v5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 12 12"><path d="M2.5 6.2l2.2 2.2 4.8-5"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="wrap">
+    <a class="lockup" href="#top" aria-label="Halo"><svg class="mk" viewBox="227 112 570 800" aria-hidden="true"><use href="#hm-path" class="f-gold"/></svg><b>Halo</b></a>
+    <nav aria-label="Sections">
+      <a href="#mark">Mark</a><a href="#type">Type</a><a href="#color">Color</a><a href="#controls">Controls</a><a href="#bar">Floating bar</a><a href="#window">Main window</a><a href="#ask">Ask and graph</a><a href="#models">Models</a><a href="#onboarding">Onboarding</a>
+    </nav>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" data-set="system" aria-pressed="true">System</button><button type="button" data-set="light" aria-pressed="false">Light</button><button type="button" data-set="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap">
+  <div class="hero">
+    <div class="plate grain" role="img" aria-label="The Halo mark on a Lydite stone plate">
+      <svg class="gloss" aria-hidden="true"><use href="#hm-gloss" width="100%" height="100%"/></svg>
+      <div class="hm mono"><i>on this Mac</i> · Parakeet TDT 0.6B · Qwen3-8B · 0.38 s</div>
+    </div>
+    <div class="hero-copy">
+      <h1>Say it. It's typed the moment you let go.</h1>
+      <p>Halo turns your voice into clean text in any app on your Mac, takes meeting notes without a bot in the call, and remembers who decided what. Every word is heard, written and stored on this Mac, and nothing leaves it without asking.</p>
+      <div class="actions">
+        <button class="btn pri lg" type="button">Download Halo for Mac</button>
+        <button class="btn sec lg" type="button">See what stays on your Mac</button>
+      </div>
+      <div class="hero-foot">
+        <div><b>Touchstone</b>Cool mineral stone carries the screen; the user's gold ribbon is the only warm thing on it.</div>
+        <div><b>Gold has two meanings</b>Halo is listening, or proof of where words came from. Nothing else is gold.</div>
+        <div><b>Hallmarks, not sparkles</b>Machine-written words are set in New York and end in a stamp with real numbers.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section id="mark">
+<div class="wrap">
+  <div class="sh"><h2>The mark is the meter</h2><p>One ribbon, three renditions. Glossy only on the icon, the onboarding plate and the site hero; matte two-stop gold everywhere in the app; a one-color template in the menu bar. In the floating bar the ribbon draws itself with your voice, so the logo is the instrument.</p></div>
+  <div class="mark-grid">
+    <div class="mark-big">
+      <div class="tile light"><div class="stage"><svg class="mk" viewBox="80 80 864 864" role="img" aria-label="Matte mark on Limestone"><use href="#hm-master" fill="url(#g-matte-light)"/></svg></div><div class="cap">Matte on Limestone: mark-light #9e763e at the top to mark-shadow #5f390d at the bottom. Both stops 3:1 or better on every light ground.</div></div>
+      <div class="tile dark"><div class="stage"><svg class="mk" viewBox="80 80 864 864" role="img" aria-label="Matte mark on Lydite"><use href="#hm-master" fill="url(#g-matte-dark)"/></svg></div><div class="cap">Matte on Lydite: #e4c98c to #9e763e. Nothing darker than #9e763e, so the lower loop never sinks into the stone.</div></div>
+    </div>
+    <div class="tile" style="display:flex;flex-direction:column;gap:22px">
+      <div>
+        <h3>Sizes</h3>
+        <div class="ramp">
+          <figure><svg class="mk" style="width:14px;height:14px" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg><figcaption>14</figcaption></figure>
+          <figure><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg><figcaption>18</figcaption></figure>
+          <figure><svg class="mk" style="width:32px;height:32px" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg><figcaption>32 small</figcaption></figure>
+          <figure><svg class="mk" style="width:48px;height:48px" viewBox="80 80 864 864"><use href="#hm-master" class="f-gold"/></svg><figcaption>48 master</figcaption></figure>
+          <figure><svg class="mk" style="width:16px;height:16px" viewBox="80 80 864 864"><use href="#hm-path" style="fill:var(--ink)"/></svg><figcaption>template</figcaption></figure>
+          <figure><svg class="gloss" style="width:64px;height:64px;border-radius:14px;background:#101412;padding:8px"><use href="#hm-gloss" width="100%" height="100%"/></svg><figcaption>glossy 64+</figcaption></figure>
+        </div>
+      </div>
+      <div>
+        <h3>States in the bar's well</h3>
+        <div class="wells">
+          <figure><span class="well big"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-idle"/></svg></span><span class="cap">Idle: ink-3, never gold</span></figure>
+          <figure><span class="well big"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-ghost"/><use href="#hm-path" class="f-gold" mask="url(#m-draw)"/></svg></span><span class="cap">Listening: drawn by your voice</span></figure>
+          <figure><span class="well big"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-idle"/></svg><span class="badge"><svg viewBox="0 0 16 16"><use href="#i-pause"/></svg></span></span><span class="cap">Paused: glyph change, not opacity</span></figure>
+          <figure><span class="well big"><svg class="mk" viewBox="80 80 864 864"><rect x="345" y="728" width="334" height="72" class="f-settle"/><use href="#hm-path" class="f-gold"/></svg></span><span class="cap">Processing: gold settles in the lower chamber</span></figure>
+          <figure><span class="well big"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-idle"/></svg><span class="badge err"><svg viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span></span><span class="cap">Error: glyph plus a notice card</span></figure>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:20px">
+    <div class="tile">
+      <h3>Lockup</h3>
+      <div class="lock-demo"><span class="lk"><svg class="mk" viewBox="251 112 522 800" aria-hidden="true"><use href="#hm-master" class="f-gold"/></svg><b>Halo</b></span></div>
+      <p class="cap" style="margin:6px 0 0">Archivo wdth 112, weight 520, title case. Mark height 1.6 times cap height; gap 0.6 cap height; clear space (dashed) equals the ribbon's waist width. Under 96px wide, use the mark alone.</p>
+    </div>
+    <div class="tile">
+      <h3>Construction rules</h3>
+      <ul class="rules">
+        <li><i class="bul"></i><span><b>Drawn from the Design/Brand masters.</b> Glossy master for 64px and up, master silhouette from 33 to 63pt, small optical master from 14 to 32pt. The crossover break stays open at every size; it is what keeps the ribbon from reading as an 8.</span></li>
+        <li><i class="bul"></i><span><b>One gold set.</b> Glossy stops sit on the logo ramp (chroma 0.089 or less), highlights cap at #f0e7ca, and on dark grounds nothing is darker than #5f390d.</span></li>
+        <li><i class="bul"></i><span><b>8pt from any digit, never below 14pt.</b> Hallmarks lead with the place, so the mark never sits beside "Qwen3-8B" or "2.8 s".</span></li>
+        <li><i class="bul"></i><span><b>App icon:</b> Icon Composer layers (Lydite ground #202522 to #101412, back loop, front loop); Default, Dark, Clear and Tinted variants.</span></li>
+      </ul>
+    </div>
+  </div>
+  <p class="foot-note">Mark geometry in this preview is the brand step's masters (halo-mark.svg glossy, halo-mark-mono.svg master silhouette, halo-mark-small.svg small optical master, on branch feature/brand, same path data since 2b80e84), drawn here in the one gold set from tokens.json. The regenerated Design/Brand files pass the brand lint in the branch's working tree. They are not committed yet; commit 2b80e84 still has the earlier palette. The live-draw mask approximates the ribbon centreline; the app uses the real centreline from the brand geometry.</p>
+</div>
+</section>
+
+<section id="type">
+<div class="wrap">
+  <div class="sh"><h2>Four faces, four jobs</h2><p>Archivo speaks for the brand. SF Pro is everything you operate and everything a person said. New York is everything the machine wrote. Martian Mono is the instrument: every timer, timestamp, hallmark and model id.</p></div>
+  <div>
+    <div class="spec"><div class="role">Wordmark<span>Archivo</span></div><div class="t-word">Halo</div><div class="meta">wdth 112 · wght 520<br>-1% tracking · title case only</div></div>
+    <div class="spec"><div class="role">Display<span>Archivo</span></div><div class="t-disp">Every word is heard, written and stored on this Mac.</div><div class="meta">36/40 · wdth 112 · wght 580<br>weight never above 600</div></div>
+    <div class="spec"><div class="role">Meeting title<span>Archivo, narrowing</span></div><div style="min-width:0">
+      <div class="t-meet" style="font-stretch:112%">Pricing review with Calder Labs</div>
+      <div class="t-meet" style="font-stretch:100%;margin-top:10px">Calder Labs pricing, onboarding and EU residency</div>
+    </div><div class="meta">28/32 · wdth 112<br>long titles narrow to wdth 100<br>before they truncate</div></div>
+    <div class="spec"><div class="role">Interface<span>SF Pro</span></div><div style="font:500 13px/16px var(--f-ui)" class="row"><span>Pause dictation</span><span class="ink3">·</span><span>Hide for 1 hour</span><span class="ink3">·</span><span>Open System Settings</span><span class="ink3">·</span><span style="font-weight:600">Pricing review with Calder Labs</span><span class="cap" style="margin:0">Today · 11:00 · 42 min · 4 people</span></div><div class="meta">13/16 body and label<br>11/14 caption, ink-2 or ink-3<br>nothing below 11</div></div>
+    <div class="spec"><div class="role">The seam<span>SF Pro and New York</span></div>
+      <div class="seam">
+        <div><div class="who">Maya Chen said</div><div class="human">I'd rather ship the annual plan first and keep monthly behind a flag until we've seen a month of churn.</div></div>
+        <div><div class="who">Halo wrote</div><div class="mach">Ship annual pricing first; keep monthly behind a flag until four weeks of churn data arrive.<a class="anchor" href="#window">12:04</a></div></div>
+      </div>
+      <div class="meta">human 14/20 SF Pro<br>machine 15/22 New York<br>one ReadingStyle, Cmd+/-</div></div>
+    <div class="spec"><div class="role">Instrument<span>Martian Mono</span></div><div class="row" style="gap:18px">
+      <span class="mono" style="font:500 24px/1 var(--f-mono);font-stretch:87.5%">02:47</span>
+      <span class="mono ink3" style="font-size:11px">14:02:17</span>
+      <span class="mono" style="font-size:12px">mlx-community/Qwen3-8B-4bit</span>
+      <span class="hallmark"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg>on this Mac<span class="sep">·</span>Qwen3-8B<span class="sep">·</span>0.41 s<span class="sep">·</span>14:02</span>
+    </div><div class="meta">wdth 87.5 · wght 400 / 500<br>tabular · normal case · untracked</div></div>
+  </div>
+  <p class="foot-note">Archivo and Martian Mono load from Google Fonts here and ship inside the app (SIL OFL 1.1, verified 2026-11-30). SF Pro and New York are system faces. This page shows SF Pro through the -apple-system / system-ui stack; Chromium cannot reach New York, so machine text falls back to Charter in Chromium and renders in New York in Safari.</p>
+</div>
+</section>
+
+<section id="color">
+<div class="wrap">
+  <div class="sh"><h2>Limestone and Lydite</h2><p>Stone neutrals at OKLCH chroma 0.010 or lower carry the screen. Graphite does every interactive job. Gold has two meanings and nothing else. Ratios are WCAG 2.x against the worst of ground, surface, sunken and selection.</p></div>
+  <div class="pal">
+    <div class="col lt">
+      <h3>Limestone</h3><p class="lede">Light appearance</p>
+      <div class="sw"><i style="background:#e9edeb"></i><div class="n">ground<span>window, page, band A</span></div><div class="v"><b>#e9edeb</b></div></div>
+      <div class="sw"><i style="background:#f6f8f7"></i><div class="n">surface<span>reading column, inputs</span></div><div class="v"><b>#f6f8f7</b></div></div>
+      <div class="sw"><i style="background:#dee3e1"></i><div class="n">sunken<span>sidebar, bar well, band B</span></div><div class="v"><b>#dee3e1</b></div></div>
+      <div class="sw"><i style="background:#e4e6e5"></i><div class="n">selection<span>unfocused rows, find results</span></div><div class="v"><b>#e4e6e5</b><br>ink-3 4.99</div></div>
+      <div class="sw"><i style="background:#ccd1cf"></i><div class="n">sidebar-selection<span>system-drawn; ink and ink-2 only</span></div><div class="v"><b>#ccd1cf</b><br>ink-2 5.60</div></div>
+      <div class="sw"><i style="background:#d6dbd8"></i><div class="n">control-pressed<span>secondary and destructive pressed</span></div><div class="v"><b>#d6dbd8</b><br>error 4.69</div></div>
+      <div class="sw"><i style="background:#777d7a"></i><div class="n">border<span>control boundaries</span></div><div class="v"><b>#777d7a</b><br>3.24 min</div></div>
+      <div class="sw"><i style="background:#141816"></i><div class="n">ink<span>text, human words</span></div><div class="v"><b>#141816</b><br>13.81 min</div></div>
+      <div class="sw"><i style="background:#474d4a"></i><div class="n">ink-2<span>secondary, speakers</span></div><div class="v"><b>#474d4a</b><br>6.66 min</div></div>
+      <div class="sw"><i style="background:#5b625f"></i><div class="n">ink-3<span>timestamps, placeholders</span></div><div class="v"><b>#5b625f</b><br>4.82 min</div></div>
+      <div class="sw"><i style="background:#3b413e"></i><div class="n">graphite<span>AccentColor, primary fill</span></div><div class="v"><b>#3b413e</b><br>white 10.44+</div></div>
+      <div class="sw"><i style="background:#815923"></i><div class="n">gold-ink<span>hallmarks, anchors, live dot</span></div><div class="v"><b>#815923</b><br>4.78 min</div></div>
+      <div class="sw"><i style="background:linear-gradient(180deg,#9e763e,#5f390d)"></i><div class="n">mark-shadow, mark-light<span>matte mark stops (non-text)</span></div><div class="v"><b>#5f390d #9e763e</b><br>7.79 / 3.16</div></div>
+      <div class="sw"><i style="background:#efe6ce"></i><div class="n">gold-wash<span>cited spans only; ink and ink-2 text</span></div><div class="v"><b>#efe6ce</b><br>ink-2 6.95</div></div>
+      <div class="sw"><i style="background:#af3400"></i><div class="n">warning<span>40.5 dE76 from gold-ink</span></div><div class="v"><b>#af3400</b><br>4.88 min</div></div>
+      <div class="sw"><i style="background:#b02448"></i><div class="n">error</div><div class="v"><b>#b02448</b><br>5.07 min</div></div>
+      <div class="sw"><i style="background:#26704b"></i><div class="n">success</div><div class="v"><b>#26704b</b><br>4.62 min</div></div>
+      <div class="sw"><i style="background:#2a669f"></i><div class="n">info</div><div class="v"><b>#2a669f</b><br>4.62 min</div></div>
+    </div>
+    <div class="col dk">
+      <h3>Lydite</h3><p class="lede">Dark appearance</p>
+      <div class="sw"><i style="background:#101412"></i><div class="n">ground<span>window, page, band A</span></div><div class="v"><b>#101412</b></div></div>
+      <div class="sw"><i style="background:#171b19"></i><div class="n">surface<span>reading column, inputs</span></div><div class="v"><b>#171b19</b></div></div>
+      <div class="sw"><i style="background:#202522"></i><div class="n">sunken<span>sidebar, bar well</span></div><div class="v"><b>#202522</b></div></div>
+      <div class="sw"><i style="background:#252927"></i><div class="n">selection<span>unfocused rows, find results</span></div><div class="v"><b>#252927</b><br>ink-3 4.65</div></div>
+      <div class="sw"><i style="background:#323734"></i><div class="n">sidebar-selection<span>system-drawn; ink and ink-2 only</span></div><div class="v"><b>#323734</b><br>ink-2 5.67</div></div>
+      <div class="sw"><i style="background:#262b28"></i><div class="n">control-pressed<span>secondary and destructive pressed</span></div><div class="v"><b>#262b28</b><br>error 5.01</div></div>
+      <div class="sw"><i style="background:#6d7370"></i><div class="n">border<span>control boundaries</span></div><div class="v"><b>#6d7370</b><br>3.21 min</div></div>
+      <div class="sw"><i style="background:#e6ebe8"></i><div class="n">ink<span>text, human words</span></div><div class="v"><b>#e6ebe8</b><br>12.22 min</div></div>
+      <div class="sw"><i style="background:#acb3af"></i><div class="n">ink-2<span>secondary, speakers</span></div><div class="v"><b>#acb3af</b><br>6.89 min</div></div>
+      <div class="sw"><i style="background:#8c928f"></i><div class="n">ink-3<span>timestamps, placeholders</span></div><div class="v"><b>#8c928f</b><br>4.65 min</div></div>
+      <div class="sw"><i style="background:#6a706d"></i><div class="n">graphite<span>AccentColor, primary fill</span></div><div class="v"><b>#6a706d</b><br>white 4.77+</div></div>
+      <div class="sw"><i style="background:#cfb077"></i><div class="n">gold-ink<span>hallmarks, anchors, live dot</span></div><div class="v"><b>#cfb077</b><br>7.11 min</div></div>
+      <div class="sw"><i style="background:linear-gradient(180deg,#e4c98c,#9e763e)"></i><div class="n">mark-shadow, mark-light<span>matte mark stops (non-text)</span></div><div class="v"><b>#9e763e #e4c98c</b><br>3.79 / 9.66</div></div>
+      <div class="sw"><i style="background:#3c392c"></i><div class="n">gold-wash<span>cited spans only; ink and ink-2 text</span></div><div class="v"><b>#3c392c</b><br>ink-2 5.41</div></div>
+      <div class="sw"><i style="background:#f7803f"></i><div class="n">warning<span>43.6 dE76 from gold-ink</span></div><div class="v"><b>#f7803f</b><br>5.69 min</div></div>
+      <div class="sw"><i style="background:#ee7181"></i><div class="n">error</div><div class="v"><b>#ee7181</b><br>5.13 min</div></div>
+      <div class="sw"><i style="background:#61c28e"></i><div class="n">success</div><div class="v"><b>#61c28e</b><br>6.75 min</div></div>
+      <div class="sw"><i style="background:#7cb0e5"></i><div class="n">info</div><div class="v"><b>#7cb0e5</b><br>6.45 min</div></div>
+    </div>
+  </div>
+  <div class="tile" style="margin-top:20px">
+    <h3>One gold set</h3>
+    <div class="logo-ramp"><i style="background:#2f1203"></i><i style="background:#5f390d"></i><i style="background:#815923"></i><i style="background:#9e763e"></i><i style="background:#b9945b"></i><i style="background:#cfb077"></i><i style="background:#e4c98c"></i><i style="background:#f0e7ca"></i></div>
+    <div class="row mono ink3" style="font-size:11px"><span>#2f1203</span><span>#5f390d</span><span>#815923</span><span>#9e763e</span><span>#b9945b</span><span>#cfb077</span><span>#e4c98c</span><span>#f0e7ca cap</span></div>
+    <p class="cap" style="margin:12px 0 0">Glossy stops take the ramp colour of the same lightness (app icon, onboarding plate, site hero). Matte is the vertical pair mark-light to mark-shadow (#9e763e to #5f390d light, #e4c98c to #9e763e dark). Template is one system colour. Every Design/Brand asset is linted against this set before it ships. Never a button, toggle, selection, link, chart series, progress bar or recency marker. High Contrast: gold-ink #5f390d light, #e4c98c dark.</p>
+  </div>
+</div>
+</section>
+
+<section id="controls">
+<div class="wrap">
+  <div class="sh"><h2>Controls in every state</h2><p>Graphite for action, ink for reading, gold only for proof. Rectangular buttons at radius 6, a 2pt graphite focus ring at 2pt offset, borders at 3:1 or better, and state carried by a glyph plus words.</p></div>
+  <div class="tile">
+    <div class="states">
+      <span></span><span class="h">Default</span><span class="h">Hover</span><span class="h">Pressed</span><span class="h">Focus</span><span class="h">Disabled</span>
+      <span class="cap">Primary</span><span><button class="btn pri" type="button">Record meeting</button></span><span><button class="btn pri is-hover" type="button">Record meeting</button></span><span><button class="btn pri is-pressed" type="button">Record meeting</button></span><span><button class="btn pri is-focus" type="button">Record meeting</button></span><span><button class="btn pri" type="button" disabled>Record meeting</button></span>
+      <span class="cap">Secondary</span><span><button class="btn sec" type="button">Open note</button></span><span><button class="btn sec is-hover" type="button">Open note</button></span><span><button class="btn sec is-pressed" type="button">Open note</button></span><span><button class="btn sec is-focus" type="button">Open note</button></span><span><button class="btn sec" type="button" disabled>Open note</button></span>
+      <span class="cap">Destructive</span><span><button class="btn des" type="button">Delete recording</button></span><span><button class="btn des is-hover" type="button">Delete recording</button></span><span><button class="btn des is-pressed" type="button">Delete recording</button></span><span><button class="btn des is-focus" type="button">Delete recording</button></span><span><button class="btn des" type="button" disabled>Delete recording</button></span>
+      <span class="cap">Plain</span><span><button class="btn plain" type="button">Show in transcript</button></span><span><button class="btn plain" type="button" style="color:var(--ink-2)">Show in transcript</button></span><span><button class="btn plain" type="button" style="color:var(--ink-3)">Show in transcript</button></span><span><button class="btn plain is-focus" type="button">Show in transcript</button></span><span><button class="btn plain" type="button" disabled>Show in transcript</button></span>
+    </div>
+  </div>
+  <div class="grid3" style="margin-top:20px">
+    <div class="tile" style="display:grid;gap:14px;align-content:start">
+      <h3 style="margin:0">Inputs</h3>
+      <div class="field"><label>Meeting title</label><div class="input"><span class="ph">Untitled meeting</span></div></div>
+      <div class="field"><label>Search meetings and notes</label><div class="input is-focus"><svg class="ic ink3" viewBox="0 0 16 16"><use href="#i-search"/></svg>pricing tiers<span style="display:inline-block;width:1px;height:15px;background:var(--ink)"></span></div></div>
+      <div class="field"><label>Hugging Face model id</label><div class="input is-error mono" style="font-size:12px">mlx-community/Qwen3-8B</div><div class="msg"><svg class="ic fill g-err" viewBox="0 0 16 16"><use href="#i-err"/></svg>No MLX weights at this id. Try mlx-community/Qwen3-8B-4bit.</div></div>
+      <div class="field"><label>Dictation hotkey</label><div class="input is-disabled">Right Option (held)</div></div>
+    </div>
+    <div class="tile" style="display:grid;gap:14px;align-content:start">
+      <h3 style="margin:0">Toggles and choices</h3>
+      <div class="row" style="justify-content:space-between"><span style="font-size:13px">Ask before recording a call</span><span class="tg on"></span></div>
+      <div class="row" style="justify-content:space-between"><span style="font-size:13px">Ask screen-capture apps to leave the bar out</span><span class="tg on"></span></div>
+      <div class="row" style="justify-content:space-between"><span style="font-size:13px">Hide the bar while presenting</span><span class="tg on"></span></div>
+      <div class="row" style="justify-content:space-between"><span style="font-size:13px;color:var(--ink-3)">Always-on listening (needs a model)</span><span class="tg dis"></span></div>
+      <div class="row" style="justify-content:space-between"><span style="font-size:13px">Show how much Halo changed</span><span class="tg on"></span></div>
+      <div class="row"><span class="cb on"><svg viewBox="0 0 12 12"><use href="#i-tick"/></svg></span><span style="font-size:13px">Remove filler words</span></div>
+      <div class="row"><span class="cb"></span><span style="font-size:13px">Keep the original audio for 30 days</span></div>
+      <div class="vm" style="align-self:start"><span class="on">Push-to-talk</span><span>Toggle</span><span>Hands-free</span></div>
+    </div>
+    <div class="tile" style="display:grid;gap:12px;align-content:start">
+      <h3 style="margin:0">Rows and selection</h3>
+      <div class="ledger mini" aria-label="Ledger rows in three states">
+        <div class="lr"><span class="tt">09:30</span><div><div class="nm">Design crit: floating bar</div><div class="sub">Sofia Lind, Jonah Reyes · Zoom</div></div><div class="du">28:14<span>Summary</span></div></div>
+        <div class="lr sel"><span class="tt">11:00</span><div><div class="nm">Pricing review with Calder Labs</div><div class="sub">Maya Chen, Dev Patel · Meet</div></div><div class="du">42:10<span>Summary</span></div></div>
+        <div class="lr sel focus"><span class="tt">14:00</span><div><div class="nm">Hiring sync</div><div class="sub">Sofia Lind, Ama Owusu · Zoom</div></div><div class="du"><span class="rec"><i></i>Recording</span>18:42</div></div>
+      </div>
+      <p class="cap" style="margin:0">Rest, selected (list not focused), selected and focused. On graphite every line, glyph and the recording dot is full on-graphite: no alpha, no system secondary color.</p>
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:20px">
+    <div class="tile">
+      <h3>Notices</h3>
+      <div class="nrows">
+        <div class="notice"><svg class="ic fill g g-ok" viewBox="0 0 16 16"><use href="#i-ok"/></svg><div><b>Model ready.</b> Qwen3-8B runs at 38 tok/s on this Mac.</div></div>
+        <div class="notice"><svg class="ic fill g g-warn" viewBox="0 0 16 16"><use href="#i-warn"/></svg><div><b>Calendar access is off.</b> Meetings still record; titles stay generic.</div></div>
+        <div class="notice"><svg class="ic fill g g-err" viewBox="0 0 16 16"><use href="#i-err"/></svg><div><b>Couldn't summarize with Qwen3-8B.</b> The transcript is untouched. Try another model.</div></div>
+        <div class="notice"><svg class="ic fill g g-info" viewBox="0 0 16 16"><use href="#i-info"/></svg><div><b>Search index is rebuilding (62%).</b> New meetings appear when it finishes.</div></div>
+      </div>
+    </div>
+    <div class="tile" style="display:grid;gap:14px;align-content:start">
+      <h3 style="margin:0">Provenance</h3>
+      <div class="row"><span class="hallmark"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg>on this Mac<span class="sep">·</span>Qwen3-8B<span class="sep">·</span>0.41 s</span><span class="cap">one per AI block, place first</span></div>
+      <div class="row"><span class="hallmark out"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-warn"/></svg>leaves this Mac: api.linear.app</span><span class="cap">solid, not debossed; glyph plus words</span></div>
+      <div style="font:400 15px/22px var(--f-machine)"><span class="cited">Dev owns the EU data-residency answer</span>, due Friday.<a class="anchor" href="#window">31:40</a></div>
+      <div><div class="cap" style="margin-bottom:4px">Downloading gemma-3-12b-it-4bit · 4.1 of 6.6 GB</div><div class="prog"><i style="width:62%"></i></div></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="bar">
+<div class="wrap">
+  <div class="sh"><h2>The floating bar, polite over any app</h2><p>36pt tall, radius 12, a concentric 28pt well and buttons. Stone-tinted glass at 92 percent and an opaque well under the mark keep gold legible over a white page, a black terminal or a photo. It never takes focus and never covers the field you are typing into. It asks screen-capture apps to leave it out and hides while you present, because no public API can promise more.</p></div>
+  <div class="scene grain">
+    <div class="app" aria-label="A team chat app with Halo dictating into its composer">
+      <div class="side"><p class="grp">Channels</p><p># general</p><p class="on"># pricing</p><p># launch</p><p class="grp">Direct messages</p><p>Dev Patel</p><p>Maya Chen</p></div>
+      <div class="main">
+        <div class="head"># pricing</div>
+        <div class="msgs">
+          <div class="m"><b>Maya Chen</b><span class="t">10:42</span><p>Calder Labs wants the annual quote before Thursday. Are we leading with annual?</p></div>
+          <div class="m"><b>Dev Patel</b><span class="t">10:45</span><p>Yes, but I still owe them an answer on EU data residency.</p></div>
+        </div>
+        <div class="composer">Let's lead with annual on Thursday and keep monthly behind a flag. Dev, can you bring the EU answer to the call<span class="caret"></span></div>
+      </div>
+    </div>
+    <div class="floating">
+      <div class="bar" role="status" aria-label="Listening, 0:07">
+        <span class="well"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-ghost"/><use href="#hm-path" class="f-gold" mask="url(#m-draw)"/></svg></span>
+        <span class="lab">Listening</span><span class="tm">00:07</span><span class="spacer"></span>
+        <span class="bb" title="Pause dictation"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-pause"/></svg></span>
+        <span class="bb" title="Hide bar for one hour"><svg class="ic" viewBox="0 0 16 16"><use href="#i-hide"/></svg></span>
+      </div>
+    </div>
+    <div class="note">The bar sits 12pt above the Dock. If the focused field's frame would sit under it, the bar moves above the field.</div>
+  </div>
+
+  <div class="board" style="margin-top:20px">
+    <div class="bd white"><span class="lbl">Over a white document</span>
+      <div class="stt"><div class="bar"><span class="well"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-idle"/></svg></span></div><span class="cap">Idle (optional, off by default)</span></div>
+      <div class="stt"><div class="bar"><span class="well"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-ghost"/><use href="#hm-path" class="f-gold" mask="url(#m-draw)"/></svg></span><span class="lab">Listening</span><span class="tm">00:07</span><span class="spacer"></span><span class="bb"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-pause"/></svg></span><span class="bb"><svg class="ic" viewBox="0 0 16 16"><use href="#i-hide"/></svg></span></div><span class="cap">Listening: toggle, hands-free, always-on</span></div>
+      <div class="stt"><div class="bar"><span class="well"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-ghost"/><use href="#hm-path" class="f-gold" mask="url(#m-draw)"/></svg></span><span class="tm" style="padding-right:8px">00:06</span></div><span class="cap">Push-to-talk: no label while you hold the key</span></div>
+      <div class="stt"><div class="card"><span class="well"><svg class="ic fill g-warn" viewBox="0 0 16 16"><use href="#i-warn"/></svg></span><div class="txt"><b>Couldn't type into Figma.</b>Copied instead. Press Cmd-V to paste.</div></div><span class="cap">Couldn't type here</span></div>
+    </div>
+    <div class="bd black"><span class="lbl">Over a black terminal</span>
+      <div class="stt"><div class="bar"><span class="well" style="position:relative"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-idle"/></svg><span class="badge" style="width:10px;height:10px;right:-2px;bottom:-2px"><svg viewBox="0 0 16 16" style="width:5px;height:5px"><use href="#i-pause"/></svg></span></span><span class="lab">Paused</span><span class="tm">00:41</span><span class="spacer"></span><span class="bb"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-play"/></svg></span><span class="bb"><svg class="ic" viewBox="0 0 16 16"><use href="#i-hide"/></svg></span></div><span class="cap">Paused: Resume replaces Pause</span></div>
+      <div class="stt"><div class="bar"><span class="well"><svg class="mk" viewBox="80 80 864 864"><rect x="345" y="728" width="334" height="72" class="f-settle"/><use href="#hm-path" class="f-gold"/></svg></span><span class="lab">Writing</span><span class="tm">00:41</span><span style="width:8px"></span></div><span class="cap">Processing: only after 150 ms</span></div>
+      <div class="stt"><div class="bar"><span class="well"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-ghost"/><use href="#hm-path" class="f-gold" mask="url(#m-warm)"/></svg></span><span class="lab">Warming up</span><span class="tm">00:02</span><span style="width:8px"></span></div><span class="cap">Warming up: words are already kept</span></div>
+      <div class="stt"><div class="card"><span class="well"><svg class="ic fill g-err" viewBox="0 0 16 16"><use href="#i-err"/></svg></span><div class="txt"><b>Microphone unavailable.</b>In use by another app.</div><span class="btn sec sm">Open Settings</span></div><span class="cap">Error: mic unavailable</span></div>
+    </div>
+    <div class="bd grey"><span class="lbl">Over a mid-grey photo</span>
+      <div class="stt"><div class="bar"><span class="dot"></span><span class="lab">Recording</span><span class="tm">18:42</span><span class="spacer"></span><span class="bb"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-pause"/></svg></span><span class="bb"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-stop"/></svg></span><span class="bb"><svg class="ic" viewBox="0 0 16 16"><use href="#i-arrow"/></svg></span></div><span class="cap">Meeting recording: solid gold dot, no pulse</span></div>
+      <div class="stt"><div class="card"><span class="well"><svg class="ic fill g-info" viewBox="0 0 16 16"><use href="#i-info"/></svg></span><div class="txt"><b>No text field.</b>Saved to Dictations.</div><span class="btn sec sm">Open</span></div><span class="cap">No focused field</span></div>
+      <div class="stt"><div class="card"><span class="well"><svg class="ic fill g-warn" viewBox="0 0 16 16"><use href="#i-warn"/></svg></span><div class="txt"><b>Halo can't type into apps yet.</b>Accessibility is off.</div><span class="btn sec sm">Fix</span></div><span class="cap">Accessibility permission missing</span></div>
+      <div class="stt"><div class="card"><span class="well"><svg class="ic fill g-err" viewBox="0 0 16 16"><use href="#i-err"/></svg></span><div class="txt"><b>Couldn't transcribe.</b>Audio kept for a retry.</div><span class="btn sec sm">Retry</span></div><span class="cap">Error: transcription failed</span></div>
+    </div>
+  </div>
+  <p class="foot-note">Inserted: the lower chamber completes and the bar collapses in 180 ms; no toast. Hidden (for 1 hour, until next launch, or while presenting): only the menu bar item remains; a live meeting brings the bar back unless you are presenting. Every state has a glyph and words, and VoiceOver announces each change.</p>
+</div>
+</section>
+
+<section id="window">
+<div class="wrap">
+  <div class="sh"><h2>The main window reads like a record</h2><p>Stock NavigationSplitView chrome. A day ledger on the time ribbon instead of a card grid; a stenographic transcript instead of chat bubbles; machine-written summaries in New York that cite their source and end in one hallmark.</p></div>
+  <div class="win">
+    <div class="tb">
+      <span class="lights"><i></i><i></i><i></i></span>
+      <span style="width:150px"></span>
+      <span class="vm" role="tablist" aria-label="View mode"><span class="on">Timeline</span><span>List</span><span>Calendar</span><span>Board</span><span>Graph</span></span>
+      <span class="grow"></span>
+      <span class="tbtn" title="Record"><svg class="ic" viewBox="0 0 16 16" style="fill:currentColor"><use href="#i-rec"/></svg></span>
+      <span class="tbtn" title="Share"><svg class="ic" viewBox="0 0 16 16"><use href="#i-share"/></svg></span>
+      <span style="width:10px"></span>
+      <span class="tbtn" title="Search"><svg class="ic" viewBox="0 0 16 16"><use href="#i-search"/></svg></span>
+      <span class="tbtn" title="Inspector"><svg class="ic" viewBox="0 0 16 16"><use href="#i-insp"/></svg></span>
+    </div>
+    <div class="mw">
+      <aside class="sb" aria-label="Sidebar">
+        <div class="it" title="Home (⌘1)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-home"/></svg>Home</div>
+        <div class="it on" title="Meetings (⌘2)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-people"/></svg>Meetings</div>
+        <div class="it" title="Notes (⌘3)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-note"/></svg>Notes</div>
+        <div class="it" title="Dictations (⌘4)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-text"/></svg>Dictations</div>
+        <div class="it" title="Action items (⌘5)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-check"/></svg>Action items</div>
+        <div class="it" title="People (⌘6)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-people"/></svg>People</div>
+        <div class="it" title="Ask (⌘7)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-ask"/></svg>Ask</div>
+        <div class="it" title="Graph (⌘8)"><svg class="ic" viewBox="0 0 16 16"><use href="#i-graph"/></svg>Graph</div>
+        <div class="grp">Folders</div>
+        <div class="it"><svg class="ic" viewBox="0 0 16 16"><use href="#i-folder"/></svg>Calder Labs</div>
+        <div class="it"><svg class="ic" viewBox="0 0 16 16"><use href="#i-folder"/></svg>Hiring</div>
+        <div class="it"><svg class="ic" viewBox="0 0 16 16"><use href="#i-folder"/></svg>Launch</div>
+        <div class="foot">On this Mac<span class="mono">parakeet-tdt-0.6b-v3</span><span class="mono">Qwen3-8B-4bit</span></div>
+      </aside>
+      <div class="ledger" aria-label="Meetings, today">
+        <div class="day">Today<span class="mono">Mon 30 Nov</span></div>
+        <div class="lr"><span class="tt">09:30</span><div><div class="nm">Design crit: floating bar</div><div class="sub">Sofia Lind, Jonah Reyes · Zoom</div></div><div class="du">28:14<span>Summary</span></div></div>
+        <div class="lr sel"><span class="tt">11:00</span><div><div class="nm">Pricing review with Calder Labs</div><div class="sub">Maya Chen, Dev Patel, Jonah Reyes · Meet</div></div><div class="du">42:10<span>Summary</span></div></div>
+        <div class="lr"><span class="tt">13:15</span><div><div class="nm">Walk notes: onboarding copy</div><div class="sub">You · dictated</div></div><div class="du">06:51<span>96% your words</span></div></div>
+        <div class="lr"><span class="tt">14:00</span><div><div class="nm">Hiring sync</div><div class="sub">Sofia Lind, Ama Owusu · Zoom</div></div><div class="du"><span class="rec"><i></i>Recording</span>18:42</div></div>
+        <div class="now"><span>14:18</span></div>
+        <div class="lr"><span class="tt">16:30</span><div><div class="nm">EU data residency with legal</div><div class="sub">Dev Patel, Rhea Kapoor · Teams</div></div><div class="du">upcoming<span>Ask first</span></div></div>
+        <div class="day" style="margin-top:8px">Yesterday<span class="mono">Sun 29 Nov</span></div>
+        <div class="lr"><span class="tt">18:05</span><div><div class="nm">Voice memo: pricing page structure</div><div class="sub">You · dictated</div></div><div class="du">03:12<span>91% your words</span></div></div>
+        <div class="day" style="margin-top:8px">Friday<span class="mono">27 Nov</span></div>
+        <div class="lr"><span class="tt">10:00</span><div><div class="nm">Weekly planning</div><div class="sub">Maya Chen, Dev Patel, Sofia Lind, Jonah Reyes</div></div><div class="du">51:03<span>Summary</span></div></div>
+        <div class="lr"><span class="tt">15:30</span><div><div class="nm">Investor update draft</div><div class="sub">You · dictated</div></div><div class="du">09:47<span>94% your words</span></div></div>
+      </div>
+      <article class="detail">
+        <div class="measure">
+          <h1>Pricing review with Calder Labs</h1>
+          <div class="subt">Today · 11:00 to 11:42 · Maya Chen, Dev Patel, Jonah Reyes, you · Google Meet</div>
+          <h2 style="margin-top:0">Summary</h2>
+          <ul class="sum">
+            <li>Ship annual pricing first; keep monthly behind a flag until four weeks of churn data arrive.<a class="anchor" href="#window">12:04</a></li>
+            <li>Calder Labs will sign for 40 seats if onboarding includes a half-day workshop.<a class="anchor" href="#window">18:37</a></li>
+            <li>The EU data-residency answer blocks their security review; it needs a written commitment, not a roadmap slide.<a class="anchor" href="#window">31:40</a></li>
+          </ul>
+          <div class="blockfoot"><span class="hallmark"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg>on this Mac<span class="sep">·</span>Qwen3-8B<span class="sep">·</span>2.8 s<span class="sep">·</span>11:43</span></div>
+          <h2>Next steps</h2>
+          <div class="steps">
+            <div class="step"><span class="cb"></span><span class="t">Send the annual quote for 40 seats with the workshop included</span><span class="chip">Maya<span class="mono">Wed</span></span></div>
+            <div class="step"><span class="cb"></span><span class="t">Write the EU data-residency commitment for their security review</span><span class="chip">Dev<span class="mono">Fri</span></span></div>
+            <div class="step mine"><span class="cb on"><svg viewBox="0 0 12 12"><use href="#i-tick"/></svg></span><span class="t" style="text-decoration:none;color:var(--ink)">Put monthly pricing behind the billing flag (edited by you)</span><span class="chip">You<span class="mono">Thu</span></span></div>
+          </div>
+          <h2>Transcript</h2>
+          <div class="steno">
+            <div class="turn"><span class="ts">12:02</span><span class="sp">Maya Chen</span><span class="tx">They asked twice whether monthly is coming. I don't want to promise a date.</span></div>
+            <div class="turn me"><span class="ts">12:04</span><span class="sp">You</span><span class="tx"><span class="cited">Let's lead with annual and keep monthly behind a flag until we've seen a month of churn.</span></span></div>
+            <div class="turn me cont"><span class="ts">12:11</span><span class="sp"></span><span class="tx">If the workshop is what gets them to forty seats, it's worth it.</span></div>
+            <div class="turn"><span class="ts">12:19</span><span class="sp">Dev Patel</span><span class="tx">Then I need the EU answer in writing before Thursday, or security stalls again.</span></div>
+            <div class="turn"><span class="ts">12:26</span><span class="sp">Jonah Reyes</span><span class="tx">I can run the workshop. Half a day, remote, first week after signing.</span></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="ask">
+<div class="wrap">
+  <div class="sh"><h2>Ask, and the graph that grows from what you say</h2><p>The agent answers in New York with citations and one hallmark. A tool that would send data off the Mac says so before it runs. Strata lays the context graph out with time as depth, draws selection in ink, and keeps gold off the canvas: provenance lives in the Connections list.</p></div>
+  <div class="grid2 ask-grid">
+    <div class="win ask">
+      <div class="tb" style="height:44px"><span class="ttl">Ask<span>Scoped to Calder Labs</span></span></div>
+      <div class="body">
+        <div class="q"><span class="sp">You</span><span class="tx">What did we decide about monthly pricing, and who owns the EU question?</span></div>
+        <div class="tool"><svg class="ic fill ok" viewBox="0 0 16 16" style="width:11px;height:11px"><use href="#i-ok"/></svg>halo.search_meetings<span class="ink3">·</span>on this Mac<span class="ink3">·</span>38 ms</div>
+        <div class="q"><span class="sp">Halo</span><span class="tx m">Annual pricing ships first; monthly stays behind a flag until four weeks of churn data arrive.<a class="anchor" href="#window">12:04</a> Dev owns the EU data-residency commitment, due Friday.<a class="anchor" href="#window">31:40</a></span></div>
+        <div style="padding-left:60px"><span class="hallmark"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg>on this Mac<span class="sep">·</span>Qwen3-8B<span class="sep">·</span>1.2 s</span></div>
+        <div class="q"><span class="sp">You</span><span class="tx">File the EU commitment as an issue for Dev.</span></div>
+        <div class="confirm">
+          <span class="hallmark out" style="align-self:flex-start"><svg class="ic fill" viewBox="0 0 16 16"><use href="#i-warn"/></svg>leaves this Mac: api.linear.app</span>
+          <div class="mono" style="font-size:11px;color:var(--ink-2)">linear.create_issue(title: "EU data-residency commitment", assignee: "Dev Patel")</div>
+          <div class="row"><button class="btn pri sm" type="button">Run once</button><button class="btn sec sm" type="button">Always for Linear</button><button class="btn plain sm" type="button">Cancel</button></div>
+        </div>
+      </div>
+      <div class="composer2"><svg class="ic" viewBox="0 0 16 16"><use href="#i-mic"/></svg>Ask about your meetings and notes<span style="margin-left:auto" class="mono">⌘J</span></div>
+    </div>
+    <div class="win">
+      <div class="tb" style="height:44px"><span class="ttl">Graph<span>Strata · last four months</span></span></div>
+      <div class="strata">
+        <svg class="g" viewBox="0 0 560 400" role="img" aria-label="Strata graph: Calder Labs pricing selected, connected to Maya Chen, Dev Patel, the annual-first decision and the EU residency project; other nodes dimmed">
+          <rect x="0" y="0" width="560" height="100" style="fill:var(--band-a)"/><rect x="0" y="100" width="560" height="100" style="fill:var(--band-b)"/><rect x="0" y="200" width="560" height="100" style="fill:var(--band-a)"/><rect x="0" y="300" width="560" height="100" style="fill:var(--band-b)"/>
+          <g style="stroke:var(--rule)" stroke-width="1"><line x1="0" y1="100" x2="560" y2="100"/><line x1="0" y1="200" x2="560" y2="200"/><line x1="0" y1="300" x2="560" y2="300"/></g>
+          <g font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif" font-size="11" style="fill:var(--ink-3)"><text x="10" y="18">November</text><text x="10" y="118">October</text><text x="10" y="218">September</text><text x="10" y="318">August</text></g>
+          <g stroke-width="1" style="stroke:var(--rule)" fill="none">
+            <line x1="402" y1="248" x2="470" y2="150"/><line x1="120" y1="232" x2="216" y2="262"/><line x1="216" y1="262" x2="190" y2="346"/><line x1="402" y1="248" x2="350" y2="340"/><line x1="96" y1="150" x2="120" y2="232"/><line x1="470" y1="150" x2="500" y2="268"/>
+          </g>
+          <g stroke-width="1.5" style="stroke:var(--ink)" fill="none">
+            <line x1="270" y1="56" x2="150" y2="70"/><line x1="270" y1="56" x2="470" y2="80"/><line x1="270" y1="56" x2="360" y2="150"/><line x1="270" y1="56" x2="210" y2="160"/>
+          </g>
+          <g opacity=".3">
+            <circle cx="120" cy="232" r="9" style="fill:var(--surface);stroke:var(--ink-3)"/><rect x="207" y="253" width="18" height="18" style="fill:var(--surface);stroke:var(--ink-3)"/><circle cx="190" cy="346" r="9" style="fill:var(--surface);stroke:var(--ink-3)"/>
+            <rect x="393" y="239" width="18" height="18" style="fill:var(--surface);stroke:var(--ink-3)"/><path d="M470 140l10 10-10 10-10-10z" style="fill:var(--surface);stroke:var(--ink-3)"/><circle cx="350" cy="340" r="9" style="fill:var(--surface);stroke:var(--ink-3)"/><circle cx="96" cy="150" r="9" style="fill:var(--surface);stroke:var(--ink-3)"/><circle cx="500" cy="268" r="9" style="fill:var(--surface);stroke:var(--ink-3)"/>
+          </g>
+          <g font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif" font-size="11" style="fill:var(--ink)">
+            <rect x="258" y="44" width="24" height="24" style="fill:var(--surface);stroke:var(--ink)" stroke-width="2"/>
+            <circle cx="150" cy="70" r="10" style="fill:var(--surface);stroke:var(--ink)" stroke-width="1"/>
+            <circle cx="470" cy="80" r="10" style="fill:var(--surface);stroke:var(--ink)" stroke-width="1"/>
+            <path d="M360 138l12 12-12 12-12-12z" style="fill:var(--surface);stroke:var(--ink)" stroke-width="1"/>
+            <rect x="200" y="150" width="20" height="20" style="fill:var(--surface);stroke:var(--ink)" stroke-width="1"/>
+            <g style="paint-order:stroke;stroke:var(--band-a);stroke-width:4px;stroke-linejoin:round">
+              <text x="290" y="34" font-weight="600">Calder Labs pricing</text><text x="290" y="48" style="fill:var(--ink-2)">project · 6 mentions</text>
+              <text x="120" y="96">Maya Chen</text><text x="486" y="84">Dev Patel</text>
+            </g>
+            <g style="paint-order:stroke;stroke:var(--band-b);stroke-width:4px;stroke-linejoin:round"><text x="378" y="154">Annual first</text><text x="226" y="164">EU residency</text></g>
+          </g>
+        </svg>
+        <div class="conn"><h3>Connections</h3><span class="cap">Calder Labs pricing</span>
+          <div class="c"><div><b>Maya Chen</b><br><span>owner</span></div><a class="anchor" href="#window">12:02</a></div>
+          <div class="c"><div><b>Dev Patel</b><br><span>EU answer</span></div><a class="anchor" href="#window">12:19</a></div>
+          <div class="c"><div><b>Annual first</b><br><span>decision</span></div><a class="anchor" href="#window">12:04</a></div>
+          <div class="c"><div><b>EU residency</b><br><span>blocks review</span></div><a class="anchor" href="#window">31:40</a></div>
+          <p class="cap" style="margin:10px 0 0">Each anchor opens the mention the connection came from. The same list drives keyboard and VoiceOver navigation of the graph.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="models">
+<div class="wrap">
+  <div class="sh"><h2>Swap in any Hugging Face model</h2><p>A list, not a gallery. Model ids in Martian Mono, memory in plain words against this Mac, speed measured on this Mac after the first run, and every failure explained with a way forward.</p></div>
+  <div class="win mb">
+    <div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="ttl" style="margin-left:8px">Models<span>MacBook Pro · M4 Pro · 24 GB · 14.9 GB free</span></span><span class="grow"></span><div class="input" style="width:280px"><svg class="ic ink3" viewBox="0 0 16 16"><use href="#i-search"/></svg>qwen</div></div>
+    <div class="mb-body">
+      <div class="filters"><span class="fchip on">Agent and summaries</span><span class="fchip">Dictation</span><span class="fchip">Embeddings</span><span class="fchip">Fits this Mac</span><span class="fchip">Any license</span></div>
+      <div class="mhead"><span>Model</span><span>Role</span><span>Status</span><span style="text-align:right">Action</span></div>
+      <div class="mrow"><div><div class="id">mlx-community/Qwen3-8B-4bit</div><div class="d">4.6 GB on disk · needs 6.1 GB of 24 GB · Apache 2.0 · 38 tok/s on this Mac</div></div><div class="role">Agent, summaries</div><div class="st"><span class="radio"></span>In use for Meetings and Ask</div><div class="act"><button class="btn sec sm" type="button">Details</button></div></div>
+      <div class="mrow"><div><div class="id">mlx-community/Qwen3-4B-4bit</div><div class="d">2.3 GB on disk · needs 3.4 GB of 24 GB · Apache 2.0 · 71 tok/s on this Mac</div></div><div class="role">Agent, summaries</div><div class="st"><svg class="ic fill g-ok" viewBox="0 0 16 16" style="display:inline-block;vertical-align:-2px;margin-right:6px"><use href="#i-ok"/></svg>Installed</div><div class="act"><button class="btn pri sm" type="button">Use</button></div></div>
+      <div class="mrow"><div><div class="id">mlx-community/gemma-3-12b-it-4bit</div><div class="d">6.6 GB on disk · needs 8.9 GB of 24 GB · Gemma terms</div></div><div class="role">Agent, summaries</div><div class="st">Downloading · 4.1 of 6.6 GB · 2 min left<div class="prog"><i style="width:62%"></i></div></div><div class="act"><button class="btn sec sm" type="button">Pause</button><button class="btn plain sm" type="button">Cancel</button></div></div>
+      <div class="mrow"><div><div class="id">mlx-community/Qwen3-14B-4bit</div><div class="d">8.3 GB on disk · needs 11 GB of 24 GB · Apache 2.0</div></div><div class="role">Agent, summaries</div><div class="st"><div class="msg"><svg class="ic fill g-err" viewBox="0 0 16 16"><use href="#i-err"/></svg>Download failed at 3.2 GB: connection reset. Partial download kept.</div></div><div class="act"><button class="btn sec sm" type="button">Retry</button></div></div>
+      <div class="mrow"><div><div class="id">mlx-community/Qwen3-30B-A3B-4bit</div><div class="d">17.2 GB on disk · needs 19 GB of 24 GB · Apache 2.0</div></div><div class="role">Agent, summaries</div><div class="st"><div class="msg"><svg class="ic fill g-warn" viewBox="0 0 16 16"><use href="#i-warn"/></svg>Needs 17.2 GB of disk; 12.4 GB is free after other downloads.</div></div><div class="act"><button class="btn sec sm" type="button">Manage storage</button></div></div>
+      <div class="mrow"><div><div class="id">mlx-community/Qwen2.5-72B-Instruct-4bit</div><div class="d">40 GB on disk · Qwen license</div></div><div class="role">Agent, summaries</div><div class="st"><div class="msg"><svg class="ic fill g-info" viewBox="0 0 16 16"><use href="#i-info"/></svg>Needs 44 GB of memory; this Mac has 24 GB.</div></div><div class="act"><button class="btn sec sm" type="button" disabled>Incompatible</button></div></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="onboarding">
+<div class="wrap">
+  <div class="sh"><h2>Onboarding is a real sequence</h2><p>A titlebar-only window, 760 by 520. The Lydite plate holds the glossy mark; the right column asks for one thing at a time, names each macOS pane exactly, and shows every permission state: allowed, waiting, not asked, denied, and skipped for the optional meeting audio.</p></div>
+  <div class="grid2 ob-grid">
+    <div class="win">
+      <div class="tb" style="height:36px;border-bottom:0"><span class="lights"><i></i><i></i><i></i></span></div>
+      <div class="ob">
+        <div class="left grain">
+          <svg class="gloss" aria-hidden="true"><use href="#hm-gloss" width="100%" height="100%"/></svg>
+          <ol>
+            <li class="done"><span class="n"><svg viewBox="0 0 12 12" style="width:10px;height:10px;fill:none;stroke:#fff;stroke-width:2"><use href="#i-tick"/></svg></span>Microphone</li>
+            <li class="cur"><span class="n">2</span>Accessibility</li>
+            <li><span class="n">3</span><span>Meeting audio <span style="color:#8c928f">(optional)</span></span></li>
+            <li><span class="n">4</span>Your hotkey</li>
+            <li><span class="n">5</span>Choose models</li>
+          </ol>
+          <span class="mono" style="font-size:11px;line-height:16px;margin-top:auto;color:#8c928f">Heard and written on this Mac. Nothing leaves without asking.</span>
+        </div>
+        <div class="right">
+          <h2>Let Halo type where your cursor is.</h2>
+          <p>macOS asks for Accessibility so Halo can put text into Slack, Mail, Cursor or any other field you are focused on. Halo uses it only to find that field and type into it.</p>
+          <div class="perm"><span class="pi"><svg class="ic" viewBox="0 0 16 16"><use href="#i-mic"/></svg></span><div><b>Microphone</b><span>To hear you while you hold the key.</span></div><span class="stt2"><svg class="ic fill g-ok" viewBox="0 0 16 16"><use href="#i-ok"/></svg>Allowed</span></div>
+          <div class="perm"><span class="pi"><svg class="ic" viewBox="0 0 16 16"><use href="#i-hand"/></svg></span><div><b>Accessibility</b><span>System Settings › Privacy &amp; Security › Accessibility</span></div><span class="stt2 ink2">Waiting for macOS…</span></div>
+          <div class="perm"><span class="pi"><svg class="ic" viewBox="0 0 16 16"><use href="#i-people"/></svg></span><div><b>Meeting audio</b><span>Optional. To hear the other side of a call: System Audio Recording Only.</span></div><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn plain sm" type="button">Not now</button><button class="btn sec sm" type="button">Allow</button></span></div>
+          <div class="foot"><button class="btn plain" type="button">Back</button><button class="btn pri" type="button" disabled>Continue</button></div>
+        </div>
+      </div>
+    </div>
+    <div style="display:grid;gap:14px">
+      <h3 style="margin:0">When a permission is denied</h3>
+      <div class="notice"><svg class="ic fill g g-warn" viewBox="0 0 16 16"><use href="#i-warn"/></svg><div><b>Halo can't hear you yet.</b> Microphone access is off for Halo. Turn it on in System Settings › Privacy &amp; Security › Microphone, then come back.<div class="row" style="margin-top:10px"><button class="btn pri sm" type="button">Open System Settings</button><button class="btn plain sm" type="button">Why Halo needs this</button></div></div></div>
+      <h3 style="margin:10px 0 0">The authored moment</h3>
+      <div class="tile" style="display:grid;grid-template-columns:72px 1fr;gap:16px;align-items:center">
+        <span class="well big" style="width:72px;height:72px;border-radius:16px;background:#101412"><svg class="mk" style="width:48px;height:48px" viewBox="80 80 864 864"><use href="#hm-path" fill="url(#g-matte-dark)" opacity=".25"/><use href="#hm-path" fill="url(#g-matte-dark)" mask="url(#m-draw)"/></svg></span>
+        <div style="font-size:13px;line-height:19px;color:var(--ink-2)"><b style="color:var(--ink)">Your voice draws the mark.</b> The ribbon turns over once (280 ms, first run only), then waits. Hold the key and say your name: the ribbon draws itself in gold, gold settles into the lower chamber, your name appears typed, and a hallmark stamps in with the true numbers.</div>
+      </div>
+      <div class="row"><span class="ink2" style="font-size:15px">Ada Brooks</span><span class="hallmark"><svg class="mk" viewBox="80 80 864 864"><use href="#hm-path" class="f-gold"/></svg>on this Mac<span class="sep">·</span>Parakeet<span class="sep">·</span>0.38 s</span></div>
+    </div>
+  </div>
+  <p class="foot-note">Halo Touchstone, design system preview, 30 November 2026. Tokens: Design/System/tokens.json. Rules and rationale: DESIGN.md. Layouts collapse to one column on narrow screens; the appearance control above follows the system until you choose.</p>
+</div>
+</section>
+</main>
+
+<script>
+(function(){
+  var root=document.documentElement, btns=document.querySelectorAll('.seg button');
+  function apply(mode){
+    if(mode==='system'){root.removeAttribute('data-theme');}else{root.setAttribute('data-theme',mode);}
+    btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.set===mode));});
+  }
+  var saved='system';
+  try{saved=localStorage.getItem('halo-theme')||'system';}catch(e){}
+  apply(saved);
+  btns.forEach(function(b){b.addEventListener('click',function(){apply(b.dataset.set);try{localStorage.setItem('halo-theme',b.dataset.set);}catch(e){}});});
+  window.haloTheme=apply;
+})();
+</script>
+</body>
+</html>

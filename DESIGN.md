@@ -1,0 +1,702 @@
+---
+# gstack: design-md-format=spec
+name: Halo
+description: Touchstone. Cool mineral stone, one matte gold signal, and hallmarks instead of sparkles; a quiet precision instrument for speaking into your Mac.
+colors:
+  ground: "#e9edeb"
+  ground-dark: "#101412"
+  surface: "#f6f8f7"
+  surface-dark: "#171b19"
+  sunken: "#dee3e1"
+  sunken-dark: "#202522"
+  rule: "#d0d5d2"
+  rule-dark: "#2c322f"
+  border: "#777d7a"
+  border-dark: "#6d7370"
+  border-hc: "#5b625f"
+  border-hc-dark: "#8c928f"
+  ink: "#141816"
+  ink-dark: "#e6ebe8"
+  ink-2: "#474d4a"
+  ink-2-dark: "#acb3af"
+  ink-3: "#5b625f"
+  ink-3-dark: "#8c928f"
+  selection: "#e4e6e5"
+  selection-dark: "#252927"
+  sidebar-selection: "#ccd1cf"
+  sidebar-selection-dark: "#323734"
+  control-pressed: "#d6dbd8"
+  control-pressed-dark: "#262b28"
+  graphite: "#3b413e"
+  graphite-dark: "#6a706d"
+  graphite-hover: "#2c322f"
+  graphite-hover-dark: "#6e7471"
+  graphite-pressed: "#1d2321"
+  graphite-pressed-dark: "#646a67"
+  on-graphite: "#ffffff"
+  gold-ink: "#815923"
+  gold-ink-dark: "#cfb077"
+  gold-ink-hc: "#5f390d"
+  gold-ink-hc-dark: "#e4c98c"
+  mark-shadow: "#5f390d"
+  mark-shadow-dark: "#9e763e"
+  mark-light: "#9e763e"
+  mark-light-dark: "#e4c98c"
+  mark-light-hc: "#815923"
+  mark-shadow-hc-dark: "#cfb077"
+  gold-wash: "#efe6ce"
+  gold-wash-dark: "#3c392c"
+  success: "#26704b"
+  success-dark: "#61c28e"
+  warning: "#af3400"
+  warning-dark: "#f7803f"
+  error: "#b02448"
+  error-dark: "#ee7181"
+  on-error: "#ffffff"
+  on-error-dark: "#101412"
+  info: "#2a669f"
+  info-dark: "#7cb0e5"
+  bar-tint: "#e2e7e4"
+  bar-tint-dark: "#202522"
+  strata-band-a: "#e9edeb"
+  strata-band-a-dark: "#101412"
+  strata-band-b: "#dee3e1"
+  strata-band-b-dark: "#151917"
+  logo-1: "#2f1203"
+  logo-2: "#5f390d"
+  logo-3: "#815923"
+  logo-4: "#9e763e"
+  logo-5: "#b9945b"
+  logo-6: "#cfb077"
+  logo-7: "#e4c98c"
+  logo-8: "#f0e7ca"
+  icon-ground-top: "#202522"
+  icon-ground-bottom: "#101412"
+typography:
+  wordmark:
+    fontFamily: Archivo
+    fontWeight: 520
+    fontSize: 34px
+    lineHeight: 36px
+    letterSpacing: -0.01em
+    fontVariation: "wdth 112"
+  display-web:
+    fontFamily: Archivo
+    fontWeight: 560
+    fontSize: clamp(40px, 5.2vw, 64px)
+    lineHeight: 1.04
+    letterSpacing: -0.015em
+    fontVariation: "wdth 112"
+  display:
+    fontFamily: Archivo
+    fontWeight: 580
+    fontSize: 36px
+    lineHeight: 40px
+    letterSpacing: -0.012em
+    fontVariation: "wdth 112"
+  title-meeting:
+    fontFamily: Archivo
+    fontWeight: 580
+    fontSize: 28px
+    lineHeight: 32px
+    letterSpacing: -0.008em
+    fontVariation: "wdth 112 narrowing to 100 before truncation"
+  title-empty:
+    fontFamily: Archivo
+    fontWeight: 560
+    fontSize: 24px
+    lineHeight: 28px
+    letterSpacing: -0.006em
+    fontVariation: "wdth 112"
+  heading:
+    fontFamily: SF Pro
+    fontWeight: 600
+    fontSize: 20px
+    lineHeight: 24px
+  title-pane:
+    fontFamily: SF Pro
+    fontWeight: 600
+    fontSize: 15px
+    lineHeight: 20px
+  headline:
+    fontFamily: SF Pro
+    fontWeight: 600
+    fontSize: 13px
+    lineHeight: 16px
+  body:
+    fontFamily: SF Pro
+    fontWeight: 400
+    fontSize: 13px
+    lineHeight: 16px
+  label:
+    fontFamily: SF Pro
+    fontWeight: 500
+    fontSize: 13px
+    lineHeight: 16px
+  callout:
+    fontFamily: SF Pro
+    fontWeight: 400
+    fontSize: 12px
+    lineHeight: 15px
+  caption:
+    fontFamily: SF Pro
+    fontWeight: 400
+    fontSize: 11px
+    lineHeight: 14px
+  reading-human:
+    fontFamily: SF Pro
+    fontWeight: 400
+    fontSize: 14px
+    lineHeight: 20px
+  reading-machine:
+    fontFamily: New York
+    fontWeight: 400
+    fontSize: 15px
+    lineHeight: 22px
+  mono-meta:
+    fontFamily: Martian Mono
+    fontWeight: 400
+    fontSize: 11px
+    lineHeight: 14px
+    fontVariation: "wdth 87.5"
+    fontFeature: tnum
+  mono-timer:
+    fontFamily: Martian Mono
+    fontWeight: 500
+    fontSize: 12px
+    lineHeight: 16px
+    fontVariation: "wdth 87.5"
+    fontFeature: tnum
+  mono-code:
+    fontFamily: Martian Mono
+    fontWeight: 400
+    fontSize: 12px
+    lineHeight: 18px
+    fontVariation: "wdth 87.5"
+  web-body:
+    fontFamily: -apple-system, BlinkMacSystemFont, system-ui, sans-serif
+    fontWeight: 400
+    fontSize: 17px
+    lineHeight: 27px
+rounded:
+  xs: 2px
+  sm: 4px
+  md: 6px
+  lg: 8px
+  xl: 12px
+spacing:
+  xxs: 2px
+  xs: 4px
+  sm: 8px
+  md: 12px
+  lg: 16px
+  xl: 20px
+  2xl: 24px
+  3xl: 32px
+  4xl: 48px
+  5xl: 64px
+  6xl: 80px
+components:
+  button-primary:
+    backgroundColor: "{colors.graphite}"
+    textColor: "{colors.on-graphite}"
+    rounded: "{rounded.md}"
+    height: 28px
+    paddingX: 14px
+  button-primary-hover:
+    backgroundColor: "{colors.graphite-hover}"
+  button-primary-pressed:
+    backgroundColor: "{colors.graphite-pressed}"
+  button-primary-disabled:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink-3}"
+  button-secondary:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    borderColor: "{colors.border}"
+    rounded: "{rounded.md}"
+  button-secondary-hover:
+    backgroundColor: "{colors.sunken}"
+  button-secondary-pressed:
+    backgroundColor: "{colors.control-pressed}"
+    textColor: "{colors.ink}"
+  button-destructive:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.error}"
+    borderColor: "{colors.border}"
+    rounded: "{rounded.md}"
+  button-destructive-hover:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.error}"
+  button-destructive-pressed:
+    backgroundColor: "{colors.control-pressed}"
+    textColor: "{colors.error}"
+  focus-ring:
+    borderColor: "{colors.graphite}"
+    width: 2px
+    offset: 2px
+  input:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    placeholderColor: "{colors.ink-3}"
+    borderColor: "{colors.border}"
+    rounded: "{rounded.md}"
+    height: 28px
+  input-focus:
+    borderColor: "{colors.graphite}"
+  input-error:
+    borderColor: "{colors.error}"
+    messageColor: "{colors.error}"
+  toggle-on:
+    backgroundColor: "{colors.graphite}"
+  toggle-off:
+    backgroundColor: "{colors.sunken}"
+    borderColor: "{colors.border}"
+  sidebar:
+    backgroundColor: "{colors.sunken}"
+    textColor: "{colors.ink}"
+    secondaryTextColor: "{colors.ink-2}"
+  sidebar-row-selected:
+    backgroundColor: "{colors.sidebar-selection}"
+    textColor: "{colors.ink}"
+    secondaryTextColor: "{colors.ink-2}"
+  list-row:
+    height: 48px
+    dividerColor: "{colors.rule}"
+  list-row-selected:
+    backgroundColor: "{colors.selection}"
+    textColor: "{colors.ink}"
+    secondaryTextColor: "{colors.ink-2}"
+    tertiaryTextColor: "{colors.ink-3}"
+  list-row-selected-focused:
+    backgroundColor: "{colors.graphite}"
+    textColor: "{colors.on-graphite}"
+    secondaryTextColor: "{colors.on-graphite}"
+    tertiaryTextColor: "{colors.on-graphite}"
+    glyphColor: "{colors.on-graphite}"
+  floating-bar:
+    backgroundColor: "{colors.bar-tint}"
+    rounded: "{rounded.xl}"
+    height: 36px
+    padding: 4px
+    tintOpacity: 0.92
+  floating-bar-well:
+    backgroundColor: "{colors.sunken}"
+    rounded: "{rounded.lg}"
+    size: 28px
+  floating-bar-well-badge-error:
+    backgroundColor: "{colors.error}"
+    glyphColor: "{colors.on-error}"
+  floating-bar-mark-live:
+    fillTop: "{colors.mark-light}"
+    fillBottom: "{colors.mark-shadow}"
+    size: 18px
+  floating-bar-mark-idle:
+    textColor: "{colors.ink-3}"
+  floating-bar-label:
+    textColor: "{colors.ink}"
+  floating-bar-notice:
+    backgroundColor: "{colors.bar-tint}"
+    rounded: "{rounded.xl}"
+    width: 320px
+    height: 56px
+  recording-dot:
+    backgroundColor: "{colors.gold-ink}"
+    size: 8px
+  hallmark:
+    textColor: "{colors.gold-ink}"
+    backgroundColor: "{colors.sunken}"
+    rounded: "{rounded.xs}"
+    height: 20px
+    glyphSize: 14px
+    glyphGap: 8px
+  hallmark-leaves-mac:
+    textColor: "{colors.warning}"
+    borderColor: "{colors.warning}"
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.xs}"
+  citation-anchor:
+    textColor: "{colors.gold-ink}"
+  cited-span:
+    backgroundColor: "{colors.gold-wash}"
+    textColor: "{colors.ink}"
+    secondaryTextColor: "{colors.ink-2}"
+  transcript-timestamp:
+    textColor: "{colors.ink-3}"
+    width: 64px
+  transcript-speaker:
+    textColor: "{colors.ink-2}"
+    width: 96px
+  chat-composer:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.border}"
+    rounded: "{rounded.xl}"
+  graph-node:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.ink-3}"
+  graph-node-selected:
+    backgroundColor: "{colors.surface}"
+    borderColor: "{colors.ink}"
+    borderWidth: 2px
+  graph-edge:
+    color: "{colors.rule}"
+  graph-edge-hover:
+    color: "{colors.border}"
+  graph-edge-selected:
+    color: "{colors.ink}"
+    width: 1.5px
+  strata-band-a:
+    backgroundColor: "{colors.strata-band-a}"
+  strata-band-b:
+    backgroundColor: "{colors.strata-band-b}"
+  progress-track:
+    backgroundColor: "{colors.sunken}"
+  progress-fill:
+    backgroundColor: "{colors.graphite}"
+---
+
+# Halo
+
+## Overview
+
+**Creative North Star: Touchstone.** For centuries gold was proven by rubbing it on a touchstone, a matte dark stone, and stamping a hallmark that said who made it, where and when it was tested, and how pure it was. Halo is built as that assayer's bench: cool mineral stone carries almost every pixel, the user's gold ribbon is the only warm thing on screen, and anything the machine wrote carries a hallmark that states where it was made instead of a sparkle that says "magic". The brief's memorable thing ("a precision instrument made of gold and light: instant, quiet and trustworthy, because everything happens on your Mac") becomes literal: the mark is the instrument, and the proof is printed next to the work.
+
+One-line brand rule (put it on every design review): **Gold = Halo is listening, or proof of where words came from.** Nothing else is gold.
+
+**Product context.** Halo is a native macOS app (Apple silicon, macOS 26 Tahoe and later, already forward-compatible with macOS 27) for knowledge workers, founders, engineers and writers who live on a Mac all day. It dictates into any app through a hotkey (push-to-talk, toggle, hands-free lock, always-on) with a small floating bar; it records meetings and turns them into transcripts, summaries and next steps; it grows a context graph of people, projects and decisions; and it has an agent that can use MCP tools. All of it runs locally (ASR on the Neural Engine, LLM on the GPU), and any Hugging Face model can be swapped in. Peers: Wispr Flow (soft, friendly), Superwhisper, VoiceInk and MacWhisper (utilitarian system grey), Granola (warm notebook), Char/Hyprnote, Otter (enterprise blue). No one sits in cool stone with a single gold signal.
+
+**Mode per surface.**
+- Floating dictation bar: Operate. Glanceable, tiny, polite over any app, never takes focus.
+- Main window: Operate and Read. Lists and controls, then long transcripts, summaries and notes.
+- Onboarding, website, README: Persuade. Archivo carries the voice; the glossy mark appears here and only here (plus the app icon).
+- Context graph (Strata): Experience. Time as depth, shapes as types, selection drawn in ink weight. No gold on the canvas; the graph's provenance (which meeting mentioned a connection) appears as gold-ink citation anchors in the Connections list.
+
+**Key characteristics (the first five seconds).**
+- Composure first: a cold, perfectly milled surface with exactly one warm thing in it.
+- The gold mark moves when you speak, and only then.
+- Nothing glows, shimmers, pulses or sells. Trust arrives before the user reads a word.
+- Machine words look different from human words (New York versus SF Pro) and end in a hallmark with real numbers.
+- Time is everywhere and exact: tabular mm:ss in Martian Mono on every timestamp and timer.
+
+## Colors
+
+**Strategy: restrained, two temperatures.** Cool mineral neutrals (OKLCH hue about 165, chroma at most 0.010, so they read as stone with the faintest green, never as "green UI") carry about 98 percent of every screen. The user's gold is the only warm hue and has exactly three jobs: the mark, live capture, and provenance (hallmarks, citation anchors, cited spans). Semantic colors are separate hues kept far from gold; warning is a vermilion at least 40 dE76 from gold-ink in both modes, so it can never read as "listening".
+
+**Light or dark comes from the use scene.** Halo is used all day in every lighting condition, so it follows the system appearance and neither theme is secondary. Light is **Limestone** (pale cool stone; gold reads as warm metal against it, which raises its perceived chroma). Dark is **Lydite**, the touchstone itself (near-black with a stone tint). Dark mode is not an inversion: surfaces step lighter as they come forward (ground, then surface, then sunken wells and the bar), text steps down in three inks, and gold switches from deep bronze ink to luminous #cfb077 so both themes keep the same hierarchy.
+
+**Neutral tint limit.** Every neutral token stays at OKLCH chroma 0.010 or lower, measured over all of them, including the graphite states, both selection fills and control-pressed: light 0.0025 to 0.0099, dark 0.0067 to 0.0098. (Light graphite-pressed moved from #1d2320, C 0.0104, to #1d2321, C 0.0095, so the CI chroma check passes.) HSL saturation is not used as the limit because it overstates tint at extreme lightness. QA the dark sunken #202522 (the ground the live mark sits on most) with Night Shift and True Tone on; if it reads green, lower chroma, never raise it.
+
+**Roles.**
+- Interaction and emphasis are **graphite**, never gold. Graphite is the app's `AccentColor` asset (so toggles, focused selection, focus rings and prominent buttons are graphite under the Multicolor system accent; if the user picked another system accent, their choice wins for chrome, and gold, which never comes from the accent, stays gold). Graphite is fill-safe: white labels measure 10.44:1 light and 5.06:1 dark.
+- Generic links are ink with an underline. Provenance links (hallmarks, citation anchors) are gold-ink. Nothing is ever drawn in accent-tinted text.
+- Light-theme gold text is #815923 or darker; dark-theme gold text is #cfb077 or lighter. This is enforced by a contrast test (see Do's and Don'ts).
+- **Selection is neutral.** List selection is the selection token (unfocused) or graphite (focused). Text selection is the system's selected-text color. Gold-wash is never a selection; it marks cited spans and nothing else, and only ink and ink-2 text may sit on it.
+- **Sidebar selection is drawn by the system** (`.listStyle(.sidebar)`): a grey fill when the sidebar is not focused, the graphite accent when it is. The sidebar-selection token (#ccd1cf / #323734) is the reference for previews, snapshot tests and any custom fallback, and the CI pair for it. Only ink and ink-2 (or system label colors) sit on a sidebar row: ink-3 measures 4.05 light and 3.82 dark on it, so it is not allowed there.
+- **Pressed is its own fill.** Secondary and destructive buttons press to control-pressed (#d6dbd8 light, #262b28 dark), a 1.08:1 step from their hover fill (sunken). Rule is a divider color only and is never a fill under text.
+- **Text on graphite is always full on-graphite.** On a focused (emphasized) selected row, a primary button or a selected filter chip, every line (title, secondary line, mono time, glyphs and the recording dot) is on-graphite at 100 percent. Never use `.secondary`, `secondaryLabelColor` or an alpha of white on graphite: 90 percent white measures 4.47:1 and 82 percent 4.01:1 on dark graphite. In SwiftUI, read `@Environment(\.backgroundProminence)`; when it is `.increased`, swap every Halo text and glyph color to on-graphite.
+- The logo ramp (#2f1203 to #f0e7ca) is illustration-only: app icon, onboarding plate, website hero mark.
+
+**Measured contrast (WCAG 2.x, recomputed 2026-11-30). "min" is the worst of ground, surface, sunken and selection; gold-wash is listed separately because only ink and ink-2 may sit on it.**
+
+| Token | Light | min | on gold-wash | Dark | min | on gold-wash |
+|---|---|---|---|---|---|---|
+| ink | #141816 | 13.81 | 14.40 | #e6ebe8 | 12.22 | 9.60 |
+| ink-2 | #474d4a | 6.66 | 6.95 | #acb3af | 6.89 | 5.41 |
+| ink-3 | #5b625f | 4.82 | not allowed | #8c928f | 4.65 | not allowed (3.65) |
+| gold-ink | #815923 | 4.78 | not used | #cfb077 | 7.11 | not used |
+| success | #26704b | 4.62 | not allowed | #61c28e | 6.75 | not allowed |
+| warning | #af3400 | 4.88 | not allowed | #f7803f | 5.69 | not allowed (4.47) |
+| error | #b02448 | 5.07 | not allowed | #ee7181 | 5.13 | not allowed (4.03) |
+| info | #2a669f | 4.62 | not allowed | #7cb0e5 | 6.45 | not allowed |
+| border (non-text, 3:1) | #777d7a | 3.24 | | #6d7370 | 3.21 | |
+| mark-shadow (non-text) | #5f390d | 7.79 | | #9e763e | 3.79 | |
+| mark-light (non-text) | #9e763e | 3.16 | | #e4c98c | 9.66 | |
+| graphite fill (non-text) | #3b413e | 8.04 | | #6a706d | 3.08 | |
+
+The dark selection moved from #2c302e to #252927 because ink-3 measured 4.22:1 on the old value (the ledger's start time and summary state sit on a selected row). It still reads as a selection: 1.18:1 against surface, the same step as light (1.18:1).
+
+**Fills with their own text rules (not in "min" above).**
+
+| Fill | Light | ink | ink-2 | error | Dark | ink | ink-2 | error |
+|---|---|---|---|---|---|---|---|---|
+| control-pressed (secondary, destructive pressed) | #d6dbd8 | 12.78 | 6.17 | 4.69 | #262b28 | 11.94 | 6.73 | 5.01 |
+| sidebar-selection (system-drawn; reference value) | #ccd1cf | 11.59 | 5.60 | not used | #323734 | 10.06 | 5.67 | not used |
+
+Strata month bands are fills under text too (month labels in caption ink-3, node labels in ink and ink-2). Band A is ground. Band B is sunken in light (ink-3 4.82) and its own #151917 in dark, where ink measures 14.72, ink-2 8.30 and ink-3 5.60; as non-text, ink-3 node outlines measure 5.60 and border (hovered edges) 3.66 on it. Both bands are CI pairs.
+
+Also measured: white on graphite 10.44 / hover 13.09 / pressed 15.97 (light) and 5.06 / 4.77 / 5.53 (dark; hover and pressed were retuned from 4.52 and 6.24 so hover keeps a margin and pressed stays at 3:1 or better against ground and surface); gold-ink on gold-wash 4.98 light, 5.58 dark; warning versus gold-ink 40.5 dE76 light, 43.6 dark. The gold recording dot is 1.68:1 on light graphite and 2.44:1 on dark graphite, which is why it turns on-graphite on a focused row. On-error (#ffffff light, #101412 dark) is the glyph on an error fill, such as the X on the bar well's error badge: 6.58:1 light and 6.47:1 dark (white on dark error would be 2.87:1, so dark uses the ground colour).
+
+**Floating bar ground: targets to verify on device.** The bar's glass carries the bar-tint at 92 percent. A simple alpha-over model predicts these worst cases: over pure black the light bar reads about #d0d5d2 (ink 12.06, ink-2 5.82, gold-ink 4.17 as a non-text dot), over pure white the dark bar about #323634 (ink 10.17, ink-2 5.73, gold-ink 5.91). `.glassEffect(.regular.tint(...))` does not composite as plain alpha-over (it blurs, adapts and adds its own highlights), so treat these numbers as targets that the on-device test matrix (Elevation & Depth) must confirm, not as guarantees. What is guaranteed is the well: the mark always sits in an opaque sunken well (mark stops 7.79 and 3.16 light, 3.79 and 9.66 dark), so its legibility never depends on the app beneath. Labels in the bar use ink or ink-2 only, never ink-3 or gold text. If a device test misses 4.5:1 for a label, raise the tint opacity for that appearance before changing any color.
+
+**One gold set, three renditions.** Every gold pixel Halo ships comes from these values and nothing else:
+- Matte (in-UI marks, glyphs, the bar's live mark): a vertical two-stop fill, mark-light at the top and mark-shadow at the bottom. Light #9e763e to #5f390d, dark #e4c98c to #9e763e. Every stop is 3:1 or better on its ground.
+- Glossy (app icon, onboarding plate, website hero only): stops lie on the logo ramp. Each colour is the ramp colour of the same OKLCH lightness, so chroma stays at or below 0.089. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d.
+- Template (menu bar, Tinted icon): one colour, supplied by the system.
+- Conformance: `tokens.json` `brandConformance` lists the exact replacement for every colour in the brand builder's skins. The lint, `Design/Brand/source/lint_colors.py` (Python standard library only, so CI can run it; the repo has no CI workflow yet), fails any SVG under Design/Brand, and the `Halo.icon/icon.json` fills, whose colours are not token values or ramp colours (off the logo ramp, chroma above 0.090 or lightness above #f0e7ca), or that put gold darker than the floor on a dark ground. Assets generated with the earlier builder palette are not shippable until they are regenerated: SIMPLE light #C99B50 to #83581F (its #C99B50 stop is 1.95 to 2.38:1 on the light grounds), SIMPLE dark #EDD198 to #B4863E, and highlights #FFF8E6 / #FFF3D2 / #FCEDCB.
+- **Status of the brand assets (2026-11-30: colours conform in the working tree, not yet committed; ship-gating until committed).** The brand assets live in Design/Brand on branch `feature/brand`. Its last commit, 2b80e84 ("feat: add halo brand identity and macos icon set"), still has the pre-conformance palette: the lint fails 15 of that commit's 24 SVGs and its `icon.json`. (The earlier status said 14 of 23; it missed `Glyphs/halo-idle.svg`, whose committed #b4863e has chroma 0.105, over the 0.090 limit.) The uncommitted working tree of `feature/brand` now holds every asset regenerated by the corrected builder (`brand.py`, `make.py` and `wordmark.py`; SKINS and SIMPLE carry the `brandConformance` values). Re-run for this document, the lint passes all 28 SVGs (the 24 regenerated files plus four new on-light bar glyphs) and `icon.json`. An independent recheck found no colour outside the token set or the logo ramp: the largest non-token chroma is 0.0888, the lightest non-token colour is darker than the #f0e7ca cap, and no colour lies more than 0.0015 in OKLab from the ramp. The ribbon geometry is byte-identical to 2b80e84. The four builder divergences recorded earlier are fixed. The lockup is now "Halo" in title case, Archivo wdth 112, wght 520, tracking -1 percent, in ink. The icon ground is Lydite #202522 to #101412 with no glow, and the Dark variant is #0b0e0d. In the bar glyphs the ribbon is the meter, with no ring or sweep, and paused is the upright ink-3 mark plus a pause badge. The banner has no glow. Before `feature/brand` merges, commit these regenerated files there and re-run the lint on the commit. Three App icon items still differ from this document and are open for the design-system owner to resolve or accept:
+  - The back and front loops are one layer group. Splitting them left a visible Liquid Glass seam where the two strands join.
+  - The Clear appearance renders as white glass. Apple's renderer (ictool) desaturates the light gold tint.
+  - The 3 percent stone grain is only in the fallback PNGs, not in `Halo.icon`.
+
+**High Contrast (asset catalog "High Contrast" appearances).** gold-ink becomes #5f390d light and #e4c98c dark; mark-light becomes #815923 light and mark-shadow becomes #cfb077 dark; border becomes #5b625f light and #8c928f dark. System glass adds its own borders; custom glass and graph nodes add a 1pt border stroke when `colorSchemeContrast == .increased`.
+
+**State colors in the app.** Inside the app, a state is a system glyph tinted with the semantic token plus a label in ink (never colored text alone): warning always carries `exclamationmark.triangle.fill`, error `xmark.octagon.fill`, success `checkmark.circle.fill`, info `info.circle.fill`. Colored state text is allowed only on Persuade surfaces, the graph, and the "leaves this Mac" cartouche, where the table above guarantees AA.
+
+## Typography
+
+**Roles.**
+
+| Role | Face | Where |
+|---|---|---|
+| Brand display | **Archivo** (bundled variable, wdth 62 to 125, wght 100 to 900; Halo uses wdth 100 to 112, wght 520 to 600) | Wordmark, onboarding and site headlines, empty-state headlines, the meeting title in the detail view |
+| UI and human words | **SF Pro** (system) | Every control, list, sidebar, toolbar, transcript, your typed notes, your chat messages |
+| Machine-written words | **New York** (system serif via `.fontDesign(.serif)`) | Summaries, next steps, decisions, agent answers. Never controls, never titles in lists |
+| Instrument mono | **Martian Mono** (bundled variable, wdth 75 to 112.5, wght 100 to 800; Halo uses wdth 87.5, wght 400 and 500) | Timers, transcript timestamps, hallmarks, model ids, MCP tool calls, code |
+
+**Why SF Pro on the Operate and Read surfaces.** Halo is a native Mac app that people operate all day and read at length. SF Pro brings the macOS text styles, optical sizes (Text below 20pt, Display above), accessibility weights, and it disappears, which is the job on these surfaces. It is never the display voice on a Persuade surface; Archivo is.
+
+**Archivo as the brand display voice.** Instrument makers and assay offices engrave in wide grotesques; Archivo at wdth 112 has that engraved-plate stance with very even color, so it sits beside a fluid ribbon without competing. Rules: title case only (all caps wide plus gold reads as crypto); weight capped at **600** everywhere (heavier drifts automotive); wordmark at wdth 112, wght 520, tracking -1 percent; display at wdth 112, wght 560 to 600; tracking -0.6 to -1.5 percent at display sizes. The meeting title in the detail view starts at wdth 112 and narrows toward wdth 100 before it ever truncates, so long titles keep their words and short ones keep their character (only one title is on screen at a time). Display sizes on the web stop at 64px.
+
+**The human/machine seam.** Words a person said or typed are SF Pro 14/20; words the machine wrote are New York 15/22 (one point larger to match SF Pro's x-height, shared 1.45 ratio). Both live in one `ReadingStyle` type that scales the two faces, the transcript gutters and the citation anchors together with Cmd+ and Cmd- (SF Pro 12 to 20, New York 13 to 21). No per-view overrides. Check the seam in dark mode with Increase Contrast on, where New York's thinner strokes lose the most; if needed, ReadingStyle bumps New York to the Medium weight under Increase Contrast.
+
+**Scale.** Nothing in Halo is set below 11pt: not shortcut hints, model ids, due dates, step numerals or footers. App: caption 11/14 (meta, in ink-2 or ink-3; both pass AA at 11pt on every allowed fill), callout 12/15, body and label 13/16, headline 13/16 semibold, pane title 15/20 semibold, reading 14/20 and 15/22, heading 20/24 semibold (two steps above reading, so headings never sit within a step of body), empty-state headline 24/28 Archivo, meeting title 28/32 Archivo, onboarding headline 36/40 Archivo. Web: body 17/27, H3 22, H2 36 to 40, hero clamp(40px, 5.2vw, 64px).
+
+**macOS text styles.** `tokens.json` names a text style only where its size is the style's real size. These sizes were measured with `NSFont.preferredFont(forTextStyle:)` on macOS 26.1 at default settings: largeTitle 26, title1 22, title2 17, title3 15/20, headline 13/16 Bold, body 13/16, callout 12/15, subheadline 11/14, and footnote, caption1 and caption2 10. The mapping:
+- Pane title is title3 set semibold.
+- Headline is the headline style set semibold, because the macOS headline is Bold.
+- Body and label are body (label set medium).
+- Callout is callout.
+- Caption is subheadline, because caption1 is 10pt, below Halo's 11pt floor.
+- Heading (20/24) matches no macOS style, so it is a fixed size with no text style.
+
+These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
+
+**Martian Mono details.** Normal case, no letter-spacing, wdth 87.5 so the timer in the 36pt bar (Martian Mono 12 Medium) stays compact; every digit is fixed width so timers never jitter. Keep at least 8pt (or the state label) between the mark and any digits so the mark can never be read as a digit beside a timer.
+
+**Loading and bundling (native).** Bundle `Archivo[wdth,wght].ttf` and `MartianMono[wdth,wght].ttf` (the official Google Fonts files, unmodified) under `Resources/Fonts`, register them with `ATSApplicationFontsPath` (or `CTFontManagerRegisterFontURLs` at launch), and set axes through Core Text, because `Font.custom` cannot set `wdth`: build a `CTFontDescriptor` with `kCTFontVariationAttribute` = `[0x77647468 /* wdth */: 112, 0x77676874 /* wght */: 580]` and wrap it in `Font(CTFont)`. SF Pro, New York and SF Mono come from the system and are never bundled or redistributed.
+
+**Loading (web, README, previews).** Google Fonts CSS2: `https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap`, then `font-stretch: 112%` (or `font-variation-settings: "wdth" 112`). Stacks: display `"Archivo", sans-serif`; body `-apple-system, BlinkMacSystemFont, system-ui, sans-serif` (SF Pro on a Mac, which is where Halo's buyers are; the system face is body text here, never the display voice); machine words `ui-serif, "New York", Charter, Georgia, serif` (Safari resolves New York; Chromium cannot reach New York and falls back to Charter, verified in this session); mono `"Martian Mono", ui-monospace, monospace`. GitHub cannot load web fonts, so the README header is an outlined SVG lockup inside `<picture>` with `prefers-color-scheme` light and dark sources.
+
+**License.** Archivo and Martian Mono are SIL Open Font License 1.1 with no Reserved Font Name. OFL permits them to be "bundled, embedded, redistributed and/or sold with any software" provided the copyright notice and license travel with them: ship each `OFL.txt` and copyright line inside the app bundle and list both in Settings, About, Acknowledgements. The outlined wordmark is artwork made with the font and is not restricted. No Fontshare face is used; General Sans was dropped (the ITF Free Font License v2.0 forbids subsetting and format conversion and forbids offering the face as a selectable font for user content, which a notes editor would risk).
+
+**Verification record (re-checked in this session, 2026-11-30, from github.com/google/fonts main).** `ofl/archivo/METADATA.pb`: name "Archivo", designer Omnibus-Type, license OFL, `Archivo[wdth,wght].ttf`, wdth 62 to 125, wght 100 to 900; `OFL.txt` begins "Copyright 2020 The Archivo Project Authors" with no Reserved Font Name. `ofl/martianmono/METADATA.pb`: name "Martian Mono", designer Roman Shamin, Evil Martians, license OFL, `MartianMono[wdth,wght].ttf`, wdth 75 to 112.5, wght 100 to 800; `OFL.txt` begins "Copyright 2021 The Martian Mono Project Authors" (METADATA says 2020; ship the OFL.txt line verbatim) with no Reserved Font Name. Both OFL.txt files state the fonts "can be bundled, embedded, redistributed and/or sold with any software". The Google Fonts CSS2 API serves Archivo with `font-stretch: 62% 125%`, `font-weight: 100 900` and Martian Mono with `font-stretch: 75% 112.5%`, `font-weight: 100 800`. Specimen pages fonts.google.com/specimen/Archivo and fonts.google.com/specimen/Martian+Mono respond. Some third-party listings give Martian Mono a 900 weight; the official metadata says 800, and Halo uses only 400 and 500.
+
+## Layout
+
+**Main window (Operate and Read).** Native `NavigationSplitView` with sidebar, content list and detail, plus an `.inspector` (Ask and Info tabs). Widths: sidebar 200 to 280 (ideal 220), content list 280 to 420 (ideal 320), inspector 260 to 420 (ideal 320). Content inset 20. The frame is stock; the character is in what the columns hold.
+- Toolbar: the item is the title and `.navigationSubtitle` carries its metadata ("Today · 42 min · 4 people"). Leading group: view-mode picker (Timeline, List, Calendar, Board, Graph; Option-Cmd 1 to 5; Timeline is the default). Trailing groups split by `ToolbarSpacer(.fixed)`: Record and Share, then Search and Inspector. At most one prominent item.
+- Reading measure is capped at 680pt and **leading-aligned to the title**, never centered, so the text edge does not jump when the inspector opens. Spare width falls to the trailing side. Paragraph gap 12, section gap 32.
+- Density is Mac-standard, like Mail and Xcode: two-line list rows 48pt, compact rows 32pt, system `Table` row height.
+- The transcript is a stenographic record: a 64pt timestamp gutter, a 96pt speaker gutter used only when the speaker changes, then text. Below 560pt of detail width the gutters collapse to an inline "Speaker 12:04" line above each turn. Gutters scale with ReadingStyle.
+
+**Floating bar.** Bottom-center of the display that holds the pointer, 12pt above the Dock or screen edge, draggable to either side and remembered per display. On every hotkey press Halo reads the focused element's accessibility frame; if the bar would cover it, the bar moves above the field (or to the top-center of that display), so it never sits on the composer you are typing into. Every position is clamped to that screen's `NSScreen.visibleFrame` and kept below `safeAreaInsets.top`, so the bar never covers the menu bar or the notch; this matters because the panel's `.statusBar` level (kCGStatusWindowLevel, 25) sits above the main menu bar (24).
+
+**Persuade surfaces.** Asymmetric and left-weighted on a 12-column grid (max width 1200, 24 gutters, 64 to 80 section rhythm, 32 between headline and body). A stone plate holding the mark takes the left 5 columns; headline, one paragraph and the actions take the right 7. Nothing is centered. Onboarding is a titlebar-only window, 760 by 520, with a 280pt left plate.
+
+**Spacing.** 4pt base: 2, 4, 8, 12, 16, 20, 24, 32, 48, 64, 80 (64 and 80 are for Persuade). The bar uses 4 and 8 only. Large rhythm (32 to 80) separates ideas; small rhythm (4 to 12) binds a label to its control.
+
+## Elevation & Depth
+
+**Liquid Glass is for things that float.** If it scrolls, it is opaque stone. Glass appears only on:
+- the sidebar, toolbar and inspector, drawn by the system with zero custom code;
+- the floating bar (`GlassEffectContainer` around one shape with `.glassEffect(.regular.tint(barTint.opacity(0.92)).interactive(), in: shape)`), controls morphing with `glassEffectID`;
+- the Ask composer floating over a scrolling transcript, and transient canvas controls on the graph (zoom, filter, layout) as `.buttonStyle(.glass)` in one container per cluster.
+
+Glass never appears on transcripts, summaries, notes, list rows, tables, sheets, onboarding bodies or the website. No `.clear` glass anywhere. Nothing is a frosted card.
+
+**Tint rule.** System glass stays untinted. Halo's own glass (the bar) carries the stone tint at 92 percent so the ground under gold is known, and the mark sits in an opaque well.
+
+**Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. A non-key `NSPanel` may render the inactive, foggier glass; spike it in week one, and if it does, use `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top. Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
+
+**Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
+
+**Scroll edges.** Keep `.scrollEdgeEffectStyle(.automatic, for: .top)` on reading views; force `.hard` under pinned table headers. Do not stack custom blurs under the toolbar.
+
+**macOS 27.** It shipped edge-to-edge sidebars, a shared window corner radius and a Liquid Glass opacity slider. Because the chrome is stock, all of it arrives automatically; nothing here depends on the Tahoe floating sidebar.
+
+## Shapes
+
+**"Cut, not poured."** A hierarchy of small radii, never one bubbly value:
+- xs 2: hallmark cartouches, drawn as a path with 2pt chamfered (cut) corners; the one shape that is cut rather than rounded, so it reads as stamped metal.
+- sm 4: inline tokens (tags, assignee chips, cited-span highlight).
+- md 6: buttons (rectangular, never pills), inputs, checkboxes, segmented controls.
+- lg 8: content blocks (quotes, code, model cards), the bar's inner well and buttons.
+- xl 12: the floating bar, its notice cards, popovers, the Ask composer, the onboarding plate.
+- Windows: system. Never hard-code a window radius; use `ConcentricRectangle()` and `.containerShape(...)`.
+
+**Concentric rule.** A nested shape's radius is the outer radius minus the inset, never below 4: inner = max(outer - inset, 4). The bar is the reference case: 12 outer, 4 inset, 8 inner well and buttons. A popover (12) with controls inset 6 gives 6 (md). When the inset is 12 or more, the child uses its own role radius.
+
+**Shape as meaning.** In the graph, shape encodes type: circle = person, square = project, chamfered diamond = decision, hexagon = organization, ring = topic. Color never carries type on its own.
+
+## Components
+
+### The mark, the lockup and the app icon
+
+- **Source.** Every mark asset is built from the vector redraw of the user's ribbon logo (the masters below, fitted to the reference at 4.9px RMS on a 1024px canvas), never from a parametric lemniscate. It must keep the front and back loops, the thick-thin modulation (wide at the lobes' sides, thin at top and bottom) and the visible crossover break at the waist where the upper ribbon end tucks behind. Remove the generator artifact in the bottom-left corner of the source logo.jpg during the rebuild.
+- **Masters (Design/Brand/logo/ on branch `feature/brand`; regenerated to the one gold set in its working tree and not yet committed; see Colors, "Status of the brand assets").** `halo-mark.svg` is the glossy master for dark grounds and `halo-mark-on-light.svg` the glossy master for light grounds: full thick-thin modulation, front and back faces, the waist highlight. `halo-mark-small.svg` is the optical small master: a heavier ribbon (about 2.6pt wide at 18pt tall, a little wider on the lobes' sides than at top and bottom) that keeps the crossover break open by at least 1px at 32px. `halo-mark-mono.svg` is the master silhouette in one colour.
+- **Renditions.** Glossy (one gold set, glossy rendition) at 64px and larger, only on the app icon, the onboarding plate and the website hero. Matte (vertical two-stop, mark-light to mark-shadow) everywhere in the UI: the small master from 14 to 32pt, the master silhouette from 33 to 63pt. Template (one colour, transparent, small master) for the menu bar and the Tinted icon, 16 to 22pt.
+- **Construction rules.** Highlights cap at #f0e7ca (the raster logo runs to pure white and dissolves into light grounds). On Lydite and other dark grounds the shadow starts at #5f390d (glossy) or #9e763e (matte), never #2f1203, which disappears into #101412. Test at 14, 18, 32 and 48pt on every ground token.
+- **Never a numeral.** The crossover break is what separates the mark from an "8" or an infinity sign, so no rendition may close it. Keep 8pt (or a label) between the mark and any digits. Below 14pt the mark is not drawn at all: there is no 10pt or 12pt mark anywhere, including hallmarks. Never a bracketed "[8]".
+- **Lockup.** "Halo" in Archivo wdth 112, wght 520, title case. Mark height = 1.6 times the wordmark cap height (Archivo's cap height is 0.686 em, from its OS/2 table, so the mark is 1.10 em); gap between mark and wordmark = 0.6 cap height (0.41 em), measured from the ribbon's edge, not from an artboard; clear space on all sides = the ribbon's waist width. Below 96px total width use the mark alone. The width is measured on the outlined lockup (`halo-lockup.svg`), from the ribbon's edge to the end of the "o", without clear space. That width is about 3.34 times the wordmark size: 94px at a 28px wordmark and 97px at 29px (101px with clear space). So the smallest lockup uses a 29px wordmark.
+- **One custom SF Symbol.** Rebuild the ribbon as a custom symbol with two layers (upper loop, lower loop) annotated for Draw On, Draw Off and Variable Draw. It serves the toolbar record glyph, the menu bar template image (monochrome, never gold) and static state glyphs. The always-on live meter in the bar is drawn by Core Animation (below); spike in week one whether variable draw can carry the thick-thin modulation and what each path costs in CPU.
+- **App icon (Icon Composer).** Layers: Lydite stone squircle ground (gradient #202522 to #101412, with the fine stone grain at 3 percent), back loop, front loop, in the glossy rendition of the one gold set (highlights capped at #f0e7ca). Variants: Default (Lydite), Dark (ground #0b0e0d), Clear (ribbon as glass with a light gold tint), Tinted (system monochrome; the mark must survive as a one-color silhouette, which the template guarantees). The current `Halo.icon` differs from this paragraph in three ways (one ribbon group, white Clear glass, grain only in the fallback PNGs). They are open items, listed under Colors, "Status of the brand assets".
+
+### Floating dictation bar
+
+**Anatomy.** A 36pt-tall rounded rectangle (radius 12; deliberately not a capsule) on stone-tinted glass. Leading: a 28pt opaque well (radius 8, inset 4) holding the 18pt mark. Middle: state label in SF Pro 13 Medium, ink, then the timer in Martian Mono 12 Medium, ink-2. Trailing: 28pt Pause and Hide buttons (radius 8). Width follows the state (table) and never resizes while you speak.
+
+**Panel behavior.** `NSPanel`, non-activating, never key, level `.statusBar` (above other apps' floating panels and the Dock, below pop-up menus and the screen saver; `.screenSaver` is higher than a dictation HUD needs and can cover system UI), `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]` so it appears over full-screen apps. The panel ignores mouse events outside its own controls; clicks pass through to the app beneath. Every bar action has a global shortcut because the bar never takes focus.
+
+**Screen sharing: ask, then hide; never promise.** The panel sets `sharingType = .none`, which only asks screen-capture apps to leave it out. On macOS 15.4 and later ScreenCaptureKit does not reliably honor it, Zoom and Meet in Chrome capture through ScreenCaptureKit, and Apple DTS has stated that "at this time there are no public APIs for preventing screen capture" (developer.apple.com/forums/thread/792152). So the copy never says the bar "never appears" in a share; it says Halo "asks screen-capture apps to leave the bar out and hides it while you present". Fallback, on by default: **Hide while presenting**. While Halo detects a share, the bar hides; dictation still works, and the menu bar item shows the capture dot. The same mode is a menu bar item and a global shortcut, so the user can turn it on before a demo. Week-one spike on macOS 26: does `.none` hold in Zoom, Meet in Chrome, Teams and QuickTime screen recording, and which signal detects a share reliably (the call app's share-toolbar window, the system capture indicator, or neither)? If no signal is reliable, the mode stays manual only, and the first time Halo records a call it shows the shortcut once in the bar ("Presenting? Your shortcut hides this bar"), naming the chord set in Settings › Dictation (the default is picked in the hotkey spike and must not collide with system chords such as Option-Cmd-H or with VoiceOver's Control-Option). While the bar is hidden during a recorded meeting, the menu bar item keeps the recording dot and its menu says "Recording" with the timer, so the user always knows.
+
+**Live mark (the meter).** No waveform bars anywhere. The filled ribbon is revealed by a `CAShapeLayer` mask that strokes the ribbon's centerline (lineWidth wider than the ribbon) with `strokeEnd` driven by the smoothed input level (15 ms attack, 120 ms release) through a `CADisplayLink` that stops whenever the bar is hidden. Upper lobe follows low-band energy, lower lobe high-band energy, so speech breathes asymmetrically and never looks like a stock visualizer. The undrawn part shows as the same ribbon at 25 percent. Budget: at or below the measured CALayer baseline (about 1 to 2 percent CPU at 120 Hz); SwiftUI `TimelineView` plus `Canvas` measured about 10 percent and is not used for the always-on path.
+
+**States (all fourteen, not just the happy path).**
+
+| State | Size (pt) | Content | Rules |
+|---|---|---|---|
+| Idle (resting, optional) | 36 by 36 | Well only; mark static in ink-3 | Off by default. Never gold, never animates. |
+| Warming up | 220 by 36 | Mark draws on determinately as the model loads; "Warming up"; timer | Audio is pre-armed, so words spoken now are kept. |
+| Listening, push-to-talk | 112 by 36 | Live mark; timer appears after 5 s | No label (you are holding the key); VoiceOver still announces "Listening". Pause and Hide appear on hover. |
+| Listening, toggle, hands-free or always-on | 236 by 36 | Live mark, "Listening", timer, Pause, Hide | Pause and Hide morph in with `glassEffectID`. |
+| Paused | 236 by 36 | Mark static in ink-3 with a pause badge on the well; "Paused"; frozen timer; Resume replaces Pause | State is never carried by opacity alone. VoiceOver: "Dictation paused". |
+| Processing | same width | Mark static in gold; the lower lobe fills with gold over the real processing time (the hourglass settling); "Writing" | Appears only if processing exceeds 150 ms, so sub-second results never flicker. |
+| Inserted | collapses | Lower lobe completes, bar returns to idle or hides in 180 ms | No toast. Success is the text appearing in the field. |
+| Couldn't type here | 320 by 56 | Warning glyph; "Couldn't type into Figma. Copied instead."; "Cmd-V to paste" | Stays 4 s or until hover ends. Text in ink. |
+| No focused field | 320 by 56 | Info glyph; "No text field. Saved to Dictations."; Open | Never loses words. |
+| Error: transcription failed | 320 by 56 | Error glyph; "Couldn't transcribe. Audio kept."; Retry | Audio is kept for retry with another model. |
+| Microphone unavailable | 320 by 56 | Error glyph; "Microphone unavailable"; Open Settings | The routine place red appears. |
+| Accessibility permission missing | 320 by 56 | Warning glyph; "Halo can't type into apps yet"; Fix | Fix opens the exact pane, named as the running macOS names it. |
+| Meeting recording | 300 by 36 | Solid gold dot (8pt, no pulse); "Recording"; timer; Pause; Stop; Open note | Explicit label so consent is never ambiguous. Clicking the body opens the note. |
+| Hidden (1 hour, until next launch, or while presenting) | none | Menu bar item remains, with the capture dot while dictating | A live meeting brings the bar back after 1 hour or launch hides, but not while presenting. |
+
+**Pause and hide.** Pause freezes capture and the timer (Option-Space by default, configurable); Resume continues the same dictation. Hide offers "Hide for 1 hour", "Hide until next launch" and "Hide while presenting"; dictation still works with the hotkey, and the menu bar item shows a small dot while capturing (monochrome, like the rest of the template image).
+
+**Accessibility.** Announcements on every state change ("Listening", "Paused", "Text inserted into Slack", "Couldn't type here, copied instead"). Button labels are verbs: "Pause dictation", "Hide bar for one hour". Differentiate Without Color: each state has a distinct glyph and label. Reduce Motion: the mark draws on with a 120 ms fade, the level still steps (it is information) without easing, and processing becomes a static mark plus "Writing".
+
+### Menu bar item
+
+Template image of the mark, monochrome, adapting to the menu bar. While capturing it gains a small dot; it is never gold in the menu bar. Menu: Start or stop dictation, Record meeting, Show bar, Open Halo, the active models with "On this Mac", Settings.
+
+### Sidebar and view modes
+
+`.listStyle(.sidebar)` on system glass over sunken; SF Pro 13; SF Symbols in their default rendering (do not hard-code gold); neutral selection drawn by the system. Sidebar text uses only ink and ink-2 (or the system label colors), never ink-3 or gold, because the selection under a row is system-drawn and ink-3 drops to 3.82:1 on it in dark. Sections: Home, Meetings, Notes, Dictations, Action items, People, Ask, Graph, then Folders and Tags. Their shortcuts (Cmd-1 to Cmd-8) live in the View menu and in each row's help tag, never as hints inside the rows, as in Mail and Finder. Footer row: the active models in Martian Mono with a plain "On this Mac" line, not a badge. View modes live in the toolbar picker: Timeline (default), List, Calendar, Board, Graph.
+
+### Meeting list: the day ledger on the time ribbon
+
+Each row: start time (Martian Mono 11, ink-3, left gutter) · title (SF Pro 13 semibold, ink) with people and source on the second line (caption, ink-2) · duration and the summary state on the right (Martian Mono 11). Rows are separated by rule lines, never boxed as cards. Day headers are SF Pro 13 semibold with the date in mono. While something records, a 1px gold-ink "now" line (label in Martian Mono 11) crosses the ledger at the current time and the recording row shows the solid gold dot; otherwise the ledger has no gold. Selection is neutral. Unfocused: the selection fill, and every line keeps its own token (ink title, ink-2 people, ink-3 start time and summary state; ink-3 measures 4.99 light and 4.65 dark on it). Focused: graphite fill, and every line, glyph and the recording dot turn full on-graphite (see Colors); no alpha, no system secondary color.
+
+### Meeting detail: summary, next steps, decisions
+
+Title in Archivo 28 (wdth 112 narrowing to 100), subtitle metadata in caption. **Summary** heading (SF Pro 20 semibold), then machine-written bullets in New York 15/22. Each bullet ends with a short citation anchor, an untracked Martian Mono timestamp in gold-ink ("12:04") that scrolls the transcript to that span, marks it with gold-wash and plays the audio there. **One full hallmark per AI block**, after the block: a chamfered cartouche 20pt tall holding the 14pt matte mark (small master), an 8pt gap, then place, model, latency and time, place first so no digit ever sits next to the mark ("on this Mac · Qwen3-8B · 0.41 s · 14:02"); facts beyond two go into the hover popover. Citation anchors and any line set smaller than the cartouche carry no mark. **Next steps** are checkboxes with assignee chips (sm radius) and due dates, text in New York because the machine wrote them; when the user edits one it switches to SF Pro, since the words are now theirs. **Decisions** use the chamfered diamond glyph.
+
+**Fineness.** In dictation history and the dictation detail, Halo shows how much it changed your words in plain language first: "96% your words, 4% cleaned up". The branded reading "fineness 962" appears only in the hover popover. Settings, Advanced, "Show how much Halo changed" hides it entirely. Copy frames it as information about Halo's edit, never a score of the user.
+
+### Transcript (stenographic record)
+
+Timestamp gutter 64pt (Martian Mono 11, ink-3, on the first baseline), speaker gutter 96pt (SF Pro 11 semibold, ink-2, only when the speaker changes), text SF Pro 14/20. Your own words are ink; other speakers are ink-2 (6.66:1 or better), so "me versus them" reads without color. No chat bubbles. Live transcripts show a "Jump to live" glass button when scrolled away. Long transcripts virtualize. Gold-wash marks cited spans only; find results use the neutral selection token and text selection uses the system's selected-text color, so a selected timestamp never ends up ink-3 on gold-wash (3.65:1 in dark).
+
+### Agent chat (Ask)
+
+A record, not bubbles: "You" and "Halo" in the speaker gutter. Your messages are SF Pro; Halo's answers are New York with citation anchors into meetings and notes and one hallmark per answer. Tool calls render as a compact mono row: server, tool, arguments summary, duration, and a place marker. Local tools say "on this Mac". Any MCP server with network access shows a solid, un-debossed **"leaves this Mac"** cartouche in the warning color with the triangle glyph and the destination host ("leaves this Mac: api.linear.app"), and asks before running (Run once, Always for this server, Cancel). The composer is a 12-radius floating glass field (Cmd-J), with model and scope chips.
+
+### Context graph: Strata
+
+Time is depth: x is a force layout by relationship, y is last-mentioned time, so recent people, projects and decisions sit near the top and older ones settle lower. Months are horizontal bands alternating strata-band-a and strata-band-b in both themes, each edge marked by a rule line and a month label in caption ink-3. Nodes are surface-filled shapes with an ink-3 outline, sized by mention count; recency is carried by depth alone, so no ring or color marks it. Edges at rest are rule; hovered edges become border (3:1 or better). Selecting a node gives it a 2pt ink outline, draws its neighborhood edges in ink at 1.5pt, sets the neighbors' labels in ink, and dims everything else to 30 percent. **The canvas has no gold.** Provenance lives in the inspector's "Connections" list: each connection names the relationship and ends in a gold-ink citation anchor to the mention it came from ("Pricing review · 12:04"). The same list makes the graph work fully with the keyboard and VoiceOver. Reduce Motion lays the graph out off-screen and shows it settled.
+
+### Model browser (Hugging Face swap)
+
+A list, not a card grid. Each row: model id in Martian Mono (`mlx-community/Qwen3-8B-4bit`), role (Dictation, Meetings, Agent, Embeddings), size on disk, memory needed against this Mac's memory in words ("Needs 6.1 GB of 24 GB"), license, and after the first run a measured speed on this Mac ("38 tok/s on this Mac"). Search field queries Hugging Face; filters: role, "Fits this Mac", license. Row states: available (Download), downloading (determinate graphite progress, bytes, Pause and Cancel), verifying (checksum), installed (Use), in use (a radio check and "In use for Meetings"), update available, **incompatible** (explains why: "Needs 24 GB of memory; this Mac has 16 GB"), **download failed** (reason plus Retry, partial bytes kept), **out of disk** ("Needs 4.6 GB, 2.1 GB free" plus Manage storage). Swapping a model never deletes the previous one until the user does.
+
+### Settings
+
+The standard Settings scene with a grouped `Form`. Panes: General (launch at login, appearance follows system), Dictation (hotkey recorder, mode: push-to-talk, toggle, hands-free, always-on; bar position; "Ask screen-capture apps to leave the bar out", on; "Hide the bar while presenting", on), Meetings (auto-detect calls, ask before recording, retention, and a **Meeting audio** row with its permission state and Open System Settings), Models (opens the model browser), Privacy (everything on this Mac; a **Permissions** group listing Microphone, Accessibility and Meeting audio, each with its state glyph, words and a deep link; network tools with their "leaves this Mac" status; export and delete), Advanced (fineness display, ReadingStyle defaults, diagnostics). Controls are system controls tinted by graphite.
+
+### Onboarding and permissions
+
+Titlebar-only window, 760 by 520. Left plate (280pt, Lydite stone with grain) holds the glossy mark; the right column holds an Archivo headline, one SF Pro paragraph and one primary action. This is a real sequence, so it is numbered: 1 Microphone, 2 Accessibility, 3 Meeting audio (optional), 4 Your hotkey, 5 Choose models. Pane names are written exactly as the running macOS names them and re-checked on every macOS release.
+- **Meeting audio** is the permission to hear the other side of a call. If Halo captures with Core Audio process taps (macOS 14.2 and later, `NSAudioCaptureUsageDescription` in Info.plist), the prompt reads "System Audio Recording" and the grant lives in System Settings › Privacy & Security › Screen & System Audio Recording, in its "System Audio Recording Only" section. If Halo captures with ScreenCaptureKit, the grant is the full "Screen & System Audio Recording" entry. The step says which one it asks for. Skipping is allowed: dictation is unaffected, and meetings record your microphone only, with a note on each such meeting ("Only your side was recorded. Turn on Meeting audio."). Spike: confirm the tap's status check (a tap reports a permissions error when the grant is off) so the row never guesses.
+- **Row states**, for every permission: not requested (Allow), waiting (system dialog open; "Waiting for macOS"), granted (success glyph, "Allowed"), denied (warning glyph, a sentence that says what does not work, such as "Halo can't hear you yet", and Open System Settings deep-linking to the pane), and, for Meeting audio only, skipped ("Not now"; the Settings row stays available). Copy is concrete and never promises more than the state machine does: "Say it. It's typed the moment you let go." (text is inserted after the key is released, through Processing) and "Heard and written on this Mac. Nothing leaves without asking." (the Ask flow can send a request to a network tool, but only after the "leaves this Mac" confirmation). The flow ends with the authored moment (Motion) and a real first dictation into a practice field.
+
+### Controls
+
+- Buttons: primary (graphite fill, white label), secondary (surface fill, border, ink label), destructive (surface fill, border, error label), plain (ink label only). States: hover (primary graphite-hover; secondary and destructive sunken), pressed (primary graphite-pressed; secondary and destructive control-pressed, where error measures 4.69 light and 5.01 dark), focus-visible (2pt graphite ring at 2pt offset), disabled (sunken fill, ink-3 label). Every state's label color is listed in `tokens.json` `button` and tested in CI. Height 28 (22 small, 36 large on Persuade). Never gold, never a gradient, never a pill.
+- Inputs: surface fill, border stroke (3:1 or better), ink text, ink-3 placeholder; focus draws the graphite ring; error swaps the stroke to error and adds a one-line message with the error glyph under the field.
+- Toggles and checkboxes: system controls tinted by graphite.
+- Alerts and inline notices: system glyph tinted with the semantic token, ink text, optional action. No colored side borders on cards.
+
+### Empty, loading and error states
+
+| Surface | Empty | Loading | Error |
+|---|---|---|---|
+| Day ledger | "Your next call lands here." Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records. [Record now, Option-Cmd-R] | Skeleton rows only after 300 ms; never a spinner over existing rows | "Couldn't read your calendar." Meetings still record; Reconnect |
+| Transcript | "Nothing said yet." while recording, with the live dot | Words stream in place; no placeholder text | "Transcription stopped at 18:42. Audio is safe." Resume with another model |
+| Summary | "Summary appears when the meeting ends." | Mark processing state at the heading, "Writing summary" | "Couldn't summarize with Qwen3-8B." Try another model; the transcript is untouched |
+| Search | "No matches for 'pricing tiers' in meetings or notes." Search all time | Results stream; first results under 100 ms | "Search index is rebuilding (62%)." |
+| Strata graph | Fewer than 5 nodes: show them large with "The graph grows from what you say. Three meetings in, it starts connecting people and projects." | Layout computed off-screen, shown settled | "Couldn't build the graph." Retry |
+| Strata graph, hundreds of nodes | Cluster by month band, show the top 40 by recency with "+212 older" per band; search to reveal | | |
+| Model browser | "No models match 'whisper large' that fit this Mac." Show all models | Rows appear as results arrive | Download failed / out of disk / incompatible (see Model browser) |
+| MCP tool | "No tools connected." Add a server | Tool row shows the mark processing state and elapsed time | "linear.create_issue failed: 401 Unauthorized." Reconnect; Halo's answer says the step did not run |
+
+Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact, and one action. No illustrations, no mascots.
+
+## Do's and Don'ts
+
+- Do keep gold for exactly two meanings: Halo is listening, or proof of where words came from.
+- Do draw every mark from the Design/Brand masters (crossover break open at every size), use the one gold set, and keep 8pt between the mark and any digits.
+- Do set machine-written words in New York and human words in SF Pro through one ReadingStyle, and end each AI block with one hallmark that states real facts, place first.
+- Do run a contrast test in CI, in light, dark and High Contrast, over every text token on ground, surface, sunken, **selection** and bar-tint, plus ink and ink-2 on **gold-wash** and **sidebar-selection**, ink, ink-2 and error on **control-pressed**, ink, ink-2 and ink-3 on **strata-band-b**, and on-graphite on graphite, graphite-hover and graphite-pressed. Non-text pairs include border and ink-3 on strata-band-b, and **on-error** on error. Every fill that can sit under text, in every state of every component, must appear in this list; a fill with no pair is a bug: text 4.5 or better; control boundaries and meaningful graphics 3 or better; light gold text #815923 or darker; neutral chroma 0.010 or lower; warning at least 40 dE76 from gold-ink. The list of pairs is `tokens.json` `contrastTests`.
+- Do lint Design/Brand SVGs and `icon.json` with `Design/Brand/source/lint_colors.py` before an asset ships. Do not merge `feature/brand` until its regenerated, conformant assets are committed and the lint passes on that commit. Today all 28 SVGs pass in the working tree, but 2b80e84 still fails 15 of 24.
+- Do keep trust copy inside what the product does: "Nothing leaves without asking", never "nothing leaves"; "typed the moment you let go", never "before you let go".
+- Do design every state: the bar's fourteen states, every permission state including Meeting audio, download failed, out of disk, no results, empty graph and huge graph.
+- Don't make anything gold that is a button, toggle, selection (list, text or graph), generic link, chart series, progress bar, category color or recency marker.
+- Don't put alpha or system secondary colors on graphite; every line on graphite is full on-graphite.
+- Don't use rule as a fill, and don't put ink-3 or shortcut hints on sidebar rows.
+- Don't promise that the bar is invisible to screen capture; say Halo asks apps to leave it out and hides it while presenting.
+- Don't set any text below 11pt, and don't draw the mark below 14pt.
+- Don't show waveform bars, red recording dots, pulsing indicators, success toasts, sparkle icons, purple, shimmer or "magic" copy.
+- Don't use glass on anything that scrolls, tint system glass, or stack cards inside cards (notices inside a panel are rule-separated rows, not boxes); no colored left borders, no glows, no gradient text or gradient buttons.
+- Don't put a kicker label or chip above a heading, number things that are not a real sequence, or center Persuade layouts.
+- Don't set Archivo above weight 600, in all caps, or below 24pt in the app; don't use it for controls.
+
+## Motion
+
+- **Approach:** intentional and exact. Motion explains state and never decorates; nothing idles (the resting bar, sidebar and empty states never move on their own).
+- **Easing:** enter ease-out (0.2, 0, 0, 1), exit ease-out, move ease-in-out (0.4, 0, 0.2, 1). Springs have no overshoot: settle = response 0.24, damping 0.9; morph = duration 0.28, bounce 0; snap = `.snappy(duration: 0.22)`.
+- **Durations:** stamp 90 ms (a hallmark lands: scale 1.04 to 1.0 and the deboss appears), quick 140 ms (state label changes; bar show and hide as a 2pt rise plus fade), land 180 ms (bar collapses after insertion), draw-on 220 ms (mark draws on at hotkey press), snap 220 ms (selection, disclosure, segmented), turn 280 ms (the hourglass turn, below). Hotkey to visible bar within one frame; the audio path is pre-armed.
+- **Live:** the mark trace runs at display refresh (120 Hz on ProMotion) with 15 ms attack and 120 ms release. Processing time is shown truthfully: the lower lobe fills over the actual duration, never a canned loop.
+- **The one authored moment: "Your voice draws the mark."** On first run the onboarding plate shows the still glossy ribbon, which turns 180 degrees in 280 ms (the hourglass turning over, the "Time's Up" origin of the logo) and then waits. One instruction: hold the key and say your name. As you speak the ribbon draws itself in gold with your voice; when you let go, gold settles into the lower chamber, your name appears typed in the field beside it, and a hallmark stamps in underneath with the true numbers ("on this Mac · Parakeet · 0.38 s"). The 180 degree turn appears only on first run, onboarding and app launch, never on a hotkey press, where it would add latency. Every later dictation repeats the moment in miniature in the bar.
+- **Reduce Motion:** every transform becomes a 120 ms opacity change; glass morphs become 150 ms cross-fades; the turn is skipped; the live level still steps without easing; processing is a static mark plus "Writing"; the graph appears settled.
+
+## Decisions Log
+
+| Date | Decision | Rationale |
+|------|----------|-----------|
+| 2026-11-30 | Initial design system created: direction "Touchstone" (indie voice) | Created by /design-consultation from the shared brief and research 01 to 03. **Unattended decision:** a three-judge panel stood in for the user's approval (scores indie 8.5 / 6.5 / 8.5, native 6.5 / 8 / 6, main draft 6 / 3.5 / 4.5; two of three picked Touchstone). The user can override any line of this log. |
+| 2026-11-30 | Grafted from the native voice: full floating-bar state table and 150 ms processing rule, custom SF Symbol, High Contrast gold, Icon Composer plan, New York for machine words, meeting title width narrowing, README SVG lockup | Judges' grafts; they add craft and accessibility without diluting the gold rule |
+| 2026-11-30 | Grafted from the main draft: hourglass motion (lower chamber fills during processing; 180 degree turn only on first run and launch), graphite primary buttons, tabular timestamps, Timeline as default view | Honors the "Time's Up" origin of the logo; keeps gold off controls |
+| 2026-11-30 | AccentColor is graphite (#3b413e / #6a706d), not gold and not ink | Fill-safe for white labels in both modes (10.44 and 5.06); keeps gold single-meaning; the earlier ink accent failed in dark |
+| 2026-11-30 | Warning moved from #9b4a17 to vermilion #af3400 / #f7803f | The old warning had the same luminance as gold-ink (1.00:1); now 40.5 and 43.6 dE76 apart, AA everywhere |
+| 2026-11-30 | Neutrals retuned to OKLCH chroma 0.010 or lower; dark surfaces lifted (ground #101412, sunken #202522) | Judges' tint limit; lets the stone read in dark mode without turning green |
+| 2026-11-30 | Wordmark Archivo wdth 112, wght 520; display weight capped at 600 | Wider and heavier settings overpowered the ribbon and drifted toward crypto or automotive |
+| 2026-11-30 | Floating bar: 36pt, radius 12 with concentric 28pt well and buttons; 92 percent stone tint; opaque well under the mark; avoids the focused field | The opaque well guarantees the mark over any app; label contrast on the tint is a target verified on device; fixes the non-concentric 220pt bar |
+| 2026-11-30 | Live meter on Core Animation, not SwiftUI Canvas | Research 10 measured about 1 to 2 percent CPU for CALayer versus about 10 percent for TimelineView plus Canvas on an always-on surface |
+| 2026-11-30 | Fineness shown as "96% your words" by default; "fineness 962" only in a popover; hideable | Assay jargon in the main UI read precious, not professional |
+| 2026-11-30 | Fonts: Archivo and Martian Mono (OFL 1.1, verified in session, bundled); SF Pro, New York, SF Mono via the system; General Sans and JetBrains Mono dropped | Bundling rights verified; one mono with a width axis serves app and web identically |
+| 2026-11-30 | Review fixes, round 2 (unattended; the user can override any line). Dark selection #2c302e to #252927; dark graphite hover #717875 to #6e7471 and pressed #5c625f to #646a67 | Ink-3 on the old selection was 4.22:1 (a selected ledger row shows ink-3 times); hover had a 4.52 margin and pressed was 2.98 against ground |
+| 2026-11-30 | Every line on graphite is full on-graphite; gold-wash takes only ink and ink-2 and is never a selection; contrast CI now covers selection, gold-wash and graphite states | Focused-row secondary text at 82 percent white measured 4.01:1 on dark graphite; ink-3 on dark gold-wash is 3.65:1 |
+| 2026-11-30 | One gold set (matte, glossy, template) defined in Colors and `tokens.json`; `brandConformance` maps every colour in the brand builder's skins onto it | Three gold sets were in play. The builder's SIMPLE light stop #C99B50 is 1.95 to 2.38:1 on light grounds, its highlights exceeded the #f0e7ca cap, and the preview's glossy stops had OKLCH chroma up to 0.12 against a ramp at 0.089 or less. **Open item (ship-gating):** the brand assets landed on branch `feature/brand` (2b80e84) with the old palette. The lint fails 15 of its 24 SVGs; this row first said 14 of 23, a miscount. They are now regenerated in the working tree but not committed (see the brand-conformance row below, and Colors, "Status of the brand assets"). |
+| 2026-11-30 | Strata canvas has no gold: selection is ink weight, recency is depth only; provenance is gold-ink anchors in the Connections list | The earlier gold recency ring and gold selected neighborhood broke the one-line brand rule |
+| 2026-11-30 | Screen sharing: `sharingType = .none` is a request, not a promise; "Hide while presenting" fallback on by default; week-one spike on Zoom, Meet in Chrome, Teams and QuickTime | ScreenCaptureKit on macOS 15.4 and later does not reliably honor it; Apple DTS says there is no public API to prevent capture (forum thread 792152, read this session) |
+| 2026-11-30 | Panel level `.statusBar` with `.canJoinAllSpaces` and `.fullScreenAuxiliary`, not `.screenSaver` | Enough to float over full-screen apps without covering system UI |
+| 2026-11-30 | Hallmark carries a 14pt mark (no mark below 14pt anywhere) and leads with the place | A 10pt mark read as the digit 8 right before "Qwen3-8B" and "2.8 s" |
+| 2026-11-30 | In-UI marks use the brand step's small optical master (heavier, crossover break kept open); thick-thin modulation lives in the glossy master | Follows the geometry of the brand step's masters (branch `feature/brand`; geometry accepted and unchanged since 2b80e84; colours regenerated in the working tree, not yet committed); the break, not the stroke contrast, is what stops a 14 to 32pt mark reading as a numeral. Overridable if the user prefers a thinner swelling stroke at small sizes |
+| 2026-11-30 | Onboarding gains step 3, Meeting audio (optional), with its own states and Settings entries | Meeting capture needs the system-audio grant; the spec previously only showed it in the preview |
+| 2026-11-30 | Preview draws the mark geometry of the brand masters (halo-mark.svg glossy, halo-mark-small.svg and halo-mark-mono.svg matte, read from `feature/brand` at 2b80e84 because Design/Brand was not in the working tree at the time), recoloured in the preview to the one gold set | Replaces the interim vector traced from logo.jpg. The SVG files committed at 2b80e84 carry the old palette. The regenerated working-tree files have the same path data, so the preview's geometry still matches |
+| 2026-11-30 | Review fixes, round 3 (unattended; the user can override any line). Secondary and destructive buttons gain a pressed fill, control-pressed #d6dbd8 / #262b28, with CI pairs; rule is never a fill | The preview pressed destructive buttons to rule, where error measured 4.43:1 in light; the spec had no pressed fill to point to |
+| 2026-11-30 | Sidebar rows carry no shortcut hints and use only ink and ink-2; sidebar-selection #ccd1cf / #323734 becomes the reference token for the system-drawn selection | Ink-3 hints measured 4.02 light and 3.87 dark on the selected row; Mail and Finder keep shortcuts in menus |
+| 2026-11-30 | Trust copy aligned with behaviour: "Say it. It's typed the moment you let go." and "Heard and written on this Mac. Nothing leaves without asking." | Text is inserted after the key is released, and the Ask flow can send a request to api.linear.app after confirmation, so "before you let go" and "nothing you say leaves this Mac" over-promised |
+| 2026-11-30 | Light graphite-pressed #1d2320 to #1d2321; the floating bar is clamped to `visibleFrame` below the menu bar and notch | #1d2320 measured OKLCH chroma 0.0104, over the 0.010 limit (white on the new value 15.97); `.statusBar` (25) sits above the main menu bar (24) |
+| 2026-11-30 | Brand builder palette (SKINS, SIMPLE) rewritten to the `brandConformance` values in the brand step's working copy of the builder (the copy committed on `feature/brand` is still unchanged); regenerating `feature/brand` and fixing its lockup, icon ground, ring glyphs and banner glow is left to the brand step | The lint fails 15 of 24 committed SVGs (first recorded as 14 of 23). This step owns the design system, not that branch, and does not commit to it |
+| 2026-11-30 | Brand conformance (unattended; the user can override any line). The brand step regenerated every Design/Brand asset in the `feature/brand` working tree from the corrected builder. The lint passes 28 of 28 SVGs and `icon.json`, re-run by the design-system step. The lockup, icon ground, bar glyphs and banner now follow this document. Three App icon deviations stay open: one ribbon group, white Clear glass, grain only in the PNGs | The colour gate is met in the working tree. It closes when those files are committed. The three deviations come from Liquid Glass seams, the ictool renderer and Dock-size grain, so they are left to the design-system owner rather than forced |
+| 2026-11-30 | Review fixes, round 4 (unattended; the user can override any line): `tokens.json` text styles match the measured macOS sizes (heading 20 has no style; pane title is title3); strata-band-b and on-error join the CI pairs; on-error becomes a token; sidebar section labels use ink-2; the smallest lockup uses a 29px wordmark | title3 is 15pt on macOS 26.1, not 20. Dark band B (#151917) sits under month and node labels with no CI pair. The preview used on-error without a token and set "Folders" in ink-3 against the sidebar rule. The outlined lockup measures 94px at 28px, under the 96px floor |

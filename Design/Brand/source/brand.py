@@ -3,12 +3,10 @@
 Everything is plain SVG 1.1 paths + linear/radial gradients. No masks, clip paths,
 filters or text, so CoreSVG, Icon Composer and every browser render it the same.
 """
-import math
-
 import numpy as np
 import pathops
 
-from geom import PI, Xf, build, op, path_d
+from geom import KN, PI, Xf, band, build, op, path_d, run, to_path, union_all
 from template import tight_bounds
 
 # ------------------------------------------------------------------ geometry
@@ -46,42 +44,53 @@ def stops(lst):
     return "".join(out)
 
 
+# Glossy rendition of the one gold set (Design/System/tokens.json "brandConformance"): every
+# colour is the logo-ramp colour of the same OKLCH lightness (chroma <= 0.089), highlights cap at
+# #f0e7ca, and the dark-ground skins (rich, glass) never go darker than #5f390d.
+# lint_colors.py fails any SVG that drifts from this set.
 SKINS = {
-    # full color, for dark and mid-tone surfaces (app icon, dark UI, banner)
+    # glossy on dark and mid-tone grounds (app icon fallback, banner, onboarding plate, site hero)
     "rich": dict(
-        base=[(0, "#86591F"), (0.1, "#B88A43"), (0.24, "#E6C886"), (0.36, "#C99D52"), (0.5, "#916830"),
-              (0.64, "#C39850"), (0.77, "#E0C07E"), (0.9, "#A97C3A"), (1, "#714817")],
-        edge=("#4A2C0C", 0.5, 0.3),
-        face=[(0.5, "#FFF8E6"), (0.7, "#FCEDCB"), (0.86, "#EFD29A"), (1, "#D9B16C")],
-        under=[(0, "#F2D79A"), (0.5, "#E0BC76"), (1, "#CDA35E")],
-        shade=[(0, "#6B4212", 0.55), (0.4, "#7A4D18", 0.22), (1, "#8A5A1E", 0)],
-        hl=[(0, "#FFF8E6", 0.92), (0.35, "#FFF3D2", 0.5), (1, "#FFF3D2", 0)],
+        base=[(0, "#835b25"), (0.1, "#b28c53"), (0.24, "#e4c98c"), (0.36, "#c29f66"), (0.5, "#906832"),
+              (0.64, "#bd9a61"), (0.77, "#ddc185"), (0.9, "#a57e45"), (1, "#704918")],
+        edge=("#5f390d", 0.5, 0.3),
+        face=[(0.5, "#f0e7ca"), (0.7, "#f0e7ca"), (0.86, "#e8d4a3"), (1, "#d2b37a")],
+        under=[(0, "#ead9ac"), (0.5, "#dabe82"), (1, "#c7a56c")],
+        shade=[(0, "#6a4314", 0.55), (0.4, "#774f1c", 0.22), (1, "#855d27", 0)],
+        hl=[(0, "#f0e7ca", 0.92), (0.35, "#f0e7ca", 0.5), (1, "#f0e7ca", 0)],
     ),
-    # light surfaces: deeper gold, faces ~15% darker, softer waist light
+    # glossy on light grounds: deeper gold, faces ~15% darker, softer waist light
     "onlight": dict(
-        base=[(0, "#6E4616"), (0.1, "#A07335"), (0.24, "#CDA25A"), (0.36, "#B28642"), (0.5, "#7C5627"),
-              (0.64, "#AC823F"), (0.77, "#C99E58"), (0.9, "#8F652E"), (1, "#5C3A11")],
-        edge=("#3D240A", 0.55, 0.35),
-        face=[(0.5, "#E4C793"), (0.7, "#D9B87A"), (0.86, "#CBA35F"), (1, "#B48845")],
-        under=[(0, "#D9B672"), (0.5, "#C69D58"), (1, "#B08644")],
-        shade=[(0, "#6B4212", 0.6), (0.4, "#7A4D18", 0.25), (1, "#8A5A1E", 0)],
-        hl=[(0, "#FFF8E6", 0.4), (0.4, "#FFF3D2", 0.16), (1, "#FFF3D2", 0)],
+        base=[(0, "#6d4617"), (0.1, "#9d753d"), (0.24, "#c6a46b"), (0.36, "#ae874f"), (0.5, "#7d5621"),
+              (0.64, "#a9834a"), (0.77, "#c3a067"), (0.9, "#8e662f"), (1, "#5e390d")],
+        edge=("#422106", 0.55, 0.35),
+        face=[(0.5, "#e3c88b"), (0.7, "#d6b97e"), (0.86, "#c6a56c"), (1, "#b08a51")],
+        under=[(0, "#d5b77d"), (0.5, "#c19e65"), (1, "#ad874e")],
+        shade=[(0, "#6a4314", 0.6), (0.4, "#774f1c", 0.25), (1, "#855d27", 0)],
+        hl=[(0, "#f0e7ca", 0.4), (0.4, "#f0e7ca", 0.16), (1, "#f0e7ca", 0)],
     ),
     # Icon Composer: 2-3 stops per face; Liquid Glass supplies the sheen
     "glass": dict(
-        base=[(0, "#DDB972"), (0.45, "#BC8E46"), (1, "#855920")],
+        base=[(0, "#d8ba80"), (0.45, "#b69057"), (1, "#825a24")],
         edge=None,
-        face=[(0.55, "#FFF7E3"), (1, "#DDB872")],
-        under=[(0, "#EDD093"), (1, "#C9A05A")],
-        shade=[(0, "#6B4212", 0.5), (1, "#8A5A1E", 0)],
-        hl=[(0, "#FFF8E6", 0.7), (1, "#FFF8E6", 0)],
+        face=[(0.55, "#f0e7ca"), (1, "#d7ba7f")],
+        under=[(0, "#e7d19e"), (1, "#c4a269")],
+        shade=[(0, "#6a4314", 0.5), (1, "#855d27", 0)],
+        hl=[(0, "#f0e7ca", 0.7), (1, "#f0e7ca", 0)],
     ),
 }
 
-SIMPLE = {  # two-stop golds for small and UI renditions
-    "dark": ("#EDD198", "#B4863E"),   # gold on dark glass / dark surfaces
-    "light": ("#C99B50", "#83581F"),  # gold on light surfaces
+# Matte rendition (in-UI marks and glyphs): vertical two-stop, mark-light on top, mark-shadow at the
+# bottom (tokens.json gold.matte). Every stop is 3:1 or better on its ground.
+SIMPLE = {
+    "dark": ("#e4c98c", "#9e763e"),   # Lydite grounds
+    "light": ("#9e763e", "#5f390d"),  # Limestone grounds
 }
+
+# Neutral tokens the brand assets use (tokens.json color.*): light, dark
+INK = ("#141816", "#e6ebe8")
+INK_2 = ("#474d4a", "#acb3af")
+INK_3 = ("#5b625f", "#8c928f")
 
 
 # ------------------------------------------------------------------ mark layers
@@ -174,6 +183,80 @@ def simple_mark(g, pal, pfx="s", key="band", prec=2):
     return defs, f'<path d="{path_d(g[key], prec)}" fill="url(#{pfx}-g)"/>'
 
 
+# ------------------------------------------------------------------ the ribbon as the meter
+def _strand_span(g, strand, s0, s1, grow=1.15):
+    """The part of one strand (g['O'] or g['U']) between centreline parameters s0 < s1, cut
+    square to the centreline like a butt-capped stroke (the CAShapeLayer strokeEnd mask)."""
+    if s1 - s0 < 1e-3:
+        return None
+    C, h, xf = g["curve"], g["h"], g["xf"]
+    w = lambda s: h(s) * grow
+    m = to_path([band(lambda s: C.p(s) + w(s) * C.nl(s), lambda s: C.p(s) - w(s) * C.nl(s), s0, s1, KN)], xf)
+    return op(g[strand], m, "and")
+
+
+def meter(g, upper, lower):
+    """Still frame of the live mark: each lobe drawn from the waist to `upper` / `lower` (0..1).
+    Upper lobe: under strand up-right to the top apex, then the over strand back down to the waist.
+    Lower lobe: over strand down-right to the bottom apex, then the under strand back up."""
+    parts = [
+        _strand_span(g, "U", 0.0, min(upper, 0.5) * PI),
+        _strand_span(g, "O", PI / 2, upper * PI) if upper > 0.5 else None,
+        _strand_span(g, "O", PI, PI + min(lower, 0.5) * PI),
+        _strand_span(g, "U", -PI / 2, (lower - 1) * PI) if lower > 0.5 else None,
+    ]
+    return union_all([p for p in parts if p is not None])
+
+
+def settle(g, level):
+    """Gold settling in the lower chamber: the lower loop (to the ribbon's centreline, so it tucks
+    under the ribbon with no seam) filled from the bottom of the counter up to `level` (0..1)."""
+    C, xf = g["curve"], g["xf"]
+    loop = to_path([run(C.p, PI, 2 * PI, KN)], xf)
+    x0, y0, x1, y1 = tight_bounds(g["Kb"])
+    top = y1 - level * (y1 - y0)
+    r = pathops.Path()
+    r.moveTo(x0 - 50, top)
+    r.lineTo(x1 + 50, top)
+    r.lineTo(x1 + 50, y1 + 50)
+    r.lineTo(x0 - 50, y1 + 50)
+    r.close()
+    return op(loop, r, "and")
+
+
+def circle_pa(cx, cy, r):
+    """Circle as a pathops path (four cubic quarter arcs), for knockouts."""
+    k = 0.5522847498 * r
+    pa = pathops.Path()
+    pa.moveTo(cx + r, cy)
+    pa.cubicTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r)
+    pa.cubicTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy)
+    pa.cubicTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r)
+    pa.cubicTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy)
+    pa.close()
+    return pa
+
+
+def circle_d(cx, cy, r):
+    return (f"M{cx + r:.3f} {cy:.3f}A{r:.3f} {r:.3f} 0 1 0 {cx - r:.3f} {cy:.3f}"
+            f"A{r:.3f} {r:.3f} 0 1 0 {cx + r:.3f} {cy:.3f}Z")
+
+
+def rrect_d(x, y, w, h, r):
+    return (f"M{x + r:.3f} {y:.3f}H{x + w - r:.3f}A{r:.3f} {r:.3f} 0 0 1 {x + w:.3f} {y + r:.3f}"
+            f"V{y + h - r:.3f}A{r:.3f} {r:.3f} 0 0 1 {x + w - r:.3f} {y + h:.3f}H{x + r:.3f}"
+            f"A{r:.3f} {r:.3f} 0 0 1 {x:.3f} {y + h - r:.3f}V{y + r:.3f}A{r:.3f} {r:.3f} 0 0 1 {x + r:.3f} {y:.3f}Z")
+
+
+def pause_badge_d(cx, cy, r):
+    """Disc with the two pause bars knocked out (fill-rule evenodd), as in the design preview."""
+    bw, bh, gap = r * 0.36, r * 1.0, r * 0.34
+    d = circle_d(cx, cy, r)
+    for x in (cx - gap / 2 - bw, cx + gap / 2):
+        d += rrect_d(x, cy - bh / 2, bw, bh, bw * 0.3)
+    return d
+
+
 # ------------------------------------------------------------------ squircle
 def squircle_path(x, y, w, h, r):
     """Continuous-corner rounded rect (Apple-style smooth corners)."""
@@ -197,49 +280,3 @@ def squircle_path(x, y, w, h, r):
                 d.append("L" + f(m(*item[1])))
     d.append("Z")
     return " ".join(d)
-
-
-def ring_path(cx, cy, r_out, r_in):
-    """Annulus; use with fill-rule="evenodd"."""
-    def circ(r):
-        return (f"M{cx + r:.3f} {cy:.3f}A{r:.3f} {r:.3f} 0 1 0 {cx - r:.3f} {cy:.3f}"
-                f"A{r:.3f} {r:.3f} 0 1 0 {cx + r:.3f} {cy:.3f}Z")
-    return circ(r_out) + circ(r_in)
-
-
-def arc_path(cx, cy, r, w, a0, a1, cap=True):
-    """Filled arc band of width w along radius r from angle a0 to a1 (degrees, 0 = up,
-    clockwise), with round caps. Built as an outline, so it needs no stroke support."""
-    n = max(2, int(abs(a1 - a0) / 30) + 1)
-    ro, ri = r + w / 2, r - w / 2
-
-    def pt(rad, ang):
-        t = math.radians(ang)
-        return cx + rad * math.sin(t), cy - rad * math.cos(t)
-
-    def arc(rad, s, e):
-        out = ""
-        step = (e - s) / n
-        for i in range(n):
-            ta, tb = s + i * step, s + (i + 1) * step
-            h = 4 / 3 * math.tan(math.radians(tb - ta) / 4) * rad
-            pa, pb = pt(rad, ta), pt(rad, tb)
-            ua = (math.cos(math.radians(ta)), math.sin(math.radians(ta)))
-            ub = (math.cos(math.radians(tb)), math.sin(math.radians(tb)))
-            c1 = (pa[0] + ua[0] * h, pa[1] + ua[1] * h)
-            c2 = (pb[0] - ub[0] * h, pb[1] - ub[1] * h)
-            out += f"C{c1[0]:.3f} {c1[1]:.3f} {c2[0]:.3f} {c2[1]:.3f} {pb[0]:.3f} {pb[1]:.3f}"
-        return out
-
-    p0 = pt(ro, a0)
-    d = f"M{p0[0]:.3f} {p0[1]:.3f}" + arc(ro, a0, a1)
-    # round cap at a1: half circle from outer to inner
-    e_in = pt(ri, a1)
-    if cap:
-        d += f"A{w / 2:.3f} {w / 2:.3f} 0 0 1 {e_in[0]:.3f} {e_in[1]:.3f}"
-    else:
-        d += f"L{e_in[0]:.3f} {e_in[1]:.3f}"
-    d += arc(ri, a1, a0)
-    if cap:
-        d += f"A{w / 2:.3f} {w / 2:.3f} 0 0 1 {p0[0]:.3f} {p0[1]:.3f}"
-    return d + "Z"

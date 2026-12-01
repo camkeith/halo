@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import uharfbuzz as hb
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -38,15 +39,18 @@ def word(text, size, wght=500, wdth=125, tracking=0.0, x=0.0, baseline=0.0, feat
     order = tt.getGlyphOrder()
     sc = size / upem
     pen = SVGPathPen(gs, lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
+    bp = BoundsPen(gs)
     cx = 0.0
     n = len(buf.glyph_infos)
     for i, (info, pos) in enumerate(zip(buf.glyph_infos, buf.glyph_positions)):
         name = order[info.codepoint]
-        tp = TransformPen(pen, (sc, 0, 0, -sc, x + (cx + pos.x_offset) * sc, baseline - pos.y_offset * sc))
-        gs[name].draw(tp)
+        xf = (sc, 0, 0, -sc, x + (cx + pos.x_offset) * sc, baseline - pos.y_offset * sc)
+        gs[name].draw(TransformPen(pen, xf))
+        gs[name].draw(TransformPen(bp, xf))
         cx += pos.x_advance
         if i < n - 1:
             cx += tracking * upem
     os2 = tt["OS/2"]
-    m = dict(cap=os2.sCapHeight * sc, xh=os2.sxHeight * sc, asc=tt["hhea"].ascent * sc, desc=tt["hhea"].descent * sc)
+    m = dict(cap=os2.sCapHeight * sc, xh=os2.sxHeight * sc, asc=tt["hhea"].ascent * sc, desc=tt["hhea"].descent * sc,
+             ink=bp.bounds)  # (x0, y0, x1, y1) of the outlines in SVG units (y down)
     return pen.getCommands(), cx * sc, m

@@ -11,6 +11,7 @@ env:   HALO_FONT        Archivo variable TTF (OFL, Google Fonts) for the wordmar
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,9 +21,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-from brand import (MASTER, SIMPLE, SKINS, SMALL, arc_path, compose, mark_layers, place, ring_path, simple_mark,
-                   squircle_path, stops, svg_doc)
-from geom import path_d
+from brand import (INK, INK_2, INK_3, MASTER, SIMPLE, SKINS, SMALL, circle_d, circle_pa, compose, mark_layers,
+                   meter, pause_badge_d, place, rrect_d, settle, simple_mark, squircle_path, stops, svg_doc)
+from geom import op, path_d
 from template import template_geom, template_svg, tight_bounds
 
 HERE = Path(__file__).parent
@@ -105,9 +106,9 @@ def step_logo():
 # ------------------------------------------------------------------ app icon
 # Big Sur grid: 1024 canvas, 824 body at 100 px, continuous corners r = 185.4
 BODY, OFF, RAD = 824, 100, 185.4
-BG_TOP, BG_BOT = "#2C2722", "#0D0B09"           # warm graphite
-BG_TOP_DK, BG_BOT_DK = "#211D1A", "#070606"
-GLOW = "#C99A45"
+BG_TOP, BG_BOT = "#202522", "#101412"   # Lydite (tokens.json appIcon.groundTop / groundBottom)
+BG_DARK = "#0b0e0d"                     # Dark appearance (appIcon.darkVariantGround)
+GRAIN = 0.03                            # fine stone grain, 3 percent
 ICON_MARK = 0.64     # mark height / body height, large sizes
 SMALL_MARK = 0.76    # optical small rendition
 
@@ -117,9 +118,14 @@ def hexrgb(h):
     return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float64)
 
 
-def icon_background(N, rng, top=BG_TOP, bot=BG_BOT, glow=0.16):
-    """Dithered float background for the squircle, N x N, plus its alpha mask."""
-    s = N / 1024
+def stone(col, rng, amount=GRAIN):
+    """Fine stone grain: zero-mean grey noise at `amount` of full scale (no colour, no lift)."""
+    g = (rng.random(col.shape[:2]) - 0.5) * 255 * amount
+    return col + g[..., None]
+
+
+def icon_background(N, rng, top=BG_TOP, bot=BG_BOT):
+    """Lydite squircle, N x N: vertical gradient, stone grain from 128 px up, dithered; plus its alpha."""
     mask = rsvg(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">'
                 f'<path d="{squircle_path(OFF, OFF, BODY, BODY, RAD)}" fill="#fff"/></svg>', N)
     a = np.asarray(mask)[:, :, 3].astype(np.float64) / 255
@@ -127,11 +133,8 @@ def icon_background(N, rng, top=BG_TOP, bot=BG_BOT, glow=0.16):
     t = np.clip((y * 1024 - OFF) / BODY, 0, 1)
     col = hexrgb(top)[None, None, :] * (1 - t[..., None]) + hexrgb(bot)[None, None, :] * t[..., None]
     col = np.broadcast_to(col, (N, N, 3)).copy()
-    # soft warm lift behind the waist: the "halo" of light through the neck
-    yy, xx = np.mgrid[0:N, 0:N]
-    r = np.hypot((xx + 0.5) / s - 512, (yy + 0.5) / s - 512) / (BODY * 0.48)
-    gl = glow * np.clip(1 - r, 0, 1) ** 2
-    col = col * (1 - gl[..., None]) + hexrgb(GLOW)[None, None, :] * gl[..., None]
+    if N >= 128:
+        col = stone(col, rng)
     col += tpdf_noise(col.shape, rng, 1.0)          # 1 LSB triangular dither
     rgb = np.clip(np.round(col), 0, 255).astype(np.uint8)
     im = Image.fromarray(np.dstack([rgb, (a * 255).round().astype(np.uint8)]), "RGBA")
@@ -169,7 +172,7 @@ def mark_shadow(N, kind):
              f'<path d="{d}" fill="#000"/></svg>', N).getchannel("A")
     m = m.transform(m.size, Image.AFFINE, (1, 0, 0, 0, 1, -9 * s)).filter(ImageFilter.GaussianBlur(11 * s))
     m = m.point(lambda v: int(v * 0.5))
-    sh = Image.new("RGBA", (N, N), (8, 5, 2, 0))
+    sh = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     sh.putalpha(m)
     return sh
 
@@ -233,6 +236,9 @@ def build_icon_document():
     # Icon Composer canvas = the whole squircle (1024 pt); mark at ~64% of it
     g = master_at(512, 512, 1024 * ICON_MARK)
     lay = mark_layers(g, "glass", pfx="hl", prec=2)
+    # One ribbon group with glass on the base only. Splitting the ribbon into separate back-loop and
+    # front-loop glass layers was tried: the strands meet at both apexes, so any split there draws
+    # a visible glass seam across the top and bottom of the mark.
     files = {"base": "ribbon-base.svg", "under": "ribbon-under-face.svg", "light": "ribbon-light-face.svg",
              "shade": "ribbon-shade.svg", "hl": "waist-highlight.svg"}
     for k, fn in files.items():
@@ -249,12 +255,13 @@ def build_icon_document():
     doc = {
         "fill-specializations": [
             {"value": {"linear-gradient": [col(BG_TOP), col(BG_BOT)]}},
-            {"appearance": "dark", "value": {"linear-gradient": [col(BG_TOP_DK), col(BG_BOT_DK)]}},
+            {"appearance": "dark", "value": {"solid": col(BG_DARK)}},
         ],
         "groups": [
             {
+                # normal blend: plus-lighter would add light past the #f0e7ca highlight cap
                 "name": "Waist light",
-                "layers": [layer("waist-highlight", files["hl"], glass=False, **{"blend-mode": "plus-lighter"},
+                "layers": [layer("waist-highlight", files["hl"], glass=False,
                                  **{"hidden-specializations": [{"appearance": "tinted", "value": True}]})],
                 "shadow": {"kind": "none", "opacity": 0.5},
                 "translucency": {"enabled": False, "value": 0.5},
@@ -285,6 +292,9 @@ TEMPLATES = {  # canvas px: pixel-fitted geometry (apex bars on whole rows)
     18: dict(pad_y=1, apex_px=2, side_px=1.75, gap_px=1.35),
     22: dict(pad_y=2, apex_px=2, side_px=1.9, gap_px=1.5),
 }
+CAPTURE_DOT = (16.5, 1.5, 1.5)     # centre x, y and radius on the 18 pt canvas (a 3 pt dot), upper right:
+#                                    lower right made the template read as "8." (a numeral and a full stop)
+CAPTURE_CLEAR = 0.9                # the dot keeps at least this much clear of the ribbon (measured 0.99)
 
 
 def svg_to_pdf(svg_path, pdf_path):
@@ -306,13 +316,15 @@ def step_menubar():
         rsvg(p, cv * 2, out=d / f"halo-menubar-{cv}@2x.png")
         if cv == 18:
             svg_to_pdf(p, d / "halo-menubar-18.pdf")
-    # listening state for the menu bar: same stroke weight ring around a smaller mark
-    G, P, k = template_geom(18, pad_y=4, apex_px=1.5, side_px=1.45, gap_px=1.1)
-    ring = ring_path(9, 9, 9, 7.5)
+    # capturing (dictating or recording): the same 18 pt mark, untouched, plus a small capture dot in
+    # the free upper-right corner; never gold (DESIGN.md "Menu bar item")
+    G, P, k = template_geom(18, **TEMPLATES[18])
+    cx, cy, r = CAPTURE_DOT
+    assert not list(op(G["band"], circle_pa(cx, cy, r + CAPTURE_CLEAR), "and").segments), "dot touches the mark"
     body = (f'<path d="{path_d(G["band"], 3)}" fill="#000000"/>'
-            f'<path d="{ring}" fill="#000000" fill-rule="evenodd"/>')
+            f'<path d="{circle_d(cx, cy, r)}" fill="#000000"/>')
     p = write("MenuBar/halo-menubar-listening-18.svg",
-              svg_doc(18, 18, "", body, "Halo menu bar template, listening, 18 pt"))
+              svg_doc(18, 18, "", body, "Halo menu bar template, capturing, 18 pt"))
     rsvg(p, 18, out=d / "halo-menubar-listening-18.png")
     rsvg(p, 36, out=d / "halo-menubar-listening-18@2x.png")
     # drop-in Xcode image set (template rendering)
@@ -328,59 +340,63 @@ def step_menubar():
 
 
 # ------------------------------------------------------------------ floating-bar glyphs
-GLYPH = 22
-GLYPH_GOLD = SIMPLE["dark"]
-RING_R, RING_W = 10.2, 1.5
-
-
-def glyph_mark():
-    G, P, k = template_geom(GLYPH, pad_y=4, apex_px=2, side_px=1.75, gap_px=1.3)
-    return G
+# DESIGN.md "Floating dictation bar": the mark sits in a 28 pt opaque well (tokens.json floatingBar).
+# Each glyph is the well's content on a 28 pt canvas; the app draws the well itself.
+WELL = 28            # floatingBar.wellSize
+WELL_MARK = 18       # floatingBar.markSize: the small optical master, 18 pt tall
+GHOST = 0.25         # the undrawn ribbon while listening ("the same ribbon at 25 percent")
+LEVEL = (0.72, 0.42)  # still frame of the live level: upper lobe (low band), lower lobe (high band)
+SETTLE = 0.45        # still frame of processing: how far gold has settled in the lower chamber
+BADGE = (24.25, 24.25, 3.75)  # pause badge: centre and radius in the well's bottom-right corner,
+#                               1.5 pt clear of the ribbon and inside the 28 pt canvas
+STATES = ("idle", "listening", "processing", "paused")
 
 
 def glyph_svgs():
-    """Return {state: (color_svg, template_svg)}."""
-    G = glyph_mark()
-    d = path_d(G["band"], 3)
-    a, b = GLYPH_GOLD
-    x0, y0, x1, y1 = tight_bounds(G["band"])
-    gold = (f'<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="{y0:.2f}" x2="0" y2="{y1:.2f}">'
-            f'{stops([(0, a), (1, b)])}</linearGradient>')
-    ringgold = (f'<linearGradient id="r" gradientUnits="userSpaceOnUse" x1="0" y1="0.8" x2="0" y2="21.2">'
+    """{state: {"dark": svg, "on-light": svg, "template": svg}}.
+
+    idle        mark static in ink-3; never gold, never animates
+    listening   the ribbon is the meter: drawn part in matte gold over the same ribbon at 25 percent
+    processing  mark static in matte gold; gold (mark-light, 90 percent) settles in the lower chamber
+    paused      mark static in ink-3 plus a pause badge (ink-2 disc, bars knocked out); the mark
+                never turns on its side
+    """
+    g = small_at(WELL / 2, WELL / 2, WELL_MARK)
+    d = path_d(g["band"], 3)
+    x0, y0, x1, y1 = tight_bounds(g["band"])
+    lit = path_d(meter(g, *LEVEL), 3)
+    sand = path_d(settle(g, SETTLE), 3)
+    bx, by, br = BADGE
+    # the badge must sit clear of the ribbon (no knockout needed, nothing overlaps)
+    assert not list(op(g["band"], circle_pa(bx, by, br + 1.0), "and").segments), "badge touches the mark"
+    badge = pause_badge_d(bx, by, br)
+
+    def gold(pal):
+        a, b = SIMPLE[pal]
+        return (f'<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="{y0:.3f}" x2="0" y2="{y1:.3f}">'
                 f'{stops([(0, a), (1, b)])}</linearGradient>')
-    # sweep head: bright at the leading end, fading along the tail
-    sweep = (f'<linearGradient id="sw" gradientUnits="userSpaceOnUse" x1="3.5" y1="16" x2="20" y2="7">'
-             f'{stops([(0, a, 0), (0.55, a, 0.55), (1, "#FFF3D2", 1)])}</linearGradient>')
-    ring = ring_path(11, 11, RING_R + RING_W / 2, RING_R - RING_W / 2)
-    rot = 'transform="rotate(90 11 11)"'
-    out = {}
-    out["idle"] = (svg_doc(GLYPH, GLYPH, gold, f'<path d="{d}" fill="url(#g)"/>', "Halo, idle"),
-                   svg_doc(GLYPH, GLYPH, "", f'<path d="{d}" fill="#000000"/>', "Halo, idle"))
-    out["listening"] = (
-        svg_doc(GLYPH, GLYPH, gold + ringgold + sweep,
-                f'<path d="{ring}" fill="url(#r)" fill-rule="evenodd" opacity="0.45"/>'
-                f'<path d="{arc_path(11, 11, RING_R, RING_W, -110, 60)}" fill="url(#sw)"/>'
-                f'<path d="{d}" fill="url(#g)"/>', "Halo, listening"),
-        svg_doc(GLYPH, GLYPH, "",
-                f'<path d="{ring}" fill="#000000" fill-rule="evenodd" opacity="0.3"/>'
-                f'<path d="{arc_path(11, 11, RING_R, RING_W, -110, 60)}" fill="#000000"/>'
-                f'<path d="{d}" fill="#000000"/>', "Halo, listening"))
-    # processing: light settling into the lower chamber, plus a short spinner arc (no track)
-    sand = path_d(G["Kb"], 3)
-    out["processing"] = (
-        svg_doc(GLYPH, GLYPH, gold + ringgold,
-                f'<path d="{sand}" fill="url(#g)" opacity="0.55"/>'
-                f'<path d="{arc_path(11, 11, RING_R, RING_W, 20, 110)}" fill="url(#r)"/>'
-                f'<path d="{d}" fill="url(#g)"/>', "Halo, processing"),
-        svg_doc(GLYPH, GLYPH, "",
-                f'<path d="{sand}" fill="#000000" opacity="0.45"/>'
-                f'<path d="{arc_path(11, 11, RING_R, RING_W, 20, 110)}" fill="#000000"/>'
-                f'<path d="{d}" fill="#000000"/>', "Halo, processing"))
-    # paused: the hourglass laid on its side (sand stops; it becomes the infinity sign)
-    muted = (f'<linearGradient id="m" gradientUnits="userSpaceOnUse" x1="0" y1="{y0:.2f}" x2="0" y2="{y1:.2f}">'
-             f'{stops([(0, "#CDBB97"), (1, "#8F7A57")])}</linearGradient>')
-    out["paused"] = (svg_doc(GLYPH, GLYPH, muted, f'<path d="{d}" fill="url(#m)" {rot}/>', "Halo, paused"),
-                     svg_doc(GLYPH, GLYPH, "", f'<path d="{d}" fill="#000000" opacity="0.6" {rot}/>', "Halo, paused"))
+
+    def doc(defs, body, state):
+        return svg_doc(WELL, WELL, defs, body, f"Halo, {state}")
+
+    out = {s: {} for s in STATES}
+    for ap, pal, i in (("on-light", "light", 0), ("dark", "dark", 1)):
+        ink3, ink2, mark_light = INK_3[i], INK_2[i], SIMPLE[pal][0]
+        out["idle"][ap] = doc("", f'<path d="{d}" fill="{ink3}"/>', "idle")
+        out["listening"][ap] = doc(gold(pal), f'<path d="{d}" fill="url(#g)" opacity="{GHOST}"/>'
+                                              f'<path d="{lit}" fill="url(#g)"/>', "listening")
+        out["processing"][ap] = doc(gold(pal), f'<path d="{sand}" fill="{mark_light}" opacity="0.9"/>'
+                                               f'<path d="{d}" fill="url(#g)"/>', "processing")
+        out["paused"][ap] = doc("", f'<path d="{d}" fill="{ink3}"/>'
+                                    f'<path d="{badge}" fill="{ink2}" fill-rule="evenodd"/>', "paused")
+    k = "#000000"
+    out["idle"]["template"] = doc("", f'<path d="{d}" fill="{k}"/>', "idle")
+    out["listening"]["template"] = doc("", f'<path d="{d}" fill="{k}" opacity="{GHOST}"/>'
+                                           f'<path d="{lit}" fill="{k}"/>', "listening")
+    out["processing"]["template"] = doc("", f'<path d="{sand}" fill="{k}" opacity="0.45"/>'
+                                            f'<path d="{d}" fill="{k}"/>', "processing")
+    out["paused"]["template"] = doc("", f'<path d="{d}" fill="{k}"/>'
+                                        f'<path d="{badge}" fill="{k}" fill-rule="evenodd"/>', "paused")
     return out
 
 
@@ -389,84 +405,95 @@ def step_glyphs():
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
-    for state, (col, tpl) in glyph_svgs().items():
-        write(f"Glyphs/halo-{state}.svg", col)
-        write(f"Glyphs/halo-{state}-template.svg", tpl)
+    for state, files in glyph_svgs().items():
+        for ap, svg in files.items():
+            write(f"Glyphs/halo-{state}{'' if ap == 'dark' else '-' + ap}.svg", svg)
 
 
 # ------------------------------------------------------------------ lockup
-INK_LIGHT, INK_DARK = "#1A1816", "#F2EFE9"
-WORD = dict(text="HALO", wght=440, wdth=125, tracking=0.20)
+# DESIGN.md "Lockup" and tokens.json typography.wordmark: "Halo" in Archivo wdth 112, wght 520,
+# tracking -1 percent, title case. Mark height = 1.6 x the wordmark's cap height; gap = 0.6 cap height
+# from the ribbon's edge to the H; clear space on every side = the ribbon's waist width.
+WORD = dict(text="Halo", wght=520, wdth=112, tracking=-0.01)
+LOCKUP_MARK = 240
 
 
-def lockup_svg(skin, ink, mark_h=240):
+def word_at(text, cap, x=0.0, baseline=0.0, **kw):
+    """Outline `text` in the wordmark setting with its cap height exactly `cap`."""
     from wordmark import word
-    pad = round(mark_h * 0.25)
+    p = dict(WORD, **kw)
+    _, _, m = word(text, 100, p["wght"], p["wdth"], p["tracking"])
+    return word(text, 100 * cap / m["cap"], p["wght"], p["wdth"], p["tracking"], x=x, baseline=baseline)
+
+
+def lockup_svg(pal, ink, mark_h=LOCKUP_MARK):
+    """Matte lockup: the master silhouette in the two-stop matte gold (a lockup is never glossy;
+    glossy is only for the icon, the onboarding plate and the site hero), wordmark in ink."""
+    cap = mark_h / 1.6
     g = master_at(0, 0, mark_h)
-    x0, y0, x1, y1 = tight_bounds(g["sil"])
+    x0, y0, x1, y1 = tight_bounds(g["band"])
     mw = x1 - x0
-    cap = mark_h * 0.30
-    # size the font so the cap height equals `cap`
-    _, _, m = word(WORD["text"], 100, WORD["wght"], WORD["wdth"], WORD["tracking"])
-    size = 100 * cap / m["cap"]
-    gap = mark_h * 0.26
-    tx = pad + mw + gap
-    base = pad + mark_h / 2 + cap / 2
-    d, adv, _ = word(WORD["text"], size, WORD["wght"], WORD["wdth"], WORD["tracking"], x=tx, baseline=base)
-    W = round(tx + adv + pad)
-    H = round(mark_h + 2 * pad)
-    g = master_at(pad + mw / 2, pad + mark_h / 2, mark_h)
-    defs, body = compose(mark_layers(g, skin, pfx="lk"))
+    pad = 2 * MASTER["hc"] * g["k"]                      # the ribbon's waist width
+    gap = 0.6 * cap
+    _, _, m = word_at(WORD["text"], cap)
+    ix0, _, ix1, _ = m["ink"]
+    cy = pad + mark_h / 2
+    tx = pad + mw + gap - ix0                            # the H's ink starts exactly `gap` after the ribbon
+    d, _, m = word_at(WORD["text"], cap, x=tx, baseline=cy + cap / 2)
+    assert abs(m["ink"][0] - (pad + mw + gap)) < 0.01 and m["ink"][1] > pad
+    W, H = pad + mw + gap + (ix1 - ix0) + pad, mark_h + 2 * pad
+    g = master_at(pad + mw / 2, cy, mark_h)
+    defs, body = simple_mark(g, pal, "lk", key="band", prec=2)
     body += f'<path d="{d}" fill="{ink}"/>'
-    return svg_doc(W, H, defs, body, "Halo"), (W, H)
+    return svg_doc(f"{W:.2f}", f"{H:.2f}", defs, body, "Halo", vb=f"0 0 {W:.2f} {H:.2f}"), (W, H)
 
 
 def step_lockup():
-    svg, wh = lockup_svg("onlight", INK_LIGHT)
+    svg, wh = lockup_svg("light", INK[0])
     write("logo/halo-lockup.svg", svg)
-    svg, wh = lockup_svg("rich", INK_DARK)
+    svg, wh = lockup_svg("dark", INK[1])
     write("logo/halo-lockup-dark.svg", svg)
+    s = 28 * 0.686 * 1.6 / LOCKUP_MARK                  # scale at which the wordmark is 28 px
+    print(f"lockup: {wh[0]:.1f} x {wh[1]:.1f}; with a 28 px wordmark it is {wh[0] * s:.0f} px wide "
+          f"({(wh[0] - 2 * (wh[1] - LOCKUP_MARK) / 2) * s:.0f} px without clear space)")
 
 
 # ------------------------------------------------------------------ banner
+GROUND_DARK, RULE_DARK = "#101412", "#2c322f"   # tokens.json color.ground / color.rule, dark
+BANNER_TAG = ("Dictate into any app. Capture every meeting.", "Heard and written on this Mac.")
+
+
 def step_banner():
-    from wordmark import word
-    W, H = 1600, 400
+    """README and social banner, Persuade surface: left-weighted on a 12-column grid, a Lydite plate
+    with fine grain holding the glossy mark (left 5 columns), the wordmark and one line of copy
+    (right 7). No glow, no spotlight gradient, no gold rule: gold is the mark and nothing else."""
+    W, H, M, GUT = 1600, 400, 40, 24
     rng = np.random.default_rng(11)
-    # background: warm near-black with a soft lift behind the mark, dithered
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
-    base = hexrgb("#0C0B0A")[None, None, :] * np.ones((H, W, 1))
-    top = np.clip(1 - yy / H, 0, 1)[..., None] * (hexrgb("#16130F") - hexrgb("#0C0B0A"))[None, None, :]
-    col = base + top
-    mx, my = 376, 200
-    r = np.hypot((xx - mx) / 1.0, (yy - my) / 1.0) / 420
-    gl = 0.20 * np.clip(1 - r, 0, 1) ** 2.2
-    col = col * (1 - gl[..., None]) + hexrgb("#B8873E")[None, None, :] * gl[..., None]
+    colw = (W - 2 * M - 11 * GUT) / 12
+    px0, py0, px1, py1 = M + 0.5, M + 0.5, round(M + 5 * colw + 4 * GUT) + 0.5, H - M - 0.5
+    plate = rrect_d(px0, py0, px1 - px0, py1 - py0, 12)   # xl radius; half-pixel edges for a crisp rule
+    a = np.asarray(rsvg(svg_doc(W, H, "", f'<path d="{plate}" fill="#fff"/>'), W, H))[:, :, 3] / 255.0
+    col = np.ones((H, W, 3)) * hexrgb(GROUND_DARK)
+    col = col * (1 - a[..., None]) + stone(col, rng) * a[..., None]   # grain on the plate only
     col += tpdf_noise(col.shape, rng, 1.0)
     img = Image.fromarray(np.clip(np.round(col), 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    # marketing glow behind the ribbon (blur allowed here, never in the icon source)
-    mark_h = 288
-    g = master_at(mx, my, mark_h)
-    sil = rsvg(svg_doc(W, H, "", f'<path d="{path_d(g["sil"], 1)}" fill="#D9A752"/>'), W, H)
-    glow = sil.filter(ImageFilter.GaussianBlur(34))
-    glow.putalpha(glow.getchannel("A").point(lambda v: int(v * 0.55)))
-    img.alpha_composite(glow)
-    defs, body = compose(mark_layers(g, "rich", pfx="bn"))
-    # wordmark + tagline
-    tx = 596
-    _, _, m = word(WORD["text"], 100, WORD["wght"], WORD["wdth"], WORD["tracking"])
-    size = 100 * 74 / m["cap"]
-    d1, adv1, _ = word(WORD["text"], size, WORD["wght"], WORD["wdth"], WORD["tracking"], x=tx, baseline=196)
-    tag = "Dictate into any app. Capture every meeting. All on your Mac."
-    d2, adv2, _ = word(tag, 27, 400, 100, 0.0, x=tx + 2, baseline=262)
-    rule_y = 222
-    body += f'<path d="{d1}" fill="{INK_DARK}"/>'
-    body += (f'<linearGradient id="bn-rule" gradientUnits="userSpaceOnUse" x1="{tx}" y1="0" x2="{tx + 460}" y2="0">'
-             f'{stops([(0, "#C99A4E", 0.9), (1, "#C99A4E", 0)])}</linearGradient>'
-             f'<rect x="{tx}" y="{rule_y}" width="460" height="1.5" fill="url(#bn-rule)"/>')
-    body += f'<path d="{d2}" fill="#B9B2A6"/>'
-    fg = rsvg(svg_doc(W, H, defs, body), W, H)
-    img.alpha_composite(fg)
+    # the plate's 1 px rule edge, the glossy mark centred in the plate
+    body = f'<path d="{plate}" fill="none" stroke="{RULE_DARK}" stroke-width="1"/>'
+    g = master_at((px0 + px1) / 2, H / 2, 232)
+    defs, mk = compose(mark_layers(g, "rich", pfx="bn"))
+    body += mk
+    # wordmark (ink) and two lines of copy (ink-2), 48 px right of the plate as in the system's hero
+    tx = px1 + 48
+    cap, base1 = 80, 196
+    _, _, m1 = word_at(WORD["text"], cap)
+    d1, _, m1 = word_at(WORD["text"], cap, x=tx - m1["ink"][0], baseline=base1)
+    body += f'<path d="{d1}" fill="{INK[1]}"/>'
+    for i, line in enumerate(BANNER_TAG):
+        tag = dict(wght=400, wdth=100, tracking=0.0)
+        _, _, m2 = word_at(line, 19, **tag)
+        d2, _, _ = word_at(line, 19, x=tx - m2["ink"][0], baseline=base1 + 62 + i * 38, **tag)
+        body += f'<path d="{d2}" fill="{INK_2[1]}"/>'
+    img.alpha_composite(rsvg(svg_doc(W, H, defs, body), W, H))
     img.convert("RGB").save(OUT / "logo/halo-banner.png", optimize=True)
 
 
@@ -542,7 +569,9 @@ def tint(im, ink):
 def step_sheet():
     from PIL import ImageDraw
     W, H = 2400, 3600
-    BG, LAB, SUB = "#141315", "#D9D4CC", "#8E887F"
+    # the sheet sits on the system's own grounds: Lydite page, Limestone and Lydite tiles
+    BG, LAB, SUB = GROUND_DARK, INK[1], INK_2[1]
+    LIME, LYD, SUNK_D = "#e9edeb", GROUND_DARK, "#202522"
     S = Image.new("RGBA", (W, H), BG)
     dr = ImageDraw.Draw(S)
     M = 56
@@ -550,20 +579,20 @@ def step_sheet():
     def label(x, y, t, sz=24, c=LAB, w="regular"):
         dr.text((x, y), t, font=font(sz, w), fill=c)
 
-    label(M, 40, "Halo  brand assets", 44, "#F2EFE9", "semibold")
-    label(M, 98, "Gold ribbon hourglass: one analytic curve, an over/under crossing, broad champagne inner faces.  "
-          "All vector sources are filter-free SVG.", 22, SUB)
+    label(M, 40, "Halo  brand assets", 44, LAB, "semibold")
+    label(M, 98, "The user's gold ribbon: one fitted centreline, an over/under crossing, champagne inner faces. "
+          "One gold set (glossy, matte, template); every SVG passes lint_colors.py.", 22, SUB)
 
     # ---- row A: Liquid Glass icon + marks
     y = 160
     ic = Image.open(OUT / "AppIcon/previews/Halo-Light.png").convert("RGBA")
-    S.alpha_composite(tile(ic, (640, 640), "#E7E3DC"), (M, y + 40))
+    S.alpha_composite(tile(ic, (640, 640), LIME), (M, y + 40))
     label(M, y, "App icon, Halo.icon (macOS 26, rendered by Apple's ictool)")
     tw = 500
     x = M + 640 + 36
-    for name, svg, bg in (("halo-mark.svg on dark", "halo-mark.svg", "#0E0D0C"),
-                          ("halo-mark-on-light.svg on white", "halo-mark-on-light.svg", "#FFFFFF"),
-                          ("halo-mark-mono.svg (single color)", "halo-mark-mono.svg", "#F4F2EE")):
+    for name, svg, bg in (("halo-mark.svg, glossy, on Lydite", "halo-mark.svg", LYD),
+                          ("halo-mark-on-light.svg, glossy, on Limestone", "halo-mark-on-light.svg", LIME),
+                          ("halo-mark-mono.svg (master silhouette)", "halo-mark-mono.svg", "#f6f8f7")):
         im = rsvg(OUT / "logo" / svg, tw, tw)
         S.alpha_composite(tile(im, (tw + 40, 640), bg), (x, y + 40))
         label(x, y, name)
@@ -575,7 +604,7 @@ def step_sheet():
     tw = 330
     for k, ap in enumerate(APPEARANCES):
         im = Image.open(OUT / f"AppIcon/previews/Halo-{ap}.png").convert("RGBA").resize((290, 290), Image.LANCZOS)
-        bg = "#E7E3DC" if ap.endswith("Light") else "#2A2A2E"
+        bg = LIME if ap.endswith("Light") else SUNK_D
         S.alpha_composite(tile(im, (tw + 30, tw + 10), bg), (M + k * (tw + 48), y + 40))
 
     # ---- row C: Dock context + fallback sizes
@@ -593,7 +622,7 @@ def step_sheet():
     names = [n for n in ["Notes", "VoiceMemos", "Clock", None, "Journal", "Time_Machine"]
              if n is None or (SYS / f"{n}.png").exists()]
     yy = y + 40
-    for desk, src in (("#E9E4DB", ours), ("#2B2B31", ours_d)):
+    for desk, src in ((LIME, ours), (SUNK_D, ours_d)):
         for s_ in (128, 64):
             pad = s_ // 5
             row = Image.new("RGBA", (1160, s_ + 2 * pad), desk)
@@ -611,7 +640,7 @@ def step_sheet():
     x0 = M + 1160 + 48
     label(x0, y, "AppIcon.appiconset fallback (pre-26): 1024, 128, 64, 32, 16 px; 32 and 16 use the optical small mark")
     ap = OUT / "AppIcon/AppIcon.appiconset"
-    panel = Image.new("RGBA", (W - x0 - M, yy - y - 40 - 8), "#E7E3DC")
+    panel = Image.new("RGBA", (W - x0 - M, yy - y - 40 - 8), LIME)
     big = Image.open(ap / "icon_512x512@2x.png").convert("RGBA").resize((300, 300), Image.LANCZOS)
     panel.alpha_composite(big, (16, (panel.height - 300) // 2))
     xx = 340
@@ -620,14 +649,14 @@ def step_sheet():
         panel.alpha_composite(im, (xx, (panel.height - im.height) // 2))
         xx += im.width + 22
     for f, z in (("icon_32x32.png", 6), ("icon_16x16.png", 8)):
-        im = nn(on("#E7E3DC", Image.open(ap / f).convert("RGBA")), z)
+        im = nn(on(LIME, Image.open(ap / f).convert("RGBA")), z)
         panel.alpha_composite(im, (xx, (panel.height - im.height) // 2))
         xx += im.width + 22
     S.alpha_composite(panel, (x0, y + 40))
 
     # ---- row D: menu bar + floating bar glyphs + small marks
     y = yy + 40
-    label(M, y, "Menu bar templates 16 / 18 / 22 pt + listening; 1x (with 4x pixel zoom) and 2x, light and dark bars")
+    label(M, y, "Menu bar templates 16 / 18 / 22 pt + capturing dot; 1x (with 4x pixel zoom) and 2x, light and dark")
     mb = OUT / "MenuBar"
     yy = y + 40
     for barc, ink in (("#ECECEC", "#000000"), ("#29292B", "#FFFFFF")):
@@ -646,43 +675,49 @@ def step_sheet():
                 strip.alpha_composite(z, (340, (strip.height - z.height) // 2))
             S.alpha_composite(strip, (M, yy))
             yy += strip.height + 6
-    # floating bar glyphs on dark glass capsule
+    # floating-bar glyphs in the bar's 28 pt well (2x): bar-tint, sunken well, label in ink
     x0 = M + 1160 + 48
-    label(x0, y, "Floating-bar glyphs: idle, listening, processing, paused (22 pt; 1x, 2x and 4x)")
-    gp = Image.new("RGBA", (W - x0 - M, yy - y - 40 - 6), "#2B2A2E")
-    gx = 24
-    for st in ("idle", "listening", "processing", "paused"):
-        cap = Image.new("RGBA", (200, 52), (0, 0, 0, 0))
-        cd = ImageDraw.Draw(cap)
-        cd.rounded_rectangle((0, 0, 199, 51), radius=26, fill="#17161A", outline="#3A383E", width=1)
-        g2 = rsvg(OUT / f"Glyphs/halo-{st}.svg", 44)
-        cap.alpha_composite(g2, (6, 4))
-        cd.text((60, 14), st.capitalize(), font=font(19), fill="#D9D4CC")
-        gp.alpha_composite(cap, (gx, 18))
-        g1 = rsvg(OUT / f"Glyphs/halo-{st}.svg", 22)
-        gp.alpha_composite(g1, (gx + 6, 86))
-        g4 = rsvg(OUT / f"Glyphs/halo-{st}.svg", 88)
-        gp.alpha_composite(g4, (gx + 60, 84))
-        gx += 236
+    label(x0, y, "Floating-bar glyphs in the 28 pt well (2x and 1x): idle, listening, processing, paused")
+    gp = Image.new("RGBA", (W - x0 - M, yy - y - 40 - 6), "#59625d")   # mid stone, so both bars show
+    words ={"idle": "", "listening": "Listening", "processing": "Writing", "paused": "Paused"}
+    for r_, (suf, tint_, well, ink) in enumerate((("-on-light", "#e2e7e4", "#dee3e1", INK[0]),
+                                                  ("", "#202522", "#202522", INK[1]))):
+        gx, gy = 20, 16 + r_ * 96
+        for st in STATES:
+            bw = 72 + (20 + int(dr.textlength(words[st], font=font(26)) if words[st] else 0))
+            bar = Image.new("RGBA", (bw, 72), (0, 0, 0, 0))
+            bd = ImageDraw.Draw(bar)
+            bd.rounded_rectangle((0, 0, bw - 1, 71), radius=24, fill=tint_)
+            bd.rounded_rectangle((8, 8, 63, 63), radius=16, fill=well)
+            bar.alpha_composite(rsvg(OUT / f"Glyphs/halo-{st}{suf}.svg", 56), (8, 8))
+            if words[st]:
+                bd.text((76, 20), words[st], font=font(26), fill=ink)
+            gp.alpha_composite(bar, (gx, gy))
+            one = Image.new("RGBA", (28, 28), well)
+            one.alpha_composite(rsvg(OUT / f"Glyphs/halo-{st}{suf}.svg", 28))
+            gp.alpha_composite(one, (gx + bw + 8, gy + 22))
+            gx += bw + 8 + 28 + 22
     S.alpha_composite(gp, (x0, y + 40))
 
     # ---- row E: lockups + banner + small marks
     y = yy + 36
     label(M, y, "Lockups (halo-lockup.svg, halo-lockup-dark.svg) and README banner (halo-banner.png)")
-    lk = rsvg(OUT / "logo/halo-lockup.svg", 560, 262)
-    S.alpha_composite(tile(lk, (600, 300), "#F5F4F1"), (M, y + 40))
-    lk = rsvg(OUT / "logo/halo-lockup-dark.svg", 560, 262)
-    S.alpha_composite(tile(lk, (600, 300), "#121113"), (M + 620, y + 40))
+    lw, lh = (float(v) for v in re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"',
+                                          (OUT / "logo/halo-lockup.svg").read_text()).groups())
+    lk = rsvg(OUT / "logo/halo-lockup.svg", 560, round(560 * lh / lw))
+    S.alpha_composite(tile(lk, (600, 300), LIME), (M, y + 40))
+    lk = rsvg(OUT / "logo/halo-lockup-dark.svg", 560, round(560 * lh / lw))
+    S.alpha_composite(tile(lk, (600, 300), LYD), (M + 620, y + 40))
     bn = Image.open(OUT / "logo/halo-banner.png").convert("RGBA").resize((1040, 260), Image.LANCZOS)
     S.alpha_composite(bn, (M + 1240, y + 60))
 
     # ---- row F: palette
     y = y + 40 + 300 + 40
-    label(M, y, "Gold, master (dark and mid surfaces), top to bottom; on-light ramp; faces; neutrals")
-    rows = [("base", SKINS["rich"]["base"]), ("on-light", SKINS["onlight"]["base"]),
-            ("face", SKINS["rich"]["face"] + SKINS["rich"]["under"]),
-            ("ui", [(0, SIMPLE["dark"][0]), (0, SIMPLE["dark"][1]), (0, SIMPLE["light"][0]), (0, SIMPLE["light"][1]),
-                    (0, BG_TOP), (0, BG_BOT), (0, INK_LIGHT), (0, INK_DARK), (0, "#6B4212"), (0, "#8A5A1E")])]
+    label(M, y, "One gold set. Glossy on dark, top to bottom; glossy on light; faces; matte (dark, light) and neutrals")
+    rows = [("glossy", SKINS["rich"]["base"]), ("on light", SKINS["onlight"]["base"]),
+            ("faces", SKINS["rich"]["face"][1:] + SKINS["rich"]["under"]),
+            ("matte", [(0, SIMPLE["dark"][0]), (0, SIMPLE["dark"][1]), (0, SIMPLE["light"][0]), (0, SIMPLE["light"][1]),
+                       (0, BG_TOP), (0, BG_BOT), (0, BG_DARK), (0, INK[0]), (0, INK[1]), (0, INK_3[1])])]
     yy = y + 40
     for name, lst in rows:
         xx = M
@@ -690,10 +725,10 @@ def step_sheet():
         xx += 120
         for st in lst:
             c = st[1]
-            dr.rounded_rectangle((xx, yy, xx + 180, yy + 56), radius=8, fill=c, outline="#2E2D31")
+            dr.rounded_rectangle((xx, yy, xx + 180, yy + 56), radius=8, fill=c, outline=RULE_DARK)
             r, g_, b = hexrgb(c)
             lum = 0.2126 * r + 0.7152 * g_ + 0.0722 * b
-            dr.text((xx + 12, yy + 17), c.upper(), font=font(19), fill="#1A1816" if lum > 140 else "#F2EFE9")
+            dr.text((xx + 12, yy + 17), c, font=font(19), fill=INK[0] if lum > 140 else INK[1])
             xx += 196
         yy += 70
     S = S.crop((0, 0, W, yy + 30))

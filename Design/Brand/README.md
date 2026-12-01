@@ -1,6 +1,8 @@
 # Halo brand assets
 
-The Halo mark is a gold ribbon that loops into a standing infinity sign and reads as an hourglass. It is an original vector redraw of the "Time's Up" logo: two teardrop chambers, an over/under crossing at a narrow waist, and broad champagne inner faces that show the ribbon curling. The name ties in twice. A halo of light passes through the neck of the hourglass (the soft streak on the front strand), and a halo ring is the product's motion signature for listening and processing.
+The Halo mark is the user's gold ribbon logo, redrawn as vector: a ribbon that loops into two teardrop chambers and reads as an hourglass, with an over/under crossing at a narrow waist and broad champagne inner faces that show the ribbon curling. Every asset here is generated from `source/` and conforms to the Touchstone design system (`DESIGN.md` and `Design/System/tokens.json` at the repo root). Where this file and the design system disagree, the design system wins.
+
+The one rule the assets follow: **gold means Halo is listening, or proof of where words came from.** The mark is gold; nothing else in these files is.
 
 ![Contact sheet](preview-sheet.png)
 
@@ -12,7 +14,18 @@ The Halo mark is a gold ribbon that loops into a standing infinity sign and read
 | Crossing angle | 50.8 degrees from vertical, front strand dead straight through the waist |
 | Symmetry | Ribbon geometry is 180-degree and mirror symmetric; the inner faces are lit from the left, as in the reference |
 | Construction | One analytic centerline fitted to the reference outline (4.9 px RMS on its 1024 px canvas), ends pressed slightly flatter; exact offsets; Skia path booleans |
-| Vector hygiene | Plain paths and linear/radial gradients only. No filters, masks, clip paths, text or embedded images in any SVG, so CoreSVG, Icon Composer and browsers render them identically |
+| Never a numeral | The crossover break stays open in every rendition and at every size; it is what keeps the ribbon from reading as an 8 or an infinity sign. The mark is never laid on its side. |
+| Vector hygiene | Plain paths and linear/radial gradients only (plus `opacity` on a few glyph paths). No filters, masks, clip paths, text or embedded images in any SVG, so CoreSVG, Icon Composer and browsers render them identically |
+
+## One gold set, three renditions
+
+Every gold pixel comes from `tokens.json` (`gold`, `logoRamp`, `brandConformance`). `source/lint_colors.py` enforces it (see Conformance).
+
+| Rendition | Where | Colour |
+| --- | --- | --- |
+| Glossy | App icon, onboarding plate, website hero, README banner; 64 px and larger only | Stops on the logo ramp (#2f1203 to #f0e7ca), each the ramp colour of the same OKLCH lightness, chroma 0.089 or less. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d. |
+| Matte | Everything in the app: the small master from 14 to 32 pt, the master silhouette from 33 to 63 pt; the lockups; the floating-bar glyphs | Vertical two-stop, mark-light on top, mark-shadow at the bottom: light #9e763e to #5f390d, dark #e4c98c to #9e763e (High Contrast: light #815923 to #5f390d, dark #e4c98c to #cfb077) |
+| Template | Menu bar, Tinted icon | One colour, supplied by the system (the files are black on transparent) |
 
 ## Files
 
@@ -20,121 +33,122 @@ The Halo mark is a gold ribbon that loops into a standing infinity sign and read
 
 | File | Use |
 | --- | --- |
-| `halo-mark.svg` | Primary full-color mark, transparent, 1024 x 1024 artboard (mark 800 tall). For dark and mid-tone surfaces. |
-| `halo-mark-on-light.svg` | Full-color mark for white and light surfaces: deeper gold, faces about 15% darker, softer waist light. |
-| `halo-mark-1024.png`, `halo-mark-on-light-1024.png` | 1024 px PNG renders of the two above, transparent. |
-| `halo-mark-mono.svg` | Single color, black on transparent. It is the ribbon alone (no faces), so it reads as a loop, not a numeral. Recolor the one `fill` for engraving, emboss, one-color print or watermarks. |
-| `halo-mark-small.svg`, `halo-mark-small-on-light.svg` | Optical small-size mark for 32 px and below: about 1.8x heavier monoline, flatter ends, wider over/under gap, simple two-stop gold. |
-| `halo-lockup.svg` | Mark + HALO wordmark for light backgrounds (on-light mark, ink #1A1816). Wordmark is outlined, no font needed. |
-| `halo-lockup-dark.svg` | Same lockup for dark backgrounds (full-color mark, ink #F2EFE9). |
-| `halo-banner.png` | 1600 x 400 README / social banner, dark. The soft glow behind the ribbon is the only blurred glow in the system (marketing only). |
+| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback, banner, onboarding plate, site hero. |
+| `halo-mark-on-light.svg` | Glossy master for light grounds: deeper gold, faces about 15% darker, softer waist light. |
+| `halo-mark-1024.png`, `halo-mark-on-light-1024.png` | 1024 px renders of the two above, transparent. |
+| `halo-mark-mono.svg` | The master silhouette in one colour (black on transparent): the ribbon alone, no faces. In the app it is drawn with the matte fill from 33 to 63 pt; recolour the one `fill` for engraving, emboss or one-colour print. |
+| `halo-mark-small.svg`, `halo-mark-small-on-light.svg` | Optical small master for 14 to 32 pt, in matte gold for dark and light grounds: a heavier ribbon (2.7 pt at the waist, 2.6 pt at the apexes when 18 pt tall), flatter ends, and a wider over/under gap so the break stays open by at least 1 px at 32 px. |
+| `halo-lockup.svg` | Lockup for light grounds: matte mark (master silhouette, #9e763e to #5f390d) and the "Halo" wordmark in ink #141816. Outlined, no font needed. |
+| `halo-lockup-dark.svg` | The same for dark grounds: #e4c98c to #9e763e, ink #e6ebe8. |
+| `halo-banner.png` | 1600 x 400 README and social banner on Lydite: a stone plate with fine grain holding the glossy mark, the wordmark and one line of copy. No glow. |
 
 ### `AppIcon/`
 
 | File | Use |
 | --- | --- |
 | `Halo.icon/` | Icon Composer document for macOS 26 Liquid Glass (`icon.json` + `Assets/`). Ship this with Xcode 26. |
-| `Halo.icon/Assets/*.svg` | The five layers as separate filter-free SVGs on the 1024 pt Icon Composer canvas: `ribbon-base`, `ribbon-light-face`, `ribbon-under-face`, `ribbon-shade`, `waist-highlight`. |
+| `Halo.icon/Assets/*.svg` | The five layers as separate filter-free SVGs on the 1024 pt canvas, in the glossy rendition: `ribbon-base`, `ribbon-light-face`, `ribbon-under-face`, `ribbon-shade`, `waist-highlight`. |
 | `AppIcon.appiconset/` | Classic asset-catalog icon for older macOS (16 to 512 pt at 1x and 2x, Big Sur grid). |
-| `previews/Halo-*.png` | Apple's own renders of `Halo.icon` (via `ictool`) in Default, Dark, ClearLight, ClearDark, TintedLight and TintedDark. |
+| `previews/Halo-*.png` | Apple's own renders of `Halo.icon` (via `ictool`): Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark. |
 
 ### `MenuBar/`
 
 | File | Use |
 | --- | --- |
-| `halo-menubar-18.svg`, `.pdf`, `.png`, `@2x.png` | The menu-bar template: 18 x 18 pt, black on transparent. The PDF is a vector 18 x 18 pt page. |
+| `halo-menubar-18.svg`, `.pdf`, `.png`, `@2x.png` | The menu bar template: 18 x 18 pt, black on transparent. The PDF is a vector 18 x 18 pt page. |
 | `halo-menubar-16.*`, `halo-menubar-22.*` | Separate pixel-fitted masters for 16 pt and 22 pt (not scaled copies). |
-| `halo-menubar-listening-18.*` | Listening state: the same mark inside a halo ring of matching stroke weight. |
+| `halo-menubar-listening-18.*` | Capturing (dictating or recording): the same 18 pt mark, untouched, plus a 3 pt capture dot in the upper-right corner, at least 0.9 pt clear of the ribbon. Monochrome like the rest of the template; never gold. |
 | `HaloMenuBar.imageset/` | Drop-in Xcode image set (1x + 2x PNG, `template-rendering-intent: template`). |
 
 ### `Glyphs/`
 
-Floating dictation bar glyphs, 22 x 22 pt SVG. Each state has a gold color version (for the dark glass bar) and a `-template` version (black with alpha; let the system tint it).
+The floating bar's mark, one file per state and appearance. Each is a 28 x 28 pt canvas: the bar's opaque well (`floatingBar.wellSize`). The app draws the well itself (sunken, radius 8) and places the glyph on it; the mark inside is the small master, 18 pt tall (`floatingBar.markSize`).
 
-| State | Glyph |
-| --- | --- |
-| `halo-idle` | The mark. |
-| `halo-listening` | The mark inside the halo ring: a dim full ring plus a bright sweep head (a still frame of the animation). |
-| `halo-processing` | Light settling into the lower chamber (filled lower counter) plus a short spinner arc. |
-| `halo-paused` | The hourglass laid on its side: sand stops and the mark becomes the infinity sign. Muted champagne. |
+| State | Files | Glyph |
+| --- | --- | --- |
+| Idle | `halo-idle.svg` (dark), `-on-light.svg`, `-template.svg` | The mark, static, in ink-3 (#8c928f dark, #5b625f light). Never gold, never animates. |
+| Listening | `halo-listening.svg`, `-on-light.svg`, `-template.svg` | The ribbon is the meter. The undrawn ribbon shows at 25 percent; the drawn part is full matte gold. Each lobe draws from the waist: the upper lobe up the under strand and back down the over strand, the lower lobe down the over strand and back up the under strand. The file is a still frame (upper 72 percent, lower 42 percent). |
+| Processing | `halo-processing.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in matte gold; gold (mark-light at 90 percent) settles in the lower chamber, drawn behind the ribbon. Still frame at 45 percent. |
+| Paused | `halo-paused.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in ink-3, plus a pause badge: a 7.5 pt ink-2 disc (#acb3af dark, #474d4a light) with the bars knocked out, in the well's bottom-right corner, 1.5 pt clear of the ribbon. The mark never turns on its side. |
 
 ### `source/`
 
-The generator that produced everything above (Python). See "Regenerating" at the end.
+The generator (Python) and the conformance lint. See Regenerating and Conformance.
 
-## Color
+| File | Role |
+| --- | --- |
+| `make.py` | Builds every asset; steps `logo icon menubar glyphs lockup banner verify sheet` |
+| `brand.py` | Geometry presets (`MASTER`, `SMALL`), the glossy skins (`SKINS`), the matte pairs (`SIMPLE`), neutral tokens, the meter and settle geometry for the glyphs, SVG writers |
+| `geom.py`, `template.py` | The fitted centerline, ribbon construction and the pixel-fitted menu bar masters |
+| `wordmark.py` | Outlines Archivo with HarfBuzz shaping, and reports ink bounds |
+| `lint_colors.py` | The `brandConformance` lint (Python standard library only) |
 
-All values are sRGB hex. Gradient offsets run from the top of the mark (0) to the bottom (1).
+## Colour
 
-### Ribbon gold, full color (`halo-mark.svg`, app icon fallback, banner)
+All values are sRGB hex. Gradient offsets run from the top of the mark (0) to the bottom (1). The glossy skins are the original builder skins with every colour replaced as `tokens.json` `brandConformance.skinColours` specifies.
+
+### Glossy on dark grounds (`halo-mark.svg`, app icon fallback, banner)
 
 Banded polished metal: bright bands at the widest point of each chamber, darker at the waist and at the ends.
 
 | Offset | 0 | 0.10 | 0.24 | 0.36 | 0.50 | 0.64 | 0.77 | 0.90 | 1 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Color | #86591F | #B88A43 | #E6C886 | #C99D52 | #916830 | #C39850 | #E0C07E | #A97C3A | #714817 |
+| Colour | #835b25 | #b28c53 | #e4c98c | #c29f66 | #906832 | #bd9a61 | #ddc185 | #a57e45 | #704918 |
 
-- Edge shading (horizontal, over the base): #4A2C0C at 50% opacity at the far left and 30% at the far right, clear by 14% in from each side.
-- Light faces (radial, centered on each visible counter): #FFF8E6 at 0.50, #FCEDCB at 0.70, #EFD29A at 0.86, #D9B16C at 1.
-- Under faces (vertical): #F2D79A, #E0BC76, #CDA35E.
-- Cut-end shade on the under strand (warm bronze, never grey): #6B4212 at 55% opacity, #7A4D18 at 22% at 0.4, #8A5A1E at 0% at the end.
-- Waist light (elongated radial along the front strand): #FFF8E6 at 92%, #FFF3D2 at 50% at 0.35, clear at 1.
+- Edge shading (horizontal, over the base): #5f390d at 50% opacity at the far left and 30% at the far right, clear by 14% in from each side.
+- Light faces (radial, centred on each visible counter): #f0e7ca to 0.70, #e8d4a3 at 0.86, #d2b37a at 1.
+- Under faces (vertical): #ead9ac, #dabe82, #c7a56c.
+- Cut-end shade on the under strand: #6a4314 at 55%, #774f1c at 22% at 0.4, #855d27 at 0%.
+- Waist light (elongated radial along the front strand): #f0e7ca at 92%, 50% at 0.35, clear at 1. Never brighter than #f0e7ca.
 
-### Ribbon gold, light surfaces (`halo-mark-on-light.svg`, light lockup)
+### Glossy on light grounds (`halo-mark-on-light.svg`)
 
 | Offset | 0 | 0.10 | 0.24 | 0.36 | 0.50 | 0.64 | 0.77 | 0.90 | 1 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Color | #6E4616 | #A07335 | #CDA25A | #B28642 | #7C5627 | #AC823F | #C99E58 | #8F652E | #5C3A11 |
+| Colour | #6d4617 | #9d753d | #c6a46b | #ae874f | #7d5621 | #a9834a | #c3a067 | #8e662f | #5e390d |
 
-- Faces: #E4C793, #D9B87A, #CBA35F, #B48845. Under faces: #D9B672, #C69D58, #B08644. Waist light at 40% opacity.
-- At 32 px on white, the 10th-percentile contrast of the mark's pixels is 1.79:1 (the full-color mark scores 1.15:1 there, which is why this variant exists). For 32 px and below, use `halo-mark-small-on-light.svg` (2.20:1).
+- Edge #422106 (55% left, 35% right). Faces: #e3c88b, #d6b97e, #c6a56c, #b08a51. Under faces: #d5b77d, #c19e65, #ad874e. Shade as on dark. Waist light #f0e7ca at 40%.
 
-### Icon Composer layers (simplified for Liquid Glass)
+### Icon Composer layers (glossy, simplified for Liquid Glass)
 
-The system supplies the sheen, so each face has only 2 or 3 stops.
+The system supplies the sheen, so each face has two or three stops.
 
-- Base: #DDB972, #BC8E46 at 0.45, #855920.
-- Light faces: #FFF7E3 at 0.55, #DDB872. Under faces: #EDD093, #C9A05A.
-- Shade: #6B4212 at 50%, #8A5A1E at 0%. Waist light: #FFF8E6 at 70%, clear.
+- Base: #d8ba80, #b69057 at 0.45, #825a24.
+- Light faces: #f0e7ca to 0.55, #d7ba7f. Under faces: #e7d19e, #c4a269.
+- Shade: #6a4314 at 50%, #855d27 at 0%. Waist light: #f0e7ca at 70%, clear.
 
-### Two-stop gold (small marks, glyphs)
+### Neutrals (all design-system tokens)
 
-- On dark: #EDD198 to #B4863E.
-- On light: #C99B50 to #83581F.
-- Paused (muted champagne): #CDBB97 to #8F7A57.
-
-### Neutrals
-
-| Role | Color |
+| Role | Colour |
 | --- | --- |
-| App icon background, Default | #2C2722 (top) to #0D0B09 (bottom) |
-| App icon background, Dark | #211D1A to #070606 |
-| App icon fallback glow | #C99A45 at 16%, radial, behind the waist |
-| Wordmark ink on light | #1A1816 |
-| Wordmark ink on dark | #F2EFE9 |
-| Banner ground | #0C0B0A to #16130F |
+| App icon ground, Default | Lydite #202522 (top) to #101412 (bottom), fine stone grain at 3% in the fallback PNGs |
+| App icon ground, Dark | #0b0e0d, solid |
+| Wordmark ink | #141816 on light, #e6ebe8 on dark |
+| Banner | ground #101412, plate edge (rule) #2c322f, copy in ink-2 #acb3af |
+| Idle and paused glyphs | ink-3 #5b625f / #8c928f; badge ink-2 #474d4a / #acb3af |
 
-## Clear space and minimum size
+## Lockup, clear space and minimum sizes
 
-- **Clear space:** keep at least X = 1/4 of the mark's height free on every side of the mark and of the lockup. The SVG lockups already include exactly this padding. Nothing (text, edges, other logos) enters it.
-- **Lockup proportions:** the wordmark's cap height is 0.30 of the mark height, and the gap between mark and wordmark is 0.26 of the mark height. Wordmark baseline is centered on the mark's vertical center.
-- **Minimum sizes:** full-color mark at 48 px (or pt) tall and up. Between 12 and 48 px use `halo-mark-small`. In the menu bar use the template images, never a scaled logo. The lockup needs a mark of at least 24 px tall.
+- **Lockup.** "Halo" in Archivo wdth 112, wght 520, tracking -1%, title case, outlined. Mark height = 1.6 x the wordmark's cap height (Archivo's cap height is 0.686 em). The gap from the ribbon's edge to the H's ink is 0.6 cap height. The cap height is centred on the mark. The lockup is matte, never glossy.
+- **Clear space:** the ribbon's waist width on every side. The lockup SVGs include exactly this padding.
+- **Smallest lockup:** with a 28 px wordmark the lockup is 94 px of ink (97 px with clear space). Below about 96 px wide, use the mark alone. (DESIGN.md quotes about 99 px for the CSS lockup, which also counts the H's side bearing.)
+- **Mark sizes:** never below 14 pt, anywhere. Small master 14 to 32 pt, master silhouette 33 to 63 pt (both matte), glossy from 64 px and only on the icon, the onboarding plate, the site hero and this README's banner. Menu bar: the template images at 16, 18 or 22 pt, never a scaled logo. Keep 8 pt (or a label) between the mark and any digits.
 
 ## Usage
 
 Do:
 
-- Use `halo-mark.svg` on dark and mid-tone surfaces, and `halo-mark-on-light.svg` on white or light gray.
-- Use the single-color mark when only one ink is available, and recolor it with any single solid color.
-- Let the halo ring carry state (listening, processing). The mark itself stays still, except for the 90-degree turn into the paused state.
+- Use the glossy masters only where the design system allows glossy; use matte everywhere in the app.
+- Use the single-colour master when only one ink is available.
+- Let the ribbon itself carry state: it draws with your voice, gold settles in the lower chamber while Halo writes, and a badge (not a rotation, not opacity alone) marks pause.
 
 Don't:
 
-- Rotate, skew, mirror, outline or re-proportion the mark, or swap which strand passes over (the strand from top-left to bottom-right is always in front).
-- Add drop shadows, bevels or glows to the mark in product UI or in the icon source. Liquid Glass supplies depth; a glow is allowed only in marketing art such as the banner.
-- Put the full-color mark on white (use the on-light version) or on busy photos.
-- Recolor the gold ramps, or use gold for generic buttons. Gold means "Halo is live" plus brand.
-- Set the wordmark in live text. Use the outlined SVG lockups.
+- Rotate, skew, mirror, outline or re-proportion the mark, swap which strand passes over (the strand from top-left to bottom-right is always in front), or close the crossover break.
+- Add glows, blurred halos, spotlight gradients, drop shadows without offset, bevels or rings to the mark, in the product or in marketing art.
+- Put a glossy mark below 64 px, or the light-ground master on a dark ground (or the reverse).
+- Use any gold outside the one gold set, or gold for buttons, selection, links, rules or decoration.
+- Set the wordmark in live text where the font cannot load (GitHub); use the outlined lockups.
 
 ## App icon
 
@@ -144,12 +158,18 @@ The Icon Composer canvas is the whole squircle (1024 pt); the system adds the Do
 
 | Group (front to back) | Layers | Settings |
 | --- | --- | --- |
-| Waist light | `waist-highlight.svg` | glass off, blend `plus-lighter`, hidden in Tinted, no shadow, specular off |
-| Ribbon | `ribbon-shade.svg`, `ribbon-light-face.svg`, `ribbon-under-face.svg`, `ribbon-base.svg` | lighting `combined`, specular on, neutral shadow 50%, translucency off. Glass is on for `ribbon-base` only, so the whole ribbon gets one Liquid Glass bevel and the faces read as paint on its surface (glass on every layer drew extra rims around each face). |
+| Waist light | `waist-highlight.svg` | glass off, normal blend (so the highlight cannot pass #f0e7ca), hidden in the Mono (Clear and Tinted) appearance, no shadow, specular off |
+| Ribbon | `ribbon-shade.svg`, `ribbon-light-face.svg`, `ribbon-under-face.svg`, `ribbon-base.svg` | lighting `combined`, specular on, neutral shadow 50%, translucency off. Glass is on for `ribbon-base` only, so the whole ribbon gets one Liquid Glass bevel and the faces read as paint on its surface. |
 
-- Background fill: two-stop linear gradient (see Neutrals), with a deeper pair for the Dark appearance. The system renders it, so there is no 8-bit banding baked into the art.
-- Clear and Tinted are derived by the system from the layers; the waist light is hidden in Tinted. All six appearances were rendered with Apple's `ictool` (`previews/`).
+- Ground: `fill-specializations` with a linear gradient #202522 to #101412 for Default and a solid #0b0e0d for Dark. The system renders it, so no banding is baked in.
+- Clear and Tinted are derived by the system from the layers (Icon Composer's Mono appearance). The ribbon survives as a one-colour silhouette with the break open; see `previews/`.
 - No blur, glow or drop shadow is baked into any layer.
+
+Three parts of the design system's icon spec are not expressed in `Halo.icon`:
+
+- **Back loop and front loop as separate layers.** Tried with both arrangements (strands split, and the over strand on top of the whole ribbon). The two strands are one continuous ribbon at both apexes, so either split draws a visible Liquid Glass seam across the top and bottom of the mark. The single ribbon group renders clean.
+- **Clear with a light gold tint.** A gold fill specialization for the Mono appearance is accepted by Icon Composer, but `ictool` renders Clear desaturated (the ribbon stays white glass), so the tint cannot be authored. Clear is the system's glass rendition of the ribbon.
+- The 3% stone grain is in the fallback PNGs; the `.icon` ground is a pure gradient (a grain layer would be a large noise bitmap that is invisible at Dock sizes).
 
 To use it in Xcode 26: drag `Halo.icon` into the project navigator (outside the asset catalog), add it to the app target, and set the target's App Icon to `Halo` (General > App Icons and Launch Screen).
 
@@ -157,26 +177,28 @@ Verified on this machine (Xcode 26.0.1, Icon Composer 1.0):
 
 ```sh
 ICTOOL="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
-"$ICTOOL" Halo.icon --export-preview macOS Light 1024 1024 1 out.png      # also Dark, ClearLight, ClearDark, TintedLight, TintedDark
+"$ICTOOL" "$PWD/Halo.icon" --export-preview macOS Light 1024 1024 1 out.png   # also Dark, ClearLight, ClearDark, TintedLight, TintedDark
 xcrun actool --compile out --platform macosx --minimum-deployment-target 26.0 \
-  --app-icon Halo --output-partial-info-plist out/partial.plist Halo.icon   # writes Assets.car + Halo.icns
+  --app-icon Halo --output-partial-info-plist out/partial.plist "$PWD/Halo.icon"   # writes Assets.car + Halo.icns
 ```
+
+Pass `actool` an absolute path to `Halo.icon`. With a relative path it reports "Icon export exited with status 255" in its output plist, writes nothing, and still exits 0, so check that `Assets.car` exists (the `verify` step does).
 
 ### Older macOS: `AppIcon.appiconset`
 
-Big Sur grid: 1024 px canvas, 824 px body at 100 px, continuous corners (radius 185.4). The background gradient and glow are computed in floating point with 1 LSB triangular dither (no banding), and a soft contact shadow sits under the body and under the ribbon.
+Big Sur grid: 1024 px canvas, 824 px body at 100 px, continuous corners (radius 185.4). The Lydite gradient and the stone grain (from 128 px up) are computed in floating point with 1 LSB triangular dither (no banding). A soft black shadow sits under the body from 64 px up and under the ribbon from 128 px up; both are offset downward, never a glow.
 
 | Slot (px) | Rendition |
 | --- | --- |
-| 1024, 512, 256, 128 | Full detail: faces, under faces, cut-end shade, waist light, rim |
-| 64 (32 pt @2x) | Faces and shade only, no waist light or under faces |
-| 32 (16 pt @2x, 32 pt @1x), 16 | Optical small mark: about 1.8x heavier stroke (1.5 px at 16, 3 px at 32), 76% of the body, over/under gap of at least 1 px at 32 px, no glow or highlights |
+| 1024, 512, 256, 128 | Glossy, full detail: faces, under faces, cut-end shade, waist light, rim |
+| 64 (32 pt @2x) | Glossy, faces and shade only, no waist light or under faces |
+| 32 (16 pt @2x, 32 pt @1x), 16 | Matte small master (#e4c98c to #9e763e) at 76% of the body |
 
-Important finding: when a project contains both `Halo.icon` and an asset-catalog icon set with the same name, Xcode 26.0.1's `actool` renders the pre-26 icon from the `.icon` and ignores the icon set. With a macOS 13 deployment target, the compiled `.icns` was byte-identical with and without the icon set, and `Assets.car` held the same renditions; the icon set's PNGs were not compiled in. So with Xcode 26, `Halo.icon` alone covers both new and old macOS. Use `AppIcon.appiconset` only if you build with Xcode 16 or earlier, or if you want its hand-tuned 16 and 32 px renditions. In that case set the App Icon to `AppIcon` and leave `Halo.icon` out of the target.
+Finding from the original brand step (Xcode 26.0.1): when a project contains both `Halo.icon` and an asset-catalog icon set with the same name, `actool` renders the pre-26 icon from the `.icon` and ignores the icon set, so with Xcode 26 `Halo.icon` alone covers both new and old macOS. Use `AppIcon.appiconset` only if you build with Xcode 16 or earlier, or want its hand-tuned 16 and 32 px renditions; in that case set the App Icon to `AppIcon` and leave `Halo.icon` out of the target.
 
 ## Menu bar
 
-The template images are pixel-fitted: at 1x the top and bottom bars sit exactly on whole pixel rows (y = 1 to 3 and 15 to 17 on the 18 pt canvas), the diagonals are 1.75 pt, and the over/under gap is 1.35 pt so the crossing survives at 1x instead of blurring into an X. The 16 pt and 22 pt files are separate masters with their own fitting.
+The template images are pixel-fitted: at 1x the top and bottom bars sit exactly on whole pixel rows (y = 1 to 3 and 15 to 17 on the 18 pt canvas), the diagonals are 1.75 pt, and the over/under gap is 1.35 pt so the crossing survives at 1x instead of blurring into an X. The 16 pt and 22 pt files are separate masters with their own fitting. While Halo captures, swap in `halo-menubar-listening-18` (the same mark plus the capture dot).
 
 ```swift
 // SwiftUI
@@ -190,20 +212,33 @@ statusItem.button?.image = image
 
 ## Floating bar glyphs and motion
 
-Gold versions are tuned for the dark glass bar at 20 to 24 pt: heavier template geometry and a simple two-stop gradient, so they stay as crisp as SF Symbols beside them. The mark is 14 pt tall in every state, so states can cross-fade without the mark jumping. The halo ring has a 10.2 pt radius and a 1.5 pt stroke.
+The glyph files are still frames and design references. In the app the live mark is drawn by Core Animation from the same geometry (DESIGN.md, "Live mark"):
 
-The ring is the motion signature:
+- **Listening:** a `CAShapeLayer` mask strokes the ribbon's centerline (line width wider than the ribbon) with `strokeEnd` driven by the smoothed input level (15 ms attack, 120 ms release) through a `CADisplayLink` that stops when the bar is hidden. The upper lobe follows low-band energy and the lower lobe high-band energy. The undrawn ribbon shows at 25 percent. No rings, sweeps or waveform bars.
+- **Processing:** appears only after 150 ms. The mark is static in gold and the lower lobe fills over the real processing time (the hourglass settling), never a canned loop. On insertion the lower lobe completes and the bar collapses in 180 ms.
+- **Paused:** the mark goes static in ink-3 and the pause badge appears; Resume replaces Pause.
+- **Idle:** static ink-3 mark, off by default, never animates.
+- **Reduce Motion:** transforms become 120 ms opacity changes; the live level still steps without easing; processing is a static mark plus "Writing".
 
-- **Listening:** the ring fades in over 180 ms; the bright sweep head rotates clockwise, one turn per 1.6 s, while the track brightens with the input level (opacity 0.35 to 0.7).
-- **Processing:** the spinner arc turns once per 0.9 s, and the lower chamber fills with light over the first 400 ms.
-- **Meeting capture:** use the same arc as a progress ring (elapsed time or upload progress).
-- **Paused:** the mark turns 90 degrees in 280 ms (ease in-out) into the infinity sign, and the ring fades out.
-- **Idle:** static mark, no ring.
-- Respect Reduce Motion: drop rotation and use opacity changes only.
+The geometry for the meter lives in `brand.py` (`meter`, `settle`): use the same centerline parameters so the app's mask follows the real ribbon.
 
 ## Typography in the logo
 
-The wordmark is HALO in **Archivo** (Omnibus-Type, SIL Open Font License 1.1), width axis 125 (Expanded), weight 440, tracking +0.20 em, outlined to paths. Converting an OFL font to outlines for a logo is permitted. The banner tagline is Archivo at width 100, weight 400.
+The wordmark is "Halo" in **Archivo** (Omnibus-Type, SIL Open Font License 1.1, no Reserved Font Name): width 112, weight 520, tracking -1%, title case, outlined to paths. Converting an OFL font to outlines for a logo is permitted. The banner copy is Archivo at width 100, weight 400, in ink-2.
+
+## Conformance
+
+```sh
+python3 Design/Brand/source/lint_colors.py        # from the repo root; exits 1 on any failure
+```
+
+Standard library only, so it runs in CI as is. It reads `Design/System/tokens.json` and checks every SVG under `Design/Brand` plus `Halo.icon/icon.json`:
+
+- Every colour is a token value (`color.*`, `gold.*`, `logoRamp`, `appIcon`), black for templates, or a ramp interpolation: OKLCH chroma 0.090 or less, no lighter than #f0e7ca, and on the logo ramp (within 0.004 OKLab of the polyline through its stops, about twice 8-bit rounding; every `brandConformance.skinColours` value is within 0.0015).
+- In files drawn for dark grounds, no gold is darker than #5f390d (glossy) or #9e763e (matte).
+- Colours written in any other form (named, `rgb()`, a non-sRGB colour space) fail.
+
+Current result: 28 of 28 SVGs and the icon document pass.
 
 ## Regenerating
 
@@ -214,6 +249,9 @@ cd Design/Brand/source
 HALO_FONT=/path/to/Archivo.ttf DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
 uv run --with numpy --with skia-pathops --with pillow --with fonttools \
        --with uharfbuzz --with cairosvg python make.py            # or: make.py logo icon verify sheet
+python3 lint_colors.py
 ```
 
-Requirements: `resvg` (Homebrew), cairo (Homebrew, PDF only), Xcode 26 (the `verify` step), and the Archivo variable font from Google Fonts for the wordmark. Set `HALO_SYS_ICONS` to a folder of Apple icon PNGs (Notes.png, VoiceMemos.png, Clock.png, Journal.png, Time_Machine.png) to include them in the sheet's Dock row; without it, the row shows Halo alone. Never commit a sheet built with `HALO_SYS_ICONS`: the repo is public and Apple's icons are not ours to redistribute.
+Requirements: `resvg` (Homebrew), cairo (Homebrew, PDF only), Xcode 26 (the `verify` step), and the Archivo variable font (`Archivo[wdth,wght].ttf`, Google Fonts) for the wordmark and banner. Each run rewrites `halo-menubar-18.pdf` with a new creation date even when the drawing is unchanged; keep the committed file unless the 18 pt geometry changed.
+
+Set `HALO_SYS_ICONS` to a folder of Apple icon PNGs (Notes.png, VoiceMemos.png, Clock.png, Journal.png, Time_Machine.png) to include them in the sheet's Dock row; without it, the row shows Halo alone. Never commit a sheet built with `HALO_SYS_ICONS`: the repo is public and Apple's icons are not ours to redistribute.
