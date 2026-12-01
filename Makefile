@@ -15,7 +15,7 @@ XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
 
-.PHONY: bootstrap generate test-core
+.PHONY: bootstrap generate test-core design
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -43,3 +43,6 @@ generate:
 
 test-core:
 	swift test --package-path Packages/HaloCore
+
+design:
+	$(PYTHON) -I Scripts/gen-design.py
