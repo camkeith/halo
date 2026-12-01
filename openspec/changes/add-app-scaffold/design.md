@@ -252,6 +252,7 @@ HaloAppTests (host: Halo.app) ─▶ HaloCore (build dependency only, link: fals
 
 - **Bundle identifier permanence (flag).** TCC stores grants per bundle identifier and designated requirement, so changing `io.github.camkeith.halo` after users have granted Microphone, Input Monitoring or System & App Protection Override resets every one of those grants (and orphans the Sparkle feed identity and anything keyed by the id). Treat it as permanent once a build leaves this machine. Separately, ad hoc signatures have no stable designated requirement, so every rebuild loses TCC grants (08 section 8.4); harmless now (the skeleton uses no TCC service), but no TCC-gated change may land before `add-dev-signing` (Migration Plan).
 - Xcode signs nested code; nothing calls `codesign --deep` to sign (verification with `--deep` is fine).
+- Xcode 26.0.1 drops the runtime flag when signing ad hoc (build note "Disabling hardened runtime with ad-hoc codesigning", found by smoke check 6), so `project.yml` also sets `OTHER_CODE_SIGN_FLAGS = --options=runtime` at project level; with it all three bundles carry `runtime` and the app and both services still launch and answer pings.
 
 ### D11. Commands (`Makefile`) and lint guards
 

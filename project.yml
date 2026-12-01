@@ -8,6 +8,9 @@ settings:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "26.0"
     ENABLE_HARDENED_RUNTIME: YES
+    # Xcode 26 drops the runtime flag when signing ad hoc ("Disabling hardened runtime with ad-hoc
+    # codesigning"); pass it explicitly so ad hoc builds keep the Hardened Runtime (D10).
+    OTHER_CODE_SIGN_FLAGS: --options=runtime
     ENABLE_APP_SANDBOX: NO
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
