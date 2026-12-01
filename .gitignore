@@ -11,3 +11,7 @@ xcuserdata/
 
 # Claude Code personal settings (permission mode, local env)
 .claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
