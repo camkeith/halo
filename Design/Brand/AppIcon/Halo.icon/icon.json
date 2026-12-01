@@ -1,0 +1,87 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.17255,0.15294,0.13333,1.00000",
+          "srgb:0.05098,0.04314,0.03529,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.12941,0.11373,0.10196,1.00000",
+          "srgb:0.02745,0.02353,0.02353,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "blend-mode": "plus-lighter",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ],
+          "image-name": "waist-highlight.svg",
+          "name": "waist-highlight"
+        }
+      ],
+      "name": "Waist light",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "ribbon-shade.svg",
+          "name": "ribbon-shade"
+        },
+        {
+          "glass": false,
+          "image-name": "ribbon-light-face.svg",
+          "name": "ribbon-light-face"
+        },
+        {
+          "glass": false,
+          "image-name": "ribbon-under-face.svg",
+          "name": "ribbon-under-face"
+        },
+        {
+          "glass": true,
+          "image-name": "ribbon-base.svg",
+          "name": "ribbon-base"
+        }
+      ],
+      "lighting": "combined",
+      "name": "Ribbon",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}
