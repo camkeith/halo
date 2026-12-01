@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM
+build/
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+
+# Claude Code personal settings (permission mode, local env)
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
