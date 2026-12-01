@@ -579,7 +579,7 @@ def step_sheet():
     def label(x, y, t, sz=24, c=LAB, w="regular"):
         dr.text((x, y), t, font=font(sz, w), fill=c)
 
-    label(M, 40, "Halo  brand assets", 44, LAB, "semibold")
+    label(M, 40, "Halo brand assets", 44, LAB, "semibold")
     label(M, 98, "The user's gold ribbon: one fitted centreline, an over/under crossing, champagne inner faces. "
           "One gold set (glossy, matte, template); every SVG passes lint_colors.py.", 22, SUB)
 
@@ -600,7 +600,7 @@ def step_sheet():
 
     # ---- row B: appearances
     y = 870
-    label(M, y, "Halo.icon appearances: Default, Dark, Clear light, Clear dark, Tinted light, Tinted dark (ictool)")
+    label(M, y, "Halo.icon appearances: Default, Dark, Clear light, Clear dark, Tinted light (system tint), Tinted dark (system tint) (ictool)")
     tw = 330
     for k, ap in enumerate(APPEARANCES):
         im = Image.open(OUT / f"AppIcon/previews/Halo-{ap}.png").convert("RGBA").resize((290, 290), Image.LANCZOS)

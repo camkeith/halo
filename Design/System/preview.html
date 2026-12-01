@@ -546,7 +546,7 @@ ul.rules .bul{width:7px;height:7px;margin:6px 0 0 3px;background:var(--ink-3);cl
 
 <section id="mark">
 <div class="wrap">
-  <div class="sh"><h2>The mark is the meter</h2><p>One ribbon, three renditions. Glossy only on the icon, the onboarding plate and the site hero; matte two-stop gold everywhere in the app; a one-color template in the menu bar. In the floating bar the ribbon draws itself with your voice, so the logo is the instrument.</p></div>
+  <div class="sh"><h2>The mark is the meter</h2><p>One ribbon, three renditions. Glossy only on the app icon, the onboarding plate, the site hero and the README banner (64px and larger, measured on the rendered mark; the app icon is exempt); matte two-stop gold everywhere in the app; a one-color template in the menu bar. In the floating bar the ribbon draws itself with your voice, so the logo is the instrument.</p></div>
   <div class="mark-grid">
     <div class="mark-big">
       <div class="tile light"><div class="stage"><svg class="mk" viewBox="80 80 864 864" role="img" aria-label="Matte mark on Limestone"><use href="#hm-master" fill="url(#g-matte-light)"/></svg></div><div class="cap">Matte on Limestone: mark-light #9e763e at the top to mark-shadow #5f390d at the bottom. Both stops 3:1 or better on every light ground.</div></div>
@@ -588,11 +588,11 @@ ul.rules .bul{width:7px;height:7px;margin:6px 0 0 3px;background:var(--ink-3);cl
         <li><i class="bul"></i><span><b>Drawn from the Design/Brand masters.</b> Glossy master for 64px and up, master silhouette from 33 to 63pt, small optical master from 14 to 32pt. The crossover break stays open at every size; it is what keeps the ribbon from reading as an 8.</span></li>
         <li><i class="bul"></i><span><b>One gold set.</b> Glossy stops sit on the logo ramp (chroma 0.089 or less), highlights cap at #f0e7ca, and on dark grounds nothing is darker than #5f390d.</span></li>
         <li><i class="bul"></i><span><b>8pt from any digit, never below 14pt.</b> Hallmarks lead with the place, so the mark never sits beside "Qwen3-8B" or "2.8 s".</span></li>
-        <li><i class="bul"></i><span><b>App icon:</b> Icon Composer layers (Lydite ground #202522 to #101412, back loop, front loop); Default, Dark, Clear and Tinted variants.</span></li>
+        <li><i class="bul"></i><span><b>App icon:</b> Icon Composer layers (Lydite ground #202522 to #101412, back loop, front loop); Default, Dark, Clear and Tinted variants. Open deviation: Halo.icon currently ships one ribbon group instead of separate back and front loop layers.</span></li>
       </ul>
     </div>
   </div>
-  <p class="foot-note">Mark geometry in this preview is the brand step's masters (halo-mark.svg glossy, halo-mark-mono.svg master silhouette, halo-mark-small.svg small optical master, on branch feature/brand, same path data since 2b80e84), drawn here in the one gold set from tokens.json. The regenerated Design/Brand files pass the brand lint in the branch's working tree. They are not committed yet; commit 2b80e84 still has the earlier palette. The live-draw mask approximates the ribbon centreline; the app uses the real centreline from the brand geometry.</p>
+  <p class="foot-note">Mark geometry in this preview is the brand step's masters (halo-mark.svg glossy, halo-mark-mono.svg master silhouette, halo-mark-small.svg small optical master, on branch feature/brand, same path data since 2b80e84), drawn here in the one gold set from tokens.json. The regenerated Design/Brand files are conformant and committed at 9e48d5b on feature/brand: lint 28/28 SVGs and icon.json 1/1 on the committed tree (checked 2026-11-30). Three open deviations remain, not blockers: one ribbon group in Halo.icon instead of back and front loop layers, Clear appearance is white glass, grain only in the fallback PNGs. The live-draw mask approximates the ribbon centreline; the app uses the real centreline from the brand geometry.</p>
 </div>
 </section>
 

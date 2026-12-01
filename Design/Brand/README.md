@@ -23,7 +23,7 @@ Every gold pixel comes from `tokens.json` (`gold`, `logoRamp`, `brandConformance
 
 | Rendition | Where | Colour |
 | --- | --- | --- |
-| Glossy | App icon, onboarding plate, website hero, README banner; 64 px and larger only | Stops on the logo ramp (#2f1203 to #f0e7ca), each the ramp colour of the same OKLCH lightness, chroma 0.089 or less. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d. |
+| Glossy | App icon, onboarding plate, website hero, README banner; 64 px and larger only (rendered mark height; the app icon is exempt) | Stops on the logo ramp (#2f1203 to #f0e7ca), each the ramp colour of the same OKLCH lightness, chroma 0.089 or less. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d. |
 | Matte | Everything in the app: the small master from 14 to 32 pt, the master silhouette from 33 to 63 pt; the lockups; the floating-bar glyphs | Vertical two-stop, mark-light on top, mark-shadow at the bottom: light #9e763e to #5f390d, dark #e4c98c to #9e763e (High Contrast: light #815923 to #5f390d, dark #e4c98c to #cfb077) |
 | Template | Menu bar, Tinted icon | One colour, supplied by the system (the files are black on transparent) |
 
@@ -131,8 +131,8 @@ The system supplies the sheen, so each face has two or three stops.
 
 - **Lockup.** "Halo" in Archivo wdth 112, wght 520, tracking -1%, title case, outlined. Mark height = 1.6 x the wordmark's cap height (Archivo's cap height is 0.686 em). The gap from the ribbon's edge to the H's ink is 0.6 cap height. The cap height is centred on the mark. The lockup is matte, never glossy.
 - **Clear space:** the ribbon's waist width on every side. The lockup SVGs include exactly this padding.
-- **Smallest lockup:** with a 28 px wordmark the lockup is 94 px of ink (97 px with clear space). Below about 96 px wide, use the mark alone. (DESIGN.md quotes about 99 px for the CSS lockup, which also counts the H's side bearing.)
-- **Mark sizes:** never below 14 pt, anywhere. Small master 14 to 32 pt, master silhouette 33 to 63 pt (both matte), glossy from 64 px and only on the icon, the onboarding plate, the site hero and this README's banner. Menu bar: the template images at 16, 18 or 22 pt, never a scaled logo. Keep 8 pt (or a label) between the mark and any digits.
+- **Smallest lockup:** use a 29 px wordmark: 97 px of ink, 101 px with clear space. Below 96 px total width, use the mark alone.
+- **Mark sizes:** never below 14 pt, anywhere. Small master 14 to 32 pt, master silhouette 33 to 63 pt (both matte), glossy from 64 px (rendered mark height; the app icon is exempt) and only on the icon, the onboarding plate, the site hero and this README's banner. Menu bar: the template images at 16, 18 or 22 pt, never a scaled logo. Keep 8 pt (or a label) between the mark and any digits.
 
 ## Usage
 
