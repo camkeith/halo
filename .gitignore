@@ -15,3 +15,17 @@ xcuserdata/
 # Python
 __pycache__/
 *.pyc
+
+# Generated Xcode project (XcodeGen); only Package.resolved is tracked
+Halo.xcodeproj/*
+!Halo.xcodeproj/project.xcworkspace/
+Halo.xcodeproj/project.xcworkspace/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/
+Halo.xcodeproj/project.xcworkspace/xcshareddata/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+# Cloned SwiftPM packages and pinned tools (XcodeGen)
+.spm/
+.tools/

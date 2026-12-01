@@ -1,0 +1,42 @@
+# Every developer and CI action is a make target (design.md D11).
+
+XCODE_VERSION ?= $(shell cat .xcode-version)
+PYTHON ?= /usr/bin/python3
+XCODEGEN := .tools/xcodegen/bin/xcodegen
+CONFIG ?= Debug
+DERIVED := build/DerivedData
+APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+
+# GitHub Actions sets CI=true; nothing reads the index store there.
+XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
+	-destination 'platform=macOS,arch=arm64' -derivedDataPath $(DERIVED) \
+	-clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
+	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
+
+PBXPROJ := Halo.xcodeproj/project.pbxproj
+
+.PHONY: bootstrap generate
+
+bootstrap:
+	@actual="$$(xcodebuild -version | head -1)"; \
+	if [ "$$actual" != "Xcode $(XCODE_VERSION)" ]; then \
+		echo "error: expected Xcode $(XCODE_VERSION), found $$actual" >&2; \
+		echo "Select that Xcode (xcode-select or DEVELOPER_DIR) or override: make bootstrap XCODE_VERSION=<version>" >&2; \
+		exit 1; \
+	fi
+	@if ! xcodebuild -showComponent MetalToolchain 2>/dev/null | grep -q '^Status: installed$$'; then \
+		echo "Installing the Metal Toolchain component"; \
+		xcodebuild -downloadComponent MetalToolchain; \
+	fi
+	Scripts/install-xcodegen.sh
+	@$(MAKE) --no-print-directory generate
+
+generate:
+	@test -x $(XCODEGEN) || { echo "error: $(XCODEGEN) not found; run make bootstrap" >&2; exit 1; }
+	$(XCODEGEN) generate --spec project.yml
+	@# XcodeGen types Halo.icon as wrapper.icon; Xcode 26 and actool know only folder.iconcomposer.icon (D2).
+	sed -i '' 's/lastKnownFileType = wrapper.icon;/lastKnownFileType = folder.iconcomposer.icon;/' $(PBXPROJ)
+	@if ! grep -q 'folder.iconcomposer.icon' $(PBXPROJ) || grep -q 'wrapper.icon' $(PBXPROJ); then \
+		echo "error: $(PBXPROJ) must type Halo.icon as folder.iconcomposer.icon and contain no wrapper.icon" >&2; \
+		exit 1; \
+	fi
