@@ -1,0 +1,112 @@
+import HaloCore
+import HaloSpeechEngine
+import Synchronization
+import Testing
+
+@Suite(.timeLimit(.minutes(1))) struct AneSchedulerTests {
+    /// Counts jobs that started and the most that ever ran at once.
+    final class Overlap: Sendable {
+        let state = Mutex((active: 0, maxActive: 0, started: 0))
+
+        func job(_ gate: Gate) -> @Sendable () async throws -> Void {
+            {
+                self.state.withLock {
+                    $0.active += 1
+                    $0.started += 1
+                    $0.maxActive = max($0.maxActive, $0.active)
+                }
+                await gate.wait()
+                self.state.withLock { $0.active -= 1 }
+            }
+        }
+
+        var started: Int { state.withLock { $0.started } }
+    }
+
+    @Test func twoFinalsNeverOverlap() async throws {
+        let scheduler = AneScheduler()
+        let overlap = Overlap()
+        let (first, second) = (Gate(), Gate())
+        let a = Task { try await scheduler.run(.dictationFinal, engine: .ultra, overlap.job(first)) }
+        await eventually("first final started") { overlap.started == 1 }
+        let b = Task { try await scheduler.run(.dictationFinal, engine: .ultra, overlap.job(second)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(overlap.started == 1)
+        first.open()
+        await eventually("second final started") { overlap.started == 2 }
+        second.open()
+        try await a.value
+        try await b.value
+        #expect(overlap.state.withLock { $0.maxActive } == 1)
+    }
+
+    @Test func jobsRunAtThePriorityOfTheirKind() async throws {
+        let scheduler = AneScheduler()
+        let finalPriority = try await scheduler.run(.dictationFinal, engine: .ultra) { Task.currentPriority }
+        #expect(finalPriority >= .userInitiated)
+
+        let backgroundPriority = Mutex<TaskPriority?>(nil)
+        let submitted = await scheduler.submitBackground(engine: .parakeetV2) {
+            backgroundPriority.withLock { $0 = Task.currentPriority }
+        }
+        #expect(submitted)
+        await eventually("background job ran") { backgroundPriority.withLock { $0 } != nil }
+        #expect(backgroundPriority.withLock { $0 } == .utility)
+    }
+
+    @Test func finalRunsNextAndSecondBackgroundIsDropped() async throws {
+        let scheduler = AneScheduler()
+        let gate = Gate()
+        let order = Mutex<[String]>([])
+        let first = await scheduler.submitBackground(engine: .ultra) {
+            order.withLock { $0.append("background start") }
+            await gate.wait()
+            order.withLock { $0.append("background end") }
+        }
+        #expect(first)
+        await eventually("background started") { order.withLock { $0 } == ["background start"] }
+
+        let final = Task {
+            try await scheduler.run(.dictationFinal, engine: .ultra) { order.withLock { $0.append("final") } }
+        }
+        let second = await scheduler.submitBackground(engine: .parakeetV2) {
+            order.withLock { $0.append("second background") }
+        }
+        #expect(!second)
+
+        gate.open()
+        try await final.value
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(order.withLock { $0 } == ["background start", "background end", "final"])
+    }
+
+    @Test func backgroundInsideTheResidencyWindowIsDropped() async throws {
+        let clock = ManualClock()
+        let scheduler = AneScheduler(clock: clock.read)
+        try await scheduler.run(.dictationFinal, engine: .ultra) {}
+
+        clock.advance(by: .seconds(3))
+        let early = await scheduler.submitBackground(engine: .ultra) {}
+        #expect(!early)
+
+        clock.advance(by: .seconds(5))
+        let ran = Mutex(false)
+        let late = await scheduler.submitBackground(engine: .ultra) { ran.withLock { $0 = true } }
+        #expect(late)
+        await eventually("background job ran") { ran.withLock { $0 } }
+    }
+
+    @Test func finalRecordsLastUse() async throws {
+        let clock = ManualClock()
+        let scheduler = AneScheduler(clock: clock.read)
+        #expect(await scheduler.lastUse(of: .ultra) == nil)
+
+        try await scheduler.run(.dictationFinal, engine: .ultra) {}
+        #expect(await scheduler.lastUse(of: .ultra) == clock.now)
+
+        clock.advance(by: .seconds(30))
+        try await scheduler.run(.dictationFinal, engine: .ultra) {}
+        #expect(await scheduler.lastUse(of: .ultra) == clock.now)
+        #expect(await scheduler.lastUse(of: .parakeetV2) == nil)
+    }
+}
