@@ -7,14 +7,20 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background service stubs, the design system and the build tooling) and a model store that downloads and checks the speech and cleanup models. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
+> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background services, the design system and the build tooling), a model store that downloads and checks the speech and cleanup models, and an on-device speech recognition service. There is no microphone capture, hotkey or text insertion yet, so you cannot dictate with Halo today (`add-dictation`). Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
 
 ## What exists today
 
 - A native Swift app (AppKit lifecycle, SwiftUI views) with a menu bar item and an empty main window in the Touchstone design language.
-- Two embedded XPC services, `HaloSpeech` and `HaloLLM`, that answer a health ping. They will host speech recognition and the local language model.
-- Pinned ML dependencies linked but not yet used: [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.5 and [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4.
-- A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The models are not used yet, and there is no onboarding screen yet: a developer starts the download (see [Build from source](#build-from-source)).
+- Two embedded XPC services, `HaloSpeech` and `HaloLLM`, that answer a health ping. `HaloSpeech` hosts speech recognition (below); `HaloLLM` will host the local language model.
+- A speech recognition service in `HaloSpeech`, built on [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.5:
+  - Parakeet Ultra loaded on the CPU and Neural Engine (never the GPU) when the app starts, then kept ready for as long as Halo runs. The service checks every model file's SHA-256 again just before it loads it.
+  - English falls back to Parakeet v2 when it is installed, then to Apple's on-device speech recognizer. Japanese and Mandarin go to Apple's recognizer when its language is already installed on the Mac. The service never downloads anything.
+  - Batch transcription for up to 15 seconds of speech and a sliding window for longer dictation, a key-down prewarm, and a scheduler that puts dictation ahead of background work on the Neural Engine.
+  - An explicit language for every dictation (25 European languages, Japanese and Mandarin); there is no automatic language detection.
+  - Today only a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). Microphone capture, hotkeys and the language setting arrive with `add-dictation`.
+- [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4, pinned and linked into `HaloLLM` but not yet used.
+- A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The registry also pins Parakeet v2 (Core ML, English) as an optional fallback that is not part of onboarding. The speech service uses Parakeet Ultra (and v2 when installed); s1-mini is not used yet, and there is no onboarding screen yet: a developer starts the download (see [Build from source](#build-from-source)).
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
 ## Planned features
@@ -50,7 +56,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 
 Halo is designed so your voice and your words never leave your Mac.
 
-- Speech recognition, cleanup, summaries, the assistant and search are planned to run on your Mac. There is no account, no cloud processing and no telemetry.
+- Speech recognition runs on your Mac today, in the `HaloSpeech` service, which never downloads anything and never writes what you said to a log. Cleanup, summaries, the assistant and search are planned to run on your Mac too. There is no account, no cloud processing and no telemetry.
 - The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
 - The only planned network traffic is downloading models you choose, update checks you can turn off, and tools you connect yourself. An Offline switch blocks all of it.
 - Today the only network traffic is a model download that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. A plain launch makes no request.
@@ -103,10 +109,41 @@ log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "
 
 Models go to `~/Library/Application Support/io.github.camkeith.halo/Models` (interim; they move to the app group container in a later change), excluded from Time Machine. An interrupted download resumes when you run the command again, and every launch re-checks the installed files. Release builds have no such argument. To remove the models, quit Halo and delete that folder.
 
-`make test` never touches the network or that folder. Two opt-in suites check the real Hugging Face downloads and the registry pins (about 1.3 MB, never in CI):
+To download Parakeet v2, the optional English fallback (464 MB), in a Debug build:
+
+```sh
+open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloInstallModel parakeet-tdt-v2-coreml
+```
+
+To try the speech service on a recording (Debug builds only; Release builds have none of these arguments), make a 16 kHz mono WAV file and pass it at launch. Halo streams it to `HaloSpeech` at real-time pace and writes the transcript next to the file as `<file>.txt`:
+
+```sh
+say -o /tmp/u.wav --file-format=WAVE --data-format=LEF32@16000 "The quick brown fox jumps over the lazy dog. Please move the design review to Tuesday at three."
+open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloTranscribeFile /tmp/u.wav
+log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "speech"'
+```
+
+`-HaloTranscribeLanguage <code>` picks the language (default `en`; for example `de`, `ja`), and `-HaloTranscribeRepeat <n>` repeats the run, waiting 12 s before each repetition. The log shows which engine served it and one `endOfSpeechToText ms=` line per run, never the text.
+
+Measured end of speech to final text on the dev Mac (Apple M4 Max, 48 GB, macOS 26.1 build 25B78, on AC; an optimized Debug-configuration build, `make build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'`; 12 s idle before each run, then the key-down prewarm; n = 20 each):
+
+| Utterance | p50 | p95 |
+|---|---|---|
+| 6.3 s | 79 ms | 82 ms |
+| 2.8 s | 68 ms | 139 ms |
+
+The budget is length-aware ([synthesis section 7](docs/research/00-synthesis.md#7-performance-budgets)): p50 at most 70 ms up to 3 s and at most 85 ms up to 6.5 s, p95 at most 160 ms up to 15 s, on an M4 Max. Methods and conditions are in `openspec/changes/add-speech-service/design.md` (D13).
+
+`make test` never touches the network or that folder. Two opt-in suites check the real Hugging Face downloads and the registry pins (about 2.3 MB, never in CI):
 
 ```sh
 HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter 'HubNetworkTests|RegistryPinTests'
+```
+
+An opt-in suite runs the installed speech models on audio made with `say` (it needs Parakeet Ultra installed, reads the store without writing to it and never downloads; never in CI):
+
+```sh
+TEST_RUNNER_HALO_MODEL_TESTS=1 make test
 ```
 
 Other targets:
