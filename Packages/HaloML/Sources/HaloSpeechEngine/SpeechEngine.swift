@@ -1,0 +1,195 @@
+import Foundation
+import HaloCore
+import XPC
+import os
+
+/// The speech service's state (add-speech-service D3, D4, D6): which Parakeet models are loaded, which Apple languages
+/// are installed, and the one ANE scheduler. Nothing loads in `init`; loading starts on the first speech request.
+public actor SpeechEngine {
+    private static let parakeetEngines: [SpeechEngineID] = [.ultra, .parakeetV2]
+
+    private var states: [SpeechEngineID: SpeechEngineState] = [.ultra: .notInstalled, .parakeetV2: .notInstalled]
+    private var runners: [SpeechEngineID: any ParakeetRunner] = [:]
+    private var appleLanguages: Set<DictationLanguage> = []
+    private let scheduler: AneScheduler
+    private let loader: ParakeetLoader
+    private let apple: any SpeechRecognizerBackend
+    private let root: URL
+    private let specs: [SpeechEngineID: ModelSpec]
+    private let keepAlive: @Sendable () -> Void
+    private var keptAlive = false
+    private var loadsStarted = false
+    /// The running load sequence; a new one waits for it, so models load one at a time.
+    private var loads: Task<Void, Never>?
+
+    /// `keepAlive` runs once, after the first model is ready; live, it holds an XPC transaction so launchd does not
+    /// idle-exit the service (D3 step 6).
+    public init(
+        loader: @escaping ParakeetLoader = ParakeetBackend.liveLoader,
+        apple: any SpeechRecognizerBackend = AppleSpeechBackend(),
+        clock: @escaping SpeechClock = { .now },
+        root: URL = ModelStoreLocation.defaultRoot(),
+        specs: [SpeechEngineID: ModelSpec] = [
+            .ultra: HaloCore.ModelRegistry.parakeetUltra, .parakeetV2: HaloCore.ModelRegistry.parakeetV2,
+        ],
+        keepAlive: @escaping @Sendable () -> Void = { xpc_transaction_begin() }
+    ) {
+        self.scheduler = AneScheduler(clock: clock)
+        self.loader = loader
+        self.apple = apple
+        self.root = root
+        self.specs = specs
+        self.keepAlive = keepAlive
+    }
+
+    var status: SpeechServiceStatus {
+        SpeechServiceStatus(
+            engines: states, appleLanguages: DictationLanguage.allCases.filter { appleLanguages.contains($0) })
+    }
+
+    /// Refreshes the Apple languages, starts loading every model that is not installed or failed (without waiting
+    /// for it) and returns the status at once. Idempotent: a loading or ready model is not loaded again.
+    public func prepare() async -> SpeechServiceStatus {
+        appleLanguages = await apple.installedLanguages()
+        startLoads()
+        return status
+    }
+
+    /// Starts the load sequence once per process; the responder calls it from `prewarm` and `beginSession`.
+    public func startLoadsIfNeeded() {
+        guard !loadsStarted else { return }
+        startLoads()
+    }
+
+    /// Chooses the session's engine once (D4) and opens a session on it.
+    public func beginSession(
+        language: DictationLanguage
+    ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
+        var engine = route(language)
+        if engine == nil || engine == .appleSpeech {
+            appleLanguages = await apple.installedLanguages()
+            engine = route(language)
+        }
+        guard let engine else { return .failure(.noEngine(language)) }
+        HaloLog.speech.notice(
+            "session begin engine=\(engine.rawValue, privacy: .public) language=\(language.rawValue, privacy: .public)"
+        )
+        if let runner = runners[engine] {
+            let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
+            let session = DictationSession(
+                runner: runner, scheduler: scheduler, engine: engine, language: language,
+                rewarm: { await scheduler.submitBackground(engine: engine, job: job) })
+            return .success((engine, session))
+        }
+        do {
+            return .success((engine, try await apple.makeSession(language: language)))
+        } catch {
+            return .failure(.engineFailed(description: String(describing: error)))
+        }
+    }
+
+    /// Key-down: runs one encoder-only call on the engine that would serve `language`, unless the scheduler is busy
+    /// or the engine ran inside the residency window (D6). Apple needs nothing (its model is out of process).
+    public func prewarm(language: DictationLanguage) async {
+        guard let engine = route(language), let runner = runners[engine] else { return }
+        let ran = await scheduler.submitBackground(engine: engine, job: Self.prewarmJob(runner, engine: engine))
+        HaloLog.speech.notice(
+            "prewarm \(ran ? "run" : "skipped", privacy: .public) engine=\(engine.rawValue, privacy: .public)")
+    }
+
+    private func route(_ language: DictationLanguage) -> SpeechEngineID? {
+        SpeechRouting.engine(
+            for: language, ultra: states[.ultra] ?? .notInstalled, v2: states[.parakeetV2] ?? .notInstalled,
+            appleLanguages: appleLanguages)
+    }
+
+    /// The encoder call inside a `prewarm` signpost interval; a failure is logged with its case only and never
+    /// reaches the caller.
+    private static func prewarmJob(
+        _ runner: any ParakeetRunner, engine: SpeechEngineID
+    ) -> @Sendable () async throws -> Void {
+        {
+            let signposter = HaloLog.signposter
+            let interval = signposter.beginInterval("prewarm", id: signposter.makeSignpostID())
+            defer { signposter.endInterval("prewarm", interval) }
+            do {
+                try await runner.prewarm()
+            } catch {
+                HaloLog.speech.error(
+                    "prewarm failed engine=\(engine.rawValue, privacy: .public) error=\(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+    }
+
+    /// Marks each model that is not installed or failed as loading and loads them in order, Ultra first, after any
+    /// sequence already running.
+    private func startLoads() {
+        loadsStarted = true
+        let pending = Self.parakeetEngines.filter {
+            switch states[$0] {
+            case .notInstalled, .failed, nil: true
+            case .loading, .ready: false
+            }
+        }
+        guard !pending.isEmpty else { return }
+        for engine in pending { transition(engine, to: .loading, reason: "prepare") }
+        let previous = loads
+        loads = Task {
+            await previous?.value
+            for engine in pending { await load(engine) }
+        }
+    }
+
+    /// D3 steps 1 to 5 for one model, inside a `modelLoad` signpost interval.
+    private func load(_ engine: SpeechEngineID) async {
+        guard let spec = specs[engine] else {
+            transition(engine, to: .notInstalled, reason: "no registry entry")
+            return
+        }
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("modelLoad", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("modelLoad", interval) }
+        let start = ContinuousClock.now
+        switch await ParakeetBackend.prepare(spec: spec, engine: engine, root: root, load: loader) {
+        case .notInstalled:
+            transition(engine, to: .notInstalled, reason: "no install directory")
+        case .failed(let description):
+            transition(engine, to: .failed(description: description), reason: description)
+        case .loaded(let runner):
+            do {
+                let prewarm = Self.prewarmJob(runner, engine: engine)
+                let silence = [Float](repeating: 0, count: SpeechAudioFormat.sampleRate)
+                try await scheduler.run(.dictationFinal, engine: engine) {
+                    try await prewarm()
+                    _ = try await runner.transcribe(silence, language: .en)
+                }
+            } catch {
+                let description = "warm-up failed: \(error)"
+                transition(engine, to: .failed(description: description), reason: description)
+                return
+            }
+            runners[engine] = runner
+            let ms = Int((ContinuousClock.now - start) / .milliseconds(1))
+            transition(engine, to: .ready, reason: ms > 1_000 ? "loaded ms=\(ms) compile" : "loaded ms=\(ms)")
+            if !keptAlive {
+                keptAlive = true
+                keepAlive()
+            }
+        }
+    }
+
+    private func transition(_ engine: SpeechEngineID, to state: SpeechEngineState, reason: String) {
+        states[engine] = state
+        let name =
+            switch state {
+            case .notInstalled: "notInstalled"
+            case .loading: "loading"
+            case .ready: "ready"
+            case .failed: "failed"
+            }
+        HaloLog.speech.notice(
+            "model \(engine.rawValue, privacy: .public) state=\(name, privacy: .public) reason=\(reason, privacy: .public)"
+        )
+    }
+}

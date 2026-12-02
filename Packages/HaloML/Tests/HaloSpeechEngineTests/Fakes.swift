@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import HaloCore
 import HaloSpeechEngine
@@ -210,4 +211,54 @@ final class FakeLoader: Sendable {
             return runner
         }
     }
+}
+
+/// A temporary model store with two few-byte test models standing in for Ultra and v2, verified by the real
+/// `ModelVerifier` (add-speech-service D12).
+struct FakeStore {
+    let root: URL
+    let specs: [SpeechEngineID: ModelSpec]
+
+    private static let contents = ["Encoder.mlmodelc/model.mil": "encoder", "parakeet_vocab.json": "{}"]
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "halo-speech-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        func spec(_ name: String) -> ModelSpec {
+            let files = Self.contents.keys.sorted().map { path in
+                let data = Data(Self.contents[path]!.utf8)
+                let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                return ModelFile(path: path, size: Int64(data.count), sha256: digest)
+            }
+            return ModelSpec(
+                id: name, repo: "test/\(name)", revision: String(repeating: "a", count: 40), files: files,
+                license: "test", attribution: "test")
+        }
+        specs = [.ultra: spec("ultra"), .parakeetV2: spec("v2")]
+    }
+
+    func directory(_ engine: SpeechEngineID) -> URL {
+        ModelStoreLocation.installDirectory(for: specs[engine]!, root: root)
+    }
+
+    /// Writes the engine's files into its install directory.
+    func install(_ engine: SpeechEngineID) throws {
+        for (path, text) in Self.contents {
+            let url = directory(engine).appending(path: path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+/// Counts calls of the engine's `keepAlive` hook.
+final class CallCounter: Sendable {
+    let count = Mutex(0)
+
+    var hook: @Sendable () -> Void { { self.count.withLock { $0 += 1 } } }
 }

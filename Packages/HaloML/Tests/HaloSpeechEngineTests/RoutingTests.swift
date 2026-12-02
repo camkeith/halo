@@ -71,4 +71,14 @@ import Testing
             #expect(SpeechRouting.languageHint(for: language) == nil)
         }
     }
+
+    @Test func parakeetRunsOnTheCpuAndNeuralEngineOnly() {
+        #expect(ParakeetBackend.configuration().computeUnits == .cpuAndNeuralEngine)
+    }
+
+    @Test func enginesMapToUltraAndV2Only() {
+        #expect(ParakeetBackend.asrVersion(for: .ultra) == .ultra)
+        #expect(ParakeetBackend.asrVersion(for: .parakeetV2) == .v2)
+        #expect(ParakeetBackend.asrVersion(for: .appleSpeech) == nil)
+    }
 }

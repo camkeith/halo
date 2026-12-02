@@ -1,0 +1,177 @@
+import Foundation
+import HaloCore
+import os
+
+/// The object `HaloSpeech.xpc` exports (add-speech-service D2). NSXPC delivers one connection's messages in order,
+/// one at a time, so session bookkeeping happens synchronously in each callback under a lock and only model work is
+/// asynchronous: appends reach the session in the order sent, and a finish sees every append sent before it.
+public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Sendable {
+    private typealias Opened = Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError>
+
+    /// The one open session.
+    private struct OpenSession: Sendable {
+        let id: String
+        let language: DictationLanguage
+        let audio: AsyncStream<[Float]>.Continuation
+        /// Opens the engine's session, feeds it every chunk in order, and returns it once the stream ends.
+        let consumer: Task<Opened, Never>
+        var invalid = false
+        var samples = 0
+
+        /// Cancels the engine's session once the consumer has handed it over.
+        func cancel() {
+            audio.finish()
+            Task(priority: .userInitiated) {
+                if case .success((_, let session)) = await consumer.value { await session.cancel() }
+            }
+        }
+    }
+
+    private let ping: PingResponder
+    private let engine: SpeechEngine
+    private let open = OSAllocatedUnfairLock<OpenSession?>(initialState: nil)
+
+    public init(ping: PingResponder, engine: SpeechEngine) {
+        self.ping = ping
+        self.engine = engine
+    }
+
+    /// Never starts a load (D3): the launch diagnostic and a test host only ping.
+    public func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
+        ping.ping(withReply: reply)
+    }
+
+    public func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
+        Task {
+            let status = await engine.prepare()
+            reply((try? status.jsonData()) ?? Data())
+        }
+    }
+
+    public func prewarm(language: String) {
+        guard let language = DictationLanguage(rawValue: language) else { return }
+        Task(priority: .userInitiated) {
+            await engine.startLoadsIfNeeded()
+            await engine.prewarm(language: language)
+        }
+    }
+
+    public func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        guard let request = try? SpeechSessionRequest(jsonData: request) else {
+            Self.send(SessionStartOutcome.failed(.engineFailed(description: "bad request")), to: reply)
+            return
+        }
+        let engine = engine
+        let (audio, input) = AsyncStream<[Float]>.makeStream()
+        // Registered before the consumer can reply, so anything the client sends after the reply finds the session.
+        let replaced = open.withLock { open in
+            let replaced = open
+            let consumer = Task<Opened, Never>(priority: .userInitiated) {
+                await engine.startLoadsIfNeeded()
+                let opened = await engine.beginSession(language: request.language)
+                switch opened {
+                case .success((let id, let session)):
+                    Self.send(SessionStartOutcome.started(id), to: reply)
+                    for await chunk in audio { await session.append(chunk) }
+                case .failure(let error):
+                    Self.send(SessionStartOutcome.failed(error), to: reply)
+                }
+                return opened
+            }
+            open = OpenSession(
+                id: request.sessionID.uuidString, language: request.language, audio: input, consumer: consumer)
+            return replaced
+        }
+        replaced?.cancel()
+    }
+
+    public func appendAudio(sessionID: String, samples: Data) {
+        let chunk = try? SpeechAudioFormat.samples(from: samples)
+        open.withLock { open in
+            guard open?.id == sessionID else { return }
+            guard let chunk else {
+                open?.invalid = true
+                return
+            }
+            open?.samples += chunk.count
+            open?.audio.yield(chunk)
+        }
+    }
+
+    public func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let received = ContinuousClock.now
+        let finished = open.withLock { open in
+            guard let session = open, session.id == sessionID else { return nil as OpenSession? }
+            open = nil
+            return session
+        }
+        guard let finished else {
+            Self.send(TranscriptionOutcome.failed(.sessionNotFound), to: reply)
+            return
+        }
+        if finished.invalid {
+            finished.cancel()
+            Self.send(TranscriptionOutcome.failed(.invalidAudio), to: reply)
+            return
+        }
+        if finished.samples == 0 {
+            // No model runs: an Apple session's finish() would finalize in Apple's process (D2).
+            finished.cancel()
+            Task(priority: .userInitiated) {
+                switch await finished.consumer.value {
+                case .success((let engine, _)):
+                    let transcript = Transcript(
+                        text: "", engine: engine, language: finished.language, mode: .batch, audioMilliseconds: 0,
+                        decodeMilliseconds: Self.milliseconds(since: received))
+                    Self.send(TranscriptionOutcome.transcribed(transcript), to: reply)
+                case .failure(let error):
+                    Self.send(TranscriptionOutcome.failed(error), to: reply)
+                }
+            }
+            return
+        }
+        finished.audio.finish()
+        Task(priority: .userInitiated) {
+            let signposter = HaloLog.signposter
+            let interval = signposter.beginInterval("finalPass", id: signposter.makeSignpostID())
+            defer { signposter.endInterval("finalPass", interval) }
+            let outcome: TranscriptionOutcome
+            switch await finished.consumer.value {
+            case .success((let engine, let session)):
+                do {
+                    let (text, mode) = try await session.finish()
+                    let transcript = Transcript(
+                        text: text, engine: engine, language: finished.language, mode: mode,
+                        audioMilliseconds: finished.samples * 1_000 / SpeechAudioFormat.sampleRate,
+                        decodeMilliseconds: Self.milliseconds(since: received))
+                    HaloLog.speech.notice(
+                        "session end engine=\(engine.rawValue, privacy: .public) mode=\(mode.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public) decodeMs=\(transcript.decodeMilliseconds, privacy: .public)"
+                    )
+                    outcome = .transcribed(transcript)
+                } catch {
+                    outcome = .failed(.engineFailed(description: String(describing: error)))
+                }
+            case .failure(let error):
+                outcome = .failed(error)
+            }
+            Self.send(outcome, to: reply)
+        }
+    }
+
+    public func cancelSession(sessionID: String) {
+        let cancelled = open.withLock { open in
+            guard let session = open, session.id == sessionID else { return nil as OpenSession? }
+            open = nil
+            return session
+        }
+        cancelled?.cancel()
+    }
+
+    private static func send(_ message: some SpeechJSONMessage, to reply: @Sendable (Data) -> Void) {
+        reply((try? message.jsonData()) ?? Data())
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        Int((ContinuousClock.now - start) / .milliseconds(1))
+    }
+}

@@ -1,0 +1,158 @@
+import AVFoundation
+@preconcurrency import CoreML
+import FluidAudio
+import Foundation
+import HaloCore
+
+/// What preparing one Parakeet model gave (add-speech-service D3 steps 1 to 3).
+enum ParakeetPreparation {
+    case notInstalled
+    case failed(description: String)
+    case loaded(any ParakeetRunner)
+}
+
+/// Verifies and loads Parakeet Ultra and v2 from the model store, on the CPU and Neural Engine only (D3). All
+/// FluidAudio calls sit here, behind `ParakeetRunner` and `SlidingSession` (K3).
+public enum ParakeetBackend {
+    /// Never `.all`, never the GPU (synthesis D3).
+    public static func configuration() -> MLModelConfiguration {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        return configuration
+    }
+
+    /// The FluidAudio model for an engine; nil for Apple. No engine maps to v3.
+    public static func asrVersion(for engine: SpeechEngineID) -> AsrModelVersion? {
+        switch engine {
+        case .ultra: .ultra
+        case .parakeetV2: .v2
+        case .appleSpeech: nil
+        }
+    }
+
+    /// The live loader: `AsrModels.loadLocal` is synchronous and a first compile takes 11 to 59 s, so it runs on
+    /// `loadQueue`, never on the engine actor or a cooperative-pool thread (D3 step 3).
+    public static let liveLoader: ParakeetLoader = { directory, engine in
+        guard let version = asrVersion(for: engine) else {
+            throw SpeechServiceError.engineFailed(description: "\(engine.rawValue) is not a Parakeet engine")
+        }
+        let models = try await onLoadQueue {
+            try AsrModels.loadLocal(from: directory, version: version, configuration: configuration())
+        }
+        let manager = AsrManager()
+        try await manager.loadModels(models)
+        return FluidAudioRunner(models: models, manager: manager)
+    }
+
+    private static let loadQueue = DispatchQueue(label: "io.github.camkeith.halo.speech.load", qos: .utility)
+
+    private static func onLoadQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            loadQueue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    /// D3 steps 1 to 3 for one model: no install directory gives `.notInstalled`; a verification failure, or a
+    /// `CtcHead.mlmodelc` the manifest does not list (FluidAudio would open it unverified), gives `.failed`; otherwise
+    /// `load` runs exactly once on the verified install directory.
+    static func prepare(
+        spec: ModelSpec, engine: SpeechEngineID, root: URL, load: ParakeetLoader
+    ) async -> ParakeetPreparation {
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return .notInstalled }
+        do {
+            // Hashing about 600 MB takes a fraction of a second warm, longer cold: keep it off the pool too.
+            try await onLoadQueue { try ModelVerifier.verify(spec, in: directory) }
+        } catch {
+            return .failed(description: "verification failed: \(error)")
+        }
+        let ctcHead = "CtcHead.mlmodelc"
+        if FileManager.default.fileExists(atPath: directory.appending(path: ctcHead).path),
+            !spec.files.contains(where: { $0.path.hasPrefix(ctcHead + "/") })
+        {
+            return .failed(description: "unverified \(ctcHead) in the install directory")
+        }
+        do {
+            return .loaded(try await load(directory, engine))
+        } catch {
+            return .failed(description: "load failed: \(error)")
+        }
+    }
+}
+
+/// A loaded Parakeet model: the `AsrModels` and one `AsrManager` for batch passes.
+final class FluidAudioRunner: ParakeetRunner {
+    private let models: AsrModels
+    private let manager: AsrManager
+
+    init(models: AsrModels, manager: AsrManager) {
+        self.models = models
+        self.manager = manager
+    }
+
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> String {
+        // The README's older API is wrong here: the decoder state is fresh per pass and passed inout.
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(
+            samples, decoderState: &state, language: SpeechRouting.languageHint(for: language))
+        return result.text
+    }
+
+    func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
+        let manager = SlidingWindowAsrManager(
+            config: SlidingWindowAsrConfig.default.applying(language: SpeechRouting.languageHint(for: language)))
+        try await manager.loadModels(models)
+        try await manager.startStreaming(source: .microphone)
+        return FluidAudioSlidingSession(manager: manager)
+    }
+
+    /// Runs the encoder once on zero input (D6): every declared input is a zero array of its declared shape and
+    /// type, and `mel_length` is the full mel frame count, as FluidAudio's `declaringFullMelLength` builds it.
+    func prewarm() async throws {
+        guard let encoder = models.encoder else { throw SpeechServiceError.engineFailed(description: "no encoder") }
+        let inputs = encoder.modelDescription.inputDescriptionsByName
+        guard let melShape = inputs["mel"]?.multiArrayConstraint?.shape, melShape.count == 3 else {
+            throw SpeechServiceError.engineFailed(description: "encoder has no 3-d mel input")
+        }
+        var features: [String: MLFeatureValue] = [:]
+        for (name, description) in inputs {
+            guard let constraint = description.multiArrayConstraint else { continue }
+            let array = try MLMultiArray(shape: constraint.shape, dataType: constraint.dataType)
+            array.withUnsafeMutableBytes { bytes, _ in _ = bytes.initializeMemory(as: UInt8.self, repeating: 0) }
+            if name == "mel_length" { array[0] = melShape[2] }
+            features[name] = MLFeatureValue(multiArray: array)
+        }
+        _ = try await encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: features))
+    }
+}
+
+/// FluidAudio's sliding window over 16 kHz mono buffers (D5).
+final class FluidAudioSlidingSession: SlidingSession {
+    private let manager: SlidingWindowAsrManager
+
+    init(manager: SlidingWindowAsrManager) {
+        self.manager = manager
+    }
+
+    func append(_ samples: [Float]) async throws {
+        guard !samples.isEmpty else { return }
+        guard
+            let format = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: Double(SpeechAudioFormat.sampleRate), channels: 1,
+                interleaved: false),
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+            let channel = buffer.floatChannelData?[0]
+        else { throw SpeechServiceError.engineFailed(description: "cannot allocate an audio buffer") }
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        await manager.streamAudio(buffer)
+    }
+
+    func finish() async throws -> String {
+        try await manager.finish()
+    }
+
+    func cancel() async {
+        await manager.cancel()
+    }
+}
