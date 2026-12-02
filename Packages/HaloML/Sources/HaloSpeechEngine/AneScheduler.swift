@@ -48,9 +48,14 @@ public actor AneScheduler {
             running = true
         }
         defer { jobEnded(engine: engine) }
-        return try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask(priority: kind.priority) { try await job() }
-            return try await group.next()!
+        // An unstructured task, not a task group: a group child runs at the caller's priority whatever
+        // `addTask(priority:)` says, so a final submitted from a low-priority XPC call would run low. Awaiting the
+        // task only escalates it, and cancellation is forwarded.
+        let task = Task(priority: kind.priority) { try await job() }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 

@@ -42,8 +42,16 @@ import Testing
 
     @Test func jobsRunAtThePriorityOfTheirKind() async throws {
         let scheduler = AneScheduler()
-        let finalPriority = try await scheduler.run(.dictationFinal, engine: .ultra) { Task.currentPriority }
-        #expect(finalPriority >= .userInitiated)
+        // Submitted from a low-priority task, as a low-QoS XPC call or CI's test runner would: the final still runs
+        // at .userInitiated.
+        // Nothing awaits the low task, so nothing escalates it.
+        let finalPriority = Mutex<TaskPriority?>(nil)
+        Task.detached(priority: .low) {
+            let priority = try await scheduler.run(.dictationFinal, engine: .ultra) { Task.currentPriority }
+            finalPriority.withLock { $0 = priority }
+        }
+        await eventually("final ran") { finalPriority.withLock { $0 } != nil }
+        #expect(try #require(finalPriority.withLock { $0 }) >= .userInitiated)
 
         let backgroundPriority = Mutex<TaskPriority?>(nil)
         let submitted = await scheduler.submitBackground(engine: .parakeetV2) {
