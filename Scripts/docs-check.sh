@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Docs guard run by `make docs-check` (design.md D13). Prints a FAIL line per problem and exits 1
-# if any; a missing README.md or CLAUDE.md is only a WARN. Usage: Scripts/docs-check.sh [root]
+# if any, including a missing README.md or CLAUDE.md. Usage: Scripts/docs-check.sh [root]
 set -uo pipefail
 
 ROOT=${1:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -38,7 +38,7 @@ if [ -f "$ROOT/CLAUDE.md" ]; then
         [ -f "$dir/CLAUDE.md" ] || fail "package $name has no CLAUDE.md"
     done
 else
-    echo "WARN docs-check: CLAUDE.md missing"
+    fail "CLAUDE.md missing"
 fi
 
 # 3. README.md states the pinned Xcode version.
@@ -46,7 +46,7 @@ if [ -f "$ROOT/README.md" ]; then
     version=$(cat "$ROOT/.xcode-version")
     grep -qF "Xcode $version" "$ROOT/README.md" || fail "README.md does not mention Xcode $version"
 else
-    echo "WARN docs-check: README.md missing"
+    fail "README.md missing"
 fi
 
 [ $failed -eq 0 ] && echo "ok docs-check"
