@@ -217,6 +217,8 @@ Checked against upstream on 2026-12-02 (GitHub API, raw manifests, HF API).
 
 `make resolve` creates the real pins in `Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`; task 1.4 records the resulting list here and stops if Xcode resolves anything beyond the probe's four (for example SwiftNIO through `swift-xet`). Not part of this change: mlx-swift-lm 3.31.4 and swift-transformers 1.4.0 (proven earlier, `add-llm-service`); no FluidAudio or MLX change.
 
+- 2026-12-02 (task 1.4): `make resolve` pins in `Package.resolved`: `eventsource` 1.6.1, `fluidaudio` 0.18.5, `mlx-swift` 0.31.4, `swift-asn1` 1.7.6, `swift-crypto` 4.5.2, `swift-huggingface` 1.0.1 (revision `84ced3d4fa31b1bc8c74f420d346f690cb6b0f35`), `swift-numerics` 1.1.1. Nothing beyond the probe's four new pins; `make build` on Xcode 26.0.1 compiled swift-huggingface 1.0.1 and built no `NIOCore` object.
+
 Model pins: D4 (both repos `gated: false`; checked 2026-12-02).
 
 ## Risks / Trade-offs

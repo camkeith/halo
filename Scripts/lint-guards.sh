@@ -46,4 +46,15 @@ report mlConfinement "$(
     grep -rnE --include='*.swift' --exclude-dir=.build "$ML_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloML/'
 )"
 
+# 6. Only the app downloads models (add-model-store design.md D1, D10): no manifest but HaloModels names
+#    swift-huggingface, no Swift file outside Packages/HaloModels imports a HuggingFace module, and no
+#    service imports HaloModels.
+HUB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HuggingFace[A-Za-z]*([.[:space:]]|$)'
+MODELS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloModels([.[:space:]]|$)'
+report hubConfinement "$(
+    grep -HniE 'swift-huggingface' Packages/*/Package.swift | grep -v '^Packages/HaloModels/Package.swift:'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$HUB_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloModels/'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$MODELS_IMPORTS" Services
+)"
+
 exit $failed

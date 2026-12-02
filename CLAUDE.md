@@ -44,6 +44,7 @@ Services/HaloLLM/         XPC service: LLM engine host                          
 Packages/HaloCore/        pure Swift: OSLog loggers, XPC contract, ServiceClient, ServiceHost, ping check     [exists]
 Packages/HaloUI/          generated Touchstone tokens, colors, type styles, bundled fonts, views              [exists]
 Packages/HaloML/          the only package with ML dependencies: HaloLLMEngine (MLX), HaloSpeechEngine (FluidAudio) [stubs]
+Packages/HaloModels/      model store and resource coordination; the only Hugging Face client; app only        [exists]
 Design/                   brand assets and Design/System/tokens.json (source of the generated tokens)          [exists]
 Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check                [exists]
 openspec/                 OpenSpec changes and specs                                                           [exists]
@@ -60,6 +61,7 @@ Dependency rules (enforced by `make lint` where noted):
 
 - `HaloCore` imports no UI, ML, media or system-integration framework and has no package dependencies (lint guards 1 and 2).
 - Only `HaloML` depends on ML packages (lint guard 5). Only `HaloLLM.xpc` links MLX; only `HaloSpeech.xpc` links FluidAudio. The app links neither (`project.yml`). Smoke check 7 keeps MLX's `default.metallib` inside `HaloLLM.xpc`; smoke check 12 rejects FluidAudio symbols in the app and `HaloLLM.xpc`.
+- Only `HaloModels` depends on `swift-huggingface` or imports a `HuggingFace` module, and no service imports `HaloModels`: only the app downloads models (lint guard 6, `hubConfinement`).
 - No literal colors in `App` or `Packages/HaloUI/Sources` outside the generated tokens and `ColorToken.swift`; use `HaloUI` color tokens (lint guard 3).
 - Release entitlements never disable library validation (lint guard 4).
 - Each package has its own `Packages/<name>/CLAUDE.md` with its public types, rules and build commands (required by `make docs-check`; see section 10).
