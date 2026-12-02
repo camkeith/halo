@@ -1,0 +1,12 @@
+import Foundation
+
+/// Where model files come from: `HubModelFileSource` in the app, a fake in tests so `make test` stays offline
+/// (add-model-store design.md D5).
+public protocol ModelFileSource: Sendable {
+    /// Downloads `path` of `repo` at the commit `revision` to `destination`, continuing from partial data an earlier
+    /// attempt kept. `progress` counts the file's bytes.
+    func download(repo: String, revision: String, path: String, to destination: URL, progress: Progress) async throws
+
+    /// Removes every partial or cached download of `repo`, so its next download starts from the first byte.
+    func discardPartialData(repo: String) throws
+}
