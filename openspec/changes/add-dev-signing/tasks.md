@@ -29,11 +29,11 @@ Conventions for every task:
 
 ## 1. Preflight and baselines
 
-- [ ] 1.1 Baseline build. Verify:
+- [x] 1.1 Baseline build. Verify:
   - `git branch --show-current` prints `feature/add-dev-signing`.
   - `git status --short` lists nothing outside `openspec/changes/add-dev-signing/`.
   - `make bootstrap && make build && make smoke` exits 0, and the smoke output has no `FAIL` line.
-- [ ] 1.2 Record the keychain and tool baselines (D2, K2). Run:
+- [x] 1.2 Record the keychain and tool baselines (D2, K2). Run:
   - `mkdir -p $BASE`
   - `LIST > $BASE/list-before.txt`
   - `security default-keychain -d user > $BASE/default-before.txt`

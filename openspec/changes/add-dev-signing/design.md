@@ -241,3 +241,5 @@ No finding was rejected.
 ## Records
 
 Tasks add one dated line here each when they record a measurement.
+
+- 2026-12-02, task 1.2: `/usr/bin/openssl version` prints `LibreSSL 3.3.6`; `xcodebuild -version` prints `Xcode 26.0.1`; `sw_vers -buildVersion` prints `25B78`. The user keychain search list holds one entry, `~/Library/Keychains/login.keychain-db`, which is also the default keychain; `~/Library/Developer/HaloDevSigning` does not exist. The login keychain holds 14 certificates and one code-signing identity, an expired Apple Development certificate (`CSSMERR_TP_CERT_EXPIRED`, 0 valid identities), which this change leaves alone. Task 1.1 baseline: `make bootstrap && make build && make smoke` exits 0 with checks 1 to 12 `ok`.
