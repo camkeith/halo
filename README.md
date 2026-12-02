@@ -7,13 +7,14 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Status: early development.** Today the repository holds the app scaffold: a native app shell, two background service stubs, the design system and the build tooling. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
+> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background service stubs, the design system and the build tooling) and a model store that downloads and checks the speech and cleanup models. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
 
 ## What exists today
 
 - A native Swift app (AppKit lifecycle, SwiftUI views) with a menu bar item and an empty main window in the Touchstone design language.
 - Two embedded XPC services, `HaloSpeech` and `HaloLLM`, that answer a health ping. They will host speech recognition and the local language model.
 - Pinned ML dependencies linked but not yet used: [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.5 and [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4.
+- A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The models are not used yet, and there is no onboarding screen yet: a developer starts the download (see [Build from source](#build-from-source)).
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
 ## Planned features
@@ -52,6 +53,7 @@ Halo is designed so your voice and your words never leave your Mac.
 - Speech recognition, cleanup, summaries, the assistant and search are planned to run on your Mac. There is no account, no cloud processing and no telemetry.
 - The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
 - The only planned network traffic is downloading models you choose, update checks you can turn off, and tools you connect yourself. An Offline switch blocks all of it.
+- Today the only network traffic is a model download that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. A plain launch makes no request.
 - Halo reads the text around your cursor once per dictation, only when you allow it, and does not keep it. It never takes screenshots and never records the screen.
 
 Details and sources: [Privacy model](docs/research/00-synthesis.md#8-privacy-model).
@@ -91,6 +93,21 @@ make run         # builds and opens Halo
 ```
 
 At launch Halo pings both services and logs the round trip (subsystem `io.github.camkeith.halo`).
+
+To download the onboarding models (Parakeet Ultra and s1-mini, about 1.12 GB; keep at least 3 GB free) in a Debug build:
+
+```sh
+open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloInstallOnboardingModels YES
+log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "models"'
+```
+
+Models go to `~/Library/Application Support/io.github.camkeith.halo/Models` (interim; they move to the app group container in a later change), excluded from Time Machine. An interrupted download resumes when you run the command again, and every launch re-checks the installed files. Release builds have no such argument. To remove the models, quit Halo and delete that folder.
+
+`make test` never touches the network or that folder. Two opt-in suites check the real Hugging Face downloads and the registry pins (about 1.3 MB, never in CI):
+
+```sh
+HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter 'HubNetworkTests|RegistryPinTests'
+```
 
 Other targets:
 
