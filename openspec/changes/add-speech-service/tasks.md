@@ -93,6 +93,13 @@ Set `ROOT="$HOME/Library/Application Support/io.github.camkeith.halo/Models"`, `
 - [x] 11.3 Scope and hygiene. Verify: `git status --short` lists only `Packages/HaloCore/` files, `Packages/HaloML/` files, `Packages/HaloModels/CLAUDE.md`, `Packages/HaloModels/Tests/` files (only if task 2.5 had to change one), `Services/HaloSpeech/main.swift`, `App/AppDelegate.swift`, `App/SpeechDebugTrigger.swift`, `project.yml`, `Makefile`, `docs/research/00-synthesis.md`, `README.md`, `CLAUDE.md` and `openspec/changes/add-speech-service/`; `git diff --quiet Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved && echo unchanged` prints `unchanged`; `{ git diff --name-only; git ls-files --others --exclude-standard; } | xargs grep -l $'\xe2\x80\x94' 2>/dev/null` prints nothing (no em dash); `git ls-files --others --exclude-standard | grep -E '\.(wav|caf|aiff|m4a|mlmodelc|bin|mil|gguf)$'` prints nothing; `git status --short openspec/changes/add-app-scaffold .claude/settings.local.json` prints nothing; `test -d "$HOME/Library/Application Support/io.github.camkeith.halo/Models/FluidInference/parakeet-ultra-coreml@95eaa59a39d4394f047a4dc5cce480388a60d1b6" && echo ultra` prints `ultra`.
 - [x] 11.4 Ledger. Verify: every task above is ticked `- [x]`, and design.md has the dated records from tasks 1.2 (if anything moved), 1.4, 2.5, 6.2, 6.4 or 6.5 (if a fallback was used), 8.4 (if the setting did not reach FluidAudio), 9.1, 9.2, 9.3, 9.4.
 
+## 12. Review fixes
+
+- [x] 12.1 Spec scenario "Back-to-back dictations" uses 1 second, inside the 2 s window (D6). Verify: `grep -c 'Ultra ran 1 second ago' openspec/changes/add-speech-service/specs/speech-service/spec.md` prints 1.
+- [x] 12.2 Failure descriptions are logged only with `privacy: .private`; the public reason is a fixed class (D9). Verify: `grep -n 'reason: description' Packages/HaloML/Sources/HaloSpeechEngine/SpeechEngine.swift` prints nothing.
+- [x] 12.3 In-session re-warms run at `.userInitiated` and none starts once `finishSession` has arrived (D6, D7). Verify: `SpeechEngineTests.rewarmRunsAtUserInitiatedAndNeverOnceTheSessionIsFinishing` passes in `make test`.
+- [x] 12.4 Re-run `make lint`, `make build`, `make smoke`, `make test`, `make docs-check` and `openspec validate add-speech-service --strict`. Verify: all exit 0.
+
 ## Workflow follow-up
 
 - The lead commits with explicit paths (suggested: `feat: add speech service with parakeet ultra and fallbacks`), opens a pull request into `develop` after an independent review, and archives the change after merge so `openspec/specs/speech-service/spec.md` exists.

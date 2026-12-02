@@ -22,7 +22,7 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechServiceResponder.swift` | `SpeechServiceResponder`, the `@objc` object `HaloSpeech.xpc` exports for `HaloSpeechServiceXPC`: one open session, appends in order, `finishSession` in the `finalPass` signpost. `ping` never starts a load |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechRouting.swift` | `SpeechRouting`: the engine for a language (English Ultra, v2, Apple; de, fr, es, pt, it Ultra, Apple; other Ultra languages Ultra only; ja and zh Apple only), the Apple locale per language, and the FluidAudio language hint (none for fr, ja, zh) |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/AneScheduler.swift` | `AneScheduler` (actor) and `AneJobKind` (`dictationFinal`, `background`): one Core ML job at a time, finals before background jobs, background dropped when busy or inside the 2 s `residencyWindow` |
-| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/DictationSession.swift` | internal Parakeet session: batch up to 15 s (240,000 samples), promoted to a sliding window beyond; while in batch mode each append asks for a re-warm, which the scheduler runs at most once per 2 s window (D6) |
+| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/DictationSession.swift` | internal Parakeet session: batch up to 15 s (240,000 samples), promoted to a sliding window beyond; while in batch mode each append asks for a re-warm (at `.userInitiated`, none once `finishSession` has arrived), which the scheduler runs at most once per 2 s window (D6) |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/ParakeetBackend.swift` | `ParakeetBackend`: `configuration()` (`.cpuAndNeuralEngine`), `asrVersion(for:)` (`.ultra` or `.v2`, never `.v3`), `liveLoader`; re-verifies the install directory with `ModelVerifier` before every load and rejects an unlisted `CtcHead.mlmodelc`; the only file that calls FluidAudio's ASR API |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/AppleSpeechBackend.swift` | `AppleSpeechBackend`: `SpeechTranscriber` for locales whose asset is already installed; never downloads or reserves an asset |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechBackends.swift` | the test seams: `TranscriptionSession`, `ParakeetRunner`, `SlidingSession`, `SpeechRecognizerBackend`, `ParakeetLoader`, `SpeechClock` |
@@ -40,9 +40,9 @@ The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1
 
 - Load only from verified store directories: the engine computes each install directory itself with `ModelStoreLocation.installDirectory(for:root:)` from `HaloCore`'s `ModelRegistry`, and re-verifies it with `HaloCore`'s `ModelVerifier` in the service immediately before loading (add-speech-service D3, deciding add-model-store open question 1). No model path crosses XPC, and the service never downloads.
 - CPU and Neural Engine only (`.cpuAndNeuralEngine`); never `.all`, never the GPU for ASR. Never Parakeet v3.
-- Call `SpeechLibraryLogging.apply()` before anything touches FluidAudio. Halo's own speech lines are `.notice` with `privacy: .public` values and never contain transcript text, its length, or audio.
+- Call `SpeechLibraryLogging.apply()` before anything touches FluidAudio. Halo's own speech lines are `.notice` with `privacy: .public` values and never contain transcript text, its length, or audio. A failed model's error description (it can name the install path) is logged only with `privacy: .private`.
 - Apple speech assets are never downloaded or reserved here; the service uses only locales already installed.
-- Core ML work on the Parakeet models goes through `AneScheduler`.
+- Core ML work on the Parakeet models goes through `AneScheduler`, except the chunk decodes a sliding-window session runs while it streams (add-speech-service D7).
 
 ## Dependency rules
 

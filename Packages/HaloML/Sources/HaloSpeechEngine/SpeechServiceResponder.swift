@@ -15,6 +15,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let audio: AsyncStream<[Float]>.Continuation
         /// Opens the engine's session, feeds it every chunk in order, and returns it once the stream ends.
         let consumer: Task<Opened, Never>
+        /// Set when `finishSession` arrives, so the appends it drains start no re-warm (D7).
+        let finishing: OSAllocatedUnfairLock<Bool>
         var invalid = false
         var samples = 0
 
@@ -63,12 +65,14 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
         let engine = engine
         let (audio, input) = AsyncStream<[Float]>.makeStream()
+        let finishing = OSAllocatedUnfairLock(initialState: false)
         // Registered before the consumer can reply, so anything the client sends after the reply finds the session.
         let replaced = open.withLock { open in
             let replaced = open
             let consumer = Task<Opened, Never>(priority: .userInitiated) {
                 await engine.startLoadsIfNeeded()
-                let opened = await engine.beginSession(language: request.language)
+                let opened = await engine.beginSession(
+                    language: request.language, finishing: { finishing.withLock { $0 } })
                 switch opened {
                 case .success((let id, let session)):
                     Self.send(SessionStartOutcome.started(id), to: reply)
@@ -79,7 +83,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                 return opened
             }
             open = OpenSession(
-                id: request.sessionID.uuidString, language: request.language, audio: input, consumer: consumer)
+                id: request.sessionID.uuidString, language: request.language, audio: input, consumer: consumer,
+                finishing: finishing)
             return replaced
         }
         replaced?.cancel()
@@ -130,6 +135,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             }
             return
         }
+        finished.finishing.withLock { $0 = true }
         finished.audio.finish()
         Task(priority: .userInitiated) {
             let signposter = HaloLog.signposter

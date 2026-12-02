@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import HaloSpeechEngine
@@ -180,6 +181,31 @@ import Testing
         await session.append(chunk)
         try await Task.sleep(for: .milliseconds(50))
         #expect(ultra.calls.withLock { $0.prewarmCount } == 2)
+        await session.cancel()
+    }
+
+    @Test func rewarmRunsAtUserInitiatedAndNeverOnceTheSessionIsFinishing() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let finishing = Mutex(true)
+        let (_, session) = try await engine.beginSession(
+            language: .en, finishing: { finishing.withLock { $0 } }
+        ).get()
+        let chunk = [Float](repeating: 0, count: 1_600)
+
+        clock.advance(by: .seconds(2))
+        await session.append(chunk)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
+
+        finishing.withLock { $0 = false }
+        await session.append(chunk)
+        await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
+        let priority = ultra.calls.withLock { $0.prewarmPriorities.last }
+        #expect(priority.map { $0 >= .userInitiated } == true)
         await session.cancel()
     }
 }

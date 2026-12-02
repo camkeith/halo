@@ -61,9 +61,10 @@ public actor SpeechEngine {
         startLoads()
     }
 
-    /// Chooses the session's engine once (D4) and opens a session on it.
+    /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
+    /// no re-warm, so the final does not queue behind one (D7).
     public func beginSession(
-        language: DictationLanguage
+        language: DictationLanguage, finishing: @escaping @Sendable () -> Bool = { false }
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
         var engine = route(language)
         if engine == nil || engine == .appleSpeech {
@@ -78,7 +79,10 @@ public actor SpeechEngine {
             let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
             let session = DictationSession(
                 runner: runner, scheduler: scheduler, engine: engine, language: language,
-                rewarm: { await scheduler.submitBackground(engine: engine, job: job) })
+                rewarm: {
+                    guard !finishing() else { return }
+                    await scheduler.submitBackground(engine: engine, priority: .userInitiated, job: job)
+                })
             return .success((engine, session))
         }
         do {
@@ -155,7 +159,7 @@ public actor SpeechEngine {
         case .notInstalled:
             transition(engine, to: .notInstalled, reason: "no install directory")
         case .failed(let description):
-            transition(engine, to: .failed(description: description), reason: description)
+            transition(engine, to: .failed(description: description), reason: "prepare failed")
         case .loaded(let runner):
             do {
                 let prewarm = Self.prewarmJob(runner, engine: engine)
@@ -165,8 +169,7 @@ public actor SpeechEngine {
                     _ = try await runner.transcribe(silence, language: .en)
                 }
             } catch {
-                let description = "warm-up failed: \(error)"
-                transition(engine, to: .failed(description: description), reason: description)
+                transition(engine, to: .failed(description: "warm-up failed: \(error)"), reason: "warm-up failed")
                 return
             }
             runners[engine] = runner
@@ -179,6 +182,8 @@ public actor SpeechEngine {
         }
     }
 
+    /// Logs the state and a fixed `reason` publicly; a failure's description (which can name the install path) only
+    /// privately.
     private func transition(_ engine: SpeechEngineID, to state: SpeechEngineState, reason: String) {
         states[engine] = state
         let name =
@@ -192,5 +197,9 @@ public actor SpeechEngine {
         HaloLog.speech.notice(
             "model \(engine.rawValue, privacy: .public) id=\(id, privacy: .public) state=\(name, privacy: .public) reason=\(reason, privacy: .public)"
         )
+        if case .failed(let description) = state {
+            HaloLog.speech.notice(
+                "model \(engine.rawValue, privacy: .public) failure=\(description, privacy: .private)")
+        }
     }
 }

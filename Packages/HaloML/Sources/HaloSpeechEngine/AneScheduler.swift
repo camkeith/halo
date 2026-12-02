@@ -54,14 +54,17 @@ public actor AneScheduler {
         }
     }
 
-    /// Starts `job` at `.utility` unless the scheduler is busy or `engine` is still resident; returns false when
+    /// Starts `job` at `priority` unless the scheduler is busy or `engine` is still resident; returns false when
     /// dropped. A failure of `job` is the submitter's to log.
     @discardableResult
-    public func submitBackground(engine: SpeechEngineID, job: @escaping @Sendable () async throws -> Void) -> Bool {
+    public func submitBackground(
+        engine: SpeechEngineID, priority: TaskPriority = .utility,
+        job: @escaping @Sendable () async throws -> Void
+    ) -> Bool {
         guard !running else { return false }
         if let last = lastUses[engine], now() - last < Self.residencyWindow { return false }
         running = true
-        Task(priority: AneJobKind.background.priority) {
+        Task(priority: priority) {
             try? await job()
             self.jobEnded(engine: engine)
         }
