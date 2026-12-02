@@ -1,0 +1,133 @@
+import Foundation
+import HaloCore
+import HaloSpeechEngine
+import Testing
+
+/// The responder behind a real in-process `NSXPCConnection`, with fake engines (add-speech-service D2, D12).
+@Suite(.timeLimit(.minutes(1))) struct SpeechServiceResponderTests {
+    /// The fake Ultra's text: the sample count and an order-sensitive checksum of each 160-sample chunk's first sample.
+    static func fakeText(_ samples: [Float]) -> String {
+        var checksum = 0.0
+        for (position, index) in stride(from: 0, to: samples.count, by: 160).enumerated() {
+            checksum += Double(position + 1) * Double(samples[index])
+        }
+        return "\(samples.count) \(Int(checksum))"
+    }
+
+    let store: FakeStore
+    let runner = FakeRunner(text: SpeechServiceResponderTests.fakeText)
+    let loader: FakeLoader
+    let apple = FakeAppleBackend(languages: [.ja])
+    let responder: SpeechServiceResponder
+    let delegate: ServiceListenerDelegate
+    let listener: NSXPCListener
+    let client: SpeechServiceClient
+
+    init() throws {
+        store = try FakeStore()
+        try store.install(.ultra)
+        loader = FakeLoader(runners: [.ultra: runner])
+        let engine = SpeechEngine(
+            loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {})
+        responder = SpeechServiceResponder(
+            ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine)
+        delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        listener = NSXPCListener.anonymous()
+        listener.delegate = delegate
+        listener.resume()
+        client = SpeechServiceClient(endpoint: listener.endpoint)
+    }
+
+    private func tearDown() {
+        listener.invalidate()
+        store.remove()
+    }
+
+    /// Calls `prepare` until the fake Ultra is ready.
+    private func ultraReady() async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await client.prepare().engines[.ultra] != .ready {
+            #expect(ContinuousClock.now < deadline, "ultra never became ready")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func begin(_ language: DictationLanguage) async throws -> (UUID, SpeechEngineID) {
+        let id = UUID()
+        return (id, try await client.beginSession(SpeechSessionRequest(sessionID: id, language: language)))
+    }
+
+    @Test func pingAnswersOnTheSpeechInterfaceAndLoadsNothing() async throws {
+        defer { tearDown() }
+        let reply = try await ServiceClient(kind: .speech, endpoint: listener.endpoint).ping()
+        #expect(reply.kind == .speech)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loads.withLock { $0.isEmpty })
+    }
+
+    @Test func roundTripKeepsEveryChunkInOrder() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (id, engine) = try await begin(.en)
+        #expect(engine == .ultra)
+        var sent: [Float] = []
+        for index in 0..<200 {
+            let chunk = [Float](repeating: Float(index), count: 160)
+            sent += chunk
+            await client.appendAudio(sessionID: id, samples: chunk)
+        }
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.text == Self.fakeText(sent))
+        #expect(transcript.text.hasPrefix("32000 "))
+        #expect(transcript.engine == .ultra)
+        #expect(transcript.language == .en)
+        #expect(transcript.mode == .batch)
+        #expect(transcript.audioMilliseconds == 2_000)
+        #expect(transcript.decodeMilliseconds >= 0)
+        let finalPriority = runner.calls.withLock { $0.transcribePriorities.last }
+        #expect(finalPriority.map { $0 >= .userInitiated } == true)
+    }
+
+    @Test func unknownSessionIsNotFound() async throws {
+        defer { tearDown() }
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: UUID())
+        }
+    }
+
+    @Test func oddLengthChunkMakesFinishInvalidAudio() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (id, _) = try await begin(.en)
+        // The client only sends whole samples; deliver the 6-byte chunk straight to the responder.
+        responder.appendAudio(sessionID: id.uuidString, samples: Data(count: 6))
+        await #expect(throws: SpeechServiceError.invalidAudio) {
+            try await client.finishSession(sessionID: id)
+        }
+    }
+
+    @Test func secondBeginCancelsTheFirstSession() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let (first, _) = try await begin(.en)
+        let (second, _) = try await begin(.en)
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: first)
+        }
+        await client.cancelSession(sessionID: second)
+    }
+
+    @Test func emptyAppleSessionReturnsEmptyTextWithoutFinishing() async throws {
+        defer { tearDown() }
+        let (id, engine) = try await begin(.ja)
+        #expect(engine == .appleSpeech)
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.text.isEmpty)
+        #expect(transcript.engine == .appleSpeech)
+        #expect(transcript.language == .ja)
+        let session = try #require(apple.sessions.withLock { $0.first })
+        await eventually("apple session cancelled") { session.calls.withLock { $0.cancelled } }
+        #expect(session.calls.withLock { $0.finished } == false)
+    }
+}

@@ -1,0 +1,264 @@
+import CryptoKit
+import Foundation
+import HaloCore
+import HaloSpeechEngine
+import Synchronization
+import Testing
+
+/// Blocks callers of `wait()` until `open()`.
+final class Gate: Sendable {
+    private let state = Mutex<(isOpen: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = state.withLock { state in
+                if state.isOpen { return true }
+                state.waiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let waiters = state.withLock { state in
+            state.isOpen = true
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+}
+
+/// Polls `condition` for up to five seconds and records an issue if it never holds.
+func eventually(
+    _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: @Sendable () async -> Bool
+) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        if await condition() { return }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record(comment, sourceLocation: sourceLocation)
+}
+
+/// A clock that moves only when the test says so.
+final class ManualClock: Sendable {
+    private let start = ContinuousClock.now
+    private let offset = Mutex<Duration>(.zero)
+
+    var now: ContinuousClock.Instant { start + offset.withLock { $0 } }
+
+    var read: SpeechClock { { self.now } }
+
+    func advance(by duration: Duration) {
+        offset.withLock { $0 += duration }
+    }
+}
+
+struct FakeError: Error {}
+
+/// Records every call; `transcribeGate` and `prewarmGate` block those calls until opened.
+final class FakeRunner: ParakeetRunner {
+    struct Calls {
+        var batchInputs: [[Float]] = []
+        var batchLanguages: [DictationLanguage] = []
+        var transcribePriorities: [TaskPriority] = []
+        var prewarmCount = 0
+        var prewarmPriorities: [TaskPriority] = []
+        var slidingSessions: [FakeSlidingSession] = []
+    }
+
+    let calls = Mutex(Calls())
+    let transcribeGate: Gate?
+    let prewarmGate: Gate?
+    let text: @Sendable ([Float]) -> String
+
+    init(
+        transcribeGate: Gate? = nil, prewarmGate: Gate? = nil,
+        text: @escaping @Sendable ([Float]) -> String = { _ in "fake text" }
+    ) {
+        self.transcribeGate = transcribeGate
+        self.prewarmGate = prewarmGate
+        self.text = text
+    }
+
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> String {
+        let priority = Task.currentPriority
+        calls.withLock {
+            $0.batchInputs.append(samples)
+            $0.batchLanguages.append(language)
+            $0.transcribePriorities.append(priority)
+        }
+        await transcribeGate?.wait()
+        return text(samples)
+    }
+
+    func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
+        let session = FakeSlidingSession(language: language)
+        calls.withLock { $0.slidingSessions.append(session) }
+        return session
+    }
+
+    func prewarm() async throws {
+        let priority = Task.currentPriority
+        calls.withLock {
+            $0.prewarmCount += 1
+            $0.prewarmPriorities.append(priority)
+        }
+        await prewarmGate?.wait()
+    }
+}
+
+/// Records every sample in order, its language, cancellation and the priority of `finish()`.
+final class FakeSlidingSession: SlidingSession {
+    struct Calls {
+        var samples: [Float] = []
+        var finishPriority: TaskPriority?
+        var cancelled = false
+    }
+
+    let language: DictationLanguage
+    let calls = Mutex(Calls())
+
+    init(language: DictationLanguage) {
+        self.language = language
+    }
+
+    func append(_ samples: [Float]) async throws {
+        calls.withLock { $0.samples += samples }
+    }
+
+    func finish() async throws -> String {
+        let priority = Task.currentPriority
+        return calls.withLock {
+            $0.finishPriority = priority
+            return "sliding \($0.samples.count)"
+        }
+    }
+
+    func cancel() async {
+        calls.withLock { $0.cancelled = true }
+    }
+}
+
+/// The Apple seam with a fixed set of installed languages.
+final class FakeAppleBackend: SpeechRecognizerBackend {
+    let languages: Set<DictationLanguage>
+    let sessions = Mutex<[FakeAppleSession]>([])
+
+    init(languages: Set<DictationLanguage>) {
+        self.languages = languages
+    }
+
+    func installedLanguages() async -> Set<DictationLanguage> {
+        languages
+    }
+
+    func makeSession(language: DictationLanguage) async throws -> any TranscriptionSession {
+        let session = FakeAppleSession(language: language)
+        sessions.withLock { $0.append(session) }
+        return session
+    }
+}
+
+final class FakeAppleSession: TranscriptionSession {
+    struct Calls {
+        var samples: [Float] = []
+        var finished = false
+        var cancelled = false
+    }
+
+    let language: DictationLanguage
+    let calls = Mutex(Calls())
+
+    init(language: DictationLanguage) {
+        self.language = language
+    }
+
+    func append(_ samples: [Float]) async {
+        calls.withLock { $0.samples += samples }
+    }
+
+    func finish() async throws -> (text: String, mode: TranscriptionMode) {
+        calls.withLock { $0.finished = true }
+        return ("apple text", .batch)
+    }
+
+    func cancel() async {
+        calls.withLock { $0.cancelled = true }
+    }
+}
+
+/// Records the directories it is asked to load; returns `runners[engine]`, or throws for `failing` engines.
+final class FakeLoader: Sendable {
+    let runners: [SpeechEngineID: FakeRunner]
+    let failing: Set<SpeechEngineID>
+    let gate: Gate?
+    let loads = Mutex<[(directory: URL, engine: SpeechEngineID)]>([])
+
+    init(runners: [SpeechEngineID: FakeRunner], failing: Set<SpeechEngineID> = [], gate: Gate? = nil) {
+        self.runners = runners
+        self.failing = failing
+        self.gate = gate
+    }
+
+    var load: ParakeetLoader {
+        { directory, engine in
+            self.loads.withLock { $0.append((directory, engine)) }
+            await self.gate?.wait()
+            guard !self.failing.contains(engine), let runner = self.runners[engine] else { throw FakeError() }
+            return runner
+        }
+    }
+}
+
+/// A temporary model store with two few-byte test models standing in for Ultra and v2, verified by the real
+/// `ModelVerifier` (add-speech-service D12).
+struct FakeStore {
+    let root: URL
+    let specs: [SpeechEngineID: ModelSpec]
+
+    private static let contents = ["Encoder.mlmodelc/model.mil": "encoder", "parakeet_vocab.json": "{}"]
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "halo-speech-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        func spec(_ name: String) -> ModelSpec {
+            let files = Self.contents.keys.sorted().map { path in
+                let data = Data(Self.contents[path]!.utf8)
+                let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                return ModelFile(path: path, size: Int64(data.count), sha256: digest)
+            }
+            return ModelSpec(
+                id: name, repo: "test/\(name)", revision: String(repeating: "a", count: 40), files: files,
+                license: "test", attribution: "test")
+        }
+        specs = [.ultra: spec("ultra"), .parakeetV2: spec("v2")]
+    }
+
+    func directory(_ engine: SpeechEngineID) -> URL {
+        ModelStoreLocation.installDirectory(for: specs[engine]!, root: root)
+    }
+
+    /// Writes the engine's files into its install directory.
+    func install(_ engine: SpeechEngineID) throws {
+        for (path, text) in Self.contents {
+            let url = directory(engine).appending(path: path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+/// Counts calls of the engine's `keepAlive` hook.
+final class CallCounter: Sendable {
+    let count = Mutex(0)
+
+    var hook: @Sendable () -> Void { { self.count.withLock { $0 += 1 } } }
+}

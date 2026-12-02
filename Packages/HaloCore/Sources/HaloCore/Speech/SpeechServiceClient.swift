@@ -1,0 +1,124 @@
+import Foundation
+import os
+
+/// The app's typed side of `HaloSpeechServiceXPC` (add-speech-service D2). Errors are `SpeechServiceError` from a
+/// reply, thrown as is, or `ServiceClientError` for the connection. Send `appendAudio` calls from one task, in order.
+public actor SpeechServiceClient {
+    private let endpoint: NSXPCListenerEndpoint?
+    private var connection: NSXPCConnection?
+
+    /// The speech service embedded in the running app.
+    public static func embedded() -> SpeechServiceClient {
+        SpeechServiceClient(endpoint: nil)
+    }
+
+    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+    public init(endpoint: NSXPCListenerEndpoint?) {
+        self.endpoint = endpoint
+    }
+
+    isolated deinit {
+        connection?.invalidate()
+    }
+
+    /// Starts the service's model loads if needed and returns its status at once.
+    public func prepare() async throws -> SpeechServiceStatus {
+        try await request { service, reply in service.prepare(withReply: reply) }
+    }
+
+    /// One way: warms the engine that would serve `language` (key-down).
+    public func prewarm(_ language: DictationLanguage) {
+        proxy()?.prewarm(language: language.rawValue)
+    }
+
+    /// Opens a session; returns the engine chosen for its language.
+    public func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID {
+        let data = try request.jsonData()
+        let outcome: SessionStartOutcome = try await self.request { service, reply in
+            service.beginSession(data, withReply: reply)
+        }
+        switch outcome {
+        case .started(let engine): return engine
+        case .failed(let error): throw error
+        }
+    }
+
+    /// One way: 16 kHz mono samples for an open session.
+    public func appendAudio(sessionID: UUID, samples: [Float]) {
+        proxy()?.appendAudio(sessionID: sessionID.uuidString, samples: SpeechAudioFormat.data(from: samples))
+    }
+
+    /// Ends the session's audio and returns its transcript.
+    public func finishSession(sessionID: UUID) async throws -> Transcript {
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("endOfSpeechToText", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("endOfSpeechToText", interval) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let outcome: TranscriptionOutcome = try await request { service, reply in
+            service.finishSession(sessionID: sessionID.uuidString, withReply: reply)
+        }
+        switch outcome {
+        case .transcribed(let transcript):
+            let ms = (clock.now - start) / .milliseconds(1)
+            HaloLog.speech.notice(
+                "endOfSpeechToText ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public) mode=\(transcript.mode.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public)"
+            )
+            return transcript
+        case .failed(let error):
+            throw error
+        }
+    }
+
+    /// One way: drops an open session.
+    public func cancelSession(sessionID: UUID) {
+        proxy()?.cancelSession(sessionID: sessionID.uuidString)
+    }
+
+    /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption").
+    func connectionInterrupted() {
+        HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
+        proxy()?.prepare { _ in }
+    }
+
+    /// Whether the held connection has an interruption handler; tests read it.
+    var hasInterruptionHandler: Bool { connection?.interruptionHandler != nil }
+
+    private func request<Reply: SpeechJSONMessage & Sendable>(
+        _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
+    ) async throws -> Reply {
+        try await XPCConnection.call(on: activeConnection(), as: (any HaloSpeechServiceXPC).self) { service, finish in
+            send(service) { @Sendable data in
+                do {
+                    finish(.success(try Reply(jsonData: data)))
+                } catch {
+                    finish(.failure(.badReply(description: String(describing: error))))
+                }
+            }
+        }
+    }
+
+    /// A proxy for one-way messages; their failures surface through the connection's handlers.
+    private func proxy() -> (any HaloSpeechServiceXPC)? {
+        activeConnection().remoteObjectProxy as? any HaloSpeechServiceXPC
+    }
+
+    private func activeConnection() -> NSXPCConnection {
+        if let connection { return connection }
+        let connection = XPCConnection.open(
+            kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
+            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+            invalidated: { @Sendable [weak self] id in
+                Task { await self?.connectionInvalidated(id) }
+            })
+        self.connection = connection
+        return connection
+    }
+
+    /// Drops the invalidated connection so the next call reconnects.
+    private func connectionInvalidated(_ id: ObjectIdentifier) {
+        if let connection, ObjectIdentifier(connection) == id {
+            self.connection = nil
+        }
+    }
+}

@@ -1,0 +1,89 @@
+import HaloCore
+
+/// The classes of Core ML work on the Parakeet models (add-speech-service D7). Meeting classes arrive with
+/// `add-meeting-capture`.
+public enum AneJobKind: Sendable {
+    /// Batch finals, a promoted session's `finish()`, load-time warm-up.
+    case dictationFinal
+    /// Prewarm and re-warm.
+    case background
+
+    var priority: TaskPriority {
+        switch self {
+        case .dictationFinal: .userInitiated
+        case .background: .utility
+        }
+    }
+}
+
+/// The one place Halo submits Core ML work for the Parakeet models (D7). One job runs at a time; queued finals run
+/// before queued background jobs, in arrival order; a background job is dropped, never queued, when any job is running
+/// or queued or when its engine was used inside the residency window (D6).
+public actor AneScheduler {
+    /// A use under 2 s ago counts as warm (D6). Not the ANE's 9 to 11 s memory release: in `HaloSpeech.xpc` the
+    /// encoder took 37 ms 2 to 2.8 s after its last call and 60 ms 6.5 s after (task 9.3).
+    public static let residencyWindow: Duration = .seconds(2)
+
+    private let now: SpeechClock
+    private var running = false
+    private var waiting: [(kind: AneJobKind, resume: CheckedContinuation<Void, Never>)] = []
+    private var lastUses: [SpeechEngineID: ContinuousClock.Instant] = [:]
+
+    public init(clock: @escaping SpeechClock = { .now }) {
+        self.now = clock
+    }
+
+    /// When `engine` last finished a job, or nil if it never ran one.
+    public func lastUse(of engine: SpeechEngineID) -> ContinuousClock.Instant? {
+        lastUses[engine]
+    }
+
+    /// Runs `job` after the job in flight and any finals queued before it, at the priority of `kind`.
+    public func run<T: Sendable>(
+        _ kind: AneJobKind, engine: SpeechEngineID, _ job: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        if running {
+            await withCheckedContinuation { waiting.append((kind, $0)) }
+        } else {
+            running = true
+        }
+        defer { jobEnded(engine: engine) }
+        // An unstructured task, not a task group: a group child runs at the caller's priority whatever
+        // `addTask(priority:)` says, so a final submitted from a low-priority XPC call would run low. Awaiting the
+        // task only escalates it, and cancellation is forwarded.
+        let task = Task(priority: kind.priority) { try await job() }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Starts `job` at `priority` unless the scheduler is busy or `engine` is still resident; returns false when
+    /// dropped. A failure of `job` is the submitter's to log.
+    @discardableResult
+    public func submitBackground(
+        engine: SpeechEngineID, priority: TaskPriority = .utility,
+        job: @escaping @Sendable () async throws -> Void
+    ) -> Bool {
+        guard !running else { return false }
+        if let last = lastUses[engine], now() - last < Self.residencyWindow { return false }
+        running = true
+        Task(priority: priority) {
+            try? await job()
+            self.jobEnded(engine: engine)
+        }
+        return true
+    }
+
+    /// Records the engine's use and hands the slot to the first queued final, else the first queued job.
+    private func jobEnded(engine: SpeechEngineID) {
+        lastUses[engine] = now()
+        guard !waiting.isEmpty else {
+            running = false
+            return
+        }
+        let index = waiting.firstIndex { $0.kind == .dictationFinal } ?? 0
+        waiting.remove(at: index).resume.resume()
+    }
+}

@@ -15,7 +15,9 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 
 - **Exists:** the app scaffold (`openspec/changes/add-app-scaffold`): AppKit app with a status item and an empty main window, `HaloSpeech.xpc` and `HaloLLM.xpc` stubs answering a typed ping, packages `HaloCore`, `HaloUI`, `HaloML`, Makefile, lint and docs guards, CI.
 - **Exists:** the model store (`openspec/changes/add-model-store`): `ModelRegistry` pinning Parakeet Ultra and s1-mini by commit, size and SHA-256 (`HaloCore`), the `HaloModels` package with `ModelStore` (resumable verified downloads into `<org>/<name>@<revision>/`) and the app's `ResourceCoordinator` with per-model readiness, which verifies the installed models at launch; a Debug launch argument starts the onboarding downloads (no onboarding UI yet).
-- **Proposed:** `add-project-docs` (these docs), `add-notch-island`.
+- **Exists:** the project docs (`openspec/changes/add-project-docs`): README.md, this file, the package guides and the docs guard (`make docs-check`).
+- **Exists:** the speech service (`openspec/changes/add-speech-service`): the speech contract and `SpeechServiceClient` in `HaloCore`, the engine in `HaloML`'s `HaloSpeechEngine` hosted by `HaloSpeech.xpc`: Parakeet Ultra resident, Parakeet v2 and Apple `SpeechTranscriber` fallbacks, batch and sliding-window ASR, key-down prewarm, an ANE scheduler with dictation priority, an explicit language per session, `latency` signposts; Debug launch arguments transcribe a WAV file (no microphone capture or hotkey yet).
+- **Proposal merged, not yet applied:** `add-notch-island` (depends on `add-floating-bar`).
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
 ## 3. Decided architecture
@@ -23,8 +25,8 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 | Area | Decision |
 |---|---|
 | Language and UI | Swift 6 (strict concurrency, warnings as errors). AppKit lifecycle and windows; SwiftUI views in AppKit hosting; `NSPanel` for the floating bar; TextKit 2 for long transcripts. No Rust, no web views in v1. |
-| Processes | All three processes exist; today the two services only answer a ping, and the roles below are planned except the app's `ResourceCoordinator` model readiness and downloads, which exist. `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache). |
-| ASR (planned) | Parakeet Ultra int8 through FluidAudio on the ANE. Batch on release up to about 15 s, sliding window (11 s chunks, 2 s context) beyond. Fallbacks: Parakeet v2, then Apple `SpeechTranscriber`. Never v3, never ASR on the GPU. |
+| Processes | All three processes exist. `HaloSpeech.xpc` now hosts ASR (Parakeet through FluidAudio, Apple `SpeechTranscriber` fallback); `HaloLLM.xpc` only answers a ping. The app's `ResourceCoordinator` model readiness and downloads exist; the other roles below are planned (VAD, diarization, the cleanup model, MLX models, the database). `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache). |
+| ASR | Exists: Parakeet Ultra int8 through FluidAudio on the CPU and ANE (`.cpuAndNeuralEngine`), loaded once and kept resident in `HaloSpeech.xpc`. Batch on release up to 15 s (240,000 samples), sliding window (11 s chunks, 2 s context) beyond. English falls back to Parakeet v2 (when installed), then Apple `SpeechTranscriber`; Japanese and Mandarin use `SpeechTranscriber` only when the locale is installed. Explicit language per session, no detection. Key-down prewarm and a 2 s re-warm during a hold. Never v3, never ASR on the GPU. Planned: VAD and diarization (`add-meeting-capture`), keyword boosting (`add-personalization`), the persisted language setting (`add-dictation`). |
 | Cleanup (planned) | Rule pre-pass, then s1-mini Q4_K_M on a source-built llama.cpp CPU library, then a guard with rule fallback. Pinned by commit and SHA-256. Rules only for terminals, code editors, Low Power Mode, non-English. Never give the cleanup model a glossary or screen context. |
 | LLM (planned) | mlx-swift-lm in `HaloLLM.xpc`; tier by `hw.memsize`: 8 GB none during calls, 16 GB Qwen3.5-4B, 32 GB Qwen3.5-9B, 48 GB+ Qwen3.6-35B-A3B. Admission control, shedding ladder, interactive work preempts background prefill. |
 | Model swapping | Exists: the pinned store. `Halo.app` downloads Hugging Face files pinned to a commit and SHA-256 into `Models/<org>/<name>@<revision>/` with `swift-huggingface` 1.0.1 (resumable, no token, explicit `huggingface.co` host), checks SHA-256 at download and at each launch, and installs with one rename from staging. Planned: user-chosen models and the per-role qualification gate every model passes before use. |
@@ -40,11 +42,11 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 ```
 App/                      Halo app target: main.swift, AppDelegate, menus, windows, status item, entitlements   [exists]
 AppTests/                 HaloAppTests (hosted by Halo.app)                                                    [exists]
-Services/HaloSpeech/      XPC service: speech engine host                                                      [stub]
+Services/HaloSpeech/      XPC service: speech service (hosts HaloSpeechEngine)                                 [exists]
 Services/HaloLLM/         XPC service: LLM engine host                                                         [stub]
-Packages/HaloCore/        pure Swift: OSLog loggers, XPC contract, ServiceClient, ServiceHost, ping check, model registry, store location, verifier [exists]
+Packages/HaloCore/        pure Swift: OSLog loggers, XPC contracts (ping, speech), ServiceClient, SpeechServiceClient, ServiceHost, ping check, model registry, store location, verifier [exists]
 Packages/HaloUI/          generated Touchstone tokens, colors, type styles, bundled fonts, views              [exists]
-Packages/HaloML/          the only package with ML dependencies: HaloLLMEngine (MLX), HaloSpeechEngine (FluidAudio) [stubs]
+Packages/HaloML/          the only package with ML dependencies: HaloSpeechEngine (FluidAudio) [exists], HaloLLMEngine (MLX) [stub]
 Packages/HaloModels/      model store, Hub downloads and ResourceCoordinator readiness; linked by Halo.app only [exists]
 Design/                   brand assets and Design/System/tokens.json (source of the generated tokens)          [exists]
 Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check                [exists]
@@ -63,6 +65,7 @@ Dependency rules (enforced by `make lint` where noted):
 - `HaloCore` imports no UI, ML, media or system-integration framework and has no package dependencies (lint guards 1 and 2).
 - Only `HaloML` depends on ML packages (lint guard 5). Only `HaloLLM.xpc` links MLX; only `HaloSpeech.xpc` links FluidAudio. The app links neither (`project.yml`). Smoke check 7 keeps MLX's `default.metallib` inside `HaloLLM.xpc`; smoke check 12 rejects FluidAudio symbols in the app and `HaloLLM.xpc`.
 - Only `HaloModels` depends on `swift-huggingface` or imports a `HuggingFace` module, and no service imports `HaloModels`: only the app downloads models (lint guard 6, `hubConfinement`). Only `Halo.app` links `HaloModels` (`project.yml`); the services and `HaloAppTests` do not.
+- Services verify models with `HaloCore`'s `ModelVerifier` immediately before loading and compute their own install paths from `ModelRegistry` and `ModelStoreLocation`; no model path crosses XPC (add-speech-service D3).
 - No literal colors in `App` or `Packages/HaloUI/Sources` outside the generated tokens and `ColorToken.swift`; use `HaloUI` color tokens (lint guard 3).
 - Release entitlements never disable library validation (lint guard 4).
 - Each package has its own `Packages/<name>/CLAUDE.md` with its public types, rules and build commands (required by `make docs-check`; see section 10).
@@ -76,7 +79,7 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 | `make bootstrap` | verify the Xcode version, install the Metal Toolchain and pinned XcodeGen 2.49.0, generate the project |
 | `make generate` | regenerate `Halo.xcodeproj` from `project.yml` (the project is not committed, except `Package.resolved`) |
 | `make resolve` | create or update package pins; all other builds resolve only from `Package.resolved` |
-| `make build` | Debug build into `build/DerivedData` |
+| `make build` | Debug build into `build/DerivedData`; `BUILD_SETTINGS` passes extra build settings, for example `make build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'` for latency measurement (never in CI) |
 | `make run` | build and open the app |
 | `make smoke` | structural checks of the built bundle; run on a plain build, before `make test` |
 | `make test` | full suite through `xcodebuild` (result bundle at `build/Test.xcresult`) |
@@ -90,8 +93,9 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 Rules:
 
 - Use `swift build` or `swift test` only for `Packages/HaloCore`, `Packages/HaloUI` and `Packages/HaloModels`, never for `Packages/HaloML` (MLX needs the Xcode build for its Metal library).
-- Tests never use the network. The only network tests are the opt-in `HubNetworkTests` and `RegistryPinTests` in `HaloModels`, run with `HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter 'HubNetworkTests|RegistryPinTests'` (about 1.3 MB into temporary directories); never set that variable in CI.
-- `make test` runs inside the hosted `Halo.app` (`HaloAppTests` uses `TEST_HOST`). When the app is a test host (`XCTestConfigurationFilePath` is set) it creates no `ResourceCoordinator`, so tests never touch the real model store; model tests pass their own temporary root.
+- Tests never use the network. The only network tests are the opt-in `HubNetworkTests` and `RegistryPinTests` in `HaloModels`, run with `HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter 'HubNetworkTests|RegistryPinTests'` (about 2.3 MB into temporary directories); never set that variable in CI.
+- `make test` runs inside the hosted `Halo.app` (`HaloAppTests` uses `TEST_HOST`). When the app is a test host (`XCTestConfigurationFilePath` is set) it creates no `ResourceCoordinator` and no `SpeechServiceClient`, so tests never touch the real model store and the speech service loads no model; model tests pass their own temporary root.
+- `HaloSpeechEngineTests` runs only through `make test` (it is in `HaloML`). Its real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` reads the installed store (Parakeet Ultra required), never writes or downloads; never set that variable in CI.
 - Run Python as `/usr/bin/python3 -I`.
 - Never sign with `codesign --deep`.
 - MLX compiles take minutes and saturate the CPU; do not run them during latency benchmarks.
@@ -120,10 +124,10 @@ Change names follow the ordered list in the synthesis, section 10 (for example `
 ## 8. Conventions
 
 - **Concurrency:** Swift 6 language mode; actors for services and coordinators; nothing blocks the main thread on the hotkey or insertion path.
-- **Logging:** `HaloLog` (OSLog, subsystem `io.github.camkeith.halo`); never log transcript text, clipboard contents or keys. Use signposts for latency.
+- **Logging:** `HaloLog` (OSLog, subsystem `io.github.camkeith.halo`); never log transcript text, its length, audio, clipboard contents or keys. Use signposts for latency on `HaloLog.signposter` (category `latency`: `prewarm`, `finalPass`, `modelLoad`, `endOfSpeechToText`). FluidAudio's own logger is capped at `.warning` and not mirrored to the console (`SpeechLibraryLogging.apply()` before first use), because its debug lines can contain transcript text.
 - **XPC:** typed contracts in `HaloCore`; services are clients of nothing in the app; PCM and results cross XPC, the database key never does.
 - **Design:** follow `DESIGN.md`. Gold means only "listening" or "provenance". No glow, shimmer or pulse. Colors, type and spacing come from generated tokens; regenerate with `make design`, never edit `Generated/` by hand.
-- **Privacy:** no telemetry, no network call that the user did not enable, no Screen Recording, one AX context read per dictation at most. Anything that leaves the Mac is labelled in the UI.
+- **Privacy:** no telemetry, no network call that the user did not enable, no Screen Recording, one AX context read per dictation at most. Anything that leaves the Mac is labelled in the UI. Transcript text may cross XPC (service to app) but never reaches a log.
 - **Dependencies:** exact version or revision pins; record license and source in the change's `design.md`. GPL and AGPL projects may be studied for techniques but their code must not be copied.
 - **Models:** never bundled; pinned by revision and SHA-256 in `ModelRegistry`; attribution (CC-BY, s1-mini naming clause) shown in About (planned). The store root is interim `~/Library/Application Support/io.github.camkeith.halo/Models` (`add-local-store` moves it to the app group container), spelled only in `ModelStoreLocation.defaultRoot()`; never inside the repository, `~/.cache/huggingface` or `Caches`. Never write inside an install directory: a new revision is a new directory and repair goes through staging.
 - **Tests:** Swift Testing for unit and integration tests; XCTest only for UI and performance tests. Model, GPU and latency tests belong to the planned nightly self-hosted workflow, never to pull-request CI.

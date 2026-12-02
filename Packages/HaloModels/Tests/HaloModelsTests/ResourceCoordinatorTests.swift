@@ -89,8 +89,7 @@ import Testing
     @Test func initialReadinessIsMissingForEveryRegistryModel() {
         let fixture = Fixture()
         let coordinator = ResourceCoordinator(store: fixture.store)
-        #expect(
-            coordinator.readiness == [ModelRegistry.parakeetUltra.id: .missing, ModelRegistry.s1MiniQ4KM.id: .missing])
+        #expect(coordinator.readiness == Dictionary(uniqueKeysWithValues: ModelRegistry.all.map { ($0.id, .missing) }))
     }
 
     @Test func installReportsDownloadingThenReady() async throws {

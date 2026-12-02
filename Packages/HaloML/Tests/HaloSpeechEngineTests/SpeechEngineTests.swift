@@ -1,0 +1,211 @@
+import Foundation
+import HaloCore
+import Synchronization
+import Testing
+
+@testable import HaloSpeechEngine
+
+@Suite(.timeLimit(.minutes(1))) struct SpeechEngineTests {
+    let store: FakeStore
+    let ultra = FakeRunner()
+    let v2 = FakeRunner()
+    let apple = FakeAppleBackend(languages: [.en])
+    let keepAlive = CallCounter()
+    let clock = ManualClock()
+
+    init() throws {
+        store = try FakeStore()
+    }
+
+    private func makeLoader(failing: Set<SpeechEngineID> = [], gate: Gate? = nil) -> FakeLoader {
+        FakeLoader(runners: [.ultra: ultra, .parakeetV2: v2], failing: failing, gate: gate)
+    }
+
+    private func makeEngine(_ loader: FakeLoader) -> SpeechEngine {
+        SpeechEngine(
+            loader: loader.load, apple: apple, clock: clock.read, root: store.root, specs: store.specs,
+            keepAlive: keepAlive.hook)
+    }
+
+    private func state(_ engine: SpeechEngine, _ id: SpeechEngineID) async -> SpeechEngineState? {
+        await engine.status.engines[id]
+    }
+
+    private func failure(_ engine: SpeechEngine, _ id: SpeechEngineID) async -> String? {
+        if case .failed(let description) = await state(engine, id) { return description }
+        return nil
+    }
+
+    private func begin(_ engine: SpeechEngine, _ language: DictationLanguage) async throws -> (
+        SpeechEngineID, any TranscriptionSession
+    ) {
+        try await engine.beginSession(language: language).get()
+    }
+
+    @Test func missingModelIsNotInstalledUntilInstalledAndPreparedAgain() async throws {
+        defer { store.remove() }
+        let loader = makeLoader()
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        await eventually("both models checked") {
+            let (ultra, v2) = (await state(engine, .ultra), await state(engine, .parakeetV2))
+            return ultra == .notInstalled && v2 == .notInstalled
+        }
+        #expect(loader.loads.withLock { $0.isEmpty })
+
+        try store.install(.ultra)
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        #expect(loader.loads.withLock { $0.map(\.engine) } == [.ultra])
+    }
+
+    @Test func flippedByteFailsNamingTheFileAndLoadsNothing() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try Data("encodex".utf8).write(to: store.directory(.ultra).appending(path: "Encoder.mlmodelc/model.mil"))
+        let loader = makeLoader()
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        await eventually("ultra failed") { await failure(engine, .ultra) != nil }
+        #expect(await failure(engine, .ultra)?.contains("Encoder.mlmodelc/model.mil") == true)
+        #expect(loader.loads.withLock { $0.isEmpty })
+    }
+
+    @Test func unlistedCtcHeadFailsAndLoadsNothing() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try FileManager.default.createDirectory(
+            at: store.directory(.ultra).appending(path: "CtcHead.mlmodelc"), withIntermediateDirectories: true)
+        let loader = makeLoader()
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        await eventually("ultra failed") { await failure(engine, .ultra) != nil }
+        #expect(await failure(engine, .ultra)?.contains("CtcHead.mlmodelc") == true)
+        #expect(loader.loads.withLock { $0.isEmpty })
+    }
+
+    @Test func goodInstallLoadsFromItsInstallDirectory() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let loader = makeLoader()
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let expected = ModelStoreLocation.installDirectory(for: store.specs[.ultra]!, root: store.root)
+        #expect(loader.loads.withLock { $0.map(\.directory) } == [expected])
+    }
+
+    @Test func appleServesEnglishWhileUltraLoads() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let gate = Gate()
+        let engine = makeEngine(makeLoader(gate: gate))
+        let status = await engine.prepare()
+        #expect(status.engines[.ultra] == .loading)
+        #expect(status.appleLanguages == [.en])
+        #expect(try await begin(engine, .en).0 == .appleSpeech)
+        gate.open()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+    }
+
+    @Test func v2ServesEnglishWhenUltraFailed() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try store.install(.parakeetV2)
+        let engine = makeEngine(makeLoader(failing: [.ultra]))
+        _ = await engine.prepare()
+        await eventually("v2 ready") { await state(engine, .parakeetV2) == .ready }
+        #expect(await failure(engine, .ultra) != nil)
+        #expect(try await begin(engine, .en).0 == .parakeetV2)
+    }
+
+    @Test func prepareTwiceLoadsEachModelOnceAndKeepsAliveOnce() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try store.install(.parakeetV2)
+        let gate = Gate()
+        let loader = makeLoader(gate: gate)
+        let engine = makeEngine(loader)
+        _ = await engine.prepare()
+        _ = await engine.prepare()
+        #expect(keepAlive.count.withLock { $0 } == 0)
+        gate.open()
+        await eventually("both ready") {
+            let (ultra, v2) = (await state(engine, .ultra), await state(engine, .parakeetV2))
+            return ultra == .ready && v2 == .ready
+        }
+        #expect(loader.loads.withLock { $0.map(\.engine) } == [.ultra, .parakeetV2])
+        #expect(keepAlive.count.withLock { $0 } == 1)
+    }
+
+    @Test func prewarmFollowsTheResidencyWindow() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
+
+        clock.advance(by: .seconds(1))
+        await engine.prewarm(language: .en)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
+
+        clock.advance(by: .seconds(1))
+        await engine.prewarm(language: .en)
+        await eventually("prewarm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
+    }
+
+    @Test func rewarmDuringAHoldFollowsTheWindowAndStopsAfterPromotion() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let (id, session) = try await begin(engine, .en)
+        #expect(id == .ultra)
+        let chunk = [Float](repeating: 0, count: 1_600)
+
+        clock.advance(by: .seconds(1))
+        await session.append(chunk)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
+
+        clock.advance(by: .seconds(1))
+        await session.append(chunk)
+        await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
+
+        await session.append([Float](repeating: 0, count: 240_000))
+        #expect(ultra.calls.withLock { $0.slidingSessions.count } == 1)
+        clock.advance(by: .seconds(12))
+        await session.append(chunk)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 2)
+        await session.cancel()
+    }
+
+    @Test func rewarmRunsAtUserInitiatedAndNeverOnceTheSessionIsFinishing() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let finishing = Mutex(true)
+        let (_, session) = try await engine.beginSession(
+            language: .en, finishing: { finishing.withLock { $0 } }
+        ).get()
+        let chunk = [Float](repeating: 0, count: 1_600)
+
+        clock.advance(by: .seconds(2))
+        await session.append(chunk)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
+
+        finishing.withLock { $0 = false }
+        await session.append(chunk)
+        await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
+        let priority = ultra.calls.withLock { $0.prewarmPriorities.last }
+        #expect(priority.map { $0 >= .userInitiated } == true)
+        await session.cancel()
+    }
+}

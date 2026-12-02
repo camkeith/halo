@@ -136,6 +136,7 @@ schemes:
         - package: HaloCore/HaloCoreTests
         - package: HaloUI/HaloUITests
         - package: HaloModels/HaloModelsTests
+        - package: HaloML/HaloSpeechEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
       environmentVariables:
         HF_TOKEN: halo-test-token

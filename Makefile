@@ -4,6 +4,8 @@ XCODE_VERSION ?= $(shell cat .xcode-version)
 PYTHON ?= /usr/bin/python3
 XCODEGEN := .tools/xcodegen/bin/xcodegen
 CONFIG ?= Debug
+# Extra xcodebuild build settings, for example an optimized Debug build for latency measurement; CI never sets it.
+BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
 
@@ -11,7 +13,7 @@ APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
 	-destination 'platform=macOS,arch=arm64' -derivedDataPath $(DERIVED) \
 	-clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
-	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
+	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO) $(BUILD_SETTINGS)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
 # Packages without a Tests folder drop out of the list.
