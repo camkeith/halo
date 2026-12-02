@@ -26,6 +26,8 @@ public struct MainWindowView: View {
             EmptyStateView()
                 .navigationTitle("Home")
         }
+        // The hosting controller makes this the window's minimum size (design.md R17).
+        .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }
 }
 

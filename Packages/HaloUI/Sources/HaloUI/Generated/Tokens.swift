@@ -77,6 +77,10 @@ public enum HaloTokens {
         public static let inspectorMax: CGFloat = 420
         public static let inspectorMin: CGFloat = 260
         public static let listRow: CGFloat = 48
+        public static let mainWindowHeightIdeal: CGFloat = 680
+        public static let mainWindowHeightMin: CGFloat = 480
+        public static let mainWindowWidthIdeal: CGFloat = 1050
+        public static let mainWindowWidthMin: CGFloat = 720
         public static let paragraphGap: CGFloat = 12
         public static let readingMeasure: CGFloat = 680
         public static let sectionGap: CGFloat = 32
