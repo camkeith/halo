@@ -147,7 +147,7 @@ Every Parakeet pass for an Ultra language other than French SHALL pass that lang
 - **THEN** both passes give FluidAudio the Polish language hint; a French session gives no hint
 
 ### Requirement: Key-down prewarm
-The service SHALL accept a one-way `prewarm` for a language. For a Parakeet engine it SHALL run one encoder-only call when the model has not run for at least 8 seconds, and skip it otherwise. While a batch-mode session is open, the service SHALL repeat that prewarm whenever 8 seconds pass without a model call. A prewarm SHALL never fail or delay the caller.
+The service SHALL accept a one-way `prewarm` for a language. For a Parakeet engine it SHALL run one encoder-only call when the model has not run for at least 2 seconds, and skip it otherwise. While a batch-mode session is open, the service SHALL repeat that prewarm whenever 2 seconds pass without a model call. A prewarm SHALL never fail or delay the caller.
 
 #### Scenario: First dictation after a pause
 - **WHEN** Ultra has been idle for 30 seconds and the client sends `prewarm` for English

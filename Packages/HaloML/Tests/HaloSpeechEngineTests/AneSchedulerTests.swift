@@ -85,11 +85,11 @@ import Testing
         let scheduler = AneScheduler(clock: clock.read)
         try await scheduler.run(.dictationFinal, engine: .ultra) {}
 
-        clock.advance(by: .seconds(3))
+        clock.advance(by: .seconds(1))
         let early = await scheduler.submitBackground(engine: .ultra) {}
         #expect(!early)
 
-        clock.advance(by: .seconds(5))
+        clock.advance(by: .seconds(1))
         let ran = Mutex(false)
         let late = await scheduler.submitBackground(engine: .ultra) { ran.withLock { $0 = true } }
         #expect(late)

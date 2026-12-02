@@ -20,8 +20,9 @@ public enum AneJobKind: Sendable {
 /// before queued background jobs, in arrival order; a background job is dropped, never queued, when any job is running
 /// or queued or when its engine was used inside the residency window (D6).
 public actor AneScheduler {
-    /// The ANE released an idle model after 9.3 to 11.4 s, so a use under 8 s ago counts as resident (D6).
-    public static let residencyWindow: Duration = .seconds(8)
+    /// A use under 2 s ago counts as warm (D6). Not the ANE's 9 to 11 s memory release: in `HaloSpeech.xpc` the
+    /// encoder took 37 ms 2 to 2.8 s after its last call and 60 ms 6.5 s after (task 9.3).
+    public static let residencyWindow: Duration = .seconds(2)
 
     private let now: SpeechClock
     private var running = false

@@ -145,12 +145,12 @@ import Testing
         await eventually("ultra ready") { await state(engine, .ultra) == .ready }
         #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
 
-        clock.advance(by: .seconds(3))
+        clock.advance(by: .seconds(1))
         await engine.prewarm(language: .en)
         try await Task.sleep(for: .milliseconds(50))
         #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
 
-        clock.advance(by: .seconds(5))
+        clock.advance(by: .seconds(1))
         await engine.prewarm(language: .en)
         await eventually("prewarm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
     }
@@ -165,12 +165,12 @@ import Testing
         #expect(id == .ultra)
         let chunk = [Float](repeating: 0, count: 1_600)
 
-        clock.advance(by: .seconds(3))
+        clock.advance(by: .seconds(1))
         await session.append(chunk)
         try await Task.sleep(for: .milliseconds(50))
         #expect(ultra.calls.withLock { $0.prewarmCount } == 1)
 
-        clock.advance(by: .seconds(5))
+        clock.advance(by: .seconds(1))
         await session.append(chunk)
         await eventually("re-warm ran") { ultra.calls.withLock { $0.prewarmCount } == 2 }
 
