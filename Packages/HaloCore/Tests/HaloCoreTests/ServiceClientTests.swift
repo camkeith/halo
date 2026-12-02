@@ -45,4 +45,23 @@ import Testing
         }
         withExtendedLifetime(delegate) {}
     }
+
+    @Test func droppedClientClosesItsConnection() async throws {
+        let delegate = InvalidationCountingDelegate(
+            responder: PingResponder(kind: .llm, version: "1.0", build: "7"))
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+
+        do {
+            let client = ServiceClient(kind: .llm, endpoint: listener.endpoint)
+            _ = try await client.ping()
+        }
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while delegate.invalidations.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(delegate.invalidations.withLock { $0 } == 1)
+        withExtendedLifetime(delegate) {}
+    }
 }

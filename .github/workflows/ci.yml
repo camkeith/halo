@@ -1,0 +1,42 @@
+# Required pull-request check (design.md D13). Every step but the Xcode selection runs make.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode
+        run: |
+          echo "XCODE_VERSION=$(cat .xcode-version)" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - run: make bootstrap
+      - run: make docs-check
+      - run: make lint
+      - run: make test-core
+      - run: make build
+      - run: make smoke
+      - run: make test
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test.xcresult
+          path: build/Test.xcresult

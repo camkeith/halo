@@ -2,6 +2,7 @@ import Foundation
 import os
 
 /// Talks to one embedded service over a lazily created `NSXPCConnection` (design.md D5).
+/// The client owns its connection: releasing the client invalidates it.
 public actor ServiceClient {
     public nonisolated let kind: ServiceKind
     private let endpoint: NSXPCListenerEndpoint?
@@ -21,6 +22,11 @@ public actor ServiceClient {
     private init(kind: ServiceKind) {
         self.kind = kind
         self.endpoint = nil
+    }
+
+    // An activated connection stays open until it is invalidated, even after its last reference is gone.
+    isolated deinit {
+        connection?.invalidate()
     }
 
     public func ping() async throws -> PingReply {

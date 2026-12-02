@@ -14,8 +14,10 @@ XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG)
 	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
+# Packages without a Tests folder drop out of the list.
+SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
-.PHONY: bootstrap generate resolve build run clean test test-core design smoke
+.PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -67,5 +69,20 @@ test:
 test-core:
 	swift test --package-path Packages/HaloCore
 
+# Every check runs even after an earlier one fails; the target fails if any did.
+lint:
+	@status=0; \
+	xcrun swift-format lint --strict --recursive $(SWIFT_PATHS) || status=1; \
+	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
+	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
+	Scripts/lint-guards.sh || status=1; \
+	exit $$status
+
+format:
+	xcrun swift-format format --in-place --recursive $(SWIFT_PATHS)
+
 design:
 	$(PYTHON) -I Scripts/gen-design.py
+
+docs-check:
+	Scripts/docs-check.sh
