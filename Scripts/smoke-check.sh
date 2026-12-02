@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Structural smoke check of a built Halo.app (design.md D12). One ok/FAIL line per check;
-# exits 1 if any check failed. Usage: Scripts/smoke-check.sh <path to Halo.app>
+# exits 1 if any check failed. The configuration selects the expected bundle ids and signer
+# (add-dev-signing design.md D8). Usage: Scripts/smoke-check.sh <path to Halo.app> <Debug|Release>
 set -uo pipefail
 
 ARCHIVO_SHA256=0e094a7d3c7c4c25cf1310c4b30014f1dae9332220b1c2c88f4fa996f0b05053
 MARTIAN_SHA256=c3467843ec1c2574b05fbcfd7147c7bfbcf63ddca8fc2bcb9d117f1bfb1b22e7
 
-if [ $# -ne 1 ] || [ ! -d "$1" ]; then
-    echo "usage: $0 <path to Halo.app>" >&2
+if [ $# -ne 2 ] || [ ! -d "$1" ] || { [ "$2" != Debug ] && [ "$2" != Release ]; }; then
+    echo "usage: $0 <path to Halo.app> <Debug|Release>" >&2
     exit 2
 fi
 APP=${1%/}
+CONFIG=$2
+if [ "$CONFIG" = Debug ]; then BUNDLE_ID=io.github.camkeith.halo.dev; else BUNDLE_ID=io.github.camkeith.halo; fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 XPC="$APP/Contents/XPCServices"
 SPEECH="$XPC/HaloSpeech.xpc"
@@ -43,7 +46,7 @@ report 1 xpc-services "$p"
 
 # 2. Bundle identifiers, and one version and build across all three bundles.
 p=""
-for pair in "$APP=io.github.camkeith.halo" "$SPEECH=io.github.camkeith.halo.speech" "$LLM=io.github.camkeith.halo.llm"; do
+for pair in "$APP=$BUNDLE_ID" "$SPEECH=$BUNDLE_ID.speech" "$LLM=$BUNDLE_ID.llm"; do
     b=${pair%=*} want=${pair##*=}
     got=$(plist "$b" CFBundleIdentifier)
     [ "$got" = "$want" ] || p+="$(basename "$b") id '$got' (want $want); "
@@ -144,5 +147,40 @@ for b in "${bins[@]}"; do
     fi
 done
 report 12 fluidaudio-confinement "$p"
+
+# 13. One signer for the app and both services: all ad hoc, or all one certificate leaf with the
+# designated requirement `identifier "<bundle id>" and certificate leaf = H"<sha1>"`. Release stays
+# ad hoc until add-release-pipeline (add-dev-signing D8).
+p=""
+first=""
+for b in "$APP" "$SPEECH" "$LLM"; do
+    name=$(basename "$b")
+    dr=$(codesign -d -r- "$b" 2>&1 | sed -n 's/^designated => //p')
+    leaf=$(echo "$dr" | sed -nE 's/.*certificate leaf = H"([0-9A-Fa-f]{40})".*/\1/p')
+    # Captured first: with pipefail, grep -q closing the pipe early can fail codesign with SIGPIPE.
+    info=$(codesign -dv "$b" 2>&1)
+    if echo "$info" | grep -qx 'Signature=adhoc'; then
+        signer=adhoc
+    elif [ -n "$leaf" ]; then
+        signer=$(echo "$leaf" | tr 'A-F' 'a-f')
+    else
+        signer=unknown
+    fi
+    if [ "$signer" = unknown ]; then
+        p+="$name signer unknown; "
+        continue
+    fi
+    if [ -z "$first" ]; then
+        first=$signer
+    elif [ "$signer" != "$first" ]; then
+        p+="$name signer $signer differs from $(basename "$APP") $first; "
+    fi
+    [ "$CONFIG" = Release ] && [ "$signer" != adhoc ] && p+="$name not ad hoc in Release; "
+    if [ "$signer" != adhoc ]; then
+        want="identifier \"$(plist "$b" CFBundleIdentifier)\" and certificate leaf = H\"$leaf\""
+        [ "$dr" = "$want" ] || p+="$name requirement '$dr'; "
+    fi
+done
+report 13 signing-identity "$p"
 
 exit "$failed"

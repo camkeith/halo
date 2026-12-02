@@ -109,7 +109,7 @@ Conventions for every task:
 
 ## 3. Build wiring, Debug ids and the smoke check
 
-- [ ] 3.1 Makefile (D3, D4, D8):
+- [x] 3.1 Makefile (D3, D4, D8):
   - Add the targets `dev-signing` (runs `Scripts/dev-signing.sh install`) and `dev-signing-remove` (runs `Scripts/dev-signing.sh remove`) to `.PHONY`, with a one-line comment naming design.md D3.
   - Change `build` and `test` to the D4 recipe: `identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1`, then echo `signing: <hash or ad hoc>`, then `set -x` and the existing `xcodebuild` command plus `$${identity:+CODE_SIGN_IDENTITY=$$identity}`. `test` keeps `rm -rf build/Test.xcresult` and `-resultBundlePath build/Test.xcresult`.
   - Change `smoke` to `Scripts/smoke-check.sh $(APP) $(CONFIG)`.
@@ -120,11 +120,11 @@ Conventions for every task:
   - `make -n test | grep -c 'dev-signing.sh identity Debug'` prints `1`.
   - `make -n build CONFIG=Release | grep -c 'dev-signing.sh identity Release'` prints `1`.
   - `make -n smoke | grep -c 'smoke-check.sh .* Debug'` prints `1`.
-- [ ] 3.2 Debug bundle ids (D5). In `project.yml`, under `settings.configs.Debug` (create it next to the existing `Release` entry), add `HALO_BUNDLE_ID: io.github.camkeith.halo.dev` with a comment citing synthesis section 10 row 2 and design.md D5. Leave the base `HALO_BUNDLE_ID` and every `CODE_SIGN_*` setting unchanged. Run `make generate`. Verify:
+- [x] 3.2 Debug bundle ids (D5). In `project.yml`, under `settings.configs.Debug` (create it next to the existing `Release` entry), add `HALO_BUNDLE_ID: io.github.camkeith.halo.dev` with a comment citing synthesis section 10 row 2 and design.md D5. Leave the base `HALO_BUNDLE_ID` and every `CODE_SIGN_*` setting unchanged. Run `make generate`. Verify:
   - `make build 2>&1 | tee build/dev-signing-3.2.log | tail -1` shows success, and `grep -c '^signing: ad hoc' build/dev-signing-3.2.log` prints `1` (no identity yet).
   - `for b in "$APP" "$SP" "$LL"; do plutil -extract CFBundleIdentifier raw "$b/Contents/Info.plist"; done` prints `io.github.camkeith.halo.dev`, `io.github.camkeith.halo.dev.speech` and `io.github.camkeith.halo.dev.llm`.
   - `git diff project.yml` shows only the added Debug block.
-- [ ] 3.3 Smoke check (D8). In `Scripts/smoke-check.sh`:
+- [x] 3.3 Smoke check (D8). In `Scripts/smoke-check.sh`:
   - **Usage:** require a second argument `Debug` or `Release` (otherwise print the usage and exit 2), and update the header comment and usage line.
   - **Check 2:** expect `io.github.camkeith.halo.dev` in Debug and `io.github.camkeith.halo` in Release, each with `.speech` and `.llm`.
   - **Check 13, `signing-identity`:** as D8 specifies. The signer is `adhoc` (from `codesign -dv` printing `Signature=adhoc`), else the lowercased 40-hex leaf from `codesign -d -r-`, else `unknown`. Problems are reported by bundle basename: unknown signer, differing signers, a non-adhoc signer in Release, and a non-adhoc DR not equal to `identifier "<CFBundleIdentifier>" and certificate leaf = H"<leaf>"`.
@@ -134,7 +134,7 @@ Conventions for every task:
   - `Scripts/smoke-check.sh "$APP"; echo "exit=$?"` prints the usage and `exit=2`.
   - `Scripts/smoke-check.sh "$APP" Release; echo "exit=$?"` prints `FAIL 2 bundle-ids-and-versions` and `exit=1`.
   - `bash -n Scripts/smoke-check.sh` exits 0.
-- [ ] 3.4 Full suite without the identity (D9: what CI sees). Verify:
+- [x] 3.4 Full suite without the identity (D9: what CI sees). Verify:
   - `make lint` exits 0.
   - `make test 2>&1 | tee build/dev-signing-3.4.log` passes per the conventions, and `grep -c '^signing: ad hoc' build/dev-signing-3.4.log` prints `1`.
   - `make build && make smoke` exits 0 with no `FAIL` (rebuild after the test host).
