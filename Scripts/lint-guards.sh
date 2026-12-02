@@ -18,8 +18,9 @@ report() {
     fi
 }
 
-# 1. HaloCore imports no UI, ML, media or system-integration framework.
-IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(AppKit|Cocoa|SwiftUI|UIKit|CoreML|MLX[A-Za-z]*|FluidAudio|AV[A-Za-z]*|CoreAudio[A-Za-z]*|AudioToolbox|Speech|Metal[A-Za-z]*|Carbon)([.[:space:]]|$)'
+# 1. HaloCore imports no UI, ML, media or system-integration framework. The import patterns of guards 1, 5
+#    and 6 accept attributes and a Swift 6 access level (`public import`, `internal import`, ...).
+IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(AppKit|Cocoa|SwiftUI|UIKit|CoreML|MLX[A-Za-z]*|FluidAudio|AV[A-Za-z]*|CoreAudio[A-Za-z]*|AudioToolbox|Speech|Metal[A-Za-z]*|Carbon)([.[:space:]]|$)'
 report haloCoreImports "$(grep -rnE --include='*.swift' "$IMPORTS" Packages/HaloCore/Sources)"
 
 # 2. HaloCore has no package dependencies.
@@ -39,7 +40,7 @@ report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-va
 
 # 5. Only HaloML depends on ML packages: no other manifest names them, project.yml declares no
 #    remote package, and no Swift file outside Packages/HaloML imports them.
-ML_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(MLX[A-Za-z]*|FluidAudio)([.[:space:]]|$)'
+ML_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(MLX[A-Za-z]*|FluidAudio)([.[:space:]]|$)'
 report mlConfinement "$(
     grep -HniE 'mlx-swift|ml-explore|FluidAudio' Packages/*/Package.swift | grep -v '^Packages/HaloML/Package.swift:'
     awk '/^[^[:space:]#]/ { p = ($0 ~ /^packages:/) } p && /^[[:space:]]+(url|github):/ { print FILENAME ":" FNR ":" }' project.yml
@@ -49,8 +50,8 @@ report mlConfinement "$(
 # 6. Only the app downloads models (add-model-store design.md D1, D10): no manifest but HaloModels names
 #    swift-huggingface, no Swift file outside Packages/HaloModels imports a HuggingFace module, and no
 #    service imports HaloModels.
-HUB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HuggingFace[A-Za-z]*([.[:space:]]|$)'
-MODELS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloModels([.[:space:]]|$)'
+HUB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HuggingFace[A-Za-z]*([.[:space:]]|$)'
+MODELS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloModels([.[:space:]]|$)'
 report hubConfinement "$(
     grep -HniE 'swift-huggingface' Packages/*/Package.swift | grep -v '^Packages/HaloModels/Package.swift:'
     grep -rnE --include='*.swift' --exclude-dir=.build "$HUB_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloModels/'

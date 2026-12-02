@@ -66,6 +66,27 @@ import Testing
         }
     }
 
+    @Test func symbolicLinkFolderThrowsNotRegularFile() throws {
+        try withInstalledFiles { directory in
+            let manager = FileManager.default
+            let link = directory.appending(path: "sub")
+            let target = directory.appending(path: "real-sub")
+            try manager.moveItem(at: link, to: target)
+            try manager.createSymbolicLink(at: link, withDestinationURL: target)
+            expectFailure(.notRegularFile(path: "sub/b.json"), in: directory)
+        }
+    }
+
+    @Test func unsearchableFolderThrowsUnreadable() throws {
+        try withInstalledFiles { directory in
+            let manager = FileManager.default
+            let url = directory.appending(path: "sub")
+            try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+            defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
+            expectFailure(.unreadable(path: "sub/b.json"), in: directory)
+        }
+    }
+
     @Test func unreadableFileThrowsUnreadable() throws {
         try withInstalledFiles { directory in
             let manager = FileManager.default

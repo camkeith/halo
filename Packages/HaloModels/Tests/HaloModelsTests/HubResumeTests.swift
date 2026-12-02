@@ -113,12 +113,8 @@ private final class StubHub: URLProtocol, @unchecked Sendable {
             .incompleteBlobPath(repo: Repo.ID(namespace: "halo-test", name: "stub"), kind: .model, etag: StubHub.digest)
         StubHub.state.withLock { $0.partialFile = partialFile }
 
-        setenv("HF_TOKEN", "halo-test-token", 1)
-        setenv("HF_ENDPOINT", "https://example.invalid", 1)
-        defer {
-            unsetenv("HF_TOKEN")
-            unsetenv("HF_ENDPOINT")
-        }
+        // `make test` sets `HF_TOKEN` and `HF_ENDPOINT` for the whole run (`project.yml`, scheme test action), so the
+        // assertions below show both are ignored without changing the environment while other suites run.
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubHub.self]
         let source = HubModelFileSource(root: root, session: URLSession(configuration: configuration))

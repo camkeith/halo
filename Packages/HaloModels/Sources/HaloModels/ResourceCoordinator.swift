@@ -29,10 +29,12 @@ public enum ModelReadiness: Sendable, Equatable {
         self.readiness = Dictionary(uniqueKeysWithValues: models.map { ($0.id, .missing) })
     }
 
-    /// Verifies the installed models, skipping any with an install in flight. Makes no network request.
+    /// Verifies the installed models, skipping any with an install in flight. Makes no network request. Every
+    /// check starts at once, so each model reads `.verifying` from the start instead of `.missing` until its turn.
     public func refresh() async {
-        for spec in models where installs[spec.id] == nil {
-            let state = await verification(of: spec).value
+        let checks = models.filter { installs[$0.id] == nil }.map { ($0, verification(of: $0)) }
+        for (spec, check) in checks {
+            let state = await check.value
             guard installs[spec.id] == nil else { continue }
             switch state {
             case .notInstalled: set(.missing, for: spec.id)
@@ -108,7 +110,8 @@ public enum ModelReadiness: Sendable, Equatable {
         HaloLog.models.notice("\(id, privacy: .public) \(Self.logName(state), privacy: .public)")
     }
 
-    /// The state name, and for a failure its case and repository-relative path. Never a description string.
+    /// The state name, and for a failure its case with the repository-relative path, the byte counts, or the
+    /// error description with the home folder shown as `~` (no token is ever sent, so none can appear).
     private static func logName(_ state: ModelReadiness) -> String {
         switch state {
         case .missing: "missing"
@@ -118,8 +121,12 @@ public enum ModelReadiness: Sendable, Equatable {
         case .failed(.integrity(let error)): "failed integrity \(error)"
         case .failed(.insufficientSpace(let required, let available)):
             "failed insufficientSpace required \(required) available \(available)"
-        case .failed(.download): "failed download"
-        case .failed(.fileSystem): "failed fileSystem"
+        case .failed(.download(let description)): "failed download \(homeAbbreviated(description))"
+        case .failed(.fileSystem(let description)): "failed fileSystem \(homeAbbreviated(description))"
         }
+    }
+
+    private static func homeAbbreviated(_ text: String) -> String {
+        text.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 }

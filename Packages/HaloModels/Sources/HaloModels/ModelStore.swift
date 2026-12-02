@@ -14,7 +14,7 @@ public enum InstalledState: Sendable, Equatable {
 /// never written again. Calls for one spec must not overlap, because both methods may move its directories;
 /// `ResourceCoordinator` runs at most one per spec.
 public struct ModelStore: Sendable {
-    public let root: URL
+    private let root: URL
     private let source: any ModelFileSource
     private let availableCapacity: @Sendable (URL) throws -> Int64
 
@@ -59,8 +59,14 @@ public struct ModelStore: Sendable {
         let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
         let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
 
-        // 1. Already installed and verified.
-        if case .verified(let directory) = checkInstalled(spec) { return directory }
+        // 1. Already installed and verified. A corrupt install that could not be moved to staging would make the
+        //    rename in step 5 fail after a full download, so fail now.
+        switch checkInstalled(spec) {
+        case .verified(let directory): return directory
+        case .corrupt where manager.fileExists(atPath: installDirectory.path):
+            throw ModelStoreFailure.fileSystem(description: "the corrupt install could not be moved to staging")
+        case .corrupt, .notInstalled: break
+        }
 
         // 2. Space for the files not yet verified in staging, plus the margin, before any request.
         let verifiedStaged = Set(
@@ -107,7 +113,20 @@ public struct ModelStore: Sendable {
             onProgress(completed, total)
         }
 
-        // 5. One rename makes the install visible. If another process installed it first, use that one.
+        // 5. Drop staged items the manifest does not list (a repaired install may carry some), then one rename
+        //    makes the install visible. If another process installed it first, use that one.
+        var listed: Set<String> = [""]
+        for file in spec.files {
+            var path = file.path
+            while !path.isEmpty, listed.insert(path).inserted { path = (path as NSString).deletingLastPathComponent }
+        }
+        let entries = manager.enumerator(atPath: staging.path)?.allObjects as? [String] ?? []
+        try fileSystem {
+            for entry in entries
+            where !listed.contains(entry) && listed.contains((entry as NSString).deletingLastPathComponent) {
+                try manager.removeItem(at: staging.appending(path: entry))
+            }
+        }
         do {
             try manager.createDirectory(
                 at: installDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -118,14 +137,18 @@ public struct ModelStore: Sendable {
             }
         }
 
-        // 6. Drop the Hub cache for this repository and an empty staging parent.
+        // 6. Drop the Hub cache for this repository, then each bookkeeping folder that is now empty (`rmdir`
+        //    removes only an empty folder, so another model's install in progress keeps its files).
         try? source.discardPartialData(repo: spec.repo)
-        let stagingParent = staging.deletingLastPathComponent()
-        if (try? manager.contentsOfDirectory(atPath: stagingParent.path))?.isEmpty == true {
-            try? manager.removeItem(at: stagingParent)
+        let hub = ModelStoreLocation.hubCacheDirectory(root: root)
+        for directory in [
+            staging.deletingLastPathComponent(), staging.deletingLastPathComponent().deletingLastPathComponent(),
+            hub.appending(path: ".locks", directoryHint: .isDirectory), hub,
+        ] {
+            _ = rmdir(directory.path)
         }
 
-        // 7.
+        // 7. Return the install directory.
         return installDirectory
     }
 

@@ -16,10 +16,24 @@ public enum ModelIntegrityError: Error, Sendable, Equatable {
 public enum ModelVerifier {
     private static let readSize = 4 * 1024 * 1024
 
-    /// Checks, in order: the file exists, is a regular file and not a symbolic link, has the manifest size,
-    /// and has the manifest SHA-256.
+    /// Checks, in order: the file exists (`ENOENT` or `ENOTDIR` is `missingFile`; any other error, for example
+    /// `EACCES` on a parent folder, is `unreadable`), no folder of its repository-relative path is a symbolic link,
+    /// it is a regular file and not a symbolic link, has the manifest size, and has the manifest SHA-256.
     public static func verifyFile(_ file: ModelFile, at url: URL) throws(ModelIntegrityError) {
-        guard FileManager.default.fileExists(atPath: url.path) else { throw .missingFile(path: file.path) }
+        let manager = FileManager.default
+        do {
+            _ = try manager.attributesOfItem(atPath: url.path)
+        } catch let error as NSError where [ENOENT, ENOTDIR].contains(posixCode(of: error)) {
+            throw .missingFile(path: file.path)
+        } catch {
+            throw .unreadable(path: file.path)
+        }
+        var folder = url.deletingLastPathComponent()
+        for _ in file.path.split(separator: "/").dropLast() {
+            let type = try? manager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType
+            if type == .typeSymbolicLink { throw .notRegularFile(path: file.path) }
+            folder = folder.deletingLastPathComponent()
+        }
 
         var url = url
         url.removeAllCachedResourceValues()
@@ -53,6 +67,10 @@ public enum ModelVerifier {
         for file in spec.files {
             try verifyFile(file, at: directory.appending(path: file.path, directoryHint: .notDirectory))
         }
+    }
+
+    private static func posixCode(of error: NSError) -> Int32 {
+        Int32(truncatingIfNeeded: (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? 0)
     }
 
     private static func sha256(of url: URL) throws -> SHA256.Digest {

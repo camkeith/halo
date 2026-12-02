@@ -127,12 +127,28 @@ Halo SHALL report a model as ready only after every one of its files has passed 
 - **WHEN** an installed model file is replaced by a symbolic link to a file with the right contents
 - **THEN** the check fails for that file
 
+#### Scenario: Folder replaced by a symbolic link
+- **WHEN** a folder inside an installed model is replaced by a symbolic link to a folder with the right files
+- **THEN** the check fails for the files under that folder
+
+#### Scenario: Folder that cannot be searched
+- **WHEN** a folder inside an installed model loses its search permission
+- **THEN** the check reports the files under it as unreadable, not missing
+
 ### Requirement: Repair of a failed install
-When an installed model fails verification, Halo SHALL move its directory out of the install location before reporting the failure, and the next install SHALL download only the files that fail verification.
+When an installed model fails verification, Halo SHALL move its directory out of the install location before reporting the failure, and the next install SHALL download only the files that fail verification. The repaired install SHALL contain only the files the manifest lists. When the directory cannot be moved, the next install SHALL fail with a file system failure before any download.
 
 #### Scenario: One corrupt file
 - **WHEN** an installed model fails verification on one file and an install is requested
 - **THEN** only that file is downloaded and the model becomes ready
+
+#### Scenario: Unlisted files in a corrupt install
+- **WHEN** a corrupt install also holds files the manifest does not list and an install is requested
+- **THEN** the model becomes ready and its install directory holds none of the unlisted files
+
+#### Scenario: Corrupt install that cannot be moved
+- **WHEN** an installed model fails verification and its directory cannot be moved out of the install location
+- **THEN** an install fails with a file system failure and makes no download request
 
 #### Scenario: Install requested during a readiness check
 - **WHEN** an install of a model with one corrupt file is requested while a readiness check of that model is running, or two readiness checks of it overlap before an install
@@ -154,7 +170,7 @@ The app SHALL keep, on its main actor, the readiness of every registry model: mi
 
 #### Scenario: Launch with installed models
 - **WHEN** Halo launches with both onboarding models installed and intact
-- **THEN** each reports verifying and then ready, without any network request
+- **THEN** each reports verifying from the start of the check and then ready, without any network request
 
 #### Scenario: Duplicate request
 - **WHEN** an install is requested twice for the same model before the first finishes

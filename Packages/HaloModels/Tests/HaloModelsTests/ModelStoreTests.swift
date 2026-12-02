@@ -71,6 +71,8 @@ import Testing
 
     @Test func freshInstallRequestsExactlyTheManifestAtThePinnedRevision() async throws {
         let fixture = Fixture()
+        let locks = ModelStoreLocation.hubCacheDirectory(root: fixture.root).appending(path: ".locks")
+        try FileManager.default.createDirectory(at: locks, withIntermediateDirectories: true)
         let progress = ProgressLog()
         let directory = try await fixture.install(progress)
 
@@ -80,6 +82,8 @@ import Testing
         #expect(throws: Never.self) { try ModelVerifier.verify(Self.spec, in: directory) }
         for path in Self.paths { #expect(fixture.exists(directory.appending(path: path))) }
         #expect(!fixture.exists(fixture.staging))
+        #expect(!fixture.exists(fixture.root.appending(path: ".staging")))
+        #expect(!fixture.exists(ModelStoreLocation.hubCacheDirectory(root: fixture.root)))
         #expect(fixture.source.discardedRepos == [Self.spec.repo])
         #expect(progress.last == [Self.spec.totalBytes, Self.spec.totalBytes])
     }
@@ -203,6 +207,13 @@ import Testing
         var data = try Data(contentsOf: url)
         data[0] ^= 0x01
         try data.write(to: url)
+        let extras = ["extra.txt", "junk/x.bin", "sub/extra.bin"]
+        for extra in extras {
+            let extraURL = fixture.installDirectory.appending(path: extra)
+            try FileManager.default.createDirectory(
+                at: extraURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("extra".utf8).write(to: extraURL)
+        }
 
         #expect(await fixture.store.verifyInstalled(Self.spec) == .corrupt(.checksumMismatch(path: bad)))
         #expect(!fixture.exists(fixture.installDirectory))
@@ -211,6 +222,34 @@ import Testing
         _ = try await fixture.install()
         #expect(Array(fixture.source.requestedPaths[firstCount...]) == [bad])
         #expect(await fixture.store.verifyInstalled(Self.spec) == .verified(fixture.installDirectory))
+        for extra in extras + ["junk"] { #expect(!fixture.exists(fixture.installDirectory.appending(path: extra))) }
+    }
+
+    @Test func corruptInstallThatCannotMoveFailsBeforeAnyRequest() async throws {
+        let fixture = Fixture()
+        _ = try await fixture.install()
+        let url = fixture.installDirectory.appending(path: Self.paths[0])
+        var data = try Data(contentsOf: url)
+        data[0] ^= 0x01
+        try data.write(to: url)
+        let stagingParent = fixture.staging.deletingLastPathComponent()
+        let manager = FileManager.default
+        try manager.createDirectory(at: stagingParent, withIntermediateDirectories: true)
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: stagingParent.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stagingParent.path) }
+
+        let firstCount = fixture.source.requests.count
+        do {
+            _ = try await fixture.install()
+            Issue.record("the install should fail")
+        } catch let failure as ModelStoreFailure {
+            guard case .fileSystem = failure else {
+                Issue.record("unexpected failure \(failure)")
+                return
+            }
+        }
+        #expect(fixture.source.requests.count == firstCount)
+        #expect(fixture.exists(fixture.installDirectory))
     }
 
     @Test func symbolicLinkIsCorrupt() async throws {

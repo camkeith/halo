@@ -13,6 +13,10 @@ Defines the reproducible way Halo is generated, built, signed, tested, linted an
 - **WHEN** a Swift file under `Services/HaloLLM/` contains `import HuggingFace`
 - **THEN** `make lint` exits non-zero and prints `FAIL hubConfinement` with that file
 
+#### Scenario: Access-level import
+- **WHEN** a Swift file under `Services/` contains `internal import HaloModels`, or a Swift file outside `Packages/HaloModels` contains `public import HuggingFace`
+- **THEN** `make lint` exits non-zero and prints `FAIL hubConfinement` with that file
+
 #### Scenario: Clean tree
 - **WHEN** only `Packages/HaloModels` names and imports the Hub client
 - **THEN** the guard prints `ok hubConfinement`
