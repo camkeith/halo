@@ -10,8 +10,15 @@ final class MainWindowController {
         let hosting = NSHostingController(rootView: MainWindowView())
         // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
         hosting.sceneBridgingOptions = .all
-        let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // The window must exist before the hosting controller is assigned; NSWindow(contentViewController:)
+        // leaves the title "Untitled" and the window without a toolbar.
+        let window = NSWindow(
+            contentRect: .zero,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
         // After the content is set, so a saved frame replaces the centered one.
