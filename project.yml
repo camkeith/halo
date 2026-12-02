@@ -30,6 +30,8 @@ packages:
     path: Packages/HaloUI
   HaloML:
     path: Packages/HaloML
+  HaloModels:
+    path: Packages/HaloModels
 
 targets:
   Halo:
@@ -48,6 +50,7 @@ targets:
     dependencies:
       - package: HaloCore
       - package: HaloUI
+      - package: HaloModels
       - target: HaloSpeech
       - target: HaloLLM
     settings:
@@ -132,3 +135,8 @@ schemes:
         - HaloAppTests
         - package: HaloCore/HaloCoreTests
         - package: HaloUI/HaloUITests
+        - package: HaloModels/HaloModelsTests
+      # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
+      environmentVariables:
+        HF_TOKEN: halo-test-token
+        HF_ENDPOINT: https://example.invalid

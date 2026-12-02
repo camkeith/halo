@@ -1,17 +1,17 @@
 # HaloCore
 
-Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the logging identity, the XPC contract, and the client and host sides of the service ping. It is the one package every process links, so it stays small and free of UI, ML and media code. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md).
+Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the logging identity, the XPC contract, the client and host sides of the service ping, and the model registry, store location and verifier, which any process can use to check a model before loading it (the app does today; whether the services re-check is decided in `add-speech-service`). It is the one package every process links, so it stays small and free of UI, ML and media code. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md).
 
 ## Manifest
 
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloCore`, targets `HaloCore` and `HaloCoreTests`. Warnings are errors in both targets.
-- No package dependencies. Imports today: `Foundation` and `os` only.
+- No package dependencies. Imports today: `Foundation`, `os` and `CryptoKit` (an Apple framework, used by `ModelVerifier`).
 
 ## Public types that exist today
 
 | Type | File | Role |
 |---|---|---|
-| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm` |
+| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models` |
 | `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`) |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
 | `HaloServiceXPC` | `Sources/HaloCore/ServiceContract.swift` | the `@objc` protocol both services export (`ping(withReply:)`) |
@@ -20,8 +20,13 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 | `ServiceHost` | `Sources/HaloCore/ServiceHost.swift` | `run(kind:)`, the entry point of each service's `main.swift` |
 | `ServiceListenerDelegate`, `PingResponder` | `Sources/HaloCore/ServiceHost.swift` | export the responder on each accepted connection; answer a ping |
 | `ServicePingCheck` | `Sources/HaloCore/ServicePingCheck.swift` | pings a list of clients concurrently and logs each round trip; the app's launch diagnostic |
+| `ModelFile`, `ModelSpec` | `Sources/HaloCore/Models/ModelSpec.swift` | a model pinned to one Hugging Face commit: `id`, `repo` (`org/name`), 40-hex `revision`, files with size and SHA-256, license, attribution, `totalBytes` |
+| `ModelRegistry` | `Sources/HaloCore/Models/ModelRegistry.swift` | the compiled-in pins: `parakeetUltra`, `s1MiniQ4KM`, `onboarding` (both, in that order), `all` |
+| `ModelStoreLocation` | `Sources/HaloCore/Models/ModelStoreLocation.swift` | `defaultRoot()` (interim `~/Library/Application Support/io.github.camkeith.halo/Models`, the only place the root is spelled), `installDirectory`, `stagingDirectory`, `hubCacheDirectory`; creates nothing |
+| `ModelVerifier` | `Sources/HaloCore/Models/ModelVerifier.swift` | `verifyFile(_:at:)` and `verify(_:in:)`: exists (`ENOENT` or `ENOTDIR` is `missingFile`, other errors `unreadable`), no symbolic link in its repository-relative folders, regular file, not a symbolic link, size, then SHA-256 in 4 MiB reads |
+| `ModelIntegrityError` | `Sources/HaloCore/Models/ModelVerifier.swift` | `missingFile`, `notRegularFile`, `unreadable` (any I/O error other than "no such file", for example `EACCES` on a parent folder), `sizeMismatch`, `checksumMismatch`; repo-relative paths |
 
-Tests (Swift Testing) live in `Tests/HaloCoreTests/`: `ContractTests`, `ServiceClientTests`, `ServicePingCheckTests`, with anonymous-listener helpers in `TestListeners.swift`.
+Tests (Swift Testing) live in `Tests/HaloCoreTests/`: `ContractTests`, `ServiceClientTests`, `ServicePingCheckTests`, `RegistryTests`, `ModelStoreLocationTests`, `ModelVerifierTests`, with anonymous-listener helpers in `TestListeners.swift`. The model tests are offline and use temporary directories; none touches the real store root.
 
 ## Dependency rules
 
@@ -30,10 +35,12 @@ Enforced by `Scripts/lint-guards.sh`, which `make lint` runs:
 - Guard 1 (`haloCoreImports`): no Swift file under `Sources/` imports AppKit, Cocoa, SwiftUI, UIKit, CoreML, any `MLX*`, FluidAudio, any `AV*`, any `CoreAudio*`, AudioToolbox, Speech, any `Metal*` or Carbon.
 - Guard 2 (`haloCoreManifest`): `Package.swift` declares no `.package(` dependency.
 - Guard 5 (`mlConfinement`): no file outside `Packages/HaloML` imports MLX or FluidAudio.
+- The import patterns of guards 1, 5 and 6 accept attributes and a Swift 6 access level (`public import`, `internal import`, ...).
 
 Further rules from the root CLAUDE.md:
 
 - Never log transcript text, clipboard contents or keys.
+- Registry pins come from design.md of the change that adds a model (for the onboarding pair, `add-model-store` D4); always a full 40-hex commit with per-file size and SHA-256, never a branch name. Copy the values, never retype them.
 - XPC contracts are typed and live here. PCM and results may cross XPC; the database key (planned, `add-local-store`) never does.
 - `HaloAppTests` imports HaloCore without linking it (`link: false` in `project.yml`); its symbols come from the Halo test host. Do not add a `HaloCore.framework` (smoke check 11 fails on one).
 

@@ -1,0 +1,111 @@
+import Foundation
+import HaloModels
+import Synchronization
+
+/// An offline `ModelFileSource` that serves known bytes per repository-relative path and records every call.
+/// Its state sits behind a `Mutex`, so tests and the store may call it from any task.
+final class FakeModelFileSource: ModelFileSource {
+    struct Request: Equatable, Sendable {
+        let repo: String
+        let revision: String
+        let path: String
+    }
+
+    enum FailurePoint: Sendable {
+        case beforeWriting
+        case afterWritingHalf
+    }
+
+    private struct State {
+        var requests: [Request] = []
+        var discardedRepos: [String] = []
+        var failOnce: [String: FailurePoint] = [:]
+        var wrongBytes: Set<String> = []
+        var held: Set<String> = []
+        var suspended: Set<String> = []
+    }
+
+    private let files: [String: Data]
+    private let state = Mutex(State())
+
+    init(files: [String: Data]) {
+        self.files = files
+    }
+
+    var requests: [Request] { state.withLock { $0.requests } }
+    var requestedPaths: [String] { requests.map(\.path) }
+    var discardedRepos: [String] { state.withLock { $0.discardedRepos } }
+
+    /// The next request for `path` fails with `URLError(.networkConnectionLost)`; later requests succeed.
+    func failOnce(_ path: String, at point: FailurePoint) {
+        state.withLock { $0.failOnce[path] = point }
+    }
+
+    /// Every request for `path` delivers bytes of the right size with the first byte changed.
+    func serveWrongBytes(for path: String) {
+        state.withLock { _ = $0.wrongBytes.insert(path) }
+    }
+
+    /// Requests for `path` deliver the right bytes again.
+    func serveRightBytes(for path: String) {
+        state.withLock { _ = $0.wrongBytes.remove(path) }
+    }
+
+    /// Requests for `path` write half the bytes, report that progress, then wait until `release(_:)`.
+    func suspend(_ path: String) {
+        state.withLock { _ = $0.held.insert(path) }
+    }
+
+    func release(_ path: String) {
+        state.withLock { _ = $0.held.remove(path) }
+    }
+
+    /// Returns once a request for `path` waits at its suspended point.
+    func waitUntilSuspended(_ path: String) async throws {
+        while !state.withLock({ $0.suspended.contains(path) }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func download(repo: String, revision: String, path: String, to destination: URL, progress: Progress) async throws {
+        let (failure, wrong, held) = state.withLock { state in
+            state.requests.append(Request(repo: repo, revision: revision, path: path))
+            return (
+                state.failOnce.removeValue(forKey: path), state.wrongBytes.contains(path), state.held.contains(path)
+            )
+        }
+        guard var data = files[path] else { throw URLError(.fileDoesNotExist) }
+        if wrong, !data.isEmpty { data[data.startIndex] ^= 0xFF }
+        progress.totalUnitCount = Int64(data.count)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        switch failure {
+        case .beforeWriting:
+            throw URLError(.networkConnectionLost)
+        case .afterWritingHalf:
+            try data.prefix(data.count / 2).write(to: destination)
+            progress.completedUnitCount = Int64(data.count / 2)
+            throw URLError(.networkConnectionLost)
+        case nil:
+            break
+        }
+
+        if held {
+            try data.prefix(data.count / 2).write(to: destination)
+            progress.completedUnitCount = Int64(data.count / 2)
+            state.withLock { _ = $0.suspended.insert(path) }
+            defer { state.withLock { _ = $0.suspended.remove(path) } }
+            while state.withLock({ $0.held.contains(path) }) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        try data.write(to: destination)
+        progress.completedUnitCount = Int64(data.count)
+    }
+
+    func discardPartialData(repo: String) throws {
+        state.withLock { $0.discardedRepos.append(repo) }
+    }
+}
