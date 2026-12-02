@@ -1,0 +1,155 @@
+import Foundation
+
+/// The language a dictation session is transcribed in; always explicit, never detected (add-speech-service D4).
+public enum DictationLanguage: String, Codable, CaseIterable, Sendable {
+    case en, de, fr, es, pt, it, nl, bg, hr, cs, da, et, fi, el, hu, lv, lt, mt, pl, ro, sk, sl, sv, ru, uk
+    case ja, zh
+
+    /// Whether Parakeet Ultra covers the language; `ja` and `zh` go only to Apple `SpeechTranscriber`.
+    public var isUltraLanguage: Bool {
+        switch self {
+        case .ja, .zh: false
+        default: true
+        }
+    }
+}
+
+/// The PCM that crosses XPC: 16 kHz, one channel, little-endian Float32 (add-speech-service D2).
+public enum SpeechAudioFormat {
+    public static let sampleRate = 16_000
+
+    public static func data(from samples: [Float]) -> Data {
+        var data = Data(capacity: samples.count * 4)
+        for sample in samples {
+            withUnsafeBytes(of: sample.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    /// Throws `invalidAudio` when the byte count is not a multiple of 4.
+    public static func samples(from data: Data) throws(SpeechServiceError) -> [Float] {
+        guard data.count.isMultiple(of: 4) else { throw .invalidAudio }
+        return data.withUnsafeBytes { raw in
+            (0..<raw.count / 4).map { index in
+                Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
+            }
+        }
+    }
+}
+
+/// The engines the speech service can route a session to. No v3, no GPU engine.
+public enum SpeechEngineID: String, Codable, Sendable, Equatable, CaseIterable {
+    case ultra, parakeetV2, appleSpeech
+}
+
+/// Where one engine stands in the service.
+public enum SpeechEngineState: Codable, Sendable, Equatable {
+    case notInstalled
+    case loading
+    case ready
+    case failed(description: String)
+}
+
+/// The reply to `prepare`.
+public struct SpeechServiceStatus: Codable, Sendable, Equatable {
+    public var engines: [SpeechEngineID: SpeechEngineState]
+    public var appleLanguages: [DictationLanguage]
+
+    public init(engines: [SpeechEngineID: SpeechEngineState], appleLanguages: [DictationLanguage]) {
+        self.engines = engines
+        self.appleLanguages = appleLanguages
+    }
+}
+
+/// The argument of `beginSession`.
+public struct SpeechSessionRequest: Codable, Sendable, Equatable {
+    public var sessionID: UUID
+    public var language: DictationLanguage
+
+    public init(sessionID: UUID, language: DictationLanguage) {
+        self.sessionID = sessionID
+        self.language = language
+    }
+}
+
+/// The reply to `beginSession`.
+public enum SessionStartOutcome: Codable, Sendable, Equatable {
+    case started(SpeechEngineID)
+    case failed(SpeechServiceError)
+}
+
+/// Which path produced a transcript: one batch pass, or the sliding window after 15 s.
+public enum TranscriptionMode: String, Codable, Sendable, Equatable {
+    case batch, slidingWindow
+}
+
+/// A finished session's text and the numbers the latency log needs.
+public struct Transcript: Codable, Sendable, Equatable {
+    public var text: String
+    public var engine: SpeechEngineID
+    public var language: DictationLanguage
+    public var mode: TranscriptionMode
+    public var audioMilliseconds: Int
+    public var decodeMilliseconds: Int
+
+    public init(
+        text: String, engine: SpeechEngineID, language: DictationLanguage, mode: TranscriptionMode,
+        audioMilliseconds: Int, decodeMilliseconds: Int
+    ) {
+        self.text = text
+        self.engine = engine
+        self.language = language
+        self.mode = mode
+        self.audioMilliseconds = audioMilliseconds
+        self.decodeMilliseconds = decodeMilliseconds
+    }
+}
+
+/// The reply to `finishSession`.
+public enum TranscriptionOutcome: Codable, Sendable, Equatable {
+    case transcribed(Transcript)
+    case failed(SpeechServiceError)
+}
+
+/// Failures the speech service reports in a reply.
+public enum SpeechServiceError: Error, Codable, Sendable, Equatable {
+    /// Nothing can serve that language now.
+    case noEngine(DictationLanguage)
+    case sessionNotFound
+    case invalidAudio
+    case engineFailed(description: String)
+}
+
+/// A value that crosses XPC as JSON `Data`, like `PingReply`.
+public protocol SpeechJSONMessage: Codable {}
+
+extension SpeechJSONMessage {
+    public func jsonData() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    public init(jsonData: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: jsonData)
+    }
+}
+
+extension SpeechServiceStatus: SpeechJSONMessage {}
+extension SpeechSessionRequest: SpeechJSONMessage {}
+extension SessionStartOutcome: SpeechJSONMessage {}
+extension TranscriptionOutcome: SpeechJSONMessage {}
+
+/// The speech service's interface (add-speech-service D2). It inherits `ping`, so the launch diagnostic still works.
+@objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
+    /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
+    func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way; `language` is a `DictationLanguage` raw value.
+    func prewarm(language: String)
+    /// `request` is a `SpeechSessionRequest`; replies `SessionStartOutcome`.
+    func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way; `samples` is `SpeechAudioFormat` PCM.
+    func appendAudio(sessionID: String, samples: Data)
+    /// Replies `TranscriptionOutcome`.
+    func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way.
+    func cancelSession(sessionID: String)
+}

@@ -1,0 +1,157 @@
+import Foundation
+import Testing
+import os
+
+@testable import HaloCore
+
+/// Answers the speech interface from fixed data and records what arrives.
+private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
+    struct Record {
+        var prepares = 0
+        var prewarms: [String] = []
+        var chunkFirstSamples: [Float] = []
+        var cancelled: [String] = []
+    }
+
+    static let transcript = Transcript(
+        text: "fake", engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 2_000, decodeMilliseconds: 40)
+    static let status = SpeechServiceStatus(
+        engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en])
+
+    let record = OSAllocatedUnfairLock(initialState: Record())
+
+    func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
+        reply((try? PingReply(kind: .speech, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+    }
+
+    func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.prepares += 1 }
+        reply((try? Self.status.jsonData()) ?? Data())
+    }
+
+    func prewarm(language: String) {
+        record.withLock { $0.prewarms.append(language) }
+    }
+
+    func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let outcome: SessionStartOutcome =
+            switch (try? SpeechSessionRequest(jsonData: request))?.language {
+            case .ja: .failed(.noEngine(.ja))
+            case .some: .started(.ultra)
+            case nil: .failed(.engineFailed(description: "bad request"))
+            }
+        reply((try? outcome.jsonData()) ?? Data())
+    }
+
+    func appendAudio(sessionID: String, samples: Data) {
+        guard let first = (try? SpeechAudioFormat.samples(from: samples))?.first else { return }
+        record.withLock { $0.chunkFirstSamples.append(first) }
+    }
+
+    func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let outcome: TranscriptionOutcome =
+            sessionID == SpeechServiceClientTests.unknownSession.uuidString
+            ? .failed(.sessionNotFound) : .transcribed(Self.transcript)
+        reply((try? outcome.jsonData()) ?? Data())
+    }
+
+    func cancelSession(sessionID: String) {
+        record.withLock { $0.cancelled.append(sessionID) }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SpeechServiceClientTests {
+    static let unknownSession = UUID()
+
+    private static func serve(_ responder: RecordingSpeechResponder) -> (ServiceListenerDelegate, NSXPCListener) {
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        return (delegate, startListener(delegate))
+    }
+
+    @Test func repliesDecodeToTheirTypes() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let session = UUID()
+
+        #expect(try await client.prepare() == RecordingSpeechResponder.status)
+        await client.prewarm(.de)
+        #expect(try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en)) == .ultra)
+        #expect(try await client.finishSession(sessionID: session) == RecordingSpeechResponder.transcript)
+        await client.cancelSession(sessionID: session)
+        _ = try await client.prepare()
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.prewarms == ["de"])
+        #expect(record.cancelled == [session.uuidString])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func appendsArriveInOrder() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let session = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en))
+        for index in 0..<200 {
+            var chunk = [Float](repeating: 0, count: 160)
+            chunk[0] = Float(index)
+            await client.appendAudio(sessionID: session, samples: chunk)
+        }
+        _ = try await client.finishSession(sessionID: session)
+
+        #expect(responder.record.withLock { $0.chunkFirstSamples } == (0..<200).map(Float.init))
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func serviceErrorsAreThrownAsIs() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        await #expect(throws: SpeechServiceError.noEngine(.ja)) {
+            try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .ja))
+        }
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: Self.unknownSession)
+        }
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func invalidatedListenerFailsOnceWithConnectionFailed() async {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        listener.invalidate()
+
+        let error = await #expect(throws: ServiceClientError.self) {
+            try await SpeechServiceClient(endpoint: listener.endpoint).finishSession(sessionID: UUID())
+        }
+
+        guard case .connectionFailed = error else {
+            Issue.record("expected connectionFailed, got \(String(describing: error))")
+            return
+        }
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func interruptionSendsPrepareAgain() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+        #expect(await client.hasInterruptionHandler)
+        #expect(responder.record.withLock { $0.prepares } == 0)
+
+        await client.connectionInterrupted()
+        // A later round trip on the same connection is delivered after the one-way prepare.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+
+        #expect(responder.record.withLock { $0.prepares } == 1)
+        withExtendedLifetime(delegate) {}
+    }
+}

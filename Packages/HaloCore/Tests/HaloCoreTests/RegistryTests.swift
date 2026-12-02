@@ -46,9 +46,22 @@ import Testing
         #expect(s1.attribution.contains("Superwhisper"))
     }
 
+    @Test func parakeetV2TotalsAndPins() {
+        let v2 = ModelRegistry.parakeetV2
+        #expect(v2.files.count == 21)
+        #expect(v2.totalBytes == 464_413_247)
+        #expect(
+            [v2.repo, v2.revision, v2.license] == [
+                "FluidInference/parakeet-tdt-0.6b-v2-coreml", "ee09c569f73759e6d44c9bd16766f477b2b36d39", "CC-BY-4.0",
+            ])
+        #expect(v2.attribution.contains("nvidia/parakeet-tdt-0.6b-v2"))
+        let encoder = v2.files.first { $0.path == "Encoder.mlmodelc/weights/weight.bin" }
+        #expect(encoder?.sha256 == "4adc7ad44f9d05e1bffeb2b06d3bb02861a5c7602dff63a6b494aed3bf8a6c3e")
+    }
+
     @Test func onboardingSetOrder() {
         #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
-        #expect(ModelRegistry.all.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
+        #expect(ModelRegistry.all.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km", "parakeet-tdt-v2-coreml"])
         let pins = ModelRegistry.onboarding.map { [$0.repo, $0.revision, $0.license] }
         #expect(
             pins == [

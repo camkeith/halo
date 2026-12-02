@@ -3,6 +3,16 @@ import Foundation
 /// Entry point for an XPC service's `main.swift` (design.md D5).
 public enum ServiceHost {
     public static func run(kind: ServiceKind) -> Never {
+        run(kind: kind, interface: { NSXPCInterface(with: HaloServiceXPC.self) }, makeResponder: { $0 })
+    }
+
+    /// For a service that exports a larger protocol than the ping (add-speech-service D1): `makeResponder`
+    /// receives the service's `PingResponder` and returns the object exported on every connection.
+    public static func run(
+        kind: ServiceKind,
+        interface: @escaping @Sendable () -> NSXPCInterface,
+        makeResponder: (PingResponder) -> any HaloServiceXPC & Sendable
+    ) -> Never {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = info?["CFBundleVersion"] as? String ?? "unknown"
@@ -16,7 +26,8 @@ public enum ServiceHost {
         )
 
         // A local, not a global: the function never returns, so it lives as long as the process.
-        let delegate = ServiceListenerDelegate(responder: PingResponder(kind: kind, version: version, build: build))
+        let responder = makeResponder(PingResponder(kind: kind, version: version, build: build))
+        let delegate = ServiceListenerDelegate(responder: responder, makeInterface: interface)
         let listener = NSXPCListener.service()
         listener.delegate = delegate  // weak
         // The optimizer may otherwise end the local's lifetime before resume(), which never returns.
@@ -28,13 +39,19 @@ public enum ServiceHost {
 /// Exports a responder on every connection a service accepts.
 public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
     private let responder: any HaloServiceXPC & Sendable
+    // A factory, not an interface: neither `NSXPCInterface` nor the ObjC `Protocol` is `Sendable`.
+    private let makeInterface: @Sendable () -> NSXPCInterface
 
-    public init(responder: any HaloServiceXPC & Sendable) {
+    public init(
+        responder: any HaloServiceXPC & Sendable,
+        makeInterface: @escaping @Sendable () -> NSXPCInterface = { NSXPCInterface(with: HaloServiceXPC.self) }
+    ) {
         self.responder = responder
+        self.makeInterface = makeInterface
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        connection.exportedInterface = NSXPCInterface(with: HaloServiceXPC.self)
+        connection.exportedInterface = makeInterface()
         connection.exportedObject = responder
         connection.activate()
         return true

@@ -30,24 +30,7 @@ public actor ServiceClient {
     }
 
     public func ping() async throws -> PingReply {
-        let connection = activeConnection()
-        return try await withCheckedThrowingContinuation { continuation in
-            // Resume exactly once, whichever of the reply block and the error handler fires.
-            let resumed = OSAllocatedUnfairLock(initialState: false)
-            let finish: @Sendable (Result<PingReply, ServiceClientError>) -> Void = { result in
-                let first = resumed.withLock { done in
-                    defer { done = true }
-                    return !done
-                }
-                if first { continuation.resume(with: result) }
-            }
-            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
-                finish(.failure(.connectionFailed(description: error.localizedDescription)))
-            }
-            guard let service = proxy as? any HaloServiceXPC else {
-                finish(.failure(.badReply(description: "proxy does not conform to HaloServiceXPC")))
-                return
-            }
+        try await XPCConnection.call(on: activeConnection(), as: (any HaloServiceXPC).self) { service, finish in
             service.ping { @Sendable data in
                 do {
                     finish(.success(try PingReply(jsonData: data)))
@@ -60,25 +43,15 @@ public actor ServiceClient {
 
     private func activeConnection() -> NSXPCConnection {
         if let connection { return connection }
-        let connection =
-            if let endpoint {
-                NSXPCConnection(listenerEndpoint: endpoint)
-            } else {
-                NSXPCConnection(
-                    serviceName: kind.serviceName(forMainBundleIdentifier: Bundle.main.bundleIdentifier ?? ""))
-            }
-        connection.remoteObjectInterface = NSXPCInterface(with: HaloServiceXPC.self)
-        // XPC calls these on its own queue; they must not be inferred actor-isolated.
         let kind = kind
-        let id = ObjectIdentifier(connection)
-        connection.interruptionHandler = { @Sendable in
-            HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")
-        }
-        connection.invalidationHandler = { @Sendable [weak self] in
-            HaloLog.xpc.notice("connection invalidated service=\(kind.rawValue, privacy: .public)")
-            Task { await self?.connectionInvalidated(id) }
-        }
-        connection.activate()
+        let connection = XPCConnection.open(
+            kind: kind, endpoint: endpoint, interface: NSXPCInterface(with: HaloServiceXPC.self),
+            interruptionHandler: { @Sendable in
+                HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")
+            },
+            invalidated: { @Sendable [weak self] id in
+                Task { await self?.connectionInvalidated(id) }
+            })
         self.connection = connection
         return connection
     }

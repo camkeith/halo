@@ -1,6 +1,6 @@
 # HaloCore
 
-Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the logging identity, the XPC contract, the client and host sides of the service ping, and the model registry, store location and verifier, which any process can use to check a model before loading it (the app does today; whether the services re-check is decided in `add-speech-service`). It is the one package every process links, so it stays small and free of UI, ML and media code. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md).
+Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the logging identity, the XPC contracts (the service ping and the speech contract), the client and host sides of both, and the model registry, store location and verifier, which any process can use to check a model before loading it. The app checks after install, and `HaloSpeech.xpc` re-verifies every model immediately before loading it and computes its install directory itself (add-speech-service D3). It is the one package every process links, so it stays small and free of UI, ML and media code. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md).
 
 ## Manifest
 
@@ -12,21 +12,30 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 | Type | File | Role |
 |---|---|---|
 | `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models` |
+| `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service) and `endOfSpeechToText` (app) |
 | `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`) |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
 | `HaloServiceXPC` | `Sources/HaloCore/ServiceContract.swift` | the `@objc` protocol both services export (`ping(withReply:)`) |
 | `ServiceClientError` | `Sources/HaloCore/ServiceContract.swift` | `connectionFailed`, `badReply` |
-| `ServiceClient` | `Sources/HaloCore/ServiceClient.swift` | actor owning one lazily created `NSXPCConnection`; `embedded(_:)` for the app, `init(kind:endpoint:)` for tests |
-| `ServiceHost` | `Sources/HaloCore/ServiceHost.swift` | `run(kind:)`, the entry point of each service's `main.swift` |
-| `ServiceListenerDelegate`, `PingResponder` | `Sources/HaloCore/ServiceHost.swift` | export the responder on each accepted connection; answer a ping |
+| `ServiceClient` | `Sources/HaloCore/ServiceClient.swift` | actor owning one lazily created `NSXPCConnection`; `embedded(_:)` for the app, `init(kind:endpoint:)` for tests. Shares connection setup and the once-only reply with `SpeechServiceClient` through the internal `XPCConnection` (`XPCConnection.swift`) |
+| `ServiceHost` | `Sources/HaloCore/ServiceHost.swift` | `run(kind:)`, the entry point of each service's `main.swift` (the LLM service); `run(kind:interface:makeResponder:)` for a service that exports a larger protocol: it builds the `PingResponder` and hands it to `makeResponder` |
+| `ServiceListenerDelegate`, `PingResponder` | `Sources/HaloCore/ServiceHost.swift` | export the responder on each accepted connection (`init(responder:makeInterface:)`, an `@Sendable` interface factory, default the ping interface); answer a ping |
+| `DictationLanguage` | `Sources/HaloCore/Speech/SpeechContract.swift` | the 27 explicit languages (25 Parakeet Ultra languages, `ja`, `zh`), no `auto`; `isUltraLanguage` |
+| `SpeechAudioFormat` | `Sources/HaloCore/Speech/SpeechContract.swift` | PCM over XPC: `sampleRate` 16,000, mono, little-endian Float32; `data(from:)`, `samples(from:)` (throws `invalidAudio` on a partial sample) |
+| `SpeechEngineID`, `SpeechEngineState`, `SpeechServiceStatus` | `Sources/HaloCore/Speech/SpeechContract.swift` | `ultra`, `parakeetV2`, `appleSpeech`; `notInstalled`, `loading`, `ready`, `failed`; the `prepare` reply |
+| `SpeechSessionRequest`, `SessionStartOutcome`, `TranscriptionMode`, `Transcript`, `TranscriptionOutcome` | `Sources/HaloCore/Speech/SpeechContract.swift` | session id and language; `started(engine)` or `failed`; `batch` or `slidingWindow`; text, engine, language, mode, audio and decode milliseconds; `transcribed` or `failed` |
+| `SpeechServiceError` | `Sources/HaloCore/Speech/SpeechContract.swift` | `noEngine(language)`, `sessionNotFound`, `invalidAudio`, `engineFailed(description:)` |
+| `SpeechJSONMessage` | `Sources/HaloCore/Speech/SpeechContract.swift` | `jsonData()` and `init(jsonData:)` for the values that cross XPC as JSON `Data` |
+| `HaloSpeechServiceXPC` | `Sources/HaloCore/Speech/SpeechContract.swift` | the speech service's `@objc` protocol, extends `HaloServiceXPC`: `prepare`, `prewarm`, `beginSession`, `appendAudio`, `finishSession`, `cancelSession` |
+| `SpeechServiceClient` | `Sources/HaloCore/Speech/SpeechServiceClient.swift` | actor, the app's typed side: `embedded()`, `init(endpoint:)` for tests; throws `SpeechServiceError` from a reply or `ServiceClientError`; wraps `finishSession` in the `endOfSpeechToText` signpost and logs one `.notice` line without text; on interruption sends `prepare` again |
 | `ServicePingCheck` | `Sources/HaloCore/ServicePingCheck.swift` | pings a list of clients concurrently and logs each round trip; the app's launch diagnostic |
 | `ModelFile`, `ModelSpec` | `Sources/HaloCore/Models/ModelSpec.swift` | a model pinned to one Hugging Face commit: `id`, `repo` (`org/name`), 40-hex `revision`, files with size and SHA-256, license, attribution, `totalBytes` |
-| `ModelRegistry` | `Sources/HaloCore/Models/ModelRegistry.swift` | the compiled-in pins: `parakeetUltra`, `s1MiniQ4KM`, `onboarding` (both, in that order), `all` |
+| `ModelRegistry` | `Sources/HaloCore/Models/ModelRegistry.swift` | the compiled-in pins: `parakeetUltra`, `s1MiniQ4KM`, `parakeetV2` (add-speech-service D10; in `all`, not in `onboarding`), `onboarding` (Ultra and s1-mini, in that order), `all` (all three) |
 | `ModelStoreLocation` | `Sources/HaloCore/Models/ModelStoreLocation.swift` | `defaultRoot()` (interim `~/Library/Application Support/io.github.camkeith.halo/Models`, the only place the root is spelled), `installDirectory`, `stagingDirectory`, `hubCacheDirectory`; creates nothing |
 | `ModelVerifier` | `Sources/HaloCore/Models/ModelVerifier.swift` | `verifyFile(_:at:)` and `verify(_:in:)`: exists (`ENOENT` or `ENOTDIR` is `missingFile`, other errors `unreadable`), no symbolic link in its repository-relative folders, regular file, not a symbolic link, size, then SHA-256 in 4 MiB reads |
 | `ModelIntegrityError` | `Sources/HaloCore/Models/ModelVerifier.swift` | `missingFile`, `notRegularFile`, `unreadable` (any I/O error other than "no such file", for example `EACCES` on a parent folder), `sizeMismatch`, `checksumMismatch`; repo-relative paths |
 
-Tests (Swift Testing) live in `Tests/HaloCoreTests/`: `ContractTests`, `ServiceClientTests`, `ServicePingCheckTests`, `RegistryTests`, `ModelStoreLocationTests`, `ModelVerifierTests`, with anonymous-listener helpers in `TestListeners.swift`. The model tests are offline and use temporary directories; none touches the real store root.
+Tests (Swift Testing) live in `Tests/HaloCoreTests/`: `ContractTests`, `ServiceClientTests`, `ServicePingCheckTests`, `SpeechContractTests`, `SpeechServiceClientTests`, `RegistryTests`, `ModelStoreLocationTests`, `ModelVerifierTests`, with anonymous-listener helpers in `TestListeners.swift`. The model tests are offline and use temporary directories; none touches the real store root.
 
 ## Dependency rules
 
@@ -40,7 +49,7 @@ Enforced by `Scripts/lint-guards.sh`, which `make lint` runs:
 Further rules from the root CLAUDE.md:
 
 - Never log transcript text, clipboard contents or keys.
-- Registry pins come from design.md of the change that adds a model (for the onboarding pair, `add-model-store` D4); always a full 40-hex commit with per-file size and SHA-256, never a branch name. Copy the values, never retype them.
+- Registry pins come from design.md of the change that adds a model (for the onboarding pair, `add-model-store` D4; for v2, `add-speech-service` D10); always a full 40-hex commit with per-file size and SHA-256, never a branch name. Copy the values, never retype them.
 - XPC contracts are typed and live here. PCM and results may cross XPC; the database key (planned, `add-local-store`) never does.
 - `HaloAppTests` imports HaloCore without linking it (`link: false` in `project.yml`); its symbols come from the Halo test host. Do not add a `HaloCore.framework` (smoke check 11 fails on one).
 
@@ -55,5 +64,5 @@ Further rules from the root CLAUDE.md:
 
 ## Planned
 
-- (planned) Shared models and the typed contracts for the speech and LLM engines (`add-speech-service`, `add-llm-service` in the synthesis, section 10). The ping is the only call today.
+- (planned) The typed contract for the LLM engine (`add-llm-service` in the synthesis, section 10). The LLM service answers only the ping today.
 - (planned) Peer code-signing requirements on the XPC connections (`add-release-pipeline`).

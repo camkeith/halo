@@ -198,6 +198,7 @@ Read from the Hub API on 2026-12-02 (`/api/models/FluidInference/parakeet-tdt-0.
 - `ModelRegistry.all` becomes `[parakeetUltra, s1MiniQ4KM, parakeetV2]` (so `ResourceCoordinator` tracks it and `RegistryPinTests` re-checks it); `onboarding` stays `[parakeetUltra, s1MiniQ4KM]`. Synthesis row 4 names only Ultra and s1-mini for onboarding, and the lead's notes say v2 joins it only if the synthesis says so; whether onboarding later downloads v2 in the background is open question 2. The registry then holds 42 unique digests.
 - `RegistryPinTests` (opt-in) now also hashes v2's 9 non-LFS files (about 1.04 MB more).
 - Ultra pin re-checked today: `FluidInference/parakeet-ultra-coreml` head is still `95eaa59a39d4394f047a4dc5cce480388a60d1b6`, not gated.
+- 2026-12-02 (task 2.5): `ModelRegistry.parakeetV2` added from the table above; the registry holds 42 unique digests; `HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter RegistryPinTests` passed all 42 cases (Ultra 18, s1-mini 3, v2 21) against the Hub. `ResourceCoordinatorTests` now derives its expected readiness from `ModelRegistry.all`.
 
 ### D11. App wiring and Debug triggers
 

@@ -11,4 +11,7 @@ public enum HaloLog {
     public static let speech = Logger(subsystem: subsystem, category: "speech")
     public static let llm = Logger(subsystem: subsystem, category: "llm")
     public static let models = Logger(subsystem: subsystem, category: "models")
+
+    /// Latency intervals (`prewarm`, `finalPass`, `modelLoad`, `endOfSpeechToText`), add-speech-service D9.
+    public static let signposter = OSSignposter(subsystem: subsystem, category: "latency")
 }
