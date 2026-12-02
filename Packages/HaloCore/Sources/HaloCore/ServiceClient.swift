@@ -83,6 +83,9 @@ public actor ServiceClient {
         return connection
     }
 
+    /// Whether a connection is held; tests read it to see an invalidated connection dropped.
+    var hasConnection: Bool { connection != nil }
+
     /// Drops the invalidated connection so the next call reconnects.
     private func connectionInvalidated(_ id: ObjectIdentifier) {
         if let connection, ObjectIdentifier(connection) == id {

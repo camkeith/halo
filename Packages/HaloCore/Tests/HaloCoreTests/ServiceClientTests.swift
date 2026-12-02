@@ -1,6 +1,7 @@
 import Foundation
-import HaloCore
 import Testing
+
+@testable import HaloCore
 
 @Suite(.timeLimit(.minutes(1))) struct ServiceClientTests {
     @Test func roundTripReturnsKindAndProcessID() async throws {
@@ -30,7 +31,7 @@ import Testing
         withExtendedLifetime(delegate) {}
     }
 
-    @Test func invalidatedConnectionThrowsInsteadOfHanging() async {
+    @Test func serverInvalidationInterruptsAndThrowsInsteadOfHanging() async {
         let delegate = ServiceListenerDelegate(responder: InvalidatingResponder())
         let listener = startListener(delegate)
         defer { listener.invalidate() }
@@ -44,6 +45,25 @@ import Testing
             return
         }
         withExtendedLifetime(delegate) {}
+    }
+
+    // No service by this name exists for the test runner, so XPC invalidates the client's end (error 4099), the
+    // path a missing or refused embedded service takes; the client must throw and drop that connection. (An
+    // invalidated anonymous listener is not used: depending on timing XPC reports that as an interruption.)
+    @Test func missingServiceInvalidatesAndDropsTheConnection() async throws {
+        let client = ServiceClient.embedded(.llm)
+
+        let error = await #expect(throws: ServiceClientError.self) { try await client.ping() }
+        guard case .connectionFailed = error else {
+            Issue.record("expected connectionFailed, got \(String(describing: error))")
+            return
+        }
+
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await client.hasConnection, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await client.hasConnection == false)
     }
 
     @Test func droppedClientClosesItsConnection() async throws {

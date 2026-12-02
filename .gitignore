@@ -6,6 +6,7 @@ build/
 DerivedData/
 .build/
 .swiftpm/
+Packages/*/Package.resolved
 xcuserdata/
 *.xcuserstate
 

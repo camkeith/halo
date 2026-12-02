@@ -75,6 +75,10 @@ Compiler warnings in Halo's own app, service and test targets and in its local p
 - **WHEN** `Packages/HaloCore/Package.swift` declares a package dependency
 - **THEN** `make lint` exits non-zero and names the manifest
 
+#### Scenario: ML package outside HaloML
+- **WHEN** a package manifest other than `Packages/HaloML/Package.swift` names `mlx-swift` or `FluidAudio`, `project.yml` declares a remote package, or a Swift file outside `Packages/HaloML` imports `MLX` (or an `MLX*` module) or `FluidAudio`
+- **THEN** `make lint` exits non-zero and names the file
+
 ### Requirement: Fast core test loop
 `make test-core` SHALL run the `HaloCore` tests with `swift test`, without generating the Xcode project and without models, GPU or network access.
 
