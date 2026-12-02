@@ -60,7 +60,9 @@
                     }
                     text = try await client.finishSession(sessionID: sessionID).text
                 } catch {
-                    HaloLog.speech.notice("debug transcribe failed: \(caseName(error), privacy: .public)")
+                    HaloLog.speech.notice(
+                        "debug transcribe failed: \(caseName(error), privacy: .public) language=\(language.rawValue, privacy: .public)"
+                    )
                 }
             }
             guard let text else { return }

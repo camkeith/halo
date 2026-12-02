@@ -188,8 +188,9 @@ public actor SpeechEngine {
             case .ready: "ready"
             case .failed: "failed"
             }
+        let id = specs[engine]?.id ?? "none"
         HaloLog.speech.notice(
-            "model \(engine.rawValue, privacy: .public) state=\(name, privacy: .public) reason=\(reason, privacy: .public)"
+            "model \(engine.rawValue, privacy: .public) id=\(id, privacy: .public) state=\(name, privacy: .public) reason=\(reason, privacy: .public)"
         )
     }
 }
