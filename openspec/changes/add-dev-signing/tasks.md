@@ -49,7 +49,7 @@ Conventions for every task:
 
 ## 2. The dev-signing script
 
-- [ ] 2.1 Add `Scripts/dev-signing.sh` (D2, D3), executable, Bash, `set -euo pipefail`, with a header comment naming design.md D3 and the usage line `Scripts/dev-signing.sh install|remove|identity <Debug|Release>`.
+- [x] 2.1 Add `Scripts/dev-signing.sh` (D2, D3), executable, Bash, `set -euo pipefail`, with a header comment naming design.md D3 and the usage line `Scripts/dev-signing.sh install|remove|identity <Debug|Release>`.
   - **Folder:** `${HALO_DEV_SIGNING_DIR:-$HOME/Library/Developer/HaloDevSigning}`. The keychain is `halo-dev.keychain-db` and the password file is `keychain-password`.
   - **`install`, `remove` and `identity`** exactly as D3 describes, including:
     - the search-list parse into an array;
@@ -77,7 +77,7 @@ Conventions for every task:
     - Duplicate: `printf '/a\n/b\n/k.keychain-db\n/k.keychain-db\n' > "$C/dup"`; prints `exit=1` and stderr names the keychain.
     - Reordered: `printf '/b\n/a\n/k.keychain-db\n' > "$C/order"`; prints `exit=1`.
     - Then `rm -rf "$C"`.
-- [ ] 2.2 Exercise the script on a scratch identity, then remove it (D3, K2, K8). Run `S="$(cd "$(mktemp -d)" && pwd -P)/sign"` and use `HALO_DEV_SIGNING_DIR="$S"` for every call in this task. Verify, in order:
+- [x] 2.2 Exercise the script on a scratch identity, then remove it (D3, K2, K8). Run `S="$(cd "$(mktemp -d)" && pwd -P)/sign"` and use `HALO_DEV_SIGNING_DIR="$S"` for every call in this task. Verify, in order:
   - (a) **Install.** `HALO_DEV_SIGNING_DIR="$S" Scripts/dev-signing.sh install 2> $BASE/scratch-install.log` exits 0, and the log has both list headers.
     - `grep -cE '^Halo development identity: [0-9A-F]{40} \(Halo Local Development\)$' $BASE/scratch-install.log` prints `1`.
     - `diff <(LIST) <(cat $BASE/list-before.txt; echo "$S/halo-dev.keychain-db")` prints nothing.
