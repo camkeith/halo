@@ -1,0 +1,98 @@
+import Foundation
+import HaloCore
+import Observation
+
+/// Where one model stands, as the app and the onboarding UI see it (add-model-store design.md D9).
+public enum ModelReadiness: Sendable, Equatable {
+    case missing
+    case downloading(completedBytes: Int64, totalBytes: Int64)
+    case verifying
+    case ready(URL)
+    case failed(ModelStoreFailure)
+}
+
+/// The readiness of every model, on the main actor. Hashing and downloads run in `ModelStore`, off the main actor.
+/// Later changes add memory budgets and service footprints to this class (D2).
+@MainActor @Observable public final class ResourceCoordinator {
+    public private(set) var readiness: [ModelSpec.ID: ModelReadiness]
+
+    private let store: ModelStore
+    private let models: [ModelSpec]
+    @ObservationIgnored private var installs: [ModelSpec.ID: Task<Void, Never>] = [:]
+
+    public init(store: ModelStore, models: [ModelSpec] = ModelRegistry.all) {
+        self.store = store
+        self.models = models
+        self.readiness = Dictionary(uniqueKeysWithValues: models.map { ($0.id, .missing) })
+    }
+
+    /// Verifies the installed models, skipping any with an install in flight. Makes no network request.
+    public func refresh() async {
+        for spec in models where installs[spec.id] == nil {
+            set(.verifying, for: spec.id)
+            let state = await store.verifyInstalled(spec)
+            guard installs[spec.id] == nil else { continue }
+            switch state {
+            case .notInstalled: set(.missing, for: spec.id)
+            case .verified(let directory): set(.ready(directory), for: spec.id)
+            case .corrupt(let error): set(.failed(.integrity(error)), for: spec.id)
+            }
+        }
+    }
+
+    /// Starts installing `id`; does nothing when it is ready or already installing.
+    public func install(_ id: ModelSpec.ID) {
+        guard let spec = models.first(where: { $0.id == id }), installs[id] == nil else { return }
+        if case .ready = readiness[id] { return }
+        let store = store
+        installs[id] = Task {
+            let outcome: ModelReadiness
+            do {
+                let directory = try await store.install(spec) { completed, total in
+                    Task { @MainActor in self.progress(id, completedBytes: completed, totalBytes: total) }
+                }
+                outcome = .ready(directory)
+            } catch let failure as ModelStoreFailure {
+                outcome = .failed(failure)
+            } catch {
+                // `install` throws only `ModelStoreFailure` or `CancellationError`.
+                outcome = .missing
+            }
+            installs[id] = nil
+            set(outcome, for: id)
+        }
+    }
+
+    /// Cancels a running install. Bytes already received stay in staging; readiness returns to `.missing`.
+    public func cancel(_ id: ModelSpec.ID) {
+        installs[id]?.cancel()
+    }
+
+    /// Drops an update that arrives after the install left the task table, so it never overwrites a final state.
+    private func progress(_ id: ModelSpec.ID, completedBytes: Int64, totalBytes: Int64) {
+        guard installs[id] != nil else { return }
+        set(.downloading(completedBytes: completedBytes, totalBytes: totalBytes), for: id)
+    }
+
+    private func set(_ state: ModelReadiness, for id: ModelSpec.ID) {
+        let previous = readiness[id]
+        readiness[id] = state
+        if case .downloading = previous, case .downloading = state { return }
+        HaloLog.models.notice("\(id, privacy: .public) \(Self.logName(state), privacy: .public)")
+    }
+
+    /// The state name, and for a failure its case and repository-relative path. Never a description string.
+    private static func logName(_ state: ModelReadiness) -> String {
+        switch state {
+        case .missing: "missing"
+        case .downloading: "downloading"
+        case .verifying: "verifying"
+        case .ready: "ready"
+        case .failed(.integrity(let error)): "failed integrity \(error)"
+        case .failed(.insufficientSpace(let required, let available)):
+            "failed insufficientSpace required \(required) available \(available)"
+        case .failed(.download): "failed download"
+        case .failed(.fileSystem): "failed fileSystem"
+        }
+    }
+}

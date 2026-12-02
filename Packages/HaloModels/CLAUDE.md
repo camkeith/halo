@@ -19,6 +19,8 @@ Decision (design.md D2, 2026-12-02): this package is the permanent home of `Reso
 | `ModelStore` | `Sources/HaloModels/ModelStore.swift` | `install(_:onProgress:)` (D7 steps 1 to 7: disk check, staging, per-file SHA-256, one rename) and `verifyInstalled(_:)`, both `@concurrent` so hashing never runs on the caller's actor; `ModelStore.live()` uses `ModelStoreLocation.defaultRoot()` |
 | `InstalledState` | `Sources/HaloModels/ModelStore.swift` | `.notInstalled`, `.verified(URL)`, `.corrupt(ModelIntegrityError)`; a corrupt install is moved back to staging so the next install fetches only the bad files |
 | `ModelStoreFailure` | `Sources/HaloModels/ModelStoreFailure.swift` | `integrity`, `insufficientSpace(requiredBytes:availableBytes:)`, `download(description:)`, `fileSystem(description:)`; `install` throws only this or `CancellationError` |
+| `ModelReadiness` | `Sources/HaloModels/ResourceCoordinator.swift` | `.missing`, `.downloading(completedBytes:totalBytes:)`, `.verifying`, `.ready(URL)`, `.failed(ModelStoreFailure)` |
+| `ResourceCoordinator` | `Sources/HaloModels/ResourceCoordinator.swift` | `@MainActor @Observable`; `readiness` per `ModelSpec.ID` (default `ModelRegistry.all`, all `.missing` at start), `refresh()`, `install(_:)`, `cancel(_:)` (D9) |
 
 ## Store layout (design.md D3)
 
@@ -40,11 +42,20 @@ The root is created by the first install (never at launch) and marked `isExclude
 - Lint guard 6 (`hubConfinement`, `Scripts/lint-guards.sh`, run by `make lint`): no other `Package.swift` names `swift-huggingface`; no Swift file outside `Packages/HaloModels` imports a `HuggingFace*` module; no Swift file under `Services/` imports `HaloModels`.
 - `make test` hosts its tests in `Halo.app`; when the app is a test host it creates no coordinator, so tests never touch the real store (D3, D11). Every test here passes its own temporary root.
 
+## ResourceCoordinator and readiness (design.md D9)
+
+- States: `.missing` (nothing installed, or an install was cancelled), `.downloading(completedBytes:totalBytes:)` (progress sampled every 250 ms; already verified staged files count as completed), `.verifying` (only during `refresh()`; an install verifies files as they land), `.ready(installDirectory)`, `.failed(ModelStoreFailure)`.
+- `refresh()` runs `ModelStore.verifyInstalled` for every model without an install in flight: never a network request, nothing created when nothing is installed, and an interrupted install in staging reports `.missing` with staging untouched. A corrupt install becomes `.failed(.integrity(...))` and is moved back to staging.
+- `install(_:)` is called by the app only: the Debug launch argument today (D11), the onboarding UI and Models pane later. It does nothing when the model is `.ready` or already installing, runs one `Task` per id, and ends `.ready`, `.failed` or, on `cancel(_:)`, `.missing` with the received bytes kept. A progress update that arrives after the install ended is dropped.
+- Each transition logs once on `HaloLog.models` at `.notice` with the id and state name (failures add the case and repo-relative path), every interpolation `privacy: .public`. Progress and failure description strings are never logged.
+- Memory budgets, XPC footprints and the shedding ladder join this class here in `add-speech-service` and `add-llm-service` (D2); nothing here anticipates their shape.
+
 ## Tests (`Tests/HaloModelsTests/`)
 
 | Suite | Network | Covers |
 |---|---|---|
 | `ModelStoreTests` | no (`FakeModelFileSource`) | fresh install at the pinned revision, no second request, staged files reused, failure on file 3 and retry, wrong bytes, insufficient space, cancellation, backup exclusion, `verifyInstalled` (verified, not installed, flipped byte repaired by one request, symbolic link) |
+| `ResourceCoordinatorTests` | no (`FakeModelFileSource`) | initial `.missing`, downloading then ready, one set of requests for two `install` calls, failure, cancel then resume, `refresh` (ready, missing, flipped byte, interrupted install) with zero requests, `refresh` during an install |
 | `HubResumeTests` | no (`URLProtocol` stub) | `HubModelFileSource` resumes with `Range: bytes=262144-`; every request, `HEAD` included, goes to `https://huggingface.co` at the revision with no `Authorization`, even with `HF_TOKEN` and `HF_ENDPOINT` set |
 | `HubNetworkTests` | opt-in | real install of `superwhisper/s1-mini-GGUF` `NOTICE` (507 bytes) into a temporary root |
 | `RegistryPinTests` | opt-in | every `ModelRegistry.all` file against the Hub: commit, size, linked SHA-256, or a re-hash of the small non-LFS files (about 1.3 MB) |
@@ -65,7 +76,3 @@ They write only to temporary directories and never use `~/.cache/huggingface`.
 | `make test` | the full suite through `xcodebuild`, including `HaloModelsTests` |
 | `make lint` | swift-format lint and the source guards |
 | `make resolve` | updates the pins after a manifest change |
-
-## Planned
-
-- (planned) `ResourceCoordinator` and `ModelReadiness`: per-model readiness for the app and the onboarding UI (`add-model-store` tasks, group 4).
