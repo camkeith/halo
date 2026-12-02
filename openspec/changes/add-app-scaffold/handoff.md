@@ -37,7 +37,7 @@ Every line printed by `grep -h '^#### Scenario:' openspec/changes/add-app-scaffo
 | CI uses make | 10.1, 10.2 | covered |
 | Wrong Xcode selected | 1.4 | covered |
 | Explicit override | `make bootstrap XCODE_VERSION=26.0.1` (every bootstrap run); canary `XCODE_VERSION=27.2` (10.2) | partial: a differing override only runs in the canary, not yet run |
-| Fresh clone | 11.1 | uncovered: 11.1 open (lead-gated) |
+| Fresh clone | 11.1 | covered |
 | Tampered tool download | 1.3 (c) | covered |
 | Tampered cached archive | 1.3 (b) | covered |
 | Resolved file out of date | 5.6 | covered |
@@ -96,7 +96,6 @@ Every line printed by `grep -h '^#### Scenario:' openspec/changes/add-app-scaffo
 ## Uncovered or partly covered scenarios (for the PR description)
 
 - Switch to dark while running: human check 13.4, open.
-- Fresh clone: 11.1, open (lead-gated).
 - Pull request: 11.5, open (lead-gated, after the PR exists).
 - Clean launch on a fresh user account: checked on the dev account only (8.4); no fresh-account run.
 - Explicit override: a differing `XCODE_VERSION` override runs only in the Xcode 27 canary, which has not run yet.
