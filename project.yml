@@ -1,0 +1,134 @@
+# The only project definition (design.md D2). Generate with `make generate`; Halo.xcodeproj is not committed
+# except its Package.resolved.
+name: Halo
+
+settings:
+  base:
+    ARCHS: arm64
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    # Xcode 26 drops the runtime flag when signing ad hoc ("Disabling hardened runtime with ad-hoc
+    # codesigning"); pass it explicitly so ad hoc builds keep the Hardened Runtime (D10).
+    OTHER_CODE_SIGN_FLAGS: --options=runtime
+    ENABLE_APP_SANDBOX: NO
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    HALO_BUNDLE_ID: io.github.camkeith.halo
+  configs:
+    # Xcode injects get-task-allow by default; Release signatures carry only the entitlements files (D10).
+    Release:
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+
+packages:
+  HaloCore:
+    path: Packages/HaloCore
+  HaloUI:
+    path: Packages/HaloUI
+  HaloML:
+    path: Packages/HaloML
+
+targets:
+  Halo:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        type: syncedFolder
+      # XcodeGen types Halo.icon as wrapper.icon; `make generate` rewrites it to folder.iconcomposer.icon (D2).
+      - path: Design/Brand/AppIcon/Halo.icon
+        buildPhase: resources
+      - path: Design/Brand/MenuBar/halo-menubar-18.png
+        buildPhase: resources
+      - path: Design/Brand/MenuBar/halo-menubar-18@2x.png
+        buildPhase: resources
+    dependencies:
+      - package: HaloCore
+      - package: HaloUI
+      - target: HaloSpeech
+      - target: HaloLLM
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID)
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        ASSETCATALOG_COMPILER_APPICON_NAME: Halo
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+        COMBINE_HIDPI_IMAGES: NO
+        STRIP_PNG_TEXT: NO
+        COMPRESS_PNG_FILES: NO
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: App/Halo-Debug.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: App/Halo.entitlements
+
+  HaloSpeech:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Services/HaloSpeech
+        type: syncedFolder
+    dependencies:
+      - package: HaloCore
+      - package: HaloML
+        product: HaloSpeechEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID).speech
+        INFOPLIST_FILE: Services/HaloSpeech/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+
+  HaloLLM:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Services/HaloLLM
+        type: syncedFolder
+    dependencies:
+      - package: HaloCore
+      - package: HaloML
+        product: HaloLLMEngine
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID).llm
+        INFOPLIST_FILE: Services/HaloLLM/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+
+  HaloAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AppTests
+        type: syncedFolder
+    dependencies:
+      - target: Halo
+      # Built and importable, not linked: symbols come from the Halo test host (D3, build review B2).
+      - package: HaloCore
+        link: false
+    settings:
+      base:
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
+        BUNDLE_LOADER: $(TEST_HOST)
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID).tests
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+
+schemes:
+  Halo:
+    build:
+      targets:
+        Halo: all
+    test:
+      targets:
+        - HaloAppTests
+        - package: HaloCore/HaloCoreTests
+        - package: HaloUI/HaloUITests

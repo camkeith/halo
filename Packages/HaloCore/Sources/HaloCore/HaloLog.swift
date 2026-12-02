@@ -1,0 +1,13 @@
+import os
+
+/// Unified-logging identity shared by the app and its services (design.md D6).
+public enum HaloLog {
+    /// A constant, not the bundle id, so one predicate covers app, services, Debug and Release.
+    public static let subsystem = "io.github.camkeith.halo"
+
+    public static let app = Logger(subsystem: subsystem, category: "app")
+    public static let xpc = Logger(subsystem: subsystem, category: "xpc")
+    public static let ui = Logger(subsystem: subsystem, category: "ui")
+    public static let speech = Logger(subsystem: subsystem, category: "speech")
+    public static let llm = Logger(subsystem: subsystem, category: "llm")
+}

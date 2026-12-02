@@ -1,0 +1,22 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "HaloUI",
+    platforms: [.macOS("26.0")],
+    products: [
+        .library(name: "HaloUI", targets: ["HaloUI"])
+    ],
+    targets: [
+        .target(
+            name: "HaloUI",
+            resources: [.copy("Resources/Fonts")],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+        .testTarget(
+            name: "HaloUITests",
+            dependencies: ["HaloUI"],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+    ]
+)

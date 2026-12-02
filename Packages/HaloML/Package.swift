@@ -1,0 +1,30 @@
+// swift-tools-version: 6.2
+// Build this package only with xcodebuild (make build): MLX's Metal library is not built by `swift build`.
+// mlx-swift is pinned exactly because 0.31.5 and later need swift-tools 6.3 (Xcode 27).
+// FluidAudio's traits stay off until add-speech-service turns on the ones it needs (design.md D3).
+import PackageDescription
+
+let package = Package(
+    name: "HaloML",
+    platforms: [.macOS("26.0")],
+    products: [
+        .library(name: "HaloLLMEngine", targets: ["HaloLLMEngine"]),
+        .library(name: "HaloSpeechEngine", targets: ["HaloSpeechEngine"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
+        .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
+    ],
+    targets: [
+        .target(
+            name: "HaloLLMEngine",
+            dependencies: [.product(name: "MLX", package: "mlx-swift")],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+        .target(
+            name: "HaloSpeechEngine",
+            dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+    ]
+)

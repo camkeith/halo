@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Structural smoke check of a built Halo.app (design.md D12). One ok/FAIL line per check;
+# exits 1 if any check failed. Usage: Scripts/smoke-check.sh <path to Halo.app>
+set -uo pipefail
+
+ARCHIVO_SHA256=0e094a7d3c7c4c25cf1310c4b30014f1dae9332220b1c2c88f4fa996f0b05053
+MARTIAN_SHA256=c3467843ec1c2574b05fbcfd7147c7bfbcf63ddca8fc2bcb9d117f1bfb1b22e7
+
+if [ $# -ne 1 ] || [ ! -d "$1" ]; then
+    echo "usage: $0 <path to Halo.app>" >&2
+    exit 2
+fi
+APP=${1%/}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+XPC="$APP/Contents/XPCServices"
+SPEECH="$XPC/HaloSpeech.xpc"
+LLM="$XPC/HaloLLM.xpc"
+FONTS="$APP/Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts"
+failed=0
+
+report() { # report <number> <name> <problem, empty when ok>
+    if [ -z "$3" ]; then
+        echo "ok $1 $2"
+    else
+        echo "FAIL $1 $2: ${3%; }"
+        failed=1
+    fi
+}
+
+plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
+executable() { echo "$1/Contents/MacOS/$(plist "$1" CFBundleExecutable)"; }
+
+# 1. Exactly the two services are embedded.
+p=""
+for s in HaloSpeech.xpc HaloLLM.xpc; do
+    [ -d "$XPC/$s" ] || p+="missing $s; "
+done
+for e in "$XPC"/*; do
+    [ -e "$e" ] || continue
+    case "$(basename "$e")" in HaloSpeech.xpc | HaloLLM.xpc) ;; *) p+="unexpected $(basename "$e"); " ;; esac
+done
+report 1 xpc-services "$p"
+
+# 2. Bundle identifiers, and one version and build across all three bundles.
+p=""
+for pair in "$APP=io.github.camkeith.halo" "$SPEECH=io.github.camkeith.halo.speech" "$LLM=io.github.camkeith.halo.llm"; do
+    b=${pair%=*} want=${pair##*=}
+    got=$(plist "$b" CFBundleIdentifier)
+    [ "$got" = "$want" ] || p+="$(basename "$b") id '$got' (want $want); "
+done
+v=$(plist "$APP" CFBundleShortVersionString) n=$(plist "$APP" CFBundleVersion)
+for b in "$SPEECH" "$LLM"; do
+    if [ "$(plist "$b" CFBundleShortVersionString)" != "$v" ] || [ "$(plist "$b" CFBundleVersion)" != "$n" ]; then
+        p+="$(basename "$b") version differs from app $v ($n); "
+    fi
+done
+report 2 bundle-ids-and-versions "$p"
+
+# 3. Minimum macOS.
+p=""
+for b in "$APP" "$SPEECH" "$LLM"; do
+    got=$(plist "$b" LSMinimumSystemVersion)
+    [ "$got" = 26.0 ] || p+="$(basename "$b") '$got'; "
+done
+report 3 minimum-macos "$p"
+
+# 4. arm64-only executables.
+p=""
+for b in "$APP" "$SPEECH" "$LLM"; do
+    got=$(lipo -archs "$(executable "$b")" 2>/dev/null)
+    [ "$got" = arm64 ] || p+="$(basename "$b") '$got'; "
+done
+report 4 arm64-only "$p"
+
+# 5. Signature verifies, nested code included (verification only; never sign with --deep).
+p=""
+out=$(codesign --verify --strict --deep "$APP" 2>&1) || p=$(echo "$out" | head -1)
+report 5 signature "$p"
+
+# 6. Hardened Runtime flag on all three bundles.
+p=""
+for b in "$APP" "$SPEECH" "$LLM"; do
+    codesign -d --verbose=2 "$b" 2>&1 | grep -E '^CodeDirectory .*flags=.*runtime' >/dev/null || p+="$(basename "$b") lacks runtime; "
+done
+report 6 hardened-runtime "$p"
+
+# 7. MLX's metallib only inside HaloLLM.xpc.
+p=""
+[ -n "$(find "$LLM" -name default.metallib 2>/dev/null)" ] || p+="none in HaloLLM.xpc; "
+for f in $(find "$APP" -name default.metallib -not -path "$LLM/*" 2>/dev/null); do p+="unexpected $f; "; done
+report 7 metallib-confinement "$p"
+
+# 8. Pinned fonts and their licenses; no other font files. Compared by basename: the bracketed
+# names never go into a find pattern or a glob.
+p=""
+archivo=0 martian=0
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    name=$(basename "$f") sum=$(shasum -a 256 "$f" | cut -d' ' -f1)
+    if [ "$(dirname "$f")" = "$FONTS" ] && [ "$name" = 'Archivo[wdth,wght].ttf' ] && [ "$sum" = "$ARCHIVO_SHA256" ]; then
+        archivo=1
+    elif [ "$(dirname "$f")" = "$FONTS" ] && [ "$name" = 'MartianMono[wdth,wght].ttf' ] && [ "$sum" = "$MARTIAN_SHA256" ]; then
+        martian=1
+    else
+        p+="unexpected or altered font $f; "
+    fi
+done < <(find "$APP" \( -name '*.ttf' -o -name '*.otf' \) 2>/dev/null)
+[ "$archivo" = 1 ] || p+="Archivo missing; "
+[ "$martian" = 1 ] || p+="Martian Mono missing; "
+for l in OFL-Archivo.txt OFL-MartianMono.txt; do [ -f "$FONTS/$l" ] || p+="missing $l; "; done
+report 8 fonts "$p"
+
+# 9. Compiled app icon.
+p=""
+[ -f "$APP/Contents/Resources/Assets.car" ] || p+="missing Assets.car; "
+got=$(plist "$APP" CFBundleIconName)
+[ "$got" = Halo ] || p+="CFBundleIconName '$got'; "
+report 9 app-icon "$p"
+
+# 10. Menu bar images copied byte for byte from Design/Brand, not merged into a TIFF.
+p=""
+for i in halo-menubar-18.png halo-menubar-18@2x.png; do
+    cmp -s "$APP/Contents/Resources/$i" "$ROOT/Design/Brand/MenuBar/$i" || p+="$i differs or is missing; "
+done
+[ ! -e "$APP/Contents/Resources/halo-menubar-18.tiff" ] || p+="halo-menubar-18.tiff exists; "
+report 10 menubar-images "$p"
+
+# 11. No frameworks inside the services and no HaloCore.framework anywhere (the test host's
+# XCTest frameworks in Contents/Frameworks are allowed).
+p=""
+for f in $(find "$SPEECH" "$LLM" -name '*.framework' 2>/dev/null); do p+="$(basename "$f") in ${f#"$XPC"/}; "; done
+for f in $(find "$APP" -name HaloCore.framework 2>/dev/null); do p+="HaloCore.framework at ${f#"$APP"/}; "; done
+report 11 no-embedded-frameworks "$p"
+
+# 12. FluidAudio stays in HaloSpeech. Debug builds keep the app's code in Halo.debug.dylib.
+p=""
+bins=("$(executable "$APP")" "$(executable "$LLM")")
+[ -f "$APP/Contents/MacOS/Halo.debug.dylib" ] && bins+=("$APP/Contents/MacOS/Halo.debug.dylib")
+for b in "${bins[@]}"; do
+    if [ ! -f "$b" ]; then
+        p+="missing ${b#"$APP"/}; "
+    elif nm -j "$b" 2>/dev/null | grep -q FluidAudio; then
+        p+="FluidAudio symbols in $(basename "$b"); "
+    fi
+done
+report 12 fluidaudio-confinement "$p"
+
+exit "$failed"
