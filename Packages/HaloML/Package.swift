@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 // Build this package only with xcodebuild (make build): MLX's Metal library is not built by `swift build`.
 // mlx-swift is pinned exactly because 0.31.5 and later need swift-tools 6.3 (Xcode 27).
-// FluidAudio's traits stay off until add-speech-service turns on the ones it needs (design.md D3).
+// FluidAudio's traits stay off: the speech engine uses only ASR, which no trait gates.
 import PackageDescription
 
 let package = Package(
@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "HaloSpeechEngine", targets: ["HaloSpeechEngine"]),
     ],
     dependencies: [
+        .package(path: "../HaloCore"),
         .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
         .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
     ],
@@ -23,7 +24,19 @@ let package = Package(
         ),
         .target(
             name: "HaloSpeechEngine",
-            dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: [
+                .product(name: "HaloCore", package: "HaloCore"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+        .testTarget(
+            name: "HaloSpeechEngineTests",
+            dependencies: [
+                "HaloSpeechEngine",
+                .product(name: "HaloCore", package: "HaloCore"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]

@@ -245,6 +245,8 @@ Checked against upstream on 2026-12-02 (GitHub API, HF API).
 
 No new remote package; `Package.resolved` does not change (task 1.3 checks). Model pins: D10 (v2) and add-model-store D4 (Ultra, unchanged).
 
+- 2026-12-02 (tasks 1.2 to 1.4): upstream re-checked; v0.18.5 is still the newest FluidAudio release (tag commit `84f3724aa6fd7b53cb90360270acdf0276665fb4`), so the FluidAudio pin is unchanged at 0.18.5; the Ultra and v2 Hub heads are still `95eaa59a39d4394f047a4dc5cce480388a60d1b6` and `ee09c569f73759e6d44c9bd16766f477b2b36d39`, both ungated; after wiring `HaloML` to `HaloCore` and adding `HaloSpeechEngineTests`, `make generate` left `Package.resolved` unchanged.
+
 ## Risks / Trade-offs
 
 | # | Risk | Mitigation |
@@ -261,6 +263,8 @@ No new remote package; `Package.resolved` does not change (task 1.3 checks). Mod
 | K10 | v2 is not downloaded by default, so the English fallback after an Ultra failure is usually Apple, not v2 | Apple `en-US` is installed by default and measured at 1.76 % WER (09); v2 for users is open question 2 |
 | K11 | Moving the Ultra directory aside for acceptance (task 9.4) could cost one recompile when it returns | `mv` keeps the inode and path, so a cache hit is expected; the task records the next load time |
 | K12 | `BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'` might not reach the FluidAudio package target, or the optimized Debug build might differ from Release in a way that matters | task 8.4 greps the build log for FluidAudio's compile with `-O`; D13 labels the result with its configuration; a Release-configuration measurement needs the trigger, which Release excludes by requirement |
+
+- 2026-12-02 (task 1.1): `df -g ~` shows 88 GB available on the dev Mac, above the 25 GB threshold (K2).
 
 ## Migration Plan
 
