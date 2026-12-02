@@ -10,4 +10,5 @@ public enum HaloLog {
     public static let ui = Logger(subsystem: subsystem, category: "ui")
     public static let speech = Logger(subsystem: subsystem, category: "speech")
     public static let llm = Logger(subsystem: subsystem, category: "llm")
+    public static let models = Logger(subsystem: subsystem, category: "models")
 }

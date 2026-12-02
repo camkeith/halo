@@ -1,0 +1,53 @@
+import HaloCore
+import Testing
+
+@Suite struct RegistryTests {
+    private static func matches(_ value: String, hexLength: Int) -> Bool {
+        value.count == hexLength && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+
+    @Test(arguments: ModelRegistry.all) func entryIsFullyPinned(_ spec: ModelSpec) {
+        #expect(Self.matches(spec.revision, hexLength: 40))
+        #expect(!spec.license.isEmpty)
+        #expect(!spec.attribution.isEmpty)
+        #expect(Set(spec.files.map(\.path)).count == spec.files.count)
+        for file in spec.files {
+            #expect(Self.matches(file.sha256, hexLength: 64), "\(file.path)")
+            #expect(file.size > 0, "\(file.path)")
+            #expect(!file.path.isEmpty && !file.path.hasPrefix("/"), "\(file.path)")
+            #expect(!file.path.split(separator: "/").contains(".."), "\(file.path)")
+        }
+    }
+
+    @Test func idsAreUnique() {
+        #expect(Set(ModelRegistry.all.map(\.id)).count == ModelRegistry.all.count)
+    }
+
+    @Test func parakeetUltraTotals() {
+        let ultra = ModelRegistry.parakeetUltra
+        #expect(ultra.org == "FluidInference")
+        #expect(ultra.name == "parakeet-ultra-coreml")
+        #expect(ultra.files.count == 18)
+        #expect(ultra.totalBytes == 632_162_964)
+        let encoder = ultra.files.first { $0.path == "Encoder.mlmodelc/weights/weight.bin" }
+        #expect(encoder?.sha256 == "315ba01f33cadbf601d43ac7f5c86208b7aa75fdaa34705c9869d5abe3521c9b")
+    }
+
+    @Test func s1MiniTotalsAndAttribution() {
+        let s1 = ModelRegistry.s1MiniQ4KM
+        #expect(s1.files.count == 3)
+        #expect(s1.totalBytes == 484_219_808 + 12_033 + 507)
+        let gguf = s1.files.first { $0.path == "s1-mini-q4_k_m.gguf" }
+        #expect(gguf?.sha256 == "3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634")
+        let paths = s1.files.map(\.path)
+        #expect(paths.contains("LICENSE"))
+        #expect(paths.contains("NOTICE"))
+        #expect(s1.attribution.contains("S1-mini"))
+        #expect(s1.attribution.contains("Superwhisper"))
+    }
+
+    @Test func onboardingSetOrder() {
+        #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
+        #expect(ModelRegistry.all.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
+    }
+}
