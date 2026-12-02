@@ -101,3 +101,47 @@ Every line printed by `grep -h '^#### Scenario:' openspec/changes/add-app-scaffo
 - Explicit override: a differing `XCODE_VERSION` override runs only in the Xcode 27 canary, which has not run yet.
 - Launch shows a regular app, Item is visible and adapts to the menu bar, Open Halo from the menu bar, Nothing to show: the scripted parts pass; the visual or real-click parts wait on human checks 13.1, 13.3, 13.5 and 13.2.
 - Toggle the sidebar, Full screen, Sidebar width limits and A service cannot be reached are covered only by the manual Accessibility checks in 8.1 and 8.5, not by an automated test.
+
+## Manual check results (task 8.6)
+
+Source: the section 8 agent runs recorded in the workflow journals (commit 43b9775 and the follow-up run for commit 7dc3608). All of section 8 was read through Accessibility (System Events), unified logs, pgrep, lsof and lldb; the session could not capture the screen, so nothing was judged by eye. Items marked pass are therefore pass as far as those readings go; what needs eyes moved to section 13.
+
+### 8.1 to 8.5
+
+- [x] 8.1 (a) pass: app menu has About Halo, Hide Halo (Cmd-H), Hide Others (Opt-Cmd-H), Show All and Quit Halo.
+- [x] 8.1 (b) pass: Undo, Redo, Cut, Copy, Paste and Select All each once, with Cmd-Z, Shift-Cmd-Z, Cmd-X, Cmd-C, Cmd-V and Cmd-A.
+- [x] 8.1 (c) pass: View sidebar item hides and restores the sidebar, so R14 was not needed (earlier enabled=false readings came from the window not being key); exactly one Enter Full Screen item, window went to the screen origin at 1728 pt wide and the item became Exit Full Screen. Its shortcut is Globe-F (AppKit on macOS 26), not Control-Command-F.
+- [x] 8.1 (d) pass: Window menu has Close, Minimize and Zoom and lists "Home".
+- [x] 8.1 (e) pass: first launch 1050 x 680 pt (System Events and lldb) after deleting the saved frame; Home row selected; title "Home"; sidebar toggle in the toolbar; traffic lights inside the sidebar frame.
+- [x] 8.1 (f) pass: headline and sentence start 20 pt right of the splitter and 20 pt below the 52 pt toolbar (the type faces were read through Accessibility; the visual check is 13.2).
+- [x] 8.1 (g) pass: sidebar clamps to 200 and 280 pt via the splitter AXValue; below about 190 pt it collapses (standard split-view behavior).
+- [x] 8.2 pass: `menu bar item 1 of menu bar 2` exists with description "Halo"; menu has Open Halo and Quit Halo (the template tint is 13.3).
+- [x] 8.3 (a) pass: after closing the window a Halo pid remains and the menu bar item is present.
+- [x] 8.3 (b) pass: AXPress on the Dock item reopens the window in front.
+- [x] 8.3 (c) pass: Open Halo from the menu bar item shows the window. Whether a real click makes Halo the active app is not proven by scripted clicks (see 13.5).
+- [x] 8.3 (d) pass: frame restored exactly after move, resize, Command-Q and relaunch.
+- [x] 8.3 (e) pass: Quit Halo from the menu bar item leaves no Halo, HaloSpeech or HaloLLM process.
+- [x] 8.4 (a) pass: log shows start notices in `speech` and `llm` and two `ping ok` lines (speech rtt_ms=15.52, llm rtt_ms=39.21, version=0.1.0, build=1), no `<private>`.
+- [x] 8.4 (b) pass: Halo, HaloSpeech and HaloLLM run as three distinct pids.
+- [x] 8.4 (c) pass: lsof prints nothing for all three.
+- [x] 8.4 (d) pass: no permission prompt (tccd logged none).
+- [x] 8.4 (e) pass: Application Support and Hugging Face cache listings identical before and after (empty diff).
+- [x] 8.5 pass: with HaloLLM.xpc removed from a re-signed copy, the window and menu bar item appear, the log has the error "ping failed service=llm", and Halo still ran after 30 s; copy quit and deleted.
+
+Counts: 8.1 to 8.5 have 19 entries (a to g of 8.1, 8.2, a to e of 8.3, a to e of 8.4, 8.5): 19 pass, 0 fail, 0 no recorded result.
+
+### 13.1 to 13.5 (human checks at the Mac)
+
+- [ ] 13.1 Dock and Command-Tab icon: pending: owner check at the Mac (an agent proxy rendered the running app's icon to PNG and saw the Halo icon, not the generic one; nobody saw it on screen).
+- [ ] 13.2 Glass, toolbar ground and type: pending: owner check at the Mac (Accessibility shows the detail spanning the full window height under the toolbar, headline Archivo SemiBold 24 pt, sentence system Regular 13 pt; glass and the absence of a title-bar band were not seen).
+- [ ] 13.3 Menu bar template tint: pending: owner check at the Mac (the glyph is monochrome with isTemplate set; the tint was not seen).
+- [ ] 13.4 Live appearance colors: pending: owner check at the Mac (not run; colors are dynamic NSColor providers with 0xe9edeb and 0x101412 and the ink pair).
+- [ ] 13.5 Activation on a real status item click: pending: owner check at the Mac. Scripted and synthetic clicks left Finder frontmost after Open Halo, and only the deprecated `activate(ignoringOtherApps:)` activated in a prototype; design.md D4 explains why Halo uses `NSApp.activate()`. If a real click fails to activate, the lead must choose between accepting it, a narrowly isolated deprecated call, or changing the spec scenario.
+
+### Known deviations
+
+- D4: the sidebar fill is system-drawn (stock glass) instead of DESIGN.md's sunken-under-glass treatment; left to the first sidebar change.
+- D4: the empty-state action is omitted.
+- R17 (fixed, not a deviation): first launch was 268 x 152 pt before the window-size tokens (`layout.mainWindowWidth` and `layout.mainWindowHeight`); DESIGN.md prose does not yet list those sizes, for the design-system owner.
+- Enter Full Screen carries Globe-F rather than Control-Command-F (AppKit on macOS 26), and AppKit adds Show Tab Bar and Show All Tabs to the View menu (recorded in D4).
+- R13 to R16 fallbacks: none taken. FluidAudio still declares `traits: []` (R13), the sidebar toggle worked through `toggleSidebar:` (R14), `HaloAppTests` keeps `link: false` and no `DISABLE_DIAMOND_PROBLEM_DIAGNOSTIC` setting exists (R15), and design.md R16 carries no note that Xcode ignored `treatAllWarnings` (5.5 probes passed per the recorded task state).
