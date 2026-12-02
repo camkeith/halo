@@ -132,6 +132,13 @@ import Testing
         #expect(!fixture.exists(fixture.installDirectory))
         #expect(!fixture.exists(fixture.staging.appending(path: bad)))
         #expect(fixture.source.discardedRepos == [Self.spec.repo])
+
+        // The next install requests the rejected file again, with no staged copy or cached data to resume from.
+        fixture.source.serveRightBytes(for: bad)
+        let firstCount = fixture.source.requests.count
+        _ = try await fixture.install()
+        #expect(Array(fixture.source.requestedPaths[firstCount...]) == Array(Self.paths[1...]))
+        #expect(await fixture.store.verifyInstalled(Self.spec) == .verified(fixture.installDirectory))
     }
 
     @Test func insufficientSpaceFailsBeforeAnyRequest() async throws {

@@ -14,18 +14,25 @@ import Testing
         (entry.0, Data((0..<entry.1).map { UInt8(truncatingIfNeeded: $0 &* (index + 5) &+ index) }))
     }
 
-    nonisolated private static let spec = ModelSpec(
-        id: "test-coordinated",
-        repo: "halo-test/coordinated",
-        revision: "0123456789abcdef0123456789abcdef01234567",
-        files: contents.map { path, data in
-            ModelFile(
-                path: path, size: Int64(data.count),
-                sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
-        },
-        license: "test",
-        attribution: "test"
-    )
+    nonisolated private static let spec = makeSpec(contents)
+
+    /// The same files with a 32 MiB first file, so two verifications of one install overlap while hashing it.
+    nonisolated private static let slowContents = [("a.bin", Data(repeating: 0xA5, count: 32 << 20))] + contents[1...]
+
+    nonisolated private static func makeSpec(_ contents: [(path: String, data: Data)]) -> ModelSpec {
+        ModelSpec(
+            id: "test-coordinated",
+            repo: "halo-test/coordinated",
+            revision: "0123456789abcdef0123456789abcdef01234567",
+            files: contents.map { path, data in
+                ModelFile(
+                    path: path, size: Int64(data.count),
+                    sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            },
+            license: "test",
+            attribution: "test"
+        )
+    }
 
     private static var paths: [String] { spec.files.map(\.path) }
     private static var id: ModelSpec.ID { spec.id }
@@ -33,21 +40,27 @@ import Testing
     /// A temporary root, the fake source and a store with unlimited space. The root is removed afterwards.
     private final class Fixture: Sendable {
         let root = FileManager.default.temporaryDirectory.appending(path: "halo-coordinator-\(UUID().uuidString)")
-        let source = FakeModelFileSource(files: Dictionary(uniqueKeysWithValues: ResourceCoordinatorTests.contents))
+        let contents: [(path: String, data: Data)]
+        let spec: ModelSpec
+        let source: FakeModelFileSource
         var store: ModelStore { ModelStore(root: root, source: source, availableCapacity: { _ in .max }) }
-        var installDirectory: URL {
-            ModelStoreLocation.installDirectory(for: ResourceCoordinatorTests.spec, root: root)
+        var installDirectory: URL { ModelStoreLocation.installDirectory(for: spec, root: root) }
+        var staging: URL { ModelStoreLocation.stagingDirectory(for: spec, root: root) }
+
+        init(contents: [(path: String, data: Data)] = ResourceCoordinatorTests.contents) {
+            self.contents = contents
+            spec = ResourceCoordinatorTests.makeSpec(contents)
+            source = FakeModelFileSource(files: Dictionary(uniqueKeysWithValues: contents))
         }
-        var staging: URL { ModelStoreLocation.stagingDirectory(for: ResourceCoordinatorTests.spec, root: root) }
 
         @MainActor func coordinator() -> ResourceCoordinator {
-            ResourceCoordinator(store: store, models: [ResourceCoordinatorTests.spec])
+            ResourceCoordinator(store: store, models: [spec])
         }
 
         /// Writes the files at `indices` into `directory`, the byte at `flipping` changed, without the source.
         func write(_ indices: [Int], into directory: URL, flipping: Int? = nil) throws {
             for index in indices {
-                var (path, data) = ResourceCoordinatorTests.contents[index]
+                var (path, data) = contents[index]
                 if index == flipping { data[0] ^= 0x01 }
                 let url = directory.appending(path: path)
                 try FileManager.default.createDirectory(
@@ -148,6 +161,24 @@ import Testing
         #expect(Array(fixture.source.requestedPaths[firstCount...]) == [held])
     }
 
+    @Test func installRightAfterCancelStartsANewInstall() async throws {
+        let fixture = Fixture()
+        let held = Self.paths[2]
+        fixture.source.suspend(held)
+        let coordinator = fixture.coordinator()
+        let first = coordinator.install(Self.id)
+        try await fixture.source.waitUntilSuspended(held)
+        let firstCount = fixture.source.requests.count
+
+        coordinator.cancel(Self.id)
+        let second = coordinator.install(Self.id)
+        #expect(second != nil && second != first)
+        fixture.source.release(held)
+        await second?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(Array(fixture.source.requestedPaths[firstCount...]) == [held])
+    }
+
     // MARK: - refresh
 
     @Test func refreshReportsReadyForAnIntactInstall() async throws {
@@ -210,6 +241,39 @@ import Testing
 
         fixture.source.release(held)
         #expect(try await eventually(coordinator) { $0 == .ready(fixture.installDirectory) })
+    }
+
+    @Test func installDuringRefreshOfACorruptInstallRequestsOnlyTheBadFile() async throws {
+        let fixture = Fixture(contents: Self.slowContents)
+        try fixture.write([0, 1, 2], into: fixture.installDirectory, flipping: 1)
+        let coordinator = fixture.coordinator()
+        let refreshing = Task { await coordinator.refresh() }
+        while coordinator.readiness[Self.id] == .missing { await Task.yield() }
+        // Starts the install's own check a few ms into the refresh's hashing of the 32 MiB file.
+        try await Task.sleep(for: .milliseconds(5))
+        let installing = coordinator.install(Self.id)
+        await refreshing.value
+        await installing?.value
+
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(fixture.source.requestedPaths == [Self.paths[1]])
+    }
+
+    @Test func concurrentRefreshesOfACorruptInstallKeepTheGoodFiles() async throws {
+        let fixture = Fixture(contents: Self.slowContents)
+        try fixture.write([0, 1, 2], into: fixture.installDirectory, flipping: 1)
+        let coordinator = fixture.coordinator()
+        let first = Task { await coordinator.refresh() }
+        while coordinator.readiness[Self.id] == .missing { await Task.yield() }
+        // The second refresh starts a few ms into the first one's hashing of the 32 MiB file.
+        try await Task.sleep(for: .milliseconds(5))
+        await coordinator.refresh()
+        await first.value
+        #expect(!FileManager.default.fileExists(atPath: fixture.installDirectory.path))
+
+        await coordinator.install(Self.id)?.value
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+        #expect(fixture.source.requestedPaths == [Self.paths[1]])
     }
 
     /// Every regular file under `directory`, by relative path, with its bytes.

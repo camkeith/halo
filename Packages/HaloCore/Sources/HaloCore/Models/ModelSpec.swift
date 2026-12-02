@@ -40,8 +40,5 @@ public struct ModelSpec: Identifiable, Sendable, Hashable {
     public var org: String { String(repo.prefix { $0 != "/" }) }
 
     /// The part of `repo` after the slash.
-    public var name: String {
-        guard let slash = repo.firstIndex(of: "/") else { return repo }
-        return String(repo[repo.index(after: slash)...])
-    }
+    public var name: String { String(repo.drop { $0 != "/" }.dropFirst()) }
 }

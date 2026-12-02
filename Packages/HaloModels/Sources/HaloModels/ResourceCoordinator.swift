@@ -18,7 +18,10 @@ public enum ModelReadiness: Sendable, Equatable {
 
     private let store: ModelStore
     private let models: [ModelSpec]
-    @ObservationIgnored private var installs: [ModelSpec.ID: Task<Void, Never>] = [:]
+    /// At most one store operation runs per id: an install waits for a running verification or for the cancelled
+    /// install it replaces, and `refresh` skips ids with an install (D9). The token tells a replaced install apart.
+    @ObservationIgnored private var installs: [ModelSpec.ID: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var verifications: [ModelSpec.ID: Task<InstalledState, Never>] = [:]
 
     public init(store: ModelStore, models: [ModelSpec] = ModelRegistry.all) {
         self.store = store
@@ -29,8 +32,7 @@ public enum ModelReadiness: Sendable, Equatable {
     /// Verifies the installed models, skipping any with an install in flight. Makes no network request.
     public func refresh() async {
         for spec in models where installs[spec.id] == nil {
-            set(.verifying, for: spec.id)
-            let state = await store.verifyInstalled(spec)
+            let state = await verification(of: spec).value
             guard installs[spec.id] == nil else { continue }
             switch state {
             case .notInstalled: set(.missing, for: spec.id)
@@ -40,16 +42,24 @@ public enum ModelReadiness: Sendable, Equatable {
         }
     }
 
-    /// Starts installing `id`; does nothing when it is ready or already installing.
-    public func install(_ id: ModelSpec.ID) {
-        guard let spec = models.first(where: { $0.id == id }), installs[id] == nil else { return }
-        if case .ready = readiness[id] { return }
+    /// Starts installing `id` and returns its task, which ends when the install does. Returns the running task when
+    /// one is in flight, and nil when `id` is unknown or ready. After `cancel(_:)`, starts a new install that waits
+    /// for the cancelled one to stop.
+    @discardableResult public func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
+        guard let spec = models.first(where: { $0.id == id }) else { return nil }
+        let previous = installs[id]?.task
+        if let previous, !previous.isCancelled { return previous }
+        if case .ready = readiness[id] { return nil }
+        let verification = verifications[id]
+        let token = UUID()
         let store = store
-        installs[id] = Task {
+        let task = Task {
+            _ = await previous?.value
+            _ = await verification?.value
             let outcome: ModelReadiness
             do {
                 let directory = try await store.install(spec) { completed, total in
-                    Task { @MainActor in self.progress(id, completedBytes: completed, totalBytes: total) }
+                    Task { @MainActor in self.progress(id, token, completedBytes: completed, totalBytes: total) }
                 }
                 outcome = .ready(directory)
             } catch let failure as ModelStoreFailure {
@@ -58,19 +68,36 @@ public enum ModelReadiness: Sendable, Equatable {
                 // `install` throws only `ModelStoreFailure` or `CancellationError`.
                 outcome = .missing
             }
+            guard installs[id]?.token == token else { return }
             installs[id] = nil
             set(outcome, for: id)
         }
+        installs[id] = (token, task)
+        return task
     }
 
     /// Cancels a running install. Bytes already received stay in staging; readiness returns to `.missing`.
     public func cancel(_ id: ModelSpec.ID) {
-        installs[id]?.cancel()
+        installs[id]?.task.cancel()
     }
 
-    /// Drops an update that arrives after the install left the task table, so it never overwrites a final state.
-    private func progress(_ id: ModelSpec.ID, completedBytes: Int64, totalBytes: Int64) {
-        guard installs[id] != nil else { return }
+    /// The running verification of `spec`, or a new one. It leaves the table on the main actor once the store is done.
+    private func verification(of spec: ModelSpec) -> Task<InstalledState, Never> {
+        if let running = verifications[spec.id] { return running }
+        set(.verifying, for: spec.id)
+        let store = store
+        let task = Task {
+            let state = await store.verifyInstalled(spec)
+            verifications[spec.id] = nil
+            return state
+        }
+        verifications[spec.id] = task
+        return task
+    }
+
+    /// Drops an update from an install that left the task table or was replaced, so it never overwrites a newer state.
+    private func progress(_ id: ModelSpec.ID, _ token: UUID, completedBytes: Int64, totalBytes: Int64) {
+        guard installs[id]?.token == token else { return }
         set(.downloading(completedBytes: completedBytes, totalBytes: totalBytes), for: id)
     }
 

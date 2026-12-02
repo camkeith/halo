@@ -14,7 +14,7 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 ## 2. Status
 
 - **Exists:** the app scaffold (`openspec/changes/add-app-scaffold`): AppKit app with a status item and an empty main window, `HaloSpeech.xpc` and `HaloLLM.xpc` stubs answering a typed ping, packages `HaloCore`, `HaloUI`, `HaloML`, Makefile, lint and docs guards, CI.
-- **Exists:** the model store (`openspec/changes/add-model-store`): `ModelRegistry` pinning Parakeet Ultra and s1-mini by commit, size and SHA-256 (`HaloCore`), the `HaloModels` package with `ModelStore` (resumable verified downloads into `<org>/<name>@<revision>/`) and the app's `ResourceCoordinator` with per-model readiness, started from a Debug launch argument (no onboarding UI yet).
+- **Exists:** the model store (`openspec/changes/add-model-store`): `ModelRegistry` pinning Parakeet Ultra and s1-mini by commit, size and SHA-256 (`HaloCore`), the `HaloModels` package with `ModelStore` (resumable verified downloads into `<org>/<name>@<revision>/`) and the app's `ResourceCoordinator` with per-model readiness, which verifies the installed models at launch; a Debug launch argument starts the onboarding downloads (no onboarding UI yet).
 - **Proposed:** `add-project-docs` (these docs), `add-notch-island`.
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
@@ -23,7 +23,7 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 | Area | Decision |
 |---|---|
 | Language and UI | Swift 6 (strict concurrency, warnings as errors). AppKit lifecycle and windows; SwiftUI views in AppKit hosting; `NSPanel` for the floating bar; TextKit 2 for long transcripts. No Rust, no web views in v1. |
-| Processes | All three processes exist; today the two services only answer a ping, and the roles below are planned. `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache). |
+| Processes | All three processes exist; today the two services only answer a ping, and the roles below are planned except the app's `ResourceCoordinator` model readiness and downloads, which exist. `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache). |
 | ASR (planned) | Parakeet Ultra int8 through FluidAudio on the ANE. Batch on release up to about 15 s, sliding window (11 s chunks, 2 s context) beyond. Fallbacks: Parakeet v2, then Apple `SpeechTranscriber`. Never v3, never ASR on the GPU. |
 | Cleanup (planned) | Rule pre-pass, then s1-mini Q4_K_M on a source-built llama.cpp CPU library, then a guard with rule fallback. Pinned by commit and SHA-256. Rules only for terminals, code editors, Low Power Mode, non-English. Never give the cleanup model a glossary or screen context. |
 | LLM (planned) | mlx-swift-lm in `HaloLLM.xpc`; tier by `hw.memsize`: 8 GB none during calls, 16 GB Qwen3.5-4B, 32 GB Qwen3.5-9B, 48 GB+ Qwen3.6-35B-A3B. Admission control, shedding ladder, interactive work preempts background prefill. |
@@ -42,7 +42,7 @@ App/                      Halo app target: main.swift, AppDelegate, menus, windo
 AppTests/                 HaloAppTests (hosted by Halo.app)                                                    [exists]
 Services/HaloSpeech/      XPC service: speech engine host                                                      [stub]
 Services/HaloLLM/         XPC service: LLM engine host                                                         [stub]
-Packages/HaloCore/        pure Swift: OSLog loggers, XPC contract, ServiceClient, ServiceHost, ping check     [exists]
+Packages/HaloCore/        pure Swift: OSLog loggers, XPC contract, ServiceClient, ServiceHost, ping check, model registry, store location, verifier [exists]
 Packages/HaloUI/          generated Touchstone tokens, colors, type styles, bundled fonts, views              [exists]
 Packages/HaloML/          the only package with ML dependencies: HaloLLMEngine (MLX), HaloSpeechEngine (FluidAudio) [stubs]
 Packages/HaloModels/      model store, Hub downloads and ResourceCoordinator readiness; linked by Halo.app only [exists]

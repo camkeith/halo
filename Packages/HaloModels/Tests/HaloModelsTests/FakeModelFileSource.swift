@@ -46,6 +46,11 @@ final class FakeModelFileSource: ModelFileSource {
         state.withLock { _ = $0.wrongBytes.insert(path) }
     }
 
+    /// Requests for `path` deliver the right bytes again.
+    func serveRightBytes(for path: String) {
+        state.withLock { _ = $0.wrongBytes.remove(path) }
+    }
+
     /// Requests for `path` write half the bytes, report that progress, then wait until `release(_:)`.
     func suspend(_ path: String) {
         state.withLock { _ = $0.held.insert(path) }

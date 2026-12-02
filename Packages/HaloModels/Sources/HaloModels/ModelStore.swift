@@ -11,7 +11,8 @@ public enum InstalledState: Sendable, Equatable {
 
 /// Installs registry models under one root: download into staging, verify every file, then rename the staging
 /// directory onto the install path in one step (add-model-store design.md D3, D6 to D8). An install directory is
-/// never written again.
+/// never written again. Calls for one spec must not overlap, because both methods may move its directories;
+/// `ResourceCoordinator` runs at most one per spec.
 public struct ModelStore: Sendable {
     public let root: URL
     private let source: any ModelFileSource

@@ -94,7 +94,7 @@ make run         # builds and opens Halo
 
 At launch Halo pings both services and logs the round trip (subsystem `io.github.camkeith.halo`).
 
-To download the onboarding models (Parakeet Ultra and s1-mini, about 1.12 GB; keep at least 3 GB free) in a Debug build:
+To download the onboarding models (Parakeet Ultra, then s1-mini, about 1.12 GB; keep at least 3 GB free) in a Debug build:
 
 ```sh
 open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloInstallOnboardingModels YES

@@ -35,7 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let index = arguments.firstIndex(of: "-HaloInstallOnboardingModels"),
                     arguments.indices.contains(index + 1), arguments[index + 1] == "YES"
                 {
-                    for spec in ModelRegistry.onboarding { coordinator.install(spec.id) }
+                    // One at a time, in order, so each install's disk space check sees the one before it.
+                    for spec in ModelRegistry.onboarding { await coordinator.install(spec.id)?.value }
                 }
             #endif
         }

@@ -96,7 +96,7 @@ Every downloaded file SHALL be checked against its registry size and SHA-256 bef
 
 #### Scenario: Wrong bytes from the network
 - **WHEN** a download delivers a file whose size matches but whose SHA-256 differs from the registry
-- **THEN** the install fails with a checksum failure naming that file, the file is not in the install directory, and the next install downloads it from the start
+- **THEN** the install fails with a checksum failure naming that file, the file is not in the install directory, and the next install requests that file again with no partial data kept
 
 ### Requirement: Atomic install
 A model's install directory SHALL appear only when every file of the model is present and verified, in one step that other processes can never observe half done.
@@ -134,6 +134,10 @@ When an installed model fails verification, Halo SHALL move its directory out of
 - **WHEN** an installed model fails verification on one file and an install is requested
 - **THEN** only that file is downloaded and the model becomes ready
 
+#### Scenario: Install requested during a readiness check
+- **WHEN** an install of a model with one corrupt file is requested while a readiness check of that model is running, or two readiness checks of it overlap before an install
+- **THEN** the checks and the install never change the model's files at the same time, only the corrupt file is downloaded, and the model becomes ready
+
 ### Requirement: Disk space check
 Before any download request, an install SHALL compare the bytes it still needs plus a 1 GiB margin with the space available for important use on the store's volume, and SHALL fail without downloading when the space is short.
 
@@ -163,6 +167,10 @@ A running install SHALL be cancellable. Cancelling SHALL keep the bytes already 
 - **WHEN** an install is cancelled while a file is downloading and an install is requested later
 - **THEN** readiness becomes missing at cancellation, and the later install continues from the bytes already on disk
 
+#### Scenario: Install requested right after cancelling
+- **WHEN** an install is cancelled and another install of the same model is requested before the cancelled one has stopped
+- **THEN** the new install starts once the cancelled one stops, requests only the unfinished files, and the model becomes ready
+
 ### Requirement: Only the app downloads models
 Model downloads SHALL run only in the `Halo.app` process. The speech and LLM services SHALL not download models, SHALL not import `HaloModels` or a `HuggingFace` module, and SHALL load models only from install directories that the store produced.
 
@@ -175,7 +183,7 @@ Debug builds SHALL install the onboarding set when launched with the argument `-
 
 #### Scenario: Debug launch with the argument
 - **WHEN** a Debug build launches with `-HaloInstallOnboardingModels YES` and the models are missing
-- **THEN** both onboarding models are installed and the `models` log shows each reach ready
+- **THEN** Parakeet Ultra is installed and then s1-mini, and the `models` log shows each reach ready
 
 #### Scenario: Normal launch
 - **WHEN** a Debug or Release build launches without the argument

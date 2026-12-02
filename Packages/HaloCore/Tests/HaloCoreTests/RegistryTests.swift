@@ -49,5 +49,21 @@ import Testing
     @Test func onboardingSetOrder() {
         #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
         #expect(ModelRegistry.all.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
+        let pins = ModelRegistry.onboarding.map { [$0.repo, $0.revision, $0.license] }
+        #expect(
+            pins == [
+                ["FluidInference/parakeet-ultra-coreml", "95eaa59a39d4394f047a4dc5cce480388a60d1b6", "CC-BY-4.0"],
+                [
+                    "superwhisper/s1-mini-GGUF", "34add00a48a2e5d24e5a4ee5405a99620a3a240c",
+                    "Apache-2.0 with an additional naming term",
+                ],
+            ])
+        #expect(ModelRegistry.onboarding.map(\.totalBytes) == [632_162_964, 484_232_348])
+    }
+
+    @Test func orgAndNameSplitTheRepository() {
+        let spec = ModelSpec(id: "x", repo: "org/name", revision: "", files: [], license: "", attribution: "")
+        #expect(spec.org == "org")
+        #expect(spec.name == "name")
     }
 }
