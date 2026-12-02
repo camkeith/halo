@@ -141,7 +141,7 @@ Conventions for every task:
 
 ## 4. Install the identity on this Mac (left installed)
 
-- [ ] 4.1 Run `make dev-signing > $BASE/install.log 2>&1; echo "exit=$?"; cat $BASE/install.log` for real (owner-authorized unattended setup; D1, D2). The log holds no secret (D3). Verify:
+- [x] 4.1 Run `make dev-signing > $BASE/install.log 2>&1; echo "exit=$?"; cat $BASE/install.log` for real (owner-authorized unattended setup; D1, D2). The log holds no secret (D3). Verify:
   - `exit=0`.
   - `grep -cE '^Halo development identity: [0-9A-F]{40} \(Halo Local Development\)$' $BASE/install.log` prints `1`.
   - The log shows `keychain search list before:` with exactly the lines of `$BASE/list-before.txt` and `keychain search list after:` with those lines plus `$KC` last.
@@ -151,11 +151,11 @@ Conventions for every task:
   - `diff <(security find-identity -p codesigning "$HOME/Library/Keychains/login.keychain-db") $BASE/login-identities-before.txt` prints nothing.
   - `security find-certificate -a -Z "$HOME/Library/Keychains/login.keychain-db" | grep -c '^SHA-1'` equals the number in `$BASE/login-certs-before.txt`.
   - Record the identity's SHA-1 (public, not a secret), the folder and the before and after lists under "Records".
-- [ ] 4.2 Idempotence on the real identity. Verify:
+- [x] 4.2 Idempotence on the real identity. Verify:
   - A second `make dev-signing` prints the same SHA-1.
   - `LIST | grep -cxF "$KC"` prints `1`.
   - `Scripts/dev-signing.sh identity Debug` prints that SHA-1.
-- [ ] 4.3 Secrets stay out of the repository (D10). Verify:
+- [x] 4.3 Secrets stay out of the repository (D10). Verify:
   - `git status --short` shows no new path outside `openspec/changes/add-dev-signing/`, `Scripts/dev-signing.sh`, `Makefile`, `project.yml` and `Scripts/smoke-check.sh`.
   - `git grep -F -f "$KCDIR/keychain-password" -- . ; echo "exit=$?"` prints only `exit=1`.
   - `grep -rF -f "$KCDIR/keychain-password" build/ 2>/dev/null | wc -l` prints `0`.
