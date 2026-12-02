@@ -238,6 +238,8 @@ Model pins: D4 (both repos `gated: false`; checked 2026-12-02).
 | K8 | A model's attribution must be shown (CC-BY, s1-mini naming term) and this change shows nothing | registry carries `license` and `attribution`; `LICENSE` and `NOTICE` are installed with s1-mini; display is `add-release-pipeline` (third-party notices) |
 | K9 | `HubClient` prints a warning to stdout for background sessions | Halo passes an ephemeral-configuration session (D5), not a background one; nothing to print |
 
+- 2026-12-02 (task 5.4, K4): real onboarding install on the dev Mac (M4 Max, macOS 26.1): both models downloaded in parallel from 02:36:25.3 to 02:44:18.2, a wall time of 7 min 53 s (s1-mini ready at 7 min 19 s, Parakeet Ultra at 7 min 53 s); 21 files, about 1.0 GB on disk. Relaunch verification (page cache warm, right after the install): Parakeet Ultra 0.245 s, s1-mini 0.187 s, 0.432 s for both, no TCP connection. Across a `make test` the two install directories kept inode and mtime; the task's `grep -cE 'verifying|downloading'` printed `10`, all from `ResourceCoordinatorTests`' fake id `test-coordinated` in the `xctest` process (temporary roots), and `0` for lines naming `parakeet-ultra-coreml` or `s1-mini-q4km`, so the 5.4 verify now filters on those ids.
+
 ## Migration Plan
 
 No user data exists yet. The interim root is new. `add-local-store` changes `ModelStoreLocation.defaultRoot()` to the group container and moves `<root>` (a rename on the same volume; Core ML recompiles once because the paths change, gap-runtime-process-topology section 5.3). Rollback of this change: delete `~/Library/Application Support/io.github.camkeith.halo/Models`.
