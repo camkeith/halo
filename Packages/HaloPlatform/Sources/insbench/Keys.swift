@@ -1,8 +1,9 @@
-// `insbench keys --synthetic --report <dir>` (add-dictation design.md D4 spike S1, D16):
-// registers each session chord through the real `CarbonSessionHotkeys`, posts it at the
-// HID level into the fixture, and judges from the fixture's key log whether the hotkey
-// fired, whether the key leaked into the app, and whether it reaches the app again
-// once unregistered. Output is codes only.
+// `insbench keys` (add-dictation design.md D3, D4, D16). `--synthetic --report <dir>`
+// (spike S1) registers each session chord through the real `CarbonSessionHotkeys`, posts it
+// at the HID level into the fixture, and judges from the fixture's key log whether the
+// hotkey fired, whether the key leaked into the app, and whether it reaches the app again
+// once unregistered. `--seconds` runs the real listener and mapper; `--tap-timing` times
+// the key tap's creation (task 3.4). Output is codes only.
 
 import AppKit
 import Carbon.HIToolbox
@@ -150,6 +151,15 @@ final class SyntheticKeysRun {
 
 @MainActor
 func runKeys(_ arguments: [String]) -> Never {
+    if arguments.contains("--tap-timing") { runTapTiming() }
+    if let text = option("--seconds", in: arguments) {
+        let keyName = option("--key", in: arguments) ?? DictationKey.fn.rawValue
+        guard let seconds = Double(text), seconds > 0, let key = DictationKey(rawValue: keyName) else {
+            printUsage()
+            exit(2)
+        }
+        runListener(seconds: seconds, key: key, chord: arguments.contains("--chord"))
+    }
     guard arguments.contains("--synthetic"), let reportPath = option("--report", in: arguments) else {
         printUsage()
         exit(2)
@@ -168,6 +178,84 @@ func runKeys(_ arguments: [String]) -> Never {
         exit(0)
     }
     app.run()
+    exit(0)
+}
+
+/// `keys --seconds <n> [--key <fn|rightOption|rightCommand>] [--chord]` (task 3.4): runs the
+/// real `KeyEventTap` and `KeyMapper` with the default settings (or the given key, and the
+/// Control and Option chord on) for `n` seconds, starting the key tap on the key's down and stopping it
+/// at the release like the controller, and reconciling on every event before mapping it. Prints one line
+/// per mapped input, never a key code or character.
+@MainActor
+func runListener(seconds: Double, key: DictationKey, chord: Bool) -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let tap = KeyEventTap()
+    do {
+        try tap.start()
+    } catch {
+        emitLine("{\"tap\":\"unavailable\"}")
+        exit(1)
+    }
+    emitLine("{\"tap\":\"created\"}")
+    Task { @MainActor in
+        var mapper = KeyMapper(key: key, controlOption: chord)
+        for await event in tap.events {
+            var inputs = mapper.reconcile(flags: tap.currentFlags(), at: event.machTime ?? mach_absolute_time())
+            switch mapper.map(event) {
+            case .input(let input): inputs.append(input)
+            case .reconcile: inputs += mapper.reconcile(flags: tap.currentFlags(), at: mach_absolute_time())
+            case .none: break
+            }
+            for input in inputs {
+                switch input {
+                case .keyDown:
+                    tap.startKeyTap()
+                    emitLine("{\"input\":\"keyDown\"}")
+                case .keyUp:
+                    tap.stopKeyTap()
+                    emitLine("{\"input\":\"keyUp\"}")
+                case .otherKey:
+                    emitLine("{\"input\":\"otherKey\"}")
+                }
+            }
+        }
+    }
+    Task { @MainActor in
+        try? await Task.sleep(for: .seconds(seconds))
+        tap.stop()
+        exit(0)
+    }
+    app.run()
+    exit(0)
+}
+
+/// `keys --tap-timing` (task 3.4, D3, K21): creates and removes the key tap 20 times and
+/// prints each creation time and the p50 and p95.
+func runTapTiming() -> Never {
+    let tap = KeyEventTap()
+    do {
+        try tap.start()
+    } catch {
+        emitLine("{\"tap\":\"unavailable\"}")
+        exit(1)
+    }
+    var times: [Double] = []
+    for _ in 0..<20 {
+        let start = ContinuousClock.now
+        tap.startKeyTap()
+        let elapsed = ContinuousClock.now - start
+        tap.stopKeyTap()
+        let ms = Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000
+        times.append(ms)
+        emitLine("{\"keyTapMs\":\(String(format: "%.2f", ms))}")
+    }
+    tap.stop()
+    let sorted = times.sorted()
+    func percentile(_ p: Double) -> Double {
+        sorted[min(sorted.count - 1, Int((p * Double(sorted.count)).rounded(.up)) - 1)]
+    }
+    emitLine("p50=\(String(format: "%.2f", percentile(0.5))) p95=\(String(format: "%.2f", percentile(0.95)))")
     exit(0)
 }
 

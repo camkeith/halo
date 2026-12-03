@@ -15,7 +15,7 @@ let usage = """
           runs the real text inserter and checks the result
       layouts
           the Cmd+V key code for every installed keyboard layout
-      keys (--synthetic --report <dir> | --tap-timing | --seconds <n> | --post-fn <ms>)
+      keys (--synthetic --report <dir> | --tap-timing | --seconds <n> [--key <k>] [--chord] | --post-fn <ms>)
           exercises the key listener and the session hotkeys; --synthetic needs the
           fixture of <dir> frontmost with web-textarea focused
       capture --runs <n> [--uid <device>] [--pause] [--pid <n>]
