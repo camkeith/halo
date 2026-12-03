@@ -33,7 +33,7 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 - Lint guard 8 (`platformConfinement`, `Scripts/lint-guards.sh`, run by `make lint`): no `Packages/*/Package.swift` other than this package's names `HaloPlatform`, and no Swift file under `Services/` imports it.
 - Nonisolated by default; API that must run on the main thread is marked `@MainActor`. `NSPasteboard.accessBehavior` and `NSWorkspace` calls run on the main thread only.
 - No hotkey tap and no text insertion yet: this change reads permissions, it does not use them (`add-dictation` adds both).
-- Never use `CGPreflightPostEventAccess()` for a live check: macOS keeps its launch-time answer. It appears only in Diagnostics, labelled launch-cached; typing capability comes from `ControlScope`.
+- Never use `CGPreflightPostEventAccess()` for a live check: macOS keeps its launch-time answer. It appears only in Diagnostics' Copy Report, labelled launch-cached (code review C12); typing capability comes from `ControlScope`.
 - `MicrophoneCapture.validate(sampleRate:channelCount:)` runs before every `installTap` (a 0 Hz or 0-channel format raises an exception Swift cannot catch).
 - No `@unchecked Sendable`: shared mutable state lives in a `Mutex` (D3 "Swift 6 shapes").
 - No test requests a permission, opens System Settings, starts the real microphone or uses the network.

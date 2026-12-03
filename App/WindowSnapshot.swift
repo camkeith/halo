@@ -31,6 +31,7 @@
             ("onboarding-try-microphone-needed", { F.window(F.tryMicrophoneNeeded) }),
             ("onboarding-try-waiting-for-model", { F.window(F.tryWaitingForModel) }),
             ("onboarding-try-model-failed", { F.window(F.tryModelFailed) }),
+            ("onboarding-try-not-downloaded", { F.window(F.tryNotDownloaded) }),
             ("onboarding-try-engine-failed", { F.window(F.tryEngineFailed) }),
             ("onboarding-try-ready", { F.window(F.tryReady) }),
             ("onboarding-try-no-input-device", { F.window(F.tryNoInputDevice) }),

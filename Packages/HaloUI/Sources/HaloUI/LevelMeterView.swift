@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The input level as an instrument scale (design.md D10): 40 ticks, 2 pt wide on a 4 pt pitch, from -60 to
-/// 0 dBFS. Lit ticks are `goldInk` while Halo is capturing (gold means listening) and `ink3` otherwise; the
+/// 0 dBFS. Lit ticks are `goldInk`, because the meter shows only while Halo captures (gold means listening); the
 /// highest tick of the last second stays lit. Scale labels in Martian Mono. The timeline pauses once the level
 /// has been below -90 dBFS for 1 s, and the meter steps without easing (also under Reduce Motion).
 public struct LevelMeterView: View {
@@ -16,7 +16,6 @@ public struct LevelMeterView: View {
     private static let height = tickHeight + labelGap + HaloTokens.Typography.monoMeta.lineHeight
 
     private let level: Double
-    private let capturing: Bool
 
     @State private var peak = -Double.infinity
     @State private var peakAt = Date.distantPast
@@ -26,9 +25,8 @@ public struct LevelMeterView: View {
     @State private var spokenAt = Date.distantPast
 
     /// `level` in dBFS; anything at or below -60 lights nothing.
-    public init(level: Double, capturing: Bool) {
+    public init(level: Double) {
         self.level = level
-        self.capturing = capturing
         _spokenValue = State(initialValue: Self.accessibilityValue(for: level))
     }
 
@@ -90,7 +88,7 @@ public struct LevelMeterView: View {
     private func draw(in canvas: inout GraphicsContext, now: Date) {
         let lit = Self.litTicks(for: level)
         let peakTick = now.timeIntervalSince(peakAt) <= 1 ? Self.litTicks(for: peak) - 1 : -1
-        let litColor = (capturing ? HaloTokens.Color.goldInk : HaloTokens.Color.ink3).color
+        let litColor = HaloTokens.Color.goldInk.color
         let unlitColor = HaloTokens.Color.rule.color
         for index in 0..<Self.tickCount {
             let rect = CGRect(x: CGFloat(index) * Self.pitch, y: 0, width: Self.tickWidth, height: Self.tickHeight)

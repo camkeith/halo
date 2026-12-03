@@ -47,10 +47,10 @@ public enum WaitReason: String, Sendable, Equatable, CaseIterable {
 
     public var line: String {
         switch self {
-        case .notDownloaded: "The speech model isn't downloaded yet. Use Download on the left."
-        case .downloading: "Waiting for the speech model. It's downloading on the left."
+        case .notDownloaded: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
+        case .downloading: "Waiting for the speech model to finish downloading."
         case .loading: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
-        case .downloadFailed: "The speech model didn't download. Use Try Again on the left."
+        case .downloadFailed: "The speech model didn't download. Try Again starts the download again."
         case .engineFailed: "Parakeet Ultra couldn't start."
         }
     }
@@ -213,7 +213,7 @@ public struct LanguageOption: Sendable, Equatable, Hashable, Identifiable {
 public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
     case getStarted, downloadLater, allowMicrophone, waitingForMacOS, `continue`, openSoundSettings
     case openSystemSettings, notNow, allowAllApps, keepChosenApps, quitAndReopen, skip, tryAgain, openHalo
-    case holdToTalk, openKeyboardSettings
+    case holdToTalk, openKeyboardSettings, downloadModels
 
     public var title: String {
         switch self {
@@ -233,6 +233,7 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
         case .openHalo: "Open Halo"
         case .holdToTalk: "Hold to Talk"
         case .openKeyboardSettings: "Open Keyboard Settings"
+        case .downloadModels: "Download Models"
         }
     }
 }
@@ -428,11 +429,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .granted: return nil
             case .chosenAppsOnly: return "Elsewhere it copies your words so you can press ⌘V."
             default:
-                return protectionOverride
-                    ? "macOS calls this \(typingListName). Click +, choose \(appName), then choose the option that "
-                        + "lets it control all apps."
-                    : "Halo types your words into the app you're using. macOS calls this permission "
-                        + "\(typingListName)."
+                return "Halo types your words into the app you're using. macOS calls this permission "
+                    + "\(typingListName)."
             }
         case .hotkey:
             if permission == .granted { return nil }
@@ -466,11 +464,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .granted, .chosenAppsOnly: return nil
             case .stale: return "Already turned it on? macOS applies it after Halo reopens."
             default:
-                return protectionOverride
-                    ? "All apps (recommended): Halo types wherever your cursor is. Choose Apps: Halo types only "
-                        + "into apps you pick and copies everywhere else."
-                    : "Halo uses it to type and to read the text next to your cursor. It never records your screen "
-                        + "or what you type."
+                return "Halo uses it to type and to read the text next to your cursor. It never records your screen "
+                    + "or what you type."
             }
         case .hotkey:
             switch permission {
@@ -497,9 +492,12 @@ public struct OnboardingViewState: Sendable, Equatable {
         switch (currentStep, permission) {
         case (.typing, .notRequested), (.typing, .waiting), (.typing, .denied):
             return protectionOverride
-                ? "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+                ? "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere "
+                    + "else."
                 : "Without it, Halo copies your words and you press ⌘V."
         case (.typing, .chosenAppsOnly):
+            return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        case (.typing, .granted) where protectionOverride:
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
         default:
             return nil
@@ -549,14 +547,6 @@ public struct OnboardingViewState: Sendable, Equatable {
 
     public var showsMicrophoneMeter: Bool {
         microphoneShowsProof && microphonePhase != .noDevice
-    }
-
-    /// The meter's accessibility value, rounded to 5 dB: "-20 dB".
-    public var meterValue: String {
-        if case .listening(let level, _, _) = tryPhase, currentStep == .tryIt {
-            return LevelMeterView.accessibilityValue(for: level)
-        }
-        return LevelMeterView.accessibilityValue(for: level)
     }
 
     // MARK: Permission row
@@ -615,7 +605,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
             case .noInputDevice: return .openSoundSettings
-            case .waitingForModel(.engineFailed), .message: return .tryAgain
+            case .waitingForModel(.engineFailed), .waitingForModel(.downloadFailed), .message: return .tryAgain
+            case .waitingForModel(.notDownloaded): return .downloadModels
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
             }
@@ -656,7 +647,6 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch permission {
             case .granted: return []
             case .chosenAppsOnly: return [.keepChosenApps]
-            case .stale: return [.notNow]
             default: return [.notNow]
             }
         case .tryIt:
@@ -678,7 +668,15 @@ public struct OnboardingViewState: Sendable, Equatable {
         return nil
     }
 
-    public var primaryTitle: String? { primaryButton == .holdToTalk ? holdToTalkTitle : primaryButton?.title }
+    /// The primary button's title, which the actions row shows: the Hold to Talk control's title, the download
+    /// with its size, or the button's own title.
+    public var primaryTitle: String? {
+        switch primaryButton {
+        case .holdToTalk: holdToTalkTitle
+        case .downloadModels: pendingDownloadTitle ?? OnboardingButton.downloadModels.title
+        default: primaryButton?.title
+        }
+    }
 
     /// The Hold to Talk control's title: "Stop" while a hands-free recording runs.
     public var holdToTalkTitle: String {
@@ -693,9 +691,15 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     /// The ledger's one download control after Download Later: "Download Models (1.1 GB)". Nil on Welcome, where
-    /// Get Started is the consent, and when no model waits for consent.
+    /// Get Started is the consent, on Try it when the primary already is that download, and when no model waits for
+    /// consent.
     public var ledgerDownloadTitle: String? {
-        guard currentStep != .welcome else { return nil }
+        guard currentStep != .welcome, primaryButton != .downloadModels else { return nil }
+        return pendingDownloadTitle
+    }
+
+    /// "Download Models (1.1 GB)" for the models that wait for consent; nil when none does.
+    private var pendingDownloadTitle: String? {
         let totals = ledger.compactMap { row -> Int64? in
             if case .notDownloaded(let total) = row.phase { return total }
             return nil
@@ -705,7 +709,6 @@ public struct OnboardingViewState: Sendable, Equatable {
         let size = bytes >= 1_000_000_000 ? String(format: "%.1f GB", Double(bytes) / 1e9) : LedgerRow.megabytes(bytes)
         return "\(totals.count == 1 ? "Download Model" : "Download Models") (\(size))"
     }
-    public var secondaryTitle: String? { secondaryButtons.first?.title }
 
     // MARK: Announcements (design.md D14)
 
@@ -746,6 +749,7 @@ public struct OnboardingActions: Sendable {
     public var cancelRecording: @MainActor @Sendable () -> Void
     public var tryAgain: @MainActor @Sendable () -> Void
     public var retryModel: @MainActor @Sendable (String) -> Void
+    /// The ledger's Download Models control and Try it's Download Models primary.
     public var downloadModels: @MainActor @Sendable () -> Void
     public var setLanguage: @MainActor @Sendable (String) -> Void
 
@@ -793,6 +797,7 @@ public struct OnboardingActions: Sendable {
         case .openKeyboardSettings: openKeyboardSettings()
         case .tryAgain: tryAgain()
         case .holdToTalk: toggleRecording()
+        case .downloadModels: downloadModels()
         case .waitingForMacOS: break
         default: asPrimary ? primary() : secondary()
         }

@@ -27,12 +27,23 @@ import Testing
         let typing = try #require(state.completion.first { $0.name == "Typing" })
         #expect(typing.value == "Clipboard only")
         #expect(state.isDone(.typing) == false)
+        #expect(state.stepIndexLabel == "2 of 4 steps done, Accessibility, Input Monitoring skipped")
+    }
+
+    /// The spec's "Skipped steps on Complete" through the real flow: on macOS 26.1 a skipped Accessibility adds
+    /// the Input Monitoring step, so Complete counts four steps.
+    @Test func skippedAccessibilityOnComplete() {
+        var inputs = F.completeClipboardOnly
+        inputs.skipped = [.typing]
+        let state = OnboardingModel.makeState(inputs)
+        #expect(state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt])
+        #expect(state.stepIndexLabel == "3 of 4 steps done, Accessibility skipped")
     }
 
     @Test func chosenAppsOnlyOffersAllApps() {
         let state = OnboardingModel.makeState(F.typingChosenApps)
         #expect(state.primaryTitle == "Allow All Apps")
-        #expect(state.secondaryTitle == "Keep Chosen Apps")
+        #expect(state.secondaryButtons == [.keepChosenApps])
     }
 
     @Test func microphoneDenied() {
@@ -55,12 +66,12 @@ import Testing
         let line: String
     }
 
-    nonisolated static let downloadingLine = "Waiting for the speech model. It's downloading on the left."
+    nonisolated static let downloadingLine = "Waiting for the speech model to finish downloading."
     nonisolated static let installed = ModelReadiness.ready(URL(filePath: "/Models"))
     nonisolated static let waits: [Wait] = [
         Wait(
             readiness: nil, consent: false, engine: .loading,
-            line: "The speech model isn't downloaded yet. Use Download on the left."),
+            line: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."),
         Wait(readiness: nil, consent: true, engine: .loading, line: downloadingLine),
         Wait(
             readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: .loading,
@@ -68,7 +79,7 @@ import Testing
         Wait(readiness: .verifying, consent: true, engine: .loading, line: downloadingLine),
         Wait(
             readiness: .failed(.download(description: "offline")), consent: true, engine: .loading,
-            line: "The speech model didn't download. Use Try Again on the left."),
+            line: "The speech model didn't download. Try Again starts the download again."),
         Wait(
             readiness: installed, consent: true, engine: .loading,
             line: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."),

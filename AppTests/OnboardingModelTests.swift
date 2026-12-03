@@ -21,31 +21,57 @@ import Testing
         var fnUsage: Int? = 0
         /// The 27.3 all-apps answer; nil before 27.3.
         var allApps: Bool?
+        /// How many times the Microphone probe ran.
+        var microphoneReads = 0
 
         var probes: PermissionProbes {
             PermissionProbes(
-                microphone: { self.microphone }, inputDevice: { self.device },
+                microphone: {
+                    self.microphoneReads += 1
+                    return self.microphone
+                }, inputDevice: { self.device },
                 accessibilityTrusted: { self.trusted }, allAppsTrusted: { self.allApps }, listenAccess: { self.listen },
                 listenPreflight: { false }, postPreflight: { false }, fnUsage: { self.fnUsage }, secureInput: { false },
                 pasteboard: { .default })
         }
     }
 
-    /// A capture whose recordings yield 1 s of zeros (ten 100 ms chunks) and end on `endRecording`.
+    /// A capture whose recordings yield 1 s of zeros (ten 100 ms chunks) and end on `endRecording`. `start()`
+    /// throws `startError` while it is set; each successful start opens a new events stream that `emit` feeds,
+    /// like a new `MicrophoneCapture`.
     @MainActor final class FakeCapture: MicrophoneCapturing {
         var level = -30.0
-        let events: AsyncStream<MicrophoneCaptureEvent>
+        private(set) var events: AsyncStream<MicrophoneCaptureEvent>
+        private var eventContinuation: AsyncStream<MicrophoneCaptureEvent>.Continuation
+        var startError: (any Error)?
+        /// Every `start()` call, including those that threw.
+        var startAttempts = 0
+        /// Successful starts.
         var started = 0
+        var stops = 0
         var recordings = 0
         var onStop: () -> Void = {}
         private var recording: AsyncStream<[Float]>.Continuation?
 
         init() {
-            events = AsyncStream { _ in }
+            (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
-        func start() throws { started += 1 }
-        func stop() { onStop() }
+        func start() throws {
+            startAttempts += 1
+            if let startError { throw startError }
+            started += 1
+            (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
+        }
+
+        func stop() {
+            stops += 1
+            onStop()
+        }
+
+        func emit(_ event: MicrophoneCaptureEvent) {
+            eventContinuation.yield(event)
+        }
 
         func beginRecording() -> AsyncStream<[Float]> {
             recordings += 1
@@ -163,6 +189,7 @@ import Testing
         let recorder = Recorder()
         let capture = FakeCapture()
         let installer = FakeInstaller()
+        let installs: OnboardingInstalls
         let speech: FakeSpeech
         let suiteName = "OnboardingModelTests.\(UUID().uuidString)"
         let progress: OnboardingProgress
@@ -176,10 +203,14 @@ import Testing
                 throw SpeechServiceError.sessionNotFound
             },
             testClock: TestClock? = nil,
+            meterInterval: Duration = .milliseconds(10),
+            captureError: (any Error)? = nil,
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
                 majorVersion: 26, minorVersion: 1, patchVersion: 0)
         ) {
             configure(system)
+            capture.startError = captureError
+            installs = OnboardingInstalls(installer: installer)
             installer.readiness = readiness
             installer.holdUltra = holdUltra
             speech = FakeSpeech(clock: testClock)
@@ -192,9 +223,9 @@ import Testing
             let capture = capture
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
-                makeCapture: { capture }, installer: installer, prepare: prepare, transcriber: speech.transcriber,
+                makeCapture: { capture }, installs: installs, prepare: prepare, transcriber: speech.transcriber,
                 language: .en, appName: "Halo", clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
-                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: .milliseconds(10))
+                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval)
             model.windowDidShow()
         }
 
@@ -401,5 +432,154 @@ import Testing
         clock.advance(by: .seconds(181))
         let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+    }
+
+    /// Static facts read once: the monitor keeps the OS version and signature it was given and re-runs only the
+    /// probes on each check (D11). `SystemFacts.read()` has one caller, the app delegate's launch.
+    @Test func monitorRerunsOnlyTheProbes() {
+        let system = FakeSystem()
+        let facts = SystemFacts(
+            osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1), signature: .adHoc)
+        let monitor = HealthMonitor(probes: system.probes, facts: facts)
+        for _ in 0..<5 { monitor.refresh() }
+        #expect(system.microphoneReads == 6)
+        #expect(monitor.report.osVersion == "27.2.1")
+        #expect(monitor.report.regime == .deviceControl)
+        #expect(monitor.report.signature == .adHoc)
+    }
+
+    // MARK: Microphone proof and devices (D10)
+
+    /// Moves `clock` in `step`s, letting the model's tasks run between moves, until `condition` holds.
+    private func run(
+        _ clock: TestClock, by step: Duration = .milliseconds(10), until condition: () -> Bool
+    ) async -> Bool {
+        for _ in 0..<2_000 {
+            if condition() { return true }
+            _ = await eventually { clock.sleepers > 0 }
+            clock.advance(by: step)
+            for _ in 0..<5 { await Task.yield() }
+        }
+        return condition()
+    }
+
+    /// Grant then speak: the grant starts the capture, a level above -40 dBFS for 300 ms stamps "Heard you", and
+    /// the step advances `advanceDelay` later.
+    @Test func grantThenSpeakStampsHeardYouThenAdvances() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, configure: { $0.microphone = .notDetermined }, testClock: clock)
+        defer { harness.cleanUp() }
+        #expect(harness.capture.started == 0)
+        harness.system.microphone = .granted
+        #expect(await eventually { harness.capture.started == 1 })
+        harness.capture.level = -30
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(clock.now.offset >= .milliseconds(300))
+        #expect(harness.model.state.proofLine == "Heard you")
+        #expect(harness.model.state.currentStep == .microphone)
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+        #expect(harness.capture.stops >= 1)
+    }
+
+    /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.
+    @Test func noSoundAfterFiveSecondsThenDeviceChangeRestartsTheCheck() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock, meterInterval: .milliseconds(250))
+        defer { harness.cleanUp() }
+        harness.capture.level = MicrophoneCapture.floor
+        #expect(await run(clock, by: .milliseconds(250)) { harness.model.state.microphonePhase == .noSound })
+        #expect(clock.now.offset >= .seconds(5))
+        #expect(harness.model.state.headline == "Halo can't hear anything yet.")
+        #expect(harness.model.state.secondaryButtons == [.openSoundSettings])
+        harness.capture.emit(.deviceChanged)
+        #expect(await eventually { harness.model.state.microphonePhase == .listening })
+        #expect(harness.model.state.currentStep == .microphone)
+    }
+
+    /// Turning the Microphone off in System Settings stops the capture; turning it on again restarts it.
+    @Test func microphoneRevokeStopsTheCapture() async {
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        #expect(harness.capture.started == 1)
+        harness.system.microphone = .denied
+        #expect(await eventually { harness.capture.stops == 1 })
+        #expect(harness.model.state.headline == "Halo can't hear you yet.")
+        harness.system.microphone = .granted
+        #expect(await eventually { harness.capture.started == 2 })
+    }
+
+    /// The input goes away: "Connect a microphone." until a device is connected, then the capture restarts on the
+    /// step.
+    @Test func noInputDeviceThenReconnectRestartsTheCapture() async {
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        harness.system.device = nil
+        harness.capture.emit(.noInputDevice)
+        #expect(await eventually { harness.model.state.headline == "Connect a microphone." })
+        #expect(harness.capture.stops == 1)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(harness.capture.started == 1)
+        harness.system.device = InputDevice(name: "AirPods Pro", isBluetooth: true)
+        #expect(await eventually { harness.capture.started == 2 })
+        #expect(harness.model.state.headline == "Halo can hear you.")
+        #expect(harness.model.state.deviceLine == "AirPods Pro")
+        #expect(harness.model.state.bluetoothLine != nil)
+    }
+
+    /// A lost input on the same default device (a Bluetooth renegotiation) is retried on the next check, although
+    /// the health report does not change.
+    @Test func noInputDeviceOnTheSameDeviceIsRetried() async {
+        let harness = Harness(step: .tryIt)
+        defer { harness.cleanUp() }
+        #expect(harness.capture.started == 1)
+        harness.capture.emit(.noInputDevice)
+        #expect(await eventually { harness.capture.started == 2 })
+        #expect(harness.model.state.tryPhase != .noInputDevice)
+    }
+
+    /// `start()` throws while no input can be opened; the next check after it can retries, without leaving the
+    /// step.
+    @Test func startThrowingThenRecovering() async {
+        let harness = Harness(step: .microphone, captureError: MicrophoneCaptureError.noInputDevice)
+        defer { harness.cleanUp() }
+        #expect(harness.model.state.headline == "Connect a microphone.")
+        #expect(await eventually { harness.capture.startAttempts >= 3 })
+        harness.capture.startError = nil
+        #expect(await eventually { harness.capture.started == 1 })
+        #expect(harness.model.state.headline == "Halo can hear you.")
+    }
+
+    /// An engine that does not start on a present device reads as no sound, not as a missing microphone.
+    @Test func engineStartFailureIsNotNoDevice() async {
+        struct EngineError: Error {}
+        let harness = Harness(step: .microphone, captureError: EngineError())
+        defer { harness.cleanUp() }
+        #expect(harness.model.state.microphonePhase == .noSound)
+        #expect(harness.model.state.headline == "Halo can't hear anything yet.")
+        harness.capture.startError = nil
+        #expect(await eventually { harness.model.state.microphonePhase == .listening })
+    }
+
+    // MARK: Try it recovery (D10 "Readiness")
+
+    /// After Download Later, Try it's primary downloads the models; after a failed download, Try Again installs
+    /// Parakeet Ultra again.
+    @Test func tryItWaitingActionsRecover() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let harness = Harness(step: .tryIt)
+        defer { harness.cleanUp() }
+        #expect(harness.model.state.tryPhase == .waitingForModel(.notDownloaded))
+        #expect(harness.model.state.primaryButton == .downloadModels)
+        #expect(harness.model.state.primaryTitle == "Download Models (1.1 GB)")
+        harness.model.actions.perform(.downloadModels, asPrimary: true)
+        #expect(harness.progress.downloadConsent)
+        #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+
+        harness.installer.readiness[ultra] = .failed(.download(description: "offline"))
+        #expect(await eventually { harness.model.state.tryPhase == .waitingForModel(.downloadFailed) })
+        #expect(harness.model.state.primaryButton == .tryAgain)
+        harness.model.actions.perform(.tryAgain, asPrimary: true)
+        #expect(harness.installer.installed.last == ultra)
+        #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
     }
 }

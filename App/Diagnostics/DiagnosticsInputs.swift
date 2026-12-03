@@ -173,6 +173,7 @@ struct DiagnosticsInputs: Equatable {
         case .missing:
             return Row(
                 id: id, name: spec.displayName, status: .pending, words: "Not downloaded",
+                consequence: "Download fetches \(LedgerRow.megabytes(spec.totalBytes)) from Hugging Face.",
                 fix: Self.fix(.install(spec.id), "Download"))
         case .failed(let failure):
             return Row(

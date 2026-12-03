@@ -94,6 +94,16 @@ import Testing
             progress.step = .tryIt
             let decision = LaunchRoute.decide(progress: progress)
             #expect(decision.route == .mainWindow)
+            // Open Halo can be pressed mid-download, so a later launch still resumes the installs (D8).
+            #expect(decision.resumeInstalls)
+        }
+    }
+
+    @Test func completedWithoutConsentResumesNothing() {
+        withSuite { progress in
+            progress.completed = true
+            let decision = LaunchRoute.decide(progress: progress)
+            #expect(decision.route == .mainWindow)
             #expect(!decision.resumeInstalls)
         }
     }

@@ -61,6 +61,13 @@ After onboarding is complete, the status item menu SHALL show "Halo Needs Attent
 - **WHEN** onboarding is complete with `typing` skipped and the scope is `notGranted`
 - **THEN** the status item menu shows no attention item for typing
 
+### Requirement: Status item menu keeps Open Halo
+After onboarding is complete, "Halo Needs Attention" SHALL lead the status item menu in place of "Diagnostics…", which it opens, and "Open Halo" SHALL stay in the menu, so no two items open the same window and the main window is always one click away.
+
+#### Scenario: Open Halo stays
+- **WHEN** onboarding is complete and a check needs attention
+- **THEN** the status item menu lists "Halo Needs Attention", "Open Halo" and Quit Halo, and no second item opens Diagnostics
+
 ### Requirement: Diagnostics window
 The Help menu item "Halo Diagnostics" and the status item item "Diagnostics…" SHALL open a Diagnostics window whose single scroll view paints `ground` under the safe areas and lists every check with its state, a one-line consequence when it is not ready, and at most one fix. It SHALL refresh live while visible and show the time of the last check in Martian Mono.
 
@@ -68,12 +75,20 @@ The Help menu item "Halo Diagnostics" and the status item item "Diagnostics…" 
 - **WHEN** the typing row is "Clipboard only" and the user presses Open System Settings
 - **THEN** the typing pane opens with the Settings guide, and the row changes within 0.5 seconds of the grant
 
+#### Scenario: Rows taller than the window
+- **WHEN** the rows do not fit the window at rest
+- **THEN** they run under the footer through the system's soft scroll edge effect, and no opaque band cuts a row
+
 ### Requirement: Diagnostics rows in plain words
 A ready model's Diagnostics row SHALL show the same SHA-256 hallmark the onboarding ledger shows. Launch-cached values (post-event access) SHALL appear only in Copy Report, not as rows.
 
 #### Scenario: Ready model
 - **WHEN** Parakeet Ultra is installed and verified
 - **THEN** its row reads "Ready" with the hallmark "on this Mac · SHA-256 315ba01f", and no row names post-event access
+
+#### Scenario: Model not downloaded
+- **WHEN** an onboarding model is not downloaded
+- **THEN** its row reads "Not downloaded" with the line "Download fetches <size> from Hugging Face." and the Download fix
 
 ### Requirement: Diagnostics report
 Diagnostics SHALL offer Copy Report, which puts a plain-text report of states and codes on the general pasteboard without transcript text, audio, user names or file paths.

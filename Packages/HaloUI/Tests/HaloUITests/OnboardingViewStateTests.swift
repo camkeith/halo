@@ -76,6 +76,23 @@ import Testing
                 "Try Again"
             ),
             (
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",
+                "Try Again"
+            ),
+            (
+                state(.tryIt) {
+                    $0.tryPhase = .waitingForModel(.notDownloaded)
+                    $0.ledger = [
+                        LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
+                        LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
+                    ]
+                }, "Hold Fn and say hello.", "Download Models (1.1 GB)"
+            ),
+            (
+                state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Hold Fn and say hello.",
+                "Hold to Talk"
+            ),
+            (
                 state(.tryIt) { $0.tryPhase = .message(TryPhase.tooShortMessage) }, "Hold Fn and say hello.",
                 "Try Again"
             ),
@@ -102,7 +119,7 @@ import Testing
                 == "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Setup "
                 + "continues while they download."
         )
-        #expect(state(.welcome).secondaryTitle == "Download Later")
+        #expect(state(.welcome).secondaryButtons.map(\.title) == ["Download Later"])
         #expect(
             state(.microphone).doesLine
                 == "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
@@ -117,30 +134,52 @@ import Testing
                 == "Halo types your words into the app you're using. macOS calls this permission Device Control and "
                 + "Data Access."
         )
+        // 27.3: one explanation, the trust line, and the All apps choice as the caption; the numbered path holds
+        // the clicks, and the blue indicator note waits for the grant.
+        let protection = state(.typing, protectionOverride: true)
         #expect(
-            state(.typing, protectionOverride: true).paragraph
-                == "macOS calls this System & App Protection Override. Click +, choose Halo, then choose the option "
-                + "that lets it control all apps."
+            protection.paragraph
+                == "Halo types your words into the app you're using. macOS calls this permission System & App "
+                + "Protection Override."
+        )
+        #expect(
+            protection.doesLine
+                == "Halo uses it to type and to read the text next to your cursor. It never records your screen or "
+                + "what you type."
+        )
+        #expect(
+            protection.caption
+                == "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere "
+                + "else."
         )
         #expect(state(.typing).caption == "Without it, Halo copies your words and you press ⌘V.")
+        let blueIndicator = "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        #expect(state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly }.caption == blueIndicator)
+        #expect(state(.typing, protectionOverride: true) { $0.permission = .granted }.caption == blueIndicator)
+        #expect(state(.typing) { $0.permission = .granted }.caption == nil)
         #expect(
-            state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly }.caption
-                == "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
-        )
-        #expect(
-            state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly }.secondaryTitle
-                == "Keep Chosen Apps"
+            state(.typing, protectionOverride: true) { $0.permission = .chosenAppsOnly }.secondaryButtons
+                == [.keepChosenApps]
         )
         #expect(
             state(.hotkey) { $0.permission = .stale }.doesLine
                 == "Already turned it on? macOS applies it after Halo reopens."
         )
         #expect(state(.hotkey) { $0.permission = .stale }.inlineButton == .openSystemSettings)
-        #expect(state(.typing).secondaryTitle == "Not Now")
-        #expect(state(.tryIt).secondaryTitle == "Skip")
+        #expect(state(.typing).secondaryButtons == [.notNow])
+        #expect(state(.typing) { $0.permission = .stale }.secondaryButtons == [.notNow])
+        #expect(state(.tryIt).secondaryButtons == [.skip])
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }.paragraph
-                == "Waiting for the speech model. It's downloading on the left."
+                == "Waiting for the speech model to finish downloading."
+        )
+        #expect(
+            state(.tryIt) { $0.tryPhase = .waitingForModel(.notDownloaded) }.paragraph
+                == "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
+        )
+        #expect(
+            state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }.paragraph
+                == "The speech model didn't download. Try Again starts the download again."
         )
         #expect(
             state(.tryIt) { $0.tryPhase = .waitingForModel(.loading) }.paragraph
@@ -190,13 +229,13 @@ import Testing
                 == "AirPods and other Bluetooth mics switch to call quality while Halo listens. A wired or built-in "
                 + "mic sounds better."
         )
-        #expect(silent.secondaryTitle == "Open Sound Settings")
+        #expect(silent.secondaryButtons == [.openSoundSettings])
         let none = state(.microphone) {
             $0.permission = .granted
             $0.microphonePhase = .noDevice
         }
         #expect(none.showsMicrophoneMeter == false)
-        #expect(none.secondaryTitle == "Continue")
+        #expect(none.secondaryButtons == [.continue])
     }
 
     @Test func stepIndexLabel() {
@@ -205,12 +244,14 @@ import Testing
         #expect(state(.microphone).isDone(.microphone) == false)
         #expect(state(.typing).isDone(.microphone))
         #expect(state(.complete).isDone(.tryIt))
+        // Skipping typing before 27.3 adds the Input Monitoring step, so Complete counts four (D4, D14).
         var skipped = state(.complete)
+        skipped.numberedSteps = [.microphone, .typing, .hotkey, .tryIt]
         skipped.skippedSteps = [.typing]
         #expect(skipped.isDone(.typing) == false)
         #expect(skipped.isSkipped(.typing))
         #expect(skipped.isDone(.microphone))
-        #expect(skipped.stepIndexLabel == "2 of 3 steps done, Accessibility skipped")
+        #expect(skipped.stepIndexLabel == "3 of 4 steps done, Accessibility skipped")
         #expect(state(.complete).stepIndexLabel == "All 3 steps done: Microphone, Accessibility, Try it")
         let tryIt = state(.tryIt) { $0.skippedSteps = [.microphone] }
         #expect(tryIt.stepIndexLabel == "Step 3 of 3, Try it, Microphone skipped")
@@ -240,6 +281,12 @@ import Testing
         #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadTitle == "Download Models (1.1 GB)")
         #expect(
             state(.microphone) { $0.ledger = [rows[0]] }.ledgerDownloadTitle == "Download Model (632.2 MB)")
+        // On Try it the download is the primary, so the ledger does not repeat it.
+        #expect(
+            state(.tryIt) {
+                $0.ledger = rows
+                $0.tryPhase = .waitingForModel(.notDownloaded)
+            }.ledgerDownloadTitle == nil)
         let queued = rows.map { LedgerRow(id: $0.id, name: $0.name, phase: .queued(totalBytes: 1)) }
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
@@ -254,14 +301,12 @@ import Testing
         #expect(SettingsGuideView.stateText(.notRequested) == "Waiting for macOS")
     }
 
-    @Test func meterValue() {
-        #expect(state(.microphone) { $0.level = -18.4 }.meterValue == "-20 dB")
+    /// The value `LevelMeterView` gives VoiceOver (it throttles updates to twice a second itself).
+    @Test func meterAccessibilityValue() {
+        #expect(LevelMeterView.accessibilityValue(for: -18.4) == "-20 dB")
+        #expect(LevelMeterView.accessibilityValue(for: -42.6) == "-45 dB")
         #expect(LevelMeterView.accessibilityValue(for: -0.2) == "0 dB")
         #expect(LevelMeterView.accessibilityValue(for: -61) == "Below -60 dB")
-        #expect(
-            state(.tryIt) { $0.tryPhase = .listening(level: -42.6, elapsed: 1, handsFree: false) }.meterValue
-                == "-45 dB"
-        )
     }
 
     @Test func tryItFormats() {

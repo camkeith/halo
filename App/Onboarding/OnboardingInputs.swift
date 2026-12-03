@@ -19,6 +19,8 @@ struct OnboardingInputs: Equatable {
     var microphoneCheck: MicrophoneCheck.Result = .listening
     /// The capture found no usable input device (D10).
     var captureHasNoDevice = false
+    /// The capture did not start on a present device; the step reads as no sound until a retry succeeds (D10).
+    var captureFailed = false
     /// The live input level in dBFS.
     var level = MicrophoneCapture.floor
     var tryPhase: TryPhase = .ready
@@ -44,7 +46,8 @@ extension OnboardingModel {
             protectionOverride: report.regime == .protectionOverride,
             appName: inputs.appName,
             permission: permission(inputs),
-            microphonePhase: noDevice ? .noDevice : microphonePhase(inputs.microphoneCheck),
+            microphonePhase: noDevice
+                ? .noDevice : inputs.captureFailed ? .noSound : microphonePhase(inputs.microphoneCheck),
             deviceName: report.inputDevice?.name,
             bluetoothInput: report.inputDevice?.isBluetooth ?? false,
             level: inputs.level,

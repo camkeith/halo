@@ -91,6 +91,33 @@ import Testing
         #expect(await eventually { harness.speech.finished == 1 })
     }
 
+    /// A recording stops at the 15 s cap and shows its result (D10).
+    @Test func recordingStopsAtTheCap() async {
+        let harness = Harness()
+        harness.session.toggle()
+        // The meter and the cap both sleep on the test clock.
+        #expect(await eventually { harness.clock.sleepers >= 2 })
+        harness.clock.advance(by: .milliseconds(14_990))
+        await settle()
+        #expect(harness.speech.finished == 0)
+        harness.clock.advance(by: .milliseconds(10))
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect(await eventually { if case .result = harness.session.phase { true } else { false } })
+    }
+
+    /// Key repeats while the control is held (Space repeats) do not restart the recording; the release after
+    /// 2 s sends it once.
+    @Test func repeatedPressesDoNotRestartTheRecording() async {
+        let harness = Harness()
+        harness.session.controlDown()
+        for _ in 0..<5 { harness.session.controlDown() }
+        harness.clock.advance(by: .seconds(2))
+        harness.session.controlUp()
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect(harness.capture.recordings == 1)
+        #expect(harness.speech.requests.count == 1)
+    }
+
     @Test func cancelSendsNothing() async {
         let harness = Harness()
         harness.session.toggle()

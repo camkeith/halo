@@ -91,7 +91,7 @@ A skipped step SHALL be remembered. A skipped typing or Input Monitoring step SH
 
 #### Scenario: Skipped steps on Complete
 - **WHEN** onboarding reaches Complete on macOS 26.1 with Accessibility skipped
-- **THEN** the plate shows a dash beside Accessibility and the step index reads "2 of 3 steps done, Accessibility skipped"
+- **THEN** the plate lists the Input Monitoring step that skipping typing adds, shows a dash beside Accessibility, and the step index reads "3 of 4 steps done, Accessibility skipped"
 
 ### Requirement: Trust copy stays inside the product
 Onboarding copy SHALL NOT promise more than the product does: it SHALL say "nothing leaves without asking" rather than "nothing leaves", and the Microphone line SHALL describe every time Halo listens (holding its key, the test, a meeting recording).
@@ -137,11 +137,18 @@ When Halo becomes active after opening a pane and a typing or Input Monitoring c
 - **THEN** a new Halo process opens the onboarding window on the Input Monitoring step and the old process exits
 
 ### Requirement: Choose Apps scope is explained
-On 27.3 and later, when the control scope is `chosenAppsOnly`, the typing step SHALL say that Halo types only into the chosen apps and copies everywhere else, and SHALL offer Allow All Apps (with guide steps) and Keep Chosen Apps. The step SHALL say that macOS shows a blue indicator in the menu bar while Halo types and SHALL NOT suggest hiding it.
+On 27.3 and later, when the control scope is `chosenAppsOnly`, the typing step SHALL say that Halo types only into the chosen apps and copies everywhere else, and SHALL offer Allow All Apps (with guide steps) and Keep Chosen Apps. Once typing is granted (chosen apps or all apps), the step SHALL say that macOS shows a blue indicator in the menu bar while Halo types and SHALL NOT suggest hiding it.
 
 #### Scenario: Chosen apps only
 - **WHEN** `AXIsProcessTrusted()` is true and the trust check for all applications is false
 - **THEN** the typing step shows "Halo can type into the apps you chose." with Allow All Apps and Keep Chosen Apps
+
+### Requirement: Typing step on macOS 27.3 before the grant
+On 27.3 and later, before the grant, the typing step SHALL show one explanation, the trust line and one caption naming the All apps and Choose Apps choice, and SHALL leave the clicks to the numbered written path.
+
+#### Scenario: Before the grant on 27.3
+- **WHEN** the regime is System & App Protection Override and typing is not allowed yet
+- **THEN** the typing step's paragraph is "Halo types your words into the app you're using. macOS calls this permission System & App Protection Override.", the caption is "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere else.", and only the numbered path describes the clicks
 
 ### Requirement: Microphone request and denial
 The Microphone step SHALL request access with `AVCaptureDevice.requestAccess(for: .audio)` and show "Waiting for macOS" until macOS answers. A denied or restricted Microphone SHALL show "Halo can't hear you yet." with Open System Settings to the `Privacy_Microphone` pane.
@@ -183,6 +190,10 @@ When the default input is a Bluetooth device the Microphone step SHALL say that 
 - **WHEN** AirPods connect while the meter runs
 - **THEN** the tap is reinstalled for the new device, the device name updates, and the Bluetooth line appears
 
+#### Scenario: Capture fails on a present device
+- **WHEN** the capture stops or fails to start while the same default input stays connected (a Bluetooth renegotiation, an engine start error)
+- **THEN** Halo retries the capture on each 500 ms check without leaving the step, and an engine start error reads as the no-sound state, not "Connect a microphone."
+
 ### Requirement: Download consent on Welcome
 The Welcome step SHALL state before its primary action that Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
 
@@ -194,9 +205,16 @@ The Welcome step SHALL state before its primary action that Get Started download
 - **WHEN** the user presses Download Later
 - **THEN** no install starts, `onboarding.downloadConsent` is not set, and the ledger shows one "Download Models (1.1 GB)" control that installs both models in order
 
+### Requirement: Downloads continue and resume
+The onboarding model installs SHALL keep running after Open Halo. With download consent stored, every launch SHALL resume the onboarding models that are not ready, whether or not onboarding is complete.
+
 #### Scenario: Quit during the download
 - **WHEN** Halo quits while S1-mini is downloading and is launched again before onboarding is complete
 - **THEN** the S1-mini install resumes without the user pressing Get Started again
+
+#### Scenario: Open Halo during the download
+- **WHEN** the user presses Open Halo while S1-mini is downloading, then quits Halo and launches it again
+- **THEN** the main window opens and the S1-mini install resumes from the bytes kept in staging
 
 ### Requirement: One ledger download control
 After Download Later the ledger SHALL show one Download Models control, with the total size of the models not downloaded, that installs them in order. On Welcome the ledger SHALL show no download control, since Get Started is the consent.
@@ -280,11 +298,15 @@ The Hold to Talk control SHALL be enabled only when the Microphone is granted, t
 
 #### Scenario: Model downloading
 - **WHEN** no engine can serve the chosen language and Parakeet Ultra is downloading
-- **THEN** the control is disabled and the step says "Waiting for the speech model. It's downloading on the left."
+- **THEN** the control is disabled and the step says "Waiting for the speech model to finish downloading."
 
 #### Scenario: Download failed
 - **WHEN** no engine can serve the chosen language and the Parakeet Ultra install failed
-- **THEN** the step says "The speech model didn't download. Use Try Again on the left."
+- **THEN** the step says "The speech model didn't download. Try Again starts the download again." and its primary action is Try Again, which installs Parakeet Ultra again
+
+#### Scenario: Not downloaded
+- **WHEN** the user pressed Download Later and reaches Try it
+- **THEN** the step says "The speech model isn't downloaded yet. Download Models gets it from Hugging Face.", its primary action is "Download Models (1.1 GB)", which stores consent and installs the models in order, and the ledger shows no second download control
 
 ### Requirement: Test language
 Try it SHALL offer English, German, French, Spanish, Portuguese, Italian and Dutch, and SHALL default to the system language when it is one of them and to English otherwise. The choice SHALL apply to the test only and SHALL NOT be stored.
@@ -341,4 +363,4 @@ Every onboarding step and state named in design.md D15, the Settings guide panel
 
 #### Scenario: Snapshot run
 - **WHEN** `make snapshots` runs
-- **THEN** `build/snapshots` holds 88 PNGs; the onboarding PNGs, including `onboarding-try-result-light.png` and `onboarding-try-result-dark.png`, are 1520 by 1040 pixels and the Diagnostics PNGs are 1280 by 1120 pixels on a 2x display
+- **THEN** `build/snapshots` holds 90 PNGs; the onboarding PNGs, including `onboarding-try-result-light.png` and `onboarding-try-result-dark.png`, are 1520 by 1040 pixels and the Diagnostics PNGs are 1280 by 1120 pixels on a 2x display

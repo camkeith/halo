@@ -121,13 +121,13 @@ private struct ActionsRow: View {
                     .buttonStyle(HaloButtonStyle(.plain, size: .large))
             }
             Spacer(minLength: HaloTokens.Spacing.md)
-            if let primary = state.primaryButton {
+            if let primary = state.primaryButton, let title = state.primaryTitle {
                 if primary == .holdToTalk {
                     HoldToTalkButton(
-                        title: state.holdToTalkTitle, value: state.holdToTalkValue, enabled: state.primaryEnabled,
+                        title: title, value: state.holdToTalkValue, enabled: state.primaryEnabled,
                         listening: state.isListening, actions: actions)
                 } else {
-                    Button(primary.title) { actions.perform(primary, asPrimary: true) }
+                    Button(title) { actions.perform(primary, asPrimary: true) }
                         .buttonStyle(HaloButtonStyle(.primary, size: .large))
                         .keyboardShortcut(.defaultAction)
                         .disabled(!state.primaryEnabled)

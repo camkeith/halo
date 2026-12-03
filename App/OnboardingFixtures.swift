@@ -185,6 +185,10 @@
             tryIt(.waitingForModel(.downloading), ledger: downloading)
         }
         static var tryModelFailed: OnboardingInputs { tryIt(.waitingForModel(.downloadFailed), ledger: failed) }
+        /// Download Later on Welcome, then Try it: the primary downloads the models.
+        static var tryNotDownloaded: OnboardingInputs {
+            tryIt(.waitingForModel(.notDownloaded), ledger: notDownloaded)
+        }
         static var tryEngineFailed: OnboardingInputs {
             tryIt(.waitingForModel(.engineFailed), ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
         }

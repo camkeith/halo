@@ -29,6 +29,27 @@ protocol ModelInstalling: AnyObject {
 
 extension ResourceCoordinator: ModelInstalling {}
 
+/// Installs the onboarding models one at a time, in order, so each install's disk space check sees the one before
+/// it (design.md D8). The app delegate owns it, so a sequence started during onboarding keeps running after Open
+/// Halo, and a launch with download consent resumes it whether or not onboarding is complete.
+@MainActor final class OnboardingInstalls {
+    let installer: any ModelInstalling
+    private var task: Task<Void, Never>?
+
+    init(installer: any ModelInstalling) {
+        self.installer = installer
+    }
+
+    /// Starts the sequence unless it runs; a ready model is skipped (its `install` returns nil).
+    func start() {
+        guard task == nil else { return }
+        task = Task { [weak self, installer] in
+            for spec in ModelRegistry.onboarding { await installer.install(spec.id)?.value }
+            self?.task = nil
+        }
+    }
+}
+
 /// What onboarding does to the system: open panes, ask for permissions, request activation and relaunch
 /// (design.md D5). Tests pass recording fakes, so no test requests a permission or opens System Settings.
 struct OnboardingEffects {

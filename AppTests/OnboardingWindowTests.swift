@@ -45,7 +45,7 @@ import Testing
     /// Every onboarding step fits its window: the column's document is never taller than what it shows.
     @Test func noOnboardingStepScrolls() async throws {
         let entries = WindowSnapshot.windows.filter { $0.name.hasPrefix("onboarding-") }
-        #expect(entries.count == 38)
+        #expect(entries.count == 39)
         for entry in entries {
             let window = entry.make()
             defer { window.close() }
@@ -96,6 +96,20 @@ import Testing
         #expect(
             trailing.matches(ground, within: 2),
             "trailing edge \(trailing.hex) is not the ground \(ground.hex) (\(appearance))")
+
+        // The plate's top edge is 40 pt below the window's (12 pt below the 28 pt titlebar band): ground 2 pt above
+        // it, the plate's Lydite surface (grain allowed) 2 pt below it, away from the mark and the corners.
+        let plateToken = HaloTokens.Color.surface.value(for: .darkAqua)
+        let plate = RGBA(
+            r: Int(plateToken >> 16 & 0xff), g: Int(plateToken >> 8 & 0xff), b: Int(plateToken & 0xff), a: 255)
+        let abovePlate = rgba(bitmap, px(200), px(38))
+        let plateTop = rgba(bitmap, px(200), px(42))
+        #expect(
+            abovePlate.matches(ground, within: 2),
+            "38 pt from the top \(abovePlate.hex) is not the ground \(ground.hex) (\(appearance))")
+        #expect(
+            plateTop.matches(plate, within: 8),
+            "42 pt from the top \(plateTop.hex) is not the plate \(plate.hex) (\(appearance))")
     }
 }
 

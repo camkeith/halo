@@ -70,4 +70,19 @@ import Testing
         downloading[ModelRegistry.parakeetUltra.id] = .downloading(completedBytes: 1, totalBytes: 2)
         #expect(!attention(Self.report(), readiness: downloading, consent: true))
     }
+
+    /// The status item keeps Open Halo once onboarding is complete, and Halo Needs Attention replaces Diagnostics…
+    /// (which it opens) instead of Open Halo, so no two items open the same window (D11).
+    @Test func statusMenuLayout() {
+        typealias Layout = StatusItemController.Layout
+        #expect(
+            Layout.make(attention: false, onboardingComplete: false)
+                == Layout(lead: "Finish Setting Up Halo…", showsOpenHalo: false, showsDiagnostics: true))
+        #expect(
+            Layout.make(attention: true, onboardingComplete: true)
+                == Layout(lead: "Halo Needs Attention", showsOpenHalo: true, showsDiagnostics: false))
+        #expect(
+            Layout.make(attention: false, onboardingComplete: true)
+                == Layout(lead: nil, showsOpenHalo: true, showsDiagnostics: true))
+    }
 }

@@ -16,6 +16,8 @@ import Observation
     private var stale = false
     private var microphoneCheck: MicrophoneCheck.Result = .listening
     private var captureHasNoDevice = false
+    /// The capture failed to start for a reason other than a missing device (the engine did not start).
+    private var captureFailed = false
     private var level = MicrophoneCapture.floor
     /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
     private var consent: Bool
@@ -35,7 +37,8 @@ import Observation
     @ObservationIgnored private let effects: OnboardingEffects
     @ObservationIgnored private let guide: GuidePresenter
     @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
-    @ObservationIgnored private let installer: any ModelInstalling
+    @ObservationIgnored private let installs: OnboardingInstalls
+    private var installer: any ModelInstalling { installs.installer }
     @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
     @ObservationIgnored private let appName: String
     @ObservationIgnored private let clock: any Clock<Duration>
@@ -65,7 +68,6 @@ import Observation
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
-    @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var enginePoll: Task<Void, Never>?
     @ObservationIgnored private var engineReadyLogged = false
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
@@ -78,7 +80,7 @@ import Observation
         effects: OnboardingEffects,
         guide: GuidePresenter,
         makeCapture: @escaping () -> any MicrophoneCapturing,
-        installer: any ModelInstalling,
+        installs: OnboardingInstalls,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
         transcriber: SpeechTranscriber,
         language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
@@ -95,7 +97,7 @@ import Observation
         self.effects = effects
         self.guide = guide
         self.makeCapture = makeCapture
-        self.installer = installer
+        self.installs = installs
         self.prepare = prepare
         self.appName = appName
         self.clock = clock
@@ -136,8 +138,9 @@ import Observation
         OnboardingInputs(
             step: step, report: monitor.report, skipped: skipped, appName: appName,
             requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
-            captureHasNoDevice: captureHasNoDevice, level: level, tryPhase: tryIt.phase, language: tryIt.language,
-            fastestTest: tryIt.fastest, ledger: ledger, animateTurn: true)
+            captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
+            tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest, ledger: ledger,
+            animateTurn: true)
     }
 
     /// The plate's ledger, one row per onboarding model (D8).
@@ -206,20 +209,11 @@ import Observation
         guide.close()
     }
 
-    /// Installs the onboarding models one at a time, in order, so each disk space check sees the one before (D8).
-    func startModelInstalls() {
-        guard installTask == nil else { return }
-        installTask = Task { [weak self, installer] in
-            for spec in ModelRegistry.onboarding { await installer.install(spec.id)?.value }
-            self?.installTask = nil
-        }
-    }
-
-    /// Download in the ledger after Download Later: stores consent and starts the same sequence (D8).
+    /// Download in the ledger after Download Later (or on Try it): stores consent and starts the sequence (D8).
     private func downloadModels() {
         consent = true
         progress.downloadConsent = true
-        startModelInstalls()
+        installs.start()
     }
 
     /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
@@ -232,12 +226,13 @@ import Observation
         }
     }
 
-    /// Try it's Try Again: polls the engine again when it couldn't start, else returns to ready (D10).
+    /// Try it's Try Again: polls the engine again when it couldn't start, installs Parakeet Ultra again when its
+    /// download failed, else returns to ready (D10).
     private func tryAgain() {
-        if case .waitingForModel(.engineFailed) = tryIt.phase {
-            pollEngine()
-        } else {
-            tryIt.reset()
+        switch tryIt.phase {
+        case .waitingForModel(.engineFailed): pollEngine()
+        case .waitingForModel(.downloadFailed): retryModel(ModelRegistry.parakeetUltra.id)
+        default: tryIt.reset()
         }
     }
 
@@ -428,9 +423,12 @@ import Observation
 
     // MARK: Live detection (D5)
 
+    /// Runs `reportChanged` on every check, not only when an answer changes, so a capture that failed while the
+    /// device stayed the same is retried on the next poll (D10).
     private func watchReport() {
         withObservationTracking {
             _ = monitor.report
+            _ = monitor.checkedAt
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.reportChanged()
@@ -459,7 +457,8 @@ import Observation
             // The Microphone was turned off while the step shows: the capture stops with it.
             stopCapture()
         } else if step == .microphone || step == .tryIt, now, capture == nil, report.inputDevice != nil {
-            // A microphone connected while the step shows "Connect a microphone." (D10).
+            // A microphone connected while the step shows "Connect a microphone.", or a start that failed on the
+            // same device (a Bluetooth renegotiation, an engine error): retried on each check (D10).
             startCapture()
         }
     }
@@ -485,9 +484,7 @@ import Observation
         let report = monitor.report
         switch step {
         case .welcome:
-            consent = true
-            progress.downloadConsent = true
-            startModelInstalls()
+            downloadModels()
             advance()
         case .microphone, .tryIt:
             switch report.microphone {
@@ -581,10 +578,13 @@ import Observation
         do {
             try capture.start()
         } catch {
-            captureHasNoDevice = true
+            let noDevice = error as? MicrophoneCaptureError == .noInputDevice
+            captureHasNoDevice = noDevice
+            captureFailed = !noDevice
             return
         }
         captureHasNoDevice = false
+        captureFailed = false
         self.capture = capture
         check = MicrophoneCheck()
         microphoneCheck = .listening

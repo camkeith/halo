@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
+    /// The onboarding model installs; outlives the onboarding window (design.md D8).
+    private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
@@ -50,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
         let coordinator = ResourceCoordinator(store: .live())
         resourceCoordinator = coordinator
+        let installs = OnboardingInstalls(installer: coordinator)
+        onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
@@ -60,15 +64,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mainWindow:
             showMainWindow()
         case .onboarding:
-            let onboarding = makeOnboarding(monitor: monitor, coordinator: coordinator, speech: speech)
+            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech)
             onboarding.show()
         }
         updateStatusItem()
 
         Task {
             await coordinator.refresh()
-            // Consent was given in an earlier run: the installs resume from the bytes kept in staging (D8).
-            if launch.resumeInstalls { onboardingModel?.startModelInstalls() }
+            // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
+            // resuming from the bytes kept in staging (D8).
+            if launch.resumeInstalls { installs.start() }
             #if DEBUG
                 // Debug trigger: launch arguments only, so a persisted default never starts a download.
                 let arguments = ProcessInfo.processInfo.arguments
@@ -121,12 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
     private func makeOnboarding(
-        monitor: HealthMonitor, coordinator: ResourceCoordinator, speech: SpeechServiceClient
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let model = OnboardingModel(
             progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
-            makeCapture: { MicrophoneCapture() }, installer: coordinator,
+            makeCapture: { MicrophoneCapture() }, installs: installs,
             prepare: { try await speech.prepare() }, transcriber: .live(speech))
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
