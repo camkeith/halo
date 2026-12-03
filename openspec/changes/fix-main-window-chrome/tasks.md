@@ -119,7 +119,7 @@ Conventions for every task:
 
 ## 3. Regression tests, red first
 
-- [ ] 3.1 Add `AppTests/MainWindowChromeTests.swift` (D8): a Swift Testing `@Suite @MainActor struct MainWindowChromeTests` with `@testable import Halo`, `import AppKit`, `import HaloUI` and `import Testing`.
+- [x] 3.1 Add `AppTests/MainWindowChromeTests.swift` (D8): a Swift Testing `@Suite @MainActor struct MainWindowChromeTests` with `@testable import Halo`, `import AppKit`, `import HaloUI` and `import Testing`.
   - **Test target dependency (D8, add-app-scaffold B2).** In `project.yml`, under `HaloAppTests` `dependencies`, add `- package: HaloUI` with `link: false` directly after the HaloCore entry, sharing its comment (built and importable, not linked; symbols come from the Halo test host). Never add it as a linked dependency. Run `make generate`.
   - **Shared helpers** (private, in the file):
     - `sidebarScrollViews(in:)`: the `NSScrollView`s under the first arranged subview of the first `NSSplitView` under `window.contentView` (`arrangedSubviews`, `isDescendant(of:)`). If no `NSSplitView` is found, fall back to scroll views whose window rect has `minX` above 0.5 pt and a width of at most `HaloTokens.Layout.sidebarMax`, and record which identification was used under "Records".
@@ -150,7 +150,7 @@ Conventions for every task:
   - `make build && make smoke` exits 0 with no `FAIL` line (smoke check 11), and `find $APP -name 'HaloUI*.framework' | wc -l` prints `0`.
   - `make lint` exits 0.
   - If `@testable import Halo` does not compile, set `ENABLE_TESTABILITY: YES` under the Halo target's Debug settings in `project.yml`, run `make generate`, and record it (K7).
-- [ ] 3.2 Run the tests against the unfixed window. Run `make test; echo "exit=$?"`. Verify:
+- [x] 3.2 Run the tests against the unfixed window. Run `make test; echo "exit=$?"`. Verify:
   - It prints a non-zero exit.
   - `xcrun xcresulttool get test-results summary --path build/Test.xcresult` shows `"failedTests"` equal to the number of failing test cases. Those cases are `detailScrollViewSpansWindow` and both `toolbarRegionMatchesDetail` cases (check with `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -B2 -A6 -E 'detailScrollViewSpansWindow|toolbarRegionMatchesDetail'`), and no other test fails.
   - The failure messages show only the sidebar's list scroll view (about 220 pt wide, marked as sidebar) for the structural test. For the capture test they show a pixel in the band, with a color far from R (about #333535 against the dark ground), and the ground check passes (the body is already ground). Record the messages.
