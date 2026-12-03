@@ -7,7 +7,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background services, the design system and the build tooling), a model store that downloads and checks the speech and cleanup models, and an on-device speech recognition service. There is no microphone capture, hotkey or text insertion yet, so you cannot dictate with Halo today (`add-dictation`). Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
+> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background services, the design system and the build tooling), a model store that downloads and checks the speech and cleanup models, an on-device speech recognition service, and first-run onboarding with permission checks, a microphone test and a local transcription test. There is no system-wide hotkey or text insertion yet, so you cannot dictate into other apps with Halo today; system-wide dictation arrives with `add-dictation`. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
 
 ## What exists today
 
@@ -18,9 +18,16 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
   - English falls back to Parakeet v2 when it is installed, then to Apple's on-device speech recognizer. Japanese and Mandarin go to Apple's recognizer when its language is already installed on the Mac. The service never downloads anything.
   - Batch transcription for up to 15 seconds of speech and a sliding window for longer dictation, a key-down prewarm, and a scheduler that puts dictation ahead of background work on the Neural Engine.
   - An explicit language for every dictation (25 European languages, Japanese and Mandarin); there is no automatic language detection.
-  - Today only a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). Microphone capture, hotkeys and the language setting arrive with `add-dictation`.
+  - Onboarding's Try it step feeds it a few seconds from the microphone, and a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). System-wide hotkeys and the saved language setting arrive with `add-dictation`.
 - [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4, pinned and linked into `HaloLLM` but not yet used.
-- A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The registry also pins Parakeet v2 (Core ML, English) as an optional fallback that is not part of onboarding. The speech service uses Parakeet Ultra (and v2 when installed); s1-mini is not used yet, and there is no onboarding screen yet: a developer starts the download (see [Build from source](#build-from-source)).
+- A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The registry also pins Parakeet v2 (Core ML, English) as an optional fallback that is not part of onboarding. The speech service uses Parakeet Ultra (and v2 when installed); s1-mini is not used yet. Onboarding starts the download of Ultra and s1-mini with your consent; Debug builds also have launch arguments for it (see [Build from source](#build-from-source)).
+- First-run onboarding in its own window, with no account and no sign-in:
+  - **Microphone**, with a live level meter that proves Halo hears you, the input device's name, a notice when the input is a Bluetooth headset (it drops to call quality), and a clear state when no microphone is connected.
+  - **Typing into apps** and the **Fn key**, named the way your macOS names them: Accessibility on macOS 26, Device Control and Data Access on 27.0 to 27.2, and Input Monitoring plus System & App Protection Override on 27.3 and later, where Halo also detects whether you allowed all apps or only chosen ones. Each step says in one line what Halo does and does not do with the permission, opens the exact System Settings pane with a small guide panel beside it, and notices the change within a second without a relaunch. If macOS only applies a change after a restart, the step offers Quit and Reopen. Every step can be skipped (without typing permission, Halo copies your words and you press ⌘V) and fixed later.
+  - **The model download** runs in the background while you grant permissions: Parakeet Ultra and s1-mini (1.1 GB, once) from huggingface.co, shown on the left with bytes, rate and time left, then a hallmark with the verified SHA-256. Download Later skips it; a Download button on the same list starts it whenever you want.
+  - **Try it**: hold Fn (or Control and Option, or the on-screen button) in the onboarding window, say something, and Halo writes it on your Mac with the engine's name and the measured time from the end of speech to text. It needs only the Microphone permission. Holding Fn in other apps arrives with `add-dictation`.
+  - Closing the window keeps your place; the menu bar item's "Finish Setting Up Halo…" or a Dock click resumes it.
+- Health checks at launch, on wake and when Halo becomes active. **Help › Halo Diagnostics** (also in the menu bar item) lists each permission with its regime and scope, the Fn and Globe key settings, secure input, clipboard access, the code signature, the models and the speech engine, each with what it means and one fix. Copy Report copies a plain-text report of codes and states, with no transcript, audio, file paths or names. When something Halo needs stops working after setup, the menu bar item leads with "Halo Needs Attention".
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
 ## Planned features
@@ -59,7 +66,7 @@ Halo is designed so your voice and your words never leave your Mac.
 - Speech recognition runs on your Mac today, in the `HaloSpeech` service, which never downloads anything and never writes what you said to a log. Cleanup, summaries, the assistant and search are planned to run on your Mac too. There is no account, no cloud processing and no telemetry.
 - The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
 - The only planned network traffic is downloading models you choose, update checks you can turn off, and tools you connect yourself. An Offline switch blocks all of it.
-- Today the only network traffic is a model download that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. A plain launch makes no request.
+- Today the only network traffic is the model download you start in onboarding (Get Started, or Download in the model list later), or that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. Halo makes no other request. The microphone runs only while the onboarding Microphone or Try it step is on screen, and the test audio and its text stay in memory and are never written to disk or a log.
 - Halo reads the text around your cursor once per dictation, only when you allow it, and does not keep it. It never takes screenshots and never records the screen.
 
 Details and sources: [Privacy model](docs/research/00-synthesis.md#8-privacy-model).
@@ -107,7 +114,18 @@ Debug builds identify as `io.github.camkeith.halo.dev` (services `.dev.speech` a
 - Debug and Release share one model store, so installed models are not downloaded again.
 - The certificate is valid until 2036. When it expires, or when you remove and recreate the identity, Debug builds need their macOS permissions granted again once.
 
-At launch Halo pings both services and logs the round trip (subsystem `io.github.camkeith.halo`).
+At launch Halo pings both services and logs the round trip (subsystem `io.github.camkeith.halo`), and logs one health line of codes (for example `health regime=accessibility mic=granted typing=full hotkey=ready ...`, never a device name or path).
+
+The first launch opens onboarding. To see it again in a Debug build, quit Halo and run `defaults delete io.github.camkeith.halo.dev` (this removes all Debug defaults).
+
+To check which permissions macOS has granted the Debug app without opening System Settings, launch it with `-HaloPermissionProbe <absolute file>`. It writes a JSON object (`microphone`, `accessibilityTrusted`, `listenEventPreflight`, `postEventPreflight`) to that file, prints `probe done` (or `probe failed: <reason>`) and quits, before any service or window starts. It requests nothing. Launch it through `open`, so macOS attributes it to Halo and not to your terminal:
+
+```sh
+open -W -n build/DerivedData/Build/Products/Debug/Halo.app --stdout /tmp/probe.log --args -HaloPermissionProbe /tmp/probe.json
+cat /tmp/probe.log /tmp/probe.json
+```
+
+Release builds have no such argument.
 
 To download the onboarding models (Parakeet Ultra, then s1-mini, about 1.12 GB; keep at least 3 GB free) in a Debug build:
 
@@ -161,7 +179,7 @@ TEST_RUNNER_HALO_MODEL_TESTS=1 make test
 TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
 ```
 
-Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (today `main-window`), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state, and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
+Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (the main window, every onboarding step and state, the Settings guide panel and Diagnostics: 86 PNGs), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state (`key=panel` for the guide panel, which never becomes key by design), and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
 
 Other targets:
 
@@ -174,7 +192,7 @@ Other targets:
 | `make test` | run the full test suite through `xcodebuild` |
 | `make snapshots` | render every registered window in light and dark to `build/snapshots/` (Debug only) |
 | `make test-core` | run the `HaloCore` package tests with SwiftPM (fast, no Xcode project) |
-| `make smoke` | structural checks of the built app: embedded services, bundle ids, signatures, Hardened Runtime, fonts, icon (run it before `make test`) |
+| `make smoke` | structural checks of the built app: embedded services, bundle ids, signatures, Hardened Runtime, fonts, icon, microphone entitlement and usage string (run it before `make test`) |
 | `make lint` | swift-format lint, design token check, brand color check and the repository's source guards |
 | `make format` | format Swift sources in place |
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
