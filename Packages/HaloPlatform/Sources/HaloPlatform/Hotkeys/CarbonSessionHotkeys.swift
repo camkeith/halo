@@ -22,8 +22,8 @@ public struct SessionHotkey: Hashable, Sendable {
 
 /// Halo's own Carbon hotkey adapter for the session-only keys (D4). It registers and
 /// unregisters synchronously, so a key is never left registered after `unregister(_:)`
-/// returns (unlike `KeyboardShortcuts.events(for:)`, whose teardown runs in a later
-/// main-actor task). Presses arrive on the main run loop through `onPress`.
+/// returns (unlike KeyboardShortcuts' event stream for a shortcut, whose teardown runs in a
+/// later main-actor task). Presses arrive on the main run loop through `onPress`.
 @MainActor
 public final class CarbonSessionHotkeys {
     /// "HALO": the signature of every hotkey this adapter registers, and the marker on

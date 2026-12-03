@@ -217,6 +217,8 @@ func runListener(seconds: Double, key: DictationKey, chord: Bool) -> Never {
                     emitLine("{\"input\":\"keyUp\"}")
                 case .otherKey:
                     emitLine("{\"input\":\"otherKey\"}")
+                default:
+                    break
                 }
             }
         }

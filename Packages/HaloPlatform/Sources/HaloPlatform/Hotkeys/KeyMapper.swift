@@ -8,17 +8,6 @@ public enum DictationKey: String, Sendable, Codable, CaseIterable {
     case rightCommand
 }
 
-/// What the key listener tells the mode state machine (D5). Times are raw mach ticks from
-/// `KeyEvent.machTime`; the controller converts them once.
-public enum MachineInput: Sendable, Equatable {
-    /// The dictation key, or the Control and Option chord (`chord` true), went down.
-    case keyDown(at: UInt64, chord: Bool)
-    /// The dictation key or chord was released (or reconciled as released).
-    case keyUp(at: UInt64)
-    /// A non-modifier key went down while the key or chord was held.
-    case otherKey(at: UInt64)
-}
-
 /// What one `KeyEvent` means for dictation.
 public enum KeyMapping: Sendable, Equatable {
     case none
