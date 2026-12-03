@@ -197,7 +197,8 @@ import Observation
         }
     }
 
-    /// The window closed: the microphone, polling and guide stop; the step stays stored (D12).
+    /// The window closed, was minimized or Halo was hidden: the microphone, polling and guide stop; the step stays
+    /// stored (D12). `windowDidShow` resumes them.
     func windowDidClose() {
         guard visible else { return }
         visible = false
@@ -454,6 +455,9 @@ import Observation
             case .typing, .hotkey: scheduleAdvance()
             default: break
             }
+        } else if !now && granted, step == .microphone || step == .tryIt {
+            // The Microphone was turned off while the step shows: the capture stops with it.
+            stopCapture()
         } else if step == .microphone || step == .tryIt, now, capture == nil, report.inputDevice != nil {
             // A microphone connected while the step shows "Connect a microphone." (D10).
             startCapture()

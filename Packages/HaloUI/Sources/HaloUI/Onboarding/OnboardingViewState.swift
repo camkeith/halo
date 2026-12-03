@@ -59,6 +59,8 @@ public enum WaitReason: String, Sendable, Equatable, CaseIterable {
 /// The Try it step's state (design.md D10, D13).
 public enum TryPhase: Sendable, Equatable {
     case microphoneNeeded(denied: Bool)
+    /// The Microphone is allowed but no input device is usable, so nothing can record.
+    case noInputDevice
     case waitingForModel(WaitReason)
     case ready
     /// `level` in dBFS, `elapsed` in seconds.
@@ -330,23 +332,33 @@ public struct OnboardingViewState: Sendable, Equatable {
         numberedSteps.firstIndex(of: step).map { $0 + 1 }
     }
 
+    /// Whether a numbered step other than the current one was passed with Not Now or Skip.
+    public func isSkipped(_ step: OnboardingStep) -> Bool {
+        step != currentStep && skippedSteps.contains(step)
+    }
+
     /// Whether a numbered step is behind the current one and was not skipped.
     public func isDone(_ step: OnboardingStep) -> Bool {
-        if skippedSteps.contains(step) { return false }
+        if isSkipped(step) { return false }
         if currentStep == .complete { return true }
         guard let index = numberedSteps.firstIndex(of: step), let current = numberedSteps.firstIndex(of: currentStep)
         else { return false }
         return index < current
     }
 
-    /// The step index as one accessibility element: "Step 2 of 4, Accessibility".
+    /// The step index as one accessibility element: "Step 2 of 4, Accessibility", with the skipped steps named
+    /// ("3 of 4 steps done, Accessibility skipped" on Complete).
     public var stepIndexLabel: String {
         let total = numberedSteps.count
+        let skipped = numberedSteps.filter(isSkipped).map { name(of: $0) }
+        let skippedText = skipped.isEmpty ? "" : ", \(skipped.joined(separator: ", ")) skipped"
         if let number = number(of: currentStep) {
-            return "Step \(number) of \(total), \(name(of: currentStep))"
+            return "Step \(number) of \(total), \(name(of: currentStep))\(skippedText)"
         }
         let names = numberedSteps.map { name(of: $0) }.joined(separator: ", ")
-        return currentStep == .complete ? "All \(total) steps done: \(names)" : "\(total) steps: \(names)"
+        guard currentStep == .complete else { return "\(total) steps: \(names)" }
+        return skipped.isEmpty
+            ? "All \(total) steps done: \(names)" : "\(total - skipped.count) of \(total) steps done\(skippedText)"
     }
 
     // MARK: Copy (design.md D13)
@@ -366,7 +378,12 @@ public struct OnboardingViewState: Sendable, Equatable {
             return "Your voice, written on this Mac."
         case .microphone:
             switch permission {
-            case .granted: return microphonePhase == .noDevice ? "Connect a microphone." : "Halo can hear you."
+            case .granted:
+                switch microphonePhase {
+                case .noDevice: return "Connect a microphone."
+                case .noSound: return "Halo can't hear anything yet."
+                case .listening, .heard: return "Halo can hear you."
+                }
             case .denied: return "Halo can't hear you yet."
             default: return "Let Halo hear you."
             }
@@ -380,6 +397,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             return permission == .granted ? "Halo can notice the Fn key." : "Let Halo notice the Fn key."
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
+            if tryPhase == .noInputDevice { return "Connect a microphone." }
             return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
         case .complete:
             return "Setup is complete."
@@ -394,9 +412,11 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .microphone:
             switch permission {
             case .granted:
-                return microphonePhase == .noDevice
-                    ? "No microphone is connected. Halo picks one up here as soon as you connect it."
-                    : "Say something. The meter moves when Halo hears you."
+                switch microphonePhase {
+                case .noDevice: return "No microphone is connected. Halo picks one up here as soon as you connect it."
+                case .noSound: return "The meter hasn't moved. Check the input in Sound Settings, then say something."
+                case .listening, .heard: return "Say something. The meter moves when Halo hears you."
+                }
             case .denied:
                 return "Turn on \(appName) under Microphone in System Settings."
             default:
@@ -422,6 +442,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
+            case .noInputDevice: return "No microphone is connected. Try it is ready as soon as you connect one."
             case .waitingForModel(let reason): return reason.line
             case .message(let message): return message
             case .result: return nil
@@ -436,7 +457,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var doesLine: String? {
         switch currentStep {
         case .welcome:
-            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from huggingface.co. "
+            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. "
                 + "Setup continues while they download."
         case .microphone:
             return permission == .granted ? nil : microphoneDoesLine
@@ -593,6 +614,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
+            case .noInputDevice: return .openSoundSettings
             case .waitingForModel(.engineFailed), .message: return .tryAgain
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
@@ -648,8 +670,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         }
     }
 
-    /// A secondary button inside the step body: Open Keyboard Settings beside the language picker while the
-    /// Globe line shows, and Open System Settings under the written path on a stale typing or Input Monitoring
+    /// A secondary button inside the step body: Open Keyboard Settings under the Globe line while it shows, and Open System Settings under the written path on a stale typing or Input Monitoring
     /// step (its actions row already holds Quit and Reopen and Not Now).
     public var inlineButton: OnboardingButton? {
         if globeLine != nil { return .openKeyboardSettings }
@@ -657,7 +678,33 @@ public struct OnboardingViewState: Sendable, Equatable {
         return nil
     }
 
-    public var primaryTitle: String? { primaryButton?.title }
+    public var primaryTitle: String? { primaryButton == .holdToTalk ? holdToTalkTitle : primaryButton?.title }
+
+    /// The Hold to Talk control's title: "Stop" while a hands-free recording runs.
+    public var holdToTalkTitle: String {
+        if case .listening(_, _, handsFree: true) = tryPhase { return "Stop" }
+        return OnboardingButton.holdToTalk.title
+    }
+
+    /// The Hold to Talk control's accessibility value: "Recording" while it records, else none.
+    public var holdToTalkValue: String? {
+        if case .listening = tryPhase { return "Recording" }
+        return nil
+    }
+
+    /// The ledger's one download control after Download Later: "Download Models (1.1 GB)". Nil on Welcome, where
+    /// Get Started is the consent, and when no model waits for consent.
+    public var ledgerDownloadTitle: String? {
+        guard currentStep != .welcome else { return nil }
+        let totals = ledger.compactMap { row -> Int64? in
+            if case .notDownloaded(let total) = row.phase { return total }
+            return nil
+        }
+        guard !totals.isEmpty else { return nil }
+        let bytes = totals.reduce(0, +)
+        let size = bytes >= 1_000_000_000 ? String(format: "%.1f GB", Double(bytes) / 1e9) : LedgerRow.megabytes(bytes)
+        return "\(totals.count == 1 ? "Download Model" : "Download Models") (\(size))"
+    }
     public var secondaryTitle: String? { secondaryButtons.first?.title }
 
     // MARK: Announcements (design.md D14)

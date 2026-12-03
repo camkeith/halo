@@ -123,7 +123,9 @@ private struct ActionsRow: View {
             Spacer(minLength: HaloTokens.Spacing.md)
             if let primary = state.primaryButton {
                 if primary == .holdToTalk {
-                    HoldToTalkButton(enabled: state.primaryEnabled, listening: state.isListening, actions: actions)
+                    HoldToTalkButton(
+                        title: state.holdToTalkTitle, value: state.holdToTalkValue, enabled: state.primaryEnabled,
+                        listening: state.isListening, actions: actions)
                 } else {
                     Button(primary.title) { actions.perform(primary, asPrimary: true) }
                         .buttonStyle(HaloButtonStyle(.primary, size: .large))

@@ -36,6 +36,12 @@ import Testing
                     $0.microphonePhase = .noDevice
                 }, "Connect a microphone.", "Open Sound Settings"
             ),
+            (
+                state(.microphone) {
+                    $0.permission = .granted
+                    $0.microphonePhase = .noSound
+                }, "Halo can't hear anything yet.", "Continue"
+            ),
             (state(.microphone) { $0.permission = .denied }, "Halo can't hear you yet.", "Open System Settings"),
             (state(.typing), "Let Halo type for you.", "Open System Settings"),
             (state(.typing, protectionOverride: true), "Let Halo type for you.", "Open System Settings"),
@@ -56,6 +62,15 @@ import Testing
                 "Open System Settings"
             ),
             (state(.tryIt), "Hold Fn and say hello.", "Hold to Talk"),
+            (state(.tryIt) { $0.tryPhase = .noInputDevice }, "Connect a microphone.", "Open Sound Settings"),
+            (
+                state(.tryIt) { $0.tryPhase = .listening(level: -20, elapsed: 1, handsFree: true) },
+                "Hold Fn and say hello.", "Stop"
+            ),
+            (
+                state(.tryIt) { $0.tryPhase = .listening(level: -20, elapsed: 1, handsFree: false) },
+                "Hold Fn and say hello.", "Hold to Talk"
+            ),
             (
                 state(.tryIt) { $0.tryPhase = .waitingForModel(.engineFailed) }, "Hold Fn and say hello.",
                 "Try Again"
@@ -84,7 +99,7 @@ import Testing
         )
         #expect(
             state(.welcome).doesLine
-                == "Get Started downloads Halo's speech and writing models (1.1 GB, once) from huggingface.co. Setup "
+                == "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Setup "
                 + "continues while they download."
         )
         #expect(state(.welcome).secondaryTitle == "Download Later")
@@ -167,6 +182,9 @@ import Testing
             $0.bluetoothInput = true
         }
         #expect(silent.proofLine == "No sound from AirPods Pro. Check that it isn't muted.")
+        #expect(silent.headline == "Halo can't hear anything yet.")
+        #expect(
+            silent.paragraph == "The meter hasn't moved. Check the input in Sound Settings, then say something.")
         #expect(
             silent.bluetoothLine
                 == "AirPods and other Bluetooth mics switch to call quality while Halo listens. A wired or built-in "
@@ -190,7 +208,40 @@ import Testing
         var skipped = state(.complete)
         skipped.skippedSteps = [.typing]
         #expect(skipped.isDone(.typing) == false)
+        #expect(skipped.isSkipped(.typing))
         #expect(skipped.isDone(.microphone))
+        #expect(skipped.stepIndexLabel == "2 of 3 steps done, Accessibility skipped")
+        #expect(state(.complete).stepIndexLabel == "All 3 steps done: Microphone, Accessibility, Try it")
+        let tryIt = state(.tryIt) { $0.skippedSteps = [.microphone] }
+        #expect(tryIt.stepIndexLabel == "Step 3 of 3, Try it, Microphone skipped")
+        #expect(tryIt.isSkipped(.tryIt) == false)
+    }
+
+    /// Hands-free recording titles the control "Stop"; any recording gives it the value "Recording".
+    @Test func holdToTalkTitleAndValue() {
+        let idle = state(.tryIt)
+        #expect(idle.holdToTalkTitle == "Hold to Talk")
+        #expect(idle.holdToTalkValue == nil)
+        let handsFree = state(.tryIt) { $0.tryPhase = .listening(level: -20, elapsed: 1, handsFree: true) }
+        #expect(handsFree.holdToTalkTitle == "Stop")
+        #expect(handsFree.holdToTalkValue == "Recording")
+        let held = state(.tryIt) { $0.tryPhase = .listening(level: -20, elapsed: 1, handsFree: false) }
+        #expect(held.holdToTalkTitle == "Hold to Talk")
+        #expect(held.holdToTalkValue == "Recording")
+    }
+
+    /// One ledger download control after Download Later, none on Welcome.
+    @Test func ledgerDownloadTitle() {
+        let rows = [
+            LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
+            LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
+        ]
+        #expect(state(.welcome) { $0.ledger = rows }.ledgerDownloadTitle == nil)
+        #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadTitle == "Download Models (1.1 GB)")
+        #expect(
+            state(.microphone) { $0.ledger = [rows[0]] }.ledgerDownloadTitle == "Download Model (632.2 MB)")
+        let queued = rows.map { LedgerRow(id: $0.id, name: $0.name, phase: .queued(totalBytes: 1)) }
+        #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
 
     @Test func permissionValues() {
@@ -258,7 +309,7 @@ import Testing
         var all: [String] = OnboardingButton.allCases.map(\.title) + WaitReason.allCases.map(\.line)
         all += [TryPhase.tooShortMessage, TryPhase.silenceMessage, TryPhase.failureMessage]
         let phases: [TryPhase] = [
-            .microphoneNeeded(denied: false), .microphoneNeeded(denied: true), .ready, .writing,
+            .microphoneNeeded(denied: false), .microphoneNeeded(denied: true), .noInputDevice, .ready, .writing,
             .listening(level: -20, elapsed: 1, handsFree: true), .waitingForModel(.notDownloaded),
         ]
         for protectionOverride in [false, true] {
@@ -297,6 +348,10 @@ import Testing
         #expect(typing.accessibilityValue == "Clipboard only. Halo copies your words; you press ⌘V.")
         let mic = DiagnosticsViewState.Row(id: "microphone", name: "Microphone", status: .ready, words: "Allowed")
         #expect(mic.accessibilityValue == "Allowed")
+        let model = DiagnosticsViewState.Row(
+            id: "model.u", name: "Parakeet Ultra", status: .ready, words: "Ready",
+            hallmark: "on this Mac · SHA-256 315ba01f")
+        #expect(model.accessibilityValue == "Ready, on this Mac · SHA-256 315ba01f")
     }
 
     @Test func footer() throws {

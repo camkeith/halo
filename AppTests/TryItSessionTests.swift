@@ -20,13 +20,16 @@ import Testing
         var conditions = TryItConditions(
             microphone: .granted,
             status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
+        /// False when the model found no usable input device, so it holds no capture.
+        var captureRunning = true
         private(set) var session: TryItSession!
 
         init(language: DictationLanguage = .en) {
             speech = FakeSpeech(clock: clock)
             let capture = capture
             session = TryItSession(
-                capture: { capture }, transcriber: speech.transcriber, conditions: { [unowned self] in conditions },
+                capture: { [unowned self] in captureRunning ? capture : nil }, transcriber: speech.transcriber,
+                conditions: { [unowned self] in conditions },
                 language: language, clock: clock)
         }
     }
@@ -128,6 +131,19 @@ import Testing
         #expect(harness.capture.recordings == 0)
         harness.conditions.microphone = .denied
         #expect(harness.session.phase == .microphoneNeeded(denied: true))
+    }
+
+    /// Microphone allowed but no input device: Try it says so instead of an enabled control that does nothing.
+    @Test func noInputDeviceBlocksTheControl() {
+        let harness = Harness()
+        harness.captureRunning = false
+        #expect(harness.session.phase == .noInputDevice)
+        harness.session.toggle()
+        harness.session.controlDown()
+        #expect(harness.capture.recordings == 0)
+        #expect(harness.session.phase == .noInputDevice)
+        harness.captureRunning = true
+        #expect(harness.session.phase == .ready)
     }
 
     @Test func noEngineWhileUltraDownloadsWaits() {

@@ -21,27 +21,32 @@ public struct DiagnosticsViewState: Sendable, Equatable {
         public var status: HealthStatus
         /// The state in words ("Allowed", "Clipboard only").
         public var words: String
+        /// A ready model's provenance hallmark, the same one onboarding shows ("on this Mac · SHA-256 315ba01f").
+        public var hallmark: String?
         /// One line on what does not work, only when the check is not ready.
         public var consequence: String?
         public var fix: Fix?
 
         public init(
-            id: String, name: String, status: HealthStatus, words: String, consequence: String? = nil, fix: Fix? = nil
+            id: String, name: String, status: HealthStatus, words: String, hallmark: String? = nil,
+            consequence: String? = nil, fix: Fix? = nil
         ) {
             self.id = id
             self.name = name
             self.status = status
             self.words = words
+            self.hallmark = hallmark
             self.consequence = consequence
             self.fix = fix
         }
 
         public var accessibilityLabel: String { name }
 
-        /// "Clipboard only. Halo copies your words; you press ⌘V."
+        /// "Clipboard only. Halo copies your words; you press ⌘V."; "Ready, on this Mac · SHA-256 315ba01f".
         public var accessibilityValue: String {
-            guard let consequence else { return words }
-            return "\(words). \(consequence)"
+            let value = hallmark.map { "\(words), \($0)" } ?? words
+            guard let consequence else { return value }
+            return "\(value). \(consequence)"
         }
     }
 

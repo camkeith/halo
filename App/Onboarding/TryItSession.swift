@@ -122,7 +122,8 @@ struct TryItConditions {
         }
     }
 
-    /// Why a recording cannot start now: no Microphone, or no engine for the language (the ledger's reason).
+    /// Why a recording cannot start now: no Microphone, no running capture (no usable input device), or no
+    /// engine for the language (the ledger's reason).
     private var blocked: TryPhase? {
         let now = conditions()
         switch now.microphone {
@@ -130,6 +131,7 @@ struct TryItConditions {
         case .notDetermined: return .microphoneNeeded(denied: false)
         case .denied, .restricted: return .microphoneNeeded(denied: true)
         }
+        guard capture() != nil else { return .noInputDevice }
         guard now.status?.canServe(language) == true else { return .waitingForModel(now.wait) }
         return nil
     }

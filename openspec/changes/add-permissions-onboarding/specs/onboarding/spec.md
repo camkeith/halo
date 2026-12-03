@@ -28,6 +28,13 @@ The onboarding window SHALL be titlebar-only, not resizable, 760 by 520 points o
 - **WHEN** the onboarding window is created
 - **THEN** its content size is 760 by 520, its style mask has no `.resizable`, it has `.fullSizeContentView`, and its titlebar is transparent
 
+### Requirement: Window buttons clear of the plate
+The plate SHALL start 12 points below the 28-point titlebar band, so the close and minimize buttons sit on the ground clear of its corner, and the window SHALL hide its zoom button, since it cannot be resized.
+
+#### Scenario: Titlebar band
+- **WHEN** the onboarding window is created
+- **THEN** its zoom button is hidden and the plate's top edge is 40 points below the window's top edge
+
 #### Scenario: No band under the titlebar
 - **WHEN** the window is captured in either appearance
 - **THEN** the column's pixels 4 points below the top edge match the `ground` token
@@ -76,11 +83,15 @@ Every permission step SHALL show one line saying what Halo does and does not do 
 - **THEN** Halo calls `CGRequestListenEventAccess()`, opens `x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent`, and shows the Settings guide with "Privacy & Security › Input Monitoring"
 
 ### Requirement: Skipped steps
-A skipped step SHALL be remembered. A skipped typing or Input Monitoring step SHALL NOT raise attention later; a skipped Microphone SHALL still raise attention after onboarding.
+A skipped step SHALL be remembered. A skipped typing or Input Monitoring step SHALL NOT raise attention later; a skipped Microphone SHALL still raise attention after onboarding. The plate SHALL mark a skipped step with a dash in ink-3, never the done checkmark or a pending numeral, and the step index's accessibility label SHALL name it as skipped.
 
 #### Scenario: Skip typing
 - **WHEN** the user presses Not Now on the typing step
 - **THEN** `onboarding.skipped` contains `typing`, the flow advances, and the Complete screen shows typing as "Clipboard only"
+
+#### Scenario: Skipped steps on Complete
+- **WHEN** onboarding reaches Complete on macOS 26.1 with Accessibility skipped
+- **THEN** the plate shows a dash beside Accessibility and the step index reads "2 of 3 steps done, Accessibility skipped"
 
 ### Requirement: Trust copy stays inside the product
 Onboarding copy SHALL NOT promise more than the product does: it SHALL say "nothing leaves without asking" rather than "nothing leaves", and the Microphone line SHALL describe every time Halo listens (holding its key, the test, a meeting recording).
@@ -146,9 +157,20 @@ After the Microphone is granted, the step SHALL show a live input level meter fr
 - **WHEN** the user allows the microphone and speaks
 - **THEN** the meter's lit ticks are gold while it captures and "Heard you" appears
 
+#### Scenario: No sound
+- **WHEN** no level above -60 dBFS arrives within 5 seconds of the grant
+- **THEN** the headline reads "Halo can't hear anything yet." above the no-sound line, with Open Sound Settings and Continue
+
 #### Scenario: Leaving the step stops the microphone
 - **WHEN** the user presses Continue on the Microphone step
 - **THEN** the audio engine is stopped before the next step appears
+
+### Requirement: The microphone stops when the window is not visible
+Minimizing the onboarding window, hiding Halo, closing the window or turning the Microphone off in System Settings SHALL stop the audio engine, and showing an open window again SHALL restart it on the Microphone (granted) or Try it step.
+
+#### Scenario: Minimizing stops the microphone
+- **WHEN** the user minimizes the onboarding window, or hides Halo, on the Microphone (granted) or Try it step
+- **THEN** the audio engine stops, and it starts again when the window shows again
 
 ### Requirement: Microphone device states
 When the default input is a Bluetooth device the Microphone step SHALL say that Bluetooth mics switch to call quality. When no input device exists it SHALL show "Connect a microphone." without installing a tap, and SHALL pick up a device connected later, or a changed default input, without leaving the step.
@@ -162,7 +184,7 @@ When the default input is a Bluetooth device the Microphone step SHALL say that 
 - **THEN** the tap is reinstalled for the new device, the device name updates, and the Bluetooth line appears
 
 ### Requirement: Download consent on Welcome
-The Welcome step SHALL state before its primary action that Get Started downloads Halo's speech and writing models (1.1 GB, once) from huggingface.co. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download. Onboarding SHALL make no other network request.
+The Welcome step SHALL state before its primary action that Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. Get Started SHALL store download consent and install `ModelRegistry.onboarding` one model at a time, in order, while the user continues. Download Later SHALL store no consent, and the ledger SHALL then offer Download Models. Onboarding SHALL make no other network request.
 
 #### Scenario: Get Started
 - **WHEN** the user presses Get Started
@@ -170,18 +192,25 @@ The Welcome step SHALL state before its primary action that Get Started download
 
 #### Scenario: Download Later
 - **WHEN** the user presses Download Later
-- **THEN** no install starts, `onboarding.downloadConsent` is not set, and each ledger row shows Download
+- **THEN** no install starts, `onboarding.downloadConsent` is not set, and the ledger shows one "Download Models (1.1 GB)" control that installs both models in order
 
 #### Scenario: Quit during the download
 - **WHEN** Halo quits while S1-mini is downloading and is launched again before onboarding is complete
 - **THEN** the S1-mini install resumes without the user pressing Get Started again
+
+### Requirement: One ledger download control
+After Download Later the ledger SHALL show one Download Models control, with the total size of the models not downloaded, that installs them in order. On Welcome the ledger SHALL show no download control, since Get Started is the consent.
+
+#### Scenario: Welcome
+- **WHEN** the Welcome step shows and no model is downloaded
+- **THEN** the ledger lists each model's size and shows no download control
 
 ### Requirement: Model ledger
 The plate's ledger SHALL show, in Martian Mono, each onboarding model's completed and total bytes, rate and time left while downloading, "verifying SHA-256" while verifying, "loading" for Parakeet Ultra until the speech service reports its engine ready, and a provenance hallmark when ready. A model without an engine in this change (S1-mini) SHALL go from verifying to its hallmark.
 
 #### Scenario: Download progress
 - **WHEN** Parakeet Ultra is downloading
-- **THEN** the ledger shows "<completed> / 632.1 MB", a rate in MB/s and a time left
+- **THEN** the ledger shows "<completed> / 632.2 MB", a rate in MB/s and a time left
 
 #### Scenario: Verified
 - **WHEN** Parakeet Ultra's readiness becomes ready
@@ -198,6 +227,13 @@ A download, space or integrity failure, and Parakeet Ultra's engine failing or n
 - **WHEN** Ultra reports `.failed` or is not ready 180 seconds after its install
 - **THEN** the row says "Parakeet Ultra couldn't start." and Try Again polls `prepare()` again
 
+### Requirement: Try it without an input device
+With the Microphone allowed but no usable input device, Try it SHALL show "Connect a microphone." with Open Sound Settings and Skip in place of the Hold to Talk control, and SHALL pick up a device connected later.
+
+#### Scenario: No input device
+- **WHEN** the Microphone is allowed and no input device is connected on the Try it step
+- **THEN** Try it shows "Connect a microphone." with Open Sound Settings and Skip, and the Hold to Talk control is not shown
+
 ### Requirement: Try it input
 The Try it step SHALL record while the user holds Fn, or Control and Option, or presses and holds the Hold to Talk control (with the mouse, or Space while it has focus), while the onboarding window is key, needing no permission other than the Microphone. Key holds shorter than 300 ms SHALL NOT be sent, and recordings SHALL stop at 15 seconds.
 
@@ -210,11 +246,11 @@ The Try it step SHALL record while the user holds Fn, or Control and Option, or 
 - **THEN** Halo records for those 2 seconds and key repeats do not restart the recording
 
 ### Requirement: Try it hands-free and cancel
-A click on the Hold to Talk control, Return, or the control's accessibility action SHALL start a hands-free recording that the next click, Return or accessibility action stops. Esc while recording SHALL cancel without sending.
+A click on the Hold to Talk control, Return, or the control's accessibility action SHALL start a hands-free recording that the next click, Return or accessibility action stops. While a hands-free recording runs the control SHALL read "Stop", and while any recording runs its accessibility value SHALL be "Recording". Esc while recording SHALL cancel without sending.
 
 #### Scenario: VoiceOver hands-free
 - **WHEN** VoiceOver activates the Hold to Talk control, the user speaks, and VoiceOver activates it again
-- **THEN** Halo records between the two activations, transcribes, and announces the transcript
+- **THEN** Halo records between the two activations, the control reads "Stop" with the value "Recording" in between, Halo transcribes, and announces the transcript
 
 #### Scenario: Esc cancels
 - **WHEN** the user presses Esc while Try it is recording
@@ -236,7 +272,7 @@ On start Halo SHALL prewarm the engine and stream 16 kHz mono audio to the speec
 - **THEN** the step says "Halo didn't catch any words. Hold a little longer and speak up." and offers Try Again
 
 ### Requirement: Try it is never a dead step
-The Hold to Talk control SHALL be enabled only when the Microphone is granted and `SpeechServiceStatus.canServe` is true for the chosen language. Without the Microphone, Try it SHALL show "Halo can't hear you yet." with Allow Microphone and Skip. Without an engine, Try it SHALL say why from the ledger state (not downloaded, downloading, loading, download failed, engine failed) and offer the matching action.
+The Hold to Talk control SHALL be enabled only when the Microphone is granted, the capture is running on an input device, and `SpeechServiceStatus.canServe` is true for the chosen language. Without the Microphone, Try it SHALL show "Halo can't hear you yet." with Allow Microphone and Skip. Without an engine, Try it SHALL say why from the ledger state (not downloaded, downloading, loading, download failed, engine failed) and offer the matching action.
 
 #### Scenario: Microphone skipped
 - **WHEN** the user chose Not Now on the Microphone step and reaches Try it
@@ -305,4 +341,4 @@ Every onboarding step and state named in design.md D15, the Settings guide panel
 
 #### Scenario: Snapshot run
 - **WHEN** `make snapshots` runs
-- **THEN** `build/snapshots` holds 86 PNGs; the onboarding PNGs, including `onboarding-try-result-light.png` and `onboarding-try-result-dark.png`, are 1520 by 1040 pixels and the Diagnostics PNGs are 1280 by 1120 pixels on a 2x display
+- **THEN** `build/snapshots` holds 88 PNGs; the onboarding PNGs, including `onboarding-try-result-light.png` and `onboarding-try-result-dark.png`, are 1520 by 1040 pixels and the Diagnostics PNGs are 1280 by 1120 pixels on a 2x display

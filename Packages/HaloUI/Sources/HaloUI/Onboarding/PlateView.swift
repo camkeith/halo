@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// The onboarding window's leading plate (design.md D9): Lydite stone with a fixed grain in both appearances,
-/// inset 12 pt from the top, leading and bottom edges with the xl radius, holding the glossy mark, the step
-/// index and the model ledger (D8).
+/// inset 12 pt from the leading and bottom edges and starting 12 pt below the 28 pt titlebar (so the window
+/// buttons sit on the ground, clear of its corner), with the xl radius, holding the glossy mark, the step index
+/// and the model ledger (D8).
 public struct PlateView: View {
     private let state: OnboardingViewState
     private let actions: OnboardingActions
@@ -12,6 +13,8 @@ public struct PlateView: View {
     @State private var turn: Double
 
     @MainActor private static let glossyMark = HaloBrand.glossyMark
+    /// The window's titlebar band, which holds the close and minimize buttons.
+    private static let titlebarHeight: CGFloat = 28
 
     public init(state: OnboardingViewState, actions: OnboardingActions) {
         self.state = state
@@ -30,12 +33,12 @@ public struct PlateView: View {
                     .frame(width: 96, height: 96)
                     .rotationEffect(.degrees(turn))
                     .accessibilityHidden(true)
-                    .padding(.top, HaloTokens.Spacing.xl4)
+                    .padding(.top, HaloTokens.Spacing.xl)
             }
             StepIndexView(state: state)
                 .padding(.top, HaloTokens.Spacing.xl3)
             Spacer(minLength: HaloTokens.Spacing.lg)
-            LedgerView(rows: state.ledger, actions: actions)
+            LedgerView(rows: state.ledger, downloadTitle: state.ledgerDownloadTitle, actions: actions)
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -46,7 +49,8 @@ public struct PlateView: View {
                 GrainView().clipShape(shape)
             }
         }
-        .padding([.top, .leading, .bottom], HaloTokens.Spacing.md)
+        .padding([.leading, .bottom], HaloTokens.Spacing.md)
+        .padding(.top, Self.titlebarHeight + HaloTokens.Spacing.md)
         .environment(\.colorScheme, .dark)
         .onAppear {
             guard turn != 0 else { return }
@@ -95,8 +99,8 @@ private struct SplitMix64 {
     }
 }
 
-/// One 24 pt row per numbered step: the numeral in Martian Mono (the success glyph once done) and the name.
-/// The whole index is one accessibility element reading `stepIndexLabel`.
+/// One 24 pt row per numbered step: the numeral in Martian Mono (the success glyph once done, a dash in ink-3
+/// once skipped) and the name. The whole index is one accessibility element reading `stepIndexLabel`.
 private struct StepIndexView: View {
     let state: OnboardingViewState
 
@@ -111,6 +115,10 @@ private struct StepIndexView: View {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(HaloTokens.Color.success.color)
+                        } else if state.isSkipped(step) {
+                            Image(systemName: "minus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
                         } else {
                             Text("\(state.number(of: step) ?? 0)")
                                 .haloTextStyle(HaloTokens.Typography.monoMeta)
@@ -134,15 +142,21 @@ private struct StepIndexView: View {
     }
 }
 
-/// The model ledger at the bottom of the plate (design.md D8).
+/// The model ledger at the bottom of the plate (design.md D8), with one download control for the models that
+/// wait for consent after Download Later.
 private struct LedgerView: View {
     let rows: [LedgerRow]
+    let downloadTitle: String?
     let actions: OnboardingActions
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
             ForEach(rows) { row in
                 LedgerRowView(row: row, actions: actions)
+            }
+            if let downloadTitle {
+                Button(downloadTitle) { actions.downloadModels() }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
         }
     }
@@ -200,9 +214,6 @@ private struct LedgerRowView: View {
 
     @ViewBuilder private var button: some View {
         switch row.phase {
-        case .notDownloaded:
-            Button("Download") { actions.downloadModels() }
-                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
         case .failed:
             Button(OnboardingButton.tryAgain.title) { actions.retryModel(row.id) }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))

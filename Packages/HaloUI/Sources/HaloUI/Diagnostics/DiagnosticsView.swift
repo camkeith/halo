@@ -74,6 +74,9 @@ private struct DiagnosticsRowView: View {
                             .haloTextStyle(HaloTokens.Typography.body)
                             .foregroundStyle(HaloTokens.Color.ink.color)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let hallmark = row.hallmark {
+                            HallmarkView(text: hallmark)
+                        }
                     }
                 }
                 if let consequence = row.consequence {

@@ -40,7 +40,7 @@ Fn key listening SHALL be ready when `IOHIDCheckAccess(kIOHIDRequestTypeListenEv
 - **THEN** Fn key listening is off
 
 ### Requirement: When checks run and what is logged
-Halo SHALL run the checks at launch, at once when it becomes active, when the Mac wakes, and every 500 ms while onboarding, the Settings guide or Diagnostics is visible. Each launch SHALL log one `.notice` line of public codes (`health regime=... mic=... typing=... hotkey=... globe=... secureInput=... clipboard=... signature=...`) with no device name, path, bundle id, transcript or audio.
+Halo SHALL run the checks at launch, at once when it becomes active, when the Mac wakes, and every 500 ms while an onboarding permission or Try it step, the Settings guide or Diagnostics is visible. Each launch SHALL log one `.notice` line of public codes (`health regime=... mic=... typing=... hotkey=... globe=... secureInput=... clipboard=... signature=...`) with no device name, path, bundle id, transcript or audio.
 
 #### Scenario: Launch log
 - **WHEN** Halo launches
@@ -67,6 +67,13 @@ The Help menu item "Halo Diagnostics" and the status item item "Diagnostics…" 
 #### Scenario: Fix from Diagnostics
 - **WHEN** the typing row is "Clipboard only" and the user presses Open System Settings
 - **THEN** the typing pane opens with the Settings guide, and the row changes within 0.5 seconds of the grant
+
+### Requirement: Diagnostics rows in plain words
+A ready model's Diagnostics row SHALL show the same SHA-256 hallmark the onboarding ledger shows. Launch-cached values (post-event access) SHALL appear only in Copy Report, not as rows.
+
+#### Scenario: Ready model
+- **WHEN** Parakeet Ultra is installed and verified
+- **THEN** its row reads "Ready" with the hallmark "on this Mac · SHA-256 315ba01f", and no row names post-event access
 
 ### Requirement: Diagnostics report
 Diagnostics SHALL offer Copy Report, which puts a plain-text report of states and codes on the general pasteboard without transcript text, audio, user names or file paths.

@@ -58,7 +58,7 @@ struct DiagnosticsInputs: Equatable {
             sections: [
                 Section(
                     title: titles[0],
-                    rows: [inputs.microphoneRow, inputs.typingRow, inputs.hotkeyRow, inputs.postEventRow]),
+                    rows: [inputs.microphoneRow, inputs.typingRow, inputs.hotkeyRow]),
                 Section(title: titles[1], rows: [inputs.globeRow, inputs.secureInputRow]),
                 Section(title: titles[2], rows: ModelRegistry.onboarding.map(inputs.modelRow) + [inputs.speechRow]),
                 Section(title: titles[3], rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]),
@@ -130,12 +130,6 @@ struct DiagnosticsInputs: Equatable {
             consequence: "Holding Fn in other apps won't start dictation.", fix: settingsFix(.inputMonitoring))
     }
 
-    private var postEventRow: Row {
-        Row(
-            id: "postEvent", name: "Post-event access", status: .info,
-            words: report.postEventPreflight ? "Yes (launch-cached)" : "No (launch-cached)")
-    }
-
     private var globeRow: Row {
         let words =
             switch report.globe {
@@ -168,7 +162,8 @@ struct DiagnosticsInputs: Equatable {
         let id = "model.\(spec.id)"
         switch readiness[spec.id] ?? .missing {
         case .ready:
-            return Row(id: id, name: spec.displayName, status: .ready, words: "Ready · \(spec.revision.prefix(8))")
+            return Row(
+                id: id, name: spec.displayName, status: .ready, words: "Ready", hallmark: LedgerRow.hallmark(for: spec))
         case .downloading(let completed, let total):
             return Row(
                 id: id, name: spec.displayName, status: .pending,

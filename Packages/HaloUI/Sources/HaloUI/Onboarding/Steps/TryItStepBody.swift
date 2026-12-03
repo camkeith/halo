@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The Try it step's body (design.md D10, D13): the Microphone row when it is missing; the Globe line, the
-/// language picker and Open Keyboard Settings when idle; the gold "Listening" label, the timer and the meter
+/// The Try it step's body (design.md D10, D13): the Microphone row when it is missing; nothing more than the
+/// copy and Open Sound Settings when no input device is connected; the Globe line with Open Keyboard Settings
+/// under it, and the language picker, when idle; the gold "Listening" label, the timer and the meter
 /// while capturing; "Writing"; then the words in New York in a selectable practice field and the hallmark.
 struct TryItStepBody: View {
     let state: OnboardingViewState
@@ -16,31 +17,33 @@ struct TryItStepBody: View {
                     GuideLinesView(lines: state.guideLines)
                 }
             }
+        case .noInputDevice:
+            EmptyView()
         case .ready, .waitingForModel, .message:
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
                 if let globe = state.globeLine {
-                    Text(globe)
-                        .haloTextStyle(HaloTokens.Typography.callout)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: HaloTokens.Spacing.md) {
-                    if !state.languages.isEmpty {
-                        Picker(
-                            "Language",
-                            selection: Binding(get: { state.language }, set: { actions.setLanguage($0) })
-                        ) {
-                            ForEach(state.languages) { language in
-                                Text(language.name).tag(language.id)
-                            }
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                        Text(globe)
+                            .haloTextStyle(HaloTokens.Typography.callout)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let inline = state.inlineButton {
+                            Button(inline.title) { actions.perform(inline, asPrimary: false) }
+                                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                         }
-                        .pickerStyle(.menu)
-                        .fixedSize()
                     }
-                    if let inline = state.inlineButton {
-                        Button(inline.title) { actions.perform(inline, asPrimary: false) }
-                            .buttonStyle(HaloButtonStyle(.secondary))
+                }
+                if !state.languages.isEmpty {
+                    Picker(
+                        "Language",
+                        selection: Binding(get: { state.language }, set: { actions.setLanguage($0) })
+                    ) {
+                        ForEach(state.languages) { language in
+                            Text(language.name).tag(language.id)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .fixedSize()
                 }
             }
         case .listening(let level, let elapsed, let handsFree):
@@ -99,8 +102,11 @@ struct TryItStepBody: View {
 /// The Hold to Talk control (design.md D10, D14): a button whose action, Return and accessibility action toggle
 /// a hands-free recording. A mouse press runs `controlDown` and `controlUp` instead of the click (the session
 /// tells a hold from a click by its length), and so does Space while the control has focus, ignoring repeats.
-/// Esc cancels only while listening.
+/// Esc cancels only while listening. A hands-free recording titles it "Stop"; while it records, its
+/// accessibility value is "Recording".
 struct HoldToTalkButton: View {
+    let title: String
+    let value: String?
     let enabled: Bool
     let listening: Bool
     let actions: OnboardingActions
@@ -108,7 +114,7 @@ struct HoldToTalkButton: View {
     @State private var pressed = false
 
     var body: some View {
-        Button(OnboardingButton.holdToTalk.title) { actions.toggleRecording() }
+        Button(title) { actions.toggleRecording() }
             .buttonStyle(HaloButtonStyle(.primary, size: .large, forcePressed: pressed))
             .keyboardShortcut(.defaultAction)
             .disabled(!enabled)
@@ -141,6 +147,7 @@ struct HoldToTalkButton: View {
                 actions.cancelRecording()
                 return .handled
             }
+            .accessibilityValue(value ?? "")
             .accessibilityAction(.default) { actions.toggleRecording() }
     }
 }

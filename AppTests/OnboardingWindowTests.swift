@@ -20,6 +20,7 @@ import Testing
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.titlebarAppearsTransparent)
+        #expect(window.standardWindowButton(.zoomButton)?.isHidden == true)
         #expect(window.frameAutosaveName.isEmpty)
         try expectColumnSpansWindow(window)
     }
@@ -44,7 +45,7 @@ import Testing
     /// Every onboarding step fits its window: the column's document is never taller than what it shows.
     @Test func noOnboardingStepScrolls() async throws {
         let entries = WindowSnapshot.windows.filter { $0.name.hasPrefix("onboarding-") }
-        #expect(entries.count == 37)
+        #expect(entries.count == 38)
         for entry in entries {
             let window = entry.make()
             defer { window.close() }

@@ -38,12 +38,17 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
+        // The window has a fixed size, so its disabled zoom button would only sit there unused.
+        window.standardWindowButton(.zoomButton)?.isHidden = true
         window.setContentSize(size)
         return window
     }
 
     let window: NSWindow
     private let model: OnboardingModel
+    /// Shown and not closed since; minimizing or hiding Halo keeps it open.
+    private var isOpen = false
+    private var hideObservers: [any NSObjectProtocol] = []
 
     init(model: OnboardingModel) {
         self.model = model
@@ -51,9 +56,24 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         super.init()
         window.delegate = self
         window.center()
+        // Hiding Halo hides the window, so the microphone and the live checks stop with it (design.md D10).
+        let center = NotificationCenter.default
+        hideObservers = [
+            center.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.model.windowDidClose() }
+            },
+            center.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.resumeIfShowing() }
+            },
+        ]
+    }
+
+    isolated deinit {
+        for observer in hideObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
     func show() {
+        isOpen = true
         model.windowDidShow()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -64,7 +84,22 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        isOpen = false
         model.windowDidClose()
+    }
+
+    /// A minimized window is not visible: the microphone, the live checks and the guide stop until it returns.
+    func windowDidMiniaturize(_ notification: Notification) {
+        model.windowDidClose()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        resumeIfShowing()
+    }
+
+    private func resumeIfShowing() {
+        guard isOpen, !window.isMiniaturized else { return }
+        model.windowDidShow()
     }
 }
 

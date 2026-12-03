@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloModels
@@ -18,11 +19,13 @@ import Testing
         var listen = false
         var device: InputDevice? = InputDevice(name: "Built-in Microphone", isBluetooth: false)
         var fnUsage: Int? = 0
+        /// The 27.3 all-apps answer; nil before 27.3.
+        var allApps: Bool?
 
         var probes: PermissionProbes {
             PermissionProbes(
                 microphone: { self.microphone }, inputDevice: { self.device },
-                accessibilityTrusted: { self.trusted }, allAppsTrusted: { nil }, listenAccess: { self.listen },
+                accessibilityTrusted: { self.trusted }, allAppsTrusted: { self.allApps }, listenAccess: { self.listen },
                 listenPreflight: { false }, postPreflight: { false }, fnUsage: { self.fnUsage }, secureInput: { false },
                 pasteboard: { .default })
         }
@@ -128,6 +131,7 @@ import Testing
         var opened: [SystemSettingsPane] = []
         var guides: [SystemSettingsPane] = []
         var prompts = 0
+        var postEventRequests = 0
         var listenRequests = 0
         var microphoneRequests = 0
         var activations = 0
@@ -140,7 +144,8 @@ import Testing
                     self.microphoneRequests += 1
                     return false
                 },
-                promptTyping: { self.prompts += 1 }, requestPostEvent: {}, requestListen: { self.listenRequests += 1 },
+                promptTyping: { self.prompts += 1 }, requestPostEvent: { self.postEventRequests += 1 },
+                requestListen: { self.listenRequests += 1 },
                 activate: { self.activations += 1 }, quitAndReopen: {})
         }
 
@@ -150,7 +155,9 @@ import Testing
         }
     }
 
-    /// One model on macOS 26.1 at `step`, in a defaults suite removed by `cleanUp`.
+    static let macOS27Point3 = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+
+    /// One model on macOS 26.1 (or `osVersion`) at `step`, in a defaults suite removed by `cleanUp`.
     @MainActor final class Harness {
         let system = FakeSystem()
         let recorder = Recorder()
@@ -168,7 +175,9 @@ import Testing
             prepare: @escaping @Sendable () async throws -> SpeechServiceStatus = {
                 throw SpeechServiceError.sessionNotFound
             },
-            testClock: TestClock? = nil
+            testClock: TestClock? = nil,
+            osVersion: OperatingSystemVersion = OperatingSystemVersion(
+                majorVersion: 26, minorVersion: 1, patchVersion: 0)
         ) {
             configure(system)
             installer.readiness = readiness
@@ -178,9 +187,7 @@ import Testing
             progress.step = step
             monitor = HealthMonitor(
                 probes: system.probes,
-                facts: SystemFacts(
-                    osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
-                    signature: .certificate),
+                facts: SystemFacts(osVersion: osVersion, signature: .certificate),
                 pollInterval: .milliseconds(10))
             let capture = capture
             model = OnboardingModel(
@@ -214,6 +221,63 @@ import Testing
         #expect(harness.recorder.allowed >= 1)
         #expect(harness.recorder.activations >= 1)
         #expect(harness.progress.step == .tryIt)
+    }
+
+    /// macOS 27.3: the request calls run once, then every press opens the pane with the guide (D5).
+    @Test func typingOn27Point3RequestsOnceThenOpensThePane() {
+        let harness = Harness(step: .typing, osVersion: Self.macOS27Point3)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        harness.model.actions.primary()
+        #expect(harness.recorder.postEventRequests == 1)
+        #expect(harness.recorder.prompts == 1)
+        #expect(harness.recorder.opened == [.typing, .typing])
+        #expect(harness.recorder.guides == [.typing, .typing])
+        #expect(harness.model.state.guideLines.first?.hasPrefix("Click + below the list") == true)
+    }
+
+    /// macOS 27.3 Choose Apps: Allow All Apps opens the typing pane with the all-apps guide, without a request.
+    @Test func chosenAppsOnlyOpensTheTypingPane() {
+        let harness = Harness(
+            step: .typing,
+            configure: {
+                $0.trusted = true
+                $0.allApps = false
+            }, osVersion: Self.macOS27Point3)
+        defer { harness.cleanUp() }
+        #expect(harness.model.state.permission == .chosenAppsOnly)
+        harness.model.actions.primary()
+        #expect(harness.recorder.opened == [.typing])
+        #expect(harness.recorder.guides == [.typing])
+        #expect(harness.recorder.prompts == 0)
+        #expect(harness.recorder.postEventRequests == 0)
+        #expect(harness.model.state.guideLines == SystemSettingsPane.allAppsGuideLines(appName: "Halo"))
+    }
+
+    /// Minimizing the window (or hiding Halo) stops the microphone; showing it again restarts it (D10).
+    @Test func minimizeStopsTheCapture() {
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        let controller = OnboardingWindowController(model: harness.model)
+        var stops = 0
+        harness.capture.onStop = { stops += 1 }
+        #expect(harness.capture.started == 1)
+        controller.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification))
+        #expect(stops == 1)
+        harness.model.windowDidShow()
+        #expect(harness.capture.started == 2)
+    }
+
+    /// The live guide panel outlives the call that made the presenter (finding: it was held only weakly).
+    @Test func liveGuidePresenterKeepsThePanel() {
+        weak var weakPanel: SettingsGuidePanel?
+        let presenter: GuidePresenter = {
+            let panel = SettingsGuidePanel(anchorWindow: nil)
+            weakPanel = panel
+            return .live(panel)
+        }()
+        #expect(weakPanel != nil)
+        presenter.close()
     }
 
     @Test func continueOnMicrophoneStopsTheCaptureFirst() async {

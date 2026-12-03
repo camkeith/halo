@@ -189,6 +189,8 @@
             tryIt(.waitingForModel(.engineFailed), ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
         }
         static var tryReady: OnboardingInputs { tryIt(.ready) }
+        /// The Microphone is allowed but no input device is connected.
+        static var tryNoInputDevice: OnboardingInputs { tryIt(.noInputDevice) }
         /// The Globe key preference is absent, so it keeps its system default.
         static var tryGlobeAdvice: OnboardingInputs {
             tryIt(.ready, report: report(microphone: .granted, trusted: true, fnUsage: nil))

@@ -61,10 +61,12 @@ struct GuidePresenter {
     var markAllowed: @MainActor () -> Void
     var close: @MainActor () -> Void
 
+    /// Holds the panel strongly: the presenter is the panel's only owner for onboarding's lifetime, and the panel
+    /// holds nothing that leads back to the model, so no cycle forms.
     static func live(_ panel: SettingsGuidePanel) -> GuidePresenter {
         GuidePresenter(
-            show: { [weak panel] pane, regime, lines in panel?.show(pane: pane, regime: regime, lines: lines) },
-            markAllowed: { [weak panel] in panel?.markAllowed() },
-            close: { [weak panel] in panel?.close() })
+            show: { pane, regime, lines in panel.show(pane: pane, regime: regime, lines: lines) },
+            markAllowed: { panel.markAllowed() },
+            close: { panel.close() })
     }
 }

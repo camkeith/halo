@@ -33,6 +33,7 @@
             ("onboarding-try-model-failed", { F.window(F.tryModelFailed) }),
             ("onboarding-try-engine-failed", { F.window(F.tryEngineFailed) }),
             ("onboarding-try-ready", { F.window(F.tryReady) }),
+            ("onboarding-try-no-input-device", { F.window(F.tryNoInputDevice) }),
             ("onboarding-try-globe-advice", { F.window(F.tryGlobeAdvice) }),
             ("onboarding-try-listening", { F.window(F.tryListening) }),
             ("onboarding-try-hands-free", { F.window(F.tryHandsFree) }),
