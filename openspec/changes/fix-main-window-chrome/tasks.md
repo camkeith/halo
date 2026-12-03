@@ -22,7 +22,7 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Baseline. Verify:
+- [x] 1.1 Baseline. Verify:
   - `git branch --show-current` prints `feature/fix-main-window-chrome`.
   - `git status --short` lists nothing outside `openspec/changes/fix-main-window-chrome/`.
   - `make bootstrap && make build && make smoke` exits 0, the build log has a `signing:` line, and the smoke output has no `FAIL` line.
