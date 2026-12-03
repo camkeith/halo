@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
             // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
             if WindowSnapshot.runIfRequested() { return }
+            // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
+            if PermissionProbe.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController { [weak self] in self?.showMainWindow() }
         mainWindowController = MainWindowController()
