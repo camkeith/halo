@@ -85,7 +85,7 @@ A second press of the dictation key within 500 ms of a discarded tap's release S
 - **THEN** the state is listening (hands-free) and stays so after Fn is released
 
 ### Requirement: Fn and Space lock
-When the dictation key is Fn, Fn is held in a push-to-talk session and Fn+Space is on, pressing Space SHALL convert the session to hands-free and the rest of that press SHALL be ignored. The Space SHALL be taken from a Carbon hotkey registered on bare Space only while Fn is down, never from the event tap. For Right Option, Right Command and the Control and Option chord, the key plus Space SHALL NOT lock and the setting SHALL NOT be offered.
+When the dictation key is Fn, Fn is held in a push-to-talk session and Fn+Space is on, pressing Space SHALL convert the session to hands-free and the rest of that press SHALL be ignored. The Space SHALL be taken from a Carbon hotkey registered on Space with the Carbon Fn modifier (`kEventKeyModifierFnMask`) only while Fn is down, never from the event tap. For Right Option, Right Command and the Control and Option chord, the key plus Space SHALL NOT lock and the setting SHALL NOT be offered.
 
 #### Scenario: Fn and Space
 - **WHEN** the user holds Fn for 1 s, presses Space, then releases both
@@ -136,14 +136,14 @@ When a session cancelled with Esc had listened for 300 ms or more, or was finali
 - **THEN** no transcript is kept
 
 ### Requirement: Pause and resume chord
-The pause chord (Option-Space by default, or Control-Shift-Space when design.md spike S1 shows Option-Space cannot be consumed) SHALL pause a listening hands-free or toggle session and resume a paused one, and SHALL be registered only while such a session is listening or paused. In a push-to-talk session the chord SHALL do nothing.
+The pause chord (Control-Shift-Space by default, chosen by design.md spike S1 because Option-Space could not be consumed) SHALL pause a listening hands-free or toggle session and resume a paused one, and SHALL be registered only while such a session is listening or paused. In a push-to-talk session the chord SHALL do nothing.
 
 #### Scenario: Pause and resume
 - **WHEN** a hands-free session is listening and the user presses the pause chord, waits 10 s and presses it again
 - **THEN** the state is paused, then listening with the same session id
 
 #### Scenario: Chord at rest
-- **WHEN** no session exists and the user presses Option-Space in a text field
+- **WHEN** no session exists and the user presses Control-Shift-Space in a text field
 - **THEN** the app receives it unchanged
 
 ### Requirement: Session-only keys are never left registered
