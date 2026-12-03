@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = OnboardingModel(
             progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
             makeCapture: { MicrophoneCapture() }, installer: coordinator,
-            prepare: { try await speech.prepare() })
+            prepare: { try await speech.prepare() }, transcriber: .live(speech))
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }

@@ -12,6 +12,10 @@ protocol MicrophoneCapturing: AnyObject {
     var events: AsyncStream<MicrophoneCaptureEvent> { get }
     func start() throws
     func stop()
+    /// Starts collecting 16 kHz mono chunks from the running capture, in order.
+    func beginRecording() -> AsyncStream<[Float]>
+    /// Flushes the last chunk and ends the stream.
+    func endRecording()
 }
 
 extension MicrophoneCapture: MicrophoneCapturing {}

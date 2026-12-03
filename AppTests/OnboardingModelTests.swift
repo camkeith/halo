@@ -17,21 +17,25 @@ import Testing
         var trusted = false
         var listen = false
         var device: InputDevice? = InputDevice(name: "Built-in Microphone", isBluetooth: false)
+        var fnUsage: Int? = 0
 
         var probes: PermissionProbes {
             PermissionProbes(
                 microphone: { self.microphone }, inputDevice: { self.device },
                 accessibilityTrusted: { self.trusted }, allAppsTrusted: { nil }, listenAccess: { self.listen },
-                listenPreflight: { false }, postPreflight: { false }, fnUsage: { 0 }, secureInput: { false },
+                listenPreflight: { false }, postPreflight: { false }, fnUsage: { self.fnUsage }, secureInput: { false },
                 pasteboard: { .default })
         }
     }
 
+    /// A capture whose recordings yield 1 s of zeros (ten 100 ms chunks) and end on `endRecording`.
     @MainActor final class FakeCapture: MicrophoneCapturing {
         var level = -30.0
         let events: AsyncStream<MicrophoneCaptureEvent>
         var started = 0
+        var recordings = 0
         var onStop: () -> Void = {}
+        private var recording: AsyncStream<[Float]>.Continuation?
 
         init() {
             events = AsyncStream { _ in }
@@ -39,15 +43,83 @@ import Testing
 
         func start() throws { started += 1 }
         func stop() { onStop() }
+
+        func beginRecording() -> AsyncStream<[Float]> {
+            recordings += 1
+            let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
+            for _ in 0..<10 { continuation.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
+            recording = continuation
+            return stream
+        }
+
+        func endRecording() {
+            recording?.finish()
+            recording = nil
+        }
     }
 
-    @MainActor final class FakeInstaller: ModelInstalling {
+    /// Records each install's start and end; with `holdUltra`, Parakeet Ultra's install waits for `releaseUltra`.
+    @MainActor @Observable final class FakeInstaller: ModelInstalling {
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
         var installed: [ModelSpec.ID] = []
+        var log: [String] = []
+        @ObservationIgnored var holdUltra = false
+        @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
 
         func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
             installed.append(id)
-            return nil
+            log.append("start \(id)")
+            guard holdUltra, id == ModelRegistry.parakeetUltra.id else {
+                log.append("end \(id)")
+                return nil
+            }
+            return Task {
+                await withCheckedContinuation { self.gate = $0 }
+                self.log.append("end \(id)")
+            }
+        }
+
+        func releaseUltra() {
+            gate?.resume()
+            gate = nil
+        }
+    }
+
+    /// The speech service: records calls; `finish` advances the test clock by `latency` and returns `transcript`.
+    @MainActor final class FakeSpeech {
+        var requests: [SpeechSessionRequest] = []
+        var appended = 0
+        var finished = 0
+        var cancelled = 0
+        var transcript = Transcript(
+            text: "Hello from Halo.", engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 1000,
+            decodeMilliseconds: 40)
+        let clock: TestClock?
+        let latency: Duration
+
+        init(clock: TestClock? = nil, latency: Duration = .milliseconds(50)) {
+            self.clock = clock
+            self.latency = latency
+        }
+
+        private func begin(_ request: SpeechSessionRequest) -> SpeechEngineID {
+            requests.append(request)
+            return transcript.engine
+        }
+
+        private func finish() -> Transcript {
+            finished += 1
+            clock?.advance(by: latency)
+            return transcript
+        }
+
+        var transcriber: SpeechTranscriber {
+            SpeechTranscriber(
+                prewarm: { _ in },
+                begin: { await self.begin($0) },
+                append: { _, _ in await MainActor.run { self.appended += 1 } },
+                finish: { _ in await self.finish() },
+                cancel: { _ in await MainActor.run { self.cancelled += 1 } })
         }
     }
 
@@ -84,13 +156,24 @@ import Testing
         let recorder = Recorder()
         let capture = FakeCapture()
         let installer = FakeInstaller()
+        let speech: FakeSpeech
         let suiteName = "OnboardingModelTests.\(UUID().uuidString)"
         let progress: OnboardingProgress
         let monitor: HealthMonitor
         let model: OnboardingModel
 
-        init(step: OnboardingStep, configure: (FakeSystem) -> Void = { _ in }, staleDelay: Duration = .seconds(5)) {
+        init(
+            step: OnboardingStep, configure: (FakeSystem) -> Void = { _ in }, staleDelay: Duration = .seconds(5),
+            readiness: [ModelSpec.ID: ModelReadiness] = [:], holdUltra: Bool = false,
+            prepare: @escaping @Sendable () async throws -> SpeechServiceStatus = {
+                throw SpeechServiceError.sessionNotFound
+            },
+            testClock: TestClock? = nil
+        ) {
             configure(system)
+            installer.readiness = readiness
+            installer.holdUltra = holdUltra
+            speech = FakeSpeech(clock: testClock)
             progress = OnboardingProgress(defaults: UserDefaults(suiteName: suiteName)!)
             progress.step = step
             monitor = HealthMonitor(
@@ -102,8 +185,8 @@ import Testing
             let capture = capture
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
-                makeCapture: { capture }, installer: installer,
-                prepare: { throw SpeechServiceError.sessionNotFound }, appName: "Halo",
+                makeCapture: { capture }, installer: installer, prepare: prepare, transcriber: speech.transcriber,
+                language: .en, appName: "Halo", clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
                 advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: .milliseconds(10))
             model.windowDidShow()
         }
@@ -112,16 +195,6 @@ import Testing
             model.windowDidClose()
             progress.defaults.removePersistentDomain(forName: suiteName)
         }
-    }
-
-    /// Polls `condition` every 5 ms until it holds or 5 s pass.
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
     }
 
     @Test func typingGrantedInSettingsAdvances() async {
@@ -204,5 +277,65 @@ import Testing
         #expect(harness.recorder.listenRequests == 1)
         #expect(harness.recorder.opened == [.inputMonitoring])
         #expect(harness.recorder.guides == [.inputMonitoring])
+    }
+
+    // MARK: Downloads and the engine (D8, task 8.1)
+
+    @Test func getStartedInstallsUltraThenS1Mini() async {
+        let harness = Harness(step: .welcome, holdUltra: true)
+        defer { harness.cleanUp() }
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        harness.model.actions.primary()
+        #expect(harness.progress.downloadConsent)
+        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(harness.installer.log == ["start \(ultra)"])
+        harness.installer.releaseUltra()
+        #expect(
+            await eventually {
+                harness.installer.log == ["start \(ultra)", "end \(ultra)", "start \(s1)", "end \(s1)"]
+            })
+    }
+
+    @Test func downloadLaterStartsNoInstall() async {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        harness.model.actions.secondary()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(harness.installer.installed.isEmpty)
+        #expect(!harness.progress.downloadConsent)
+        #expect(harness.model.state.currentStep == .microphone)
+        let phases = harness.model.state.ledger.map(\.phase)
+        #expect(phases == ModelRegistry.onboarding.map { .notDownloaded(totalBytes: $0.totalBytes) })
+        // The ledger's Download stores consent and starts the same sequence.
+        harness.model.actions.downloadModels()
+        #expect(harness.progress.downloadConsent)
+        #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+    }
+
+    @Test func engineFailureShowsTheEngineRow() async {
+        let harness = Harness(
+            step: .welcome,
+            readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .failed(description: "x")], appleLanguages: []) })
+        defer { harness.cleanUp() }
+        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+    }
+
+    @Test func engineStillLoadingAfter180SecondsShowsTheEngineRow() async {
+        let clock = TestClock()
+        let harness = Harness(
+            step: .welcome,
+            readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: []) }, testClock: clock)
+        defer { harness.cleanUp() }
+        // The poll asked once and sleeps on the test clock; the row reads loading until the timeout.
+        #expect(await eventually { clock.sleepers > 0 })
+        #expect(harness.model.state.ledger.first?.phase == .loading)
+        clock.advance(by: .seconds(181))
+        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
     }
 }

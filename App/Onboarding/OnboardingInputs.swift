@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import HaloPlatform
 import HaloUI
 
@@ -21,6 +22,10 @@ struct OnboardingInputs: Equatable {
     /// The live input level in dBFS.
     var level = MicrophoneCapture.floor
     var tryPhase: TryPhase = .ready
+    /// Try it's language, in memory only (D10).
+    var language: DictationLanguage = .en
+    /// The fastest Try it latency in seconds, once a test ran.
+    var fastestTest: Double?
     var ledger: [LedgerRow] = []
     var animateTurn = false
 }
@@ -43,6 +48,8 @@ extension OnboardingModel {
             bluetoothInput: report.inputDevice?.isBluetooth ?? false,
             level: inputs.level,
             tryPhase: tryPhase(inputs),
+            languages: TryItSession.languages.map { LanguageOption(id: $0.language.rawValue, name: $0.name) },
+            language: inputs.language.rawValue,
             globeKey: GlobeKey(rawValue: report.globe.rawValue) ?? .systemDefault,
             ledger: inputs.ledger,
             completion: completion(inputs),
@@ -114,8 +121,9 @@ extension OnboardingModel {
         }
     }
 
-    /// The Complete rows for the permissions (D13). A skipped typing or Fn step reads as information, not a
-    /// problem, because it raises no attention later (D5 "Skip").
+    /// The Complete rows (D13): the permissions, each model's hallmark or state, and the fastest test when one
+    /// ran. A skipped typing or Fn step reads as information, not a problem, because it raises no attention later
+    /// (D5 "Skip").
     private static func completion(_ inputs: OnboardingInputs) -> [CompletionRow] {
         let report = inputs.report
         let microphone: CompletionRow =
@@ -139,6 +147,9 @@ extension OnboardingModel {
             report.hotkeyReady
             ? CompletionRow(name: "Fn key", value: "Ready", kind: .status(.ready))
             : CompletionRow(name: "Fn key", value: "Off", kind: .status(fnOff))
-        return [microphone, typing, fnKey]
+        let fastest = inputs.fastestTest.map {
+            CompletionRow(name: "Fastest test", value: String(format: "%.2f s", $0), kind: .figure)
+        }
+        return [microphone, typing, fnKey] + inputs.ledger.map(\.completionRow) + [fastest].compactMap { $0 }
     }
 }

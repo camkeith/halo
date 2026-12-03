@@ -5,9 +5,10 @@ import HaloPlatform
 import HaloUI
 import Observation
 
-/// The onboarding flow's live state (design.md D5, D12): which step shows, the permission requests, live grant
-/// detection with the injected delays, the microphone proof, skips and progress. Everything that touches the
-/// system is injected, so tests drive it with fakes. The view state comes from the pure `makeState`.
+/// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
+/// grant detection with the injected delays, the microphone proof, the model downloads and the ledger, Parakeet
+/// Ultra's engine readiness, Try it, skips and progress. Everything that touches the system is injected, so tests
+/// drive it with fakes. The view state comes from the pure `makeState`.
 @MainActor @Observable final class OnboardingModel {
     private(set) var step: OnboardingStep
     private var skipped: Set<OnboardingStep>
@@ -16,6 +17,15 @@ import Observation
     private var microphoneCheck: MicrophoneCheck.Result = .listening
     private var captureHasNoDevice = false
     private var level = MicrophoneCapture.floor
+    /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
+    private var consent: Bool
+    /// One rate meter per downloading model (D8).
+    private var meters: [ModelSpec.ID: DownloadMeter] = [:]
+    private var ultraEngine = EngineReadiness.loading
+    /// The speech service's latest `prepare()` answer; nil until it answers.
+    private var speechStatus: SpeechServiceStatus?
+    /// The local transcription test (D10); created at the end of `init` because it reads the model.
+    @ObservationIgnored private(set) var tryIt: TryItSession!
 
     /// Runs when the user presses Open Halo on Complete, after `onboarding.completed` is stored.
     @ObservationIgnored var onComplete: () -> Void = {}
@@ -33,11 +43,15 @@ import Observation
     @ObservationIgnored private let staleDelay: Duration
     /// How often the meter samples the capture's level.
     @ObservationIgnored private let meterInterval: Duration
+    @ObservationIgnored private let enginePollInterval: Duration
+    @ObservationIgnored private let engineTimeout: Duration
 
     /// Time since the window first opened, for the step log (D12); nil until then.
     @ObservationIgnored private var elapsed: (() -> Duration)?
-    /// `MicrophoneCheck` measures in continuous instants; this base plus `elapsed` keeps it on the injected clock.
-    @ObservationIgnored private let checkBase = ContinuousClock.now
+    /// `MicrophoneCheck` and `DownloadMeter` measure in continuous instants; this base plus `uptime` keeps them on
+    /// the injected clock.
+    @ObservationIgnored private let instantBase = ContinuousClock.now
+    @ObservationIgnored private let uptime: () -> Duration
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var liveToken: HealthMonitor.LiveToken?
     @ObservationIgnored private var granted = false
@@ -52,6 +66,8 @@ import Observation
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
     @ObservationIgnored private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var enginePoll: Task<Void, Never>?
+    @ObservationIgnored private var engineReadyLogged = false
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
 
     /// `monitor` holds the probes and the 500 ms poll interval, so onboarding, Diagnostics and the status item share
@@ -64,11 +80,15 @@ import Observation
         makeCapture: @escaping () -> any MicrophoneCapturing,
         installer: any ModelInstalling,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+        transcriber: SpeechTranscriber,
+        language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
         appName: String = FileManager.default.displayName(atPath: Bundle.main.bundlePath),
         clock: any Clock<Duration> = ContinuousClock(),
         advanceDelay: Duration = .milliseconds(600),
         staleDelay: Duration = .seconds(3),
-        meterInterval: Duration = .milliseconds(33)
+        meterInterval: Duration = .milliseconds(33),
+        enginePollInterval: Duration = .seconds(1),
+        engineTimeout: Duration = .seconds(180)
     ) {
         self.progress = progress
         self.monitor = monitor
@@ -82,10 +102,21 @@ import Observation
         self.advanceDelay = advanceDelay
         self.staleDelay = staleDelay
         self.meterInterval = meterInterval
+        self.enginePollInterval = enginePollInterval
+        self.engineTimeout = engineTimeout
+        uptime = clock.stopwatch()
         skipped = progress.skipped
+        consent = progress.downloadConsent
         step = .welcome
         step = resolve(progress.step ?? .welcome)
+        tryIt = TryItSession(
+            capture: { [weak self] in self?.capture }, transcriber: transcriber,
+            conditions: { [weak self] in
+                self?.tryItConditions ?? TryItConditions(microphone: .notDetermined, status: nil, wait: .loading)
+            },
+            language: language, clock: clock)
         watchReport()
+        watchReadiness()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -95,7 +126,7 @@ import Observation
 
     isolated deinit {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
-        for task in [meterTask, eventsTask, advanceTask, staleTask] { task?.cancel() }
+        for task in [meterTask, eventsTask, advanceTask, staleTask, enginePoll] { task?.cancel() }
         capture?.stop()
     }
 
@@ -105,7 +136,25 @@ import Observation
         OnboardingInputs(
             step: step, report: monitor.report, skipped: skipped, appName: appName,
             requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
-            captureHasNoDevice: captureHasNoDevice, level: level, animateTurn: true)
+            captureHasNoDevice: captureHasNoDevice, level: level, tryPhase: tryIt.phase, language: tryIt.language,
+            fastestTest: tryIt.fastest, ledger: ledger, animateTurn: true)
+    }
+
+    /// The plate's ledger, one row per onboarding model (D8).
+    private var ledger: [LedgerRow] {
+        ModelRegistry.onboarding.map { spec in
+            LedgerRow.make(
+                spec: spec, readiness: installer.readiness[spec.id], consent: consent, meter: meters[spec.id],
+                engine: ultraEngine)
+        }
+    }
+
+    /// What Try it needs to record: the Microphone, an engine for the language, and the ledger's reason to wait.
+    private var tryItConditions: TryItConditions {
+        TryItConditions(
+            microphone: monitor.report.microphone, status: speechStatus,
+            wait: WaitReason.from(
+                ultra: installer.readiness[ModelRegistry.parakeetUltra.id], consent: consent, engine: ultraEngine))
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }
@@ -118,7 +167,17 @@ import Observation
             keepChosenApps: { [weak self] in self?.advance() },
             quitAndReopen: { [weak self] in self?.effects.quitAndReopen() },
             openKeyboardSettings: { [weak self] in self?.openWithGuide(.keyboard) },
-            openSoundSettings: { [weak self] in self?.effects.openPane(.sound) }
+            openSoundSettings: { [weak self] in self?.effects.openPane(.sound) },
+            controlDown: { [weak self] in self?.tryIt.controlDown() },
+            controlUp: { [weak self] in self?.tryIt.controlUp() },
+            toggleRecording: { [weak self] in self?.tryIt.toggle() },
+            cancelRecording: { [weak self] in self?.tryIt.cancel() },
+            tryAgain: { [weak self] in self?.tryAgain() },
+            retryModel: { [weak self] in self?.retryModel($0) },
+            downloadModels: { [weak self] in self?.downloadModels() },
+            setLanguage: { [weak self] code in
+                if let language = DictationLanguage(rawValue: code) { self?.tryIt.language = language }
+            }
         )
     }
 
@@ -131,6 +190,7 @@ import Observation
         visible = true
         if elapsed == nil {
             elapsed = clock.stopwatch()
+            refreshSpeechStatus()
             enter(step)
         } else {
             startStep()
@@ -151,6 +211,106 @@ import Observation
         installTask = Task { [weak self, installer] in
             for spec in ModelRegistry.onboarding { await installer.install(spec.id)?.value }
             self?.installTask = nil
+        }
+    }
+
+    /// Download in the ledger after Download Later: stores consent and starts the same sequence (D8).
+    private func downloadModels() {
+        consent = true
+        progress.downloadConsent = true
+        startModelInstalls()
+    }
+
+    /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
+    /// Parakeet Ultra couldn't start (D8).
+    private func retryModel(_ id: ModelSpec.ID) {
+        if case .failed = installer.readiness[id] {
+            installer.install(id)
+        } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
+            pollEngine()
+        }
+    }
+
+    /// Try it's Try Again: polls the engine again when it couldn't start, else returns to ready (D10).
+    private func tryAgain() {
+        if case .waitingForModel(.engineFailed) = tryIt.phase {
+            pollEngine()
+        } else {
+            tryIt.reset()
+        }
+    }
+
+    // MARK: Models and the engine (D8)
+
+    private func watchReadiness() {
+        readinessChanged()
+        withObservationTracking {
+            _ = installer.readiness
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchReadiness() }
+        }
+    }
+
+    /// Feeds each download's meter, and starts polling Parakeet Ultra's engine once its install is ready.
+    private func readinessChanged() {
+        let readiness = installer.readiness
+        let now = instant()
+        for spec in ModelRegistry.onboarding {
+            if case .downloading(let completed, _) = readiness[spec.id] {
+                meters[spec.id, default: DownloadMeter()].record(completedBytes: completed, at: now)
+            } else if meters[spec.id] != nil {
+                meters[spec.id] = nil
+            }
+        }
+        if case .ready = readiness[ModelRegistry.parakeetUltra.id], ultraEngine == .loading, enginePoll == nil {
+            pollEngine()
+        }
+    }
+
+    /// Calls `prepare()` every `enginePollInterval` until Parakeet Ultra reads ready or failed, for at most
+    /// `engineTimeout`; failing or timing out shows "Parakeet Ultra couldn't start." with Try Again.
+    private func pollEngine() {
+        enginePoll?.cancel()
+        ultraEngine = .loading
+        enginePoll = Task { [weak self, clock, prepare, enginePollInterval, engineTimeout] in
+            let elapsed = clock.stopwatch()
+            while !Task.isCancelled {
+                let status = try? await prepare()
+                guard !Task.isCancelled, let self else { return }
+                if let status { speechStatus = status }
+                switch status?.engines[.ultra] {
+                case .ready?:
+                    return engineBecameReady()
+                case .failed?:
+                    return engineFailed()
+                default:
+                    if elapsed() >= engineTimeout { return engineFailed() }
+                }
+                try? await clock.sleep(for: enginePollInterval)
+            }
+        }
+    }
+
+    private func engineBecameReady() {
+        ultraEngine = .ready
+        enginePoll = nil
+        guard !engineReadyLogged else { return }
+        engineReadyLogged = true
+        let seconds = elapsed.map { Self.seconds($0()) } ?? 0
+        HaloLog.app.notice("onboarding engine=ready at_s=\(String(format: "%.1f", seconds), privacy: .public)")
+    }
+
+    private func engineFailed() {
+        ultraEngine = .failed
+        enginePoll = nil
+    }
+
+    /// One `prepare()` for Try it's languages, unless the engine polling is already asking.
+    private func refreshSpeechStatus() {
+        guard enginePoll == nil else { return }
+        Task { [weak self, prepare] in
+            guard let status = try? await prepare() else { return }
+            self?.speechStatus = status
         }
     }
 
@@ -212,9 +372,13 @@ import Observation
             break
         }
         granted = isGranted(step)
+        if step == .tryIt {
+            tryIt.installKeyMonitor()
+            refreshSpeechStatus()
+        }
         guard granted else { return }
         switch step {
-        case .microphone: startCapture()
+        case .microphone, .tryIt: startCapture()
         case .typing, .hotkey: scheduleAdvance()
         default: break
         }
@@ -226,6 +390,7 @@ import Observation
         staleTask?.cancel()
         staleTask = nil
         stopCapture()
+        tryIt.removeKeyMonitor()
         liveToken?.end()
         liveToken = nil
     }
@@ -285,11 +450,11 @@ import Observation
             effects.activate()
             guide.markAllowed()
             switch step {
-            case .microphone: startCapture()
+            case .microphone, .tryIt: startCapture()
             case .typing, .hotkey: scheduleAdvance()
             default: break
             }
-        } else if step == .microphone, now, capture == nil, report.inputDevice != nil {
+        } else if step == .microphone || step == .tryIt, now, capture == nil, report.inputDevice != nil {
             // A microphone connected while the step shows "Connect a microphone." (D10).
             startCapture()
         }
@@ -316,6 +481,7 @@ import Observation
         let report = monitor.report
         switch step {
         case .welcome:
+            consent = true
             progress.downloadConsent = true
             startModelInstalls()
             advance()
@@ -404,6 +570,7 @@ import Observation
 
     // MARK: Microphone proof (D10)
 
+    /// Starts the capture: on Microphone with the meter and the proof, on Try it for the test's recordings.
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
@@ -421,6 +588,7 @@ import Observation
         eventsTask = Task { [weak self] in
             for await event in events { self?.captureEvent(event) }
         }
+        guard step == .microphone else { return }
         meterTask = Task { [weak self, clock, meterInterval] in
             while !Task.isCancelled {
                 self?.sampleLevel()
@@ -429,7 +597,9 @@ import Observation
         }
     }
 
+    /// Stops the capture, cancelling a Try it recording first (nothing is sent).
     private func stopCapture() {
+        tryIt.cancel()
         meterTask?.cancel()
         meterTask = nil
         eventsTask?.cancel()
@@ -455,8 +625,7 @@ import Observation
         guard let capture else { return }
         let now = capture.level
         if abs(now - level) >= 0.1 { level = now }
-        let instant = checkBase + (elapsed?() ?? .zero)
-        let result = check.update(level: now, at: instant)
+        let result = check.update(level: now, at: instant())
         guard result != microphoneCheck else { return }
         microphoneCheck = result
         // "Heard you" stamps, then the step advances; Continue stays available (D5, D10).
@@ -464,6 +633,11 @@ import Observation
     }
 
     // MARK: Time
+
+    /// Now, as a continuous instant read from the injected clock.
+    private func instant() -> ContinuousClock.Instant {
+        instantBase + uptime()
+    }
 
     private static func seconds(_ duration: Duration) -> Double {
         let parts = duration.components
@@ -473,7 +647,7 @@ import Observation
 
 extension Clock where Duration == Swift.Duration {
     /// The time since this call, read from this clock.
-    fileprivate func stopwatch() -> () -> Swift.Duration {
+    func stopwatch() -> () -> Swift.Duration {
         let start = now
         return { start.duration(to: now) }
     }

@@ -6,6 +6,9 @@ import SwiftUI
 /// `HaloTokens.Onboarding`, moved by its background, the plate and the column painting under the transparent
 /// titlebar. Closing it keeps Halo running and the step stored (D12).
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
+    /// The window's identifier, which Try it's key monitor checks (design.md D10).
+    static let identifier = NSUserInterfaceItemIdentifier("onboarding")
+
     /// The live window, rendering the model's state.
     static func makeWindow(model: OnboardingModel) -> NSWindow {
         makeWindow(rootView: OnboardingHost(model: model))
@@ -29,6 +32,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         )
         window.contentViewController = hosting
         window.title = "Set Up Halo"
+        window.identifier = identifier
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
