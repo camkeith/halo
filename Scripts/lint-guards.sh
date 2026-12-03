@@ -66,4 +66,12 @@ report brandCopies "$(
     done
 )"
 
+# 8. Only the app links HaloPlatform (add-permissions-onboarding D3, D17): no other manifest names it and no
+#    service imports it.
+PLATFORM_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloPlatform([.[:space:]]|$)'
+report platformConfinement "$(
+    grep -HniE 'HaloPlatform' Packages/*/Package.swift | grep -v '^Packages/HaloPlatform/Package.swift:'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$PLATFORM_IMPORTS" Services
+)"
+
 exit $failed

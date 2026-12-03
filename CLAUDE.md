@@ -50,12 +50,12 @@ Packages/HaloCore/        pure Swift: OSLog loggers, XPC contracts (ping, speech
 Packages/HaloUI/          generated Touchstone tokens, colors, type styles, bundled fonts, views              [exists]
 Packages/HaloML/          the only package with ML dependencies: HaloSpeechEngine (FluidAudio) [exists], HaloLLMEngine (MLX) [stub]
 Packages/HaloModels/      model store, Hub downloads and ResourceCoordinator readiness; linked by Halo.app only [exists]
+Packages/HaloPlatform/      permissions, health report, microphone capture; hotkeys and insertion planned   [exists]
 Design/                   brand assets and Design/System/tokens.json (source of the generated tokens)          [exists]
 Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check, dev-signing   [exists]
 openspec/                 OpenSpec changes and specs                                                           [exists]
 docs/research/            research reports and the synthesis                                                   [exists]
 
-Packages/HaloPlatform/    hotkeys, audio capture, insertion, permissions, AX context                          (planned)
 Packages/HaloData/        GRDB + SQLCipher store, migrations, FTS, vectors, retention                          (planned)
 Packages/HaloAgent/       agent loop, tool registry, MCP host, router, policy                                  (planned)
 Services/HaloLink/        launchd agent broker for external read surfaces                                       (planned)

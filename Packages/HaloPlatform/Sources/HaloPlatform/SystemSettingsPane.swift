@@ -1,0 +1,107 @@
+import AVFoundation
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import HaloCore
+
+/// The System Settings panes Halo deep-links to (design.md D5). The anchors are undocumented, so every pane
+/// also has a written path for the Settings guide (D7, K5).
+public enum SystemSettingsPane: String, Sendable, CaseIterable {
+    case microphone, typing, inputMonitoring, keyboard, sound
+
+    /// The Privacy & Security root, opened when no handler takes a pane's URL.
+    public static let root = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+
+    private static let endLine = "If Settings shows another page, close any open sheet."
+
+    public var url: URL {
+        let security = "x-apple.systempreferences:com.apple.preference.security"
+        return switch self {
+        case .microphone: URL(string: "\(security)?Privacy_Microphone")!
+        // On macOS 27.3 this anchor opens the System & App Protection Override list (gap-macos-27-3 section 6).
+        case .typing: URL(string: "\(security)?Privacy_Accessibility")!
+        case .inputMonitoring: URL(string: "\(security)?Privacy_ListenEvent")!
+        case .keyboard: URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
+        case .sound: URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!
+        }
+    }
+
+    /// The Settings guide's numbered lines (design.md D13), with `appName` as macOS shows it. Sound has no guide
+    /// in D13, so its list is empty and no guide is shown for it.
+    public func guideLines(regime: PermissionRegime, appName: String) -> [String] {
+        let lines: [String] =
+            switch self {
+            case .microphone:
+                ["Privacy & Security › Microphone", "Turn on \(appName)"]
+            case .typing where regime == .protectionOverride:
+                [
+                    "Click + below the list", "Choose \(appName) in Applications",
+                    "Choose the option that lets \(appName) control all apps", "Click Allow and enter your password",
+                ]
+            case .typing:
+                [
+                    "Privacy & Security › \(regime.typingListName)", "Turn on \(appName)",
+                    "Confirm with Touch ID or your password",
+                ]
+            case .inputMonitoring:
+                ["Privacy & Security › Input Monitoring", "Turn on \(appName), or click + and choose it"]
+            case .keyboard:
+                [
+                    "Keyboard › Press 🌐 key to › Do Nothing",
+                    "Keyboard › Dictation › Shortcut: a choice other than the 🌐 key",
+                ]
+            case .sound:
+                []
+            }
+        return lines.isEmpty ? [] : lines + [Self.endLine]
+    }
+
+    /// Opens the pane, or the Privacy & Security root when no handler takes the pane's URL.
+    @MainActor public func open() {
+        if !NSWorkspace.shared.open(url) {
+            NSWorkspace.shared.open(Self.root)
+        }
+    }
+}
+
+/// The calls that ask macOS for a permission (design.md D5). Only onboarding and Diagnostics call them, on a
+/// user's click; no test does.
+@MainActor public enum PermissionRequests {
+    /// Shows the system Microphone alert when the status is not determined; returns whether access is granted.
+    public static func microphone() async -> Bool {
+        await AVCaptureDevice.requestAccess(for: .audio)
+    }
+
+    /// Shows the system alert that adds Halo to the typing list (Accessibility before 27.3).
+    public static func promptTyping() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    /// Asks for event posting; on 27.3 it may list Halo under "Recently Requested".
+    public static func requestPostEvent() {
+        _ = CGRequestPostEventAccess()
+    }
+
+    /// Asks for Input Monitoring (listen-only events).
+    public static func requestListen() {
+        _ = CGRequestListenEventAccess()
+    }
+}
+
+/// Quit and Reopen for checks macOS caches until relaunch (design.md D5, K16).
+public enum Relaunch {
+    /// Launches a new instance of this app, then terminates this one. Stays running if the launch fails.
+    @MainActor public static func quitAndReopen() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        Task { @MainActor in
+            do {
+                _ = try await NSWorkspace.shared.openApplication(
+                    at: Bundle.main.bundleURL, configuration: configuration)
+                NSApplication.shared.terminate(nil)
+            } catch {
+                HaloLog.app.error("relaunch failed")
+            }
+        }
+    }
+}
