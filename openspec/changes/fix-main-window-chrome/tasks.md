@@ -202,7 +202,7 @@ Conventions for every task:
 
 ## 6. Documentation
 
-- [ ] 6.1 Update `README.md`:
+- [x] 6.1 Update `README.md`:
   - **"Build from source".** Before "Other targets:", add a short "Window snapshots (Debug)" paragraph. It says that `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `-dark.png` for every registered window (today `main-window`), rendered as macOS composites them, glass included. It also says that:
     - it captures only Halo's own windows and needs no Screen Recording permission;
     - each appearance is set on the window, not the system;
@@ -218,7 +218,7 @@ Conventions for every task:
   - `grep -c 'make snapshots' README.md` prints at least `2`.
   - `grep -c 'HaloSnapshotWindows' README.md` prints at least `1`.
   - `grep -c 'TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS' README.md` prints at least `1`.
-- [ ] 6.2 Update `CLAUDE.md`:
+- [x] 6.2 Update `CLAUDE.md`:
   - **Section 2.** After the dev signing line, add `- **Exists:** main window chrome fix (\`openspec/changes/fix-main-window-chrome\`): the detail ground runs under the floating sidebar and the toolbar (the detail view owns its scroll view); Debug-only whole-window snapshots (\`make snapshots\`, \`-HaloSnapshotWindows\`) and the main-window chrome tests.`
   - **Section 5 table.** Add `| \`make snapshots\` | Debug only: render every registered window in light and dark to \`build/snapshots/\` for review |`.
   - **Section 8.** Add a bullet after **Design:**: `- **UI review:** every UI change registers its new windows in \`App/WindowSnapshot.swift\`, runs \`make snapshots\`, and reviews the whole-window PNGs in light and dark (frame, toolbar and sidebar included, not only the SwiftUI view). Column views own a scroll view that fills the column and paint \`ground\` under the sidebar and toolbar; in the main window, never use titlebar-separator, toolbar-style, toolbar-background or custom blur code to hide a band (fix-main-window-chrome D2, D3). Capture needs an awake, unlocked GUI session; \`TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test\` skips the chrome capture test locally when it cannot have one.`
@@ -227,7 +227,7 @@ Conventions for every task:
   - `grep -c 'fix-main-window-chrome' CLAUDE.md` prints at least `2`.
   - `grep -c 'make snapshots' CLAUDE.md` prints at least `2`.
   - `grep -c 'TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS' CLAUDE.md` prints at least `1`.
-- [ ] 6.3 Update `Packages/HaloUI/CLAUDE.md`:
+- [x] 6.3 Update `Packages/HaloUI/CLAUDE.md`:
   - **Types table.** The `EmptyStateView` role becomes "top-leading empty detail column in a scroll view; `ground` runs under the sidebar and the toolbar".
   - **Rules.** Add the D3 rule as one bullet, plus a bullet: "Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift`."
   - **Tests line.** Add that the main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, `HaloUI` a build-only `link: false` dependency of the test target; capture test needs an awake, unlocked GUI session, skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`).
@@ -235,12 +235,12 @@ Conventions for every task:
   Verify:
   - `grep -c 'make snapshots' Packages/HaloUI/CLAUDE.md` prints at least `1`.
   - `grep -c 'MainWindowChromeTests' Packages/HaloUI/CLAUDE.md` prints `1`.
-- [ ] 6.4 Amend `openspec/changes/add-app-scaffold/tasks.md` human check 13.2 (unticked) to match the macOS 26 floating sidebar this change documents (R1): replace "the traffic lights sit on the sidebar's glass and the sidebar runs up to the window's top edge; the detail's stone ground continues under the toolbar with no separate title-bar band or divider line" with "the sidebar is a floating glass panel, and the detail's stone ground surrounds all four of its rounded corners and continues under the toolbar with no band or divider line (amended by fix-main-window-chrome)", and replace the sentence "Dictation and meetings arrive in later builds." with "Dictations and meetings you record on this Mac appear here.". Keep the type checks and the item number. Verify:
+- [x] 6.4 Amend `openspec/changes/add-app-scaffold/tasks.md` human check 13.2 (unticked) to match the macOS 26 floating sidebar this change documents (R1): replace "the traffic lights sit on the sidebar's glass and the sidebar runs up to the window's top edge; the detail's stone ground continues under the toolbar with no separate title-bar band or divider line" with "the sidebar is a floating glass panel, and the detail's stone ground surrounds all four of its rounded corners and continues under the toolbar with no band or divider line (amended by fix-main-window-chrome)", and replace the sentence "Dictation and meetings arrive in later builds." with "Dictations and meetings you record on this Mac appear here.". Keep the type checks and the item number. Verify:
   - `grep -c 'fix-main-window-chrome' openspec/changes/add-app-scaffold/tasks.md` prints `1`.
   - `grep -c 'later builds' openspec/changes/add-app-scaffold/tasks.md` prints `1` (task 3.5, the shipped record, is not rewritten).
   - `grep -n '^- \[ \] 13.2' openspec/changes/add-app-scaffold/tasks.md` prints one line, still unticked.
   - `openspec validate add-app-scaffold --strict` exits 0.
-- [ ] 6.5 Docs guard. Verify that `make docs-check` prints `ok docs-check` and exits 0.
+- [x] 6.5 Docs guard. Verify that `make docs-check` prints `ok docs-check` and exits 0.
 
 ## 7. Final checks
 
