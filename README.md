@@ -59,7 +59,7 @@ Halo is designed so your voice and your words never leave your Mac.
 
 - Speech recognition runs on your Mac today, in the `HaloSpeech` service, which never downloads anything and never writes what you said to a log. Cleanup, summaries, the assistant and search are planned to run on your Mac too. There is no account, no cloud processing and no telemetry.
 - The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
-- The only planned network traffic is downloading models you choose, update checks you can turn off, and tools you connect yourself. An Offline switch blocks all of it.
+- The only planned network traffic is downloading models you choose, update checks you can turn off, tools you connect yourself, a separate model server you enable (Halo cannot verify where it runs), and remote images or links in notes that load only when you click them. An Offline switch blocks all of it, including those clicks.
 - Today the only network traffic is a model download that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. A plain launch makes no request.
 - Halo reads the text around your cursor once per dictation, only when you allow it, and does not keep it. It never takes screenshots and never records the screen.
 
