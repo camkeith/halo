@@ -49,7 +49,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 ### Local assistant (planned)
 
 - Ask questions across your meetings, notes and dictations, with citations.
-- Built-in tools plus your own [MCP](https://modelcontextprotocol.io) servers. Edits inside Halo run on their own, each recorded with Undo; anything that leaves your Mac (sending, posting, changing a remote service or files outside Halo) asks first by default, with a per-tool setting.
+- Built-in tools plus your own [MCP](https://modelcontextprotocol.io) servers. Edits inside Halo run on their own, each recorded with Undo, unless they follow instructions found in text from other people, which asks first; anything that leaves your Mac (sending, posting, changing a remote service or files outside Halo) asks first by default, with a per-tool setting.
 - Swap in other models from Hugging Face. Halo tests each model on your Mac before it is used for a job.
 - Optional read-only access for other assistants through a local MCP server, off by default.
 
