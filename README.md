@@ -44,11 +44,12 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 - Summaries from templates: TL;DR, decisions with quotes, and action items with owners and due dates, each linked back to the moment in the transcript.
 - Calendar integration, a notification when a call starts (Halo never records on its own), and export to Markdown and PDF.
 - A library with Timeline, List, Calendar, Board and Graph views, full-text search, folders, tags and People pages.
+- A second brain: Markdown notes like Obsidian (links, backlinks, properties, daily notes, templates) with full version history and a git history export, and a knowledge graph of your notes, meetings, people and decisions over time, with a graph view you can filter by timeline.
 
 ### Local assistant (planned)
 
 - Ask questions across your meetings, notes and dictations, with citations.
-- Built-in tools plus your own [MCP](https://modelcontextprotocol.io) servers. Actions that change something ask first by default; sending, posting, writing or deleting on a remote service always asks.
+- Built-in tools plus your own [MCP](https://modelcontextprotocol.io) servers. Edits inside Halo run on their own, each recorded with Undo, unless they follow instructions found in text from other people, which asks first; anything that leaves your Mac (sending, posting, changing a remote service or files outside Halo) asks first by default, with a per-tool setting.
 - Swap in other models from Hugging Face. Halo tests each model on your Mac before it is used for a job.
 - Optional read-only access for other assistants through a local MCP server, off by default.
 
@@ -58,7 +59,7 @@ Halo is designed so your voice and your words never leave your Mac.
 
 - Speech recognition runs on your Mac today, in the `HaloSpeech` service, which never downloads anything and never writes what you said to a log. Cleanup, summaries, the assistant and search are planned to run on your Mac too. There is no account, no cloud processing and no telemetry.
 - The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
-- The only planned network traffic is downloading models you choose, update checks you can turn off, and tools you connect yourself. An Offline switch blocks all of it.
+- The only planned network traffic is downloading models you choose, update checks you can turn off, tools you connect yourself, a separate model server you enable (Halo cannot verify where it runs), and remote images or links in notes that load only when you click them. An Offline switch blocks all of it, including those clicks.
 - Today the only network traffic is a model download that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. A plain launch makes no request.
 - Halo reads the text around your cursor once per dictation, only when you allow it, and does not keep it. It never takes screenshots and never records the screen.
 
@@ -207,6 +208,7 @@ Release builds, signing, notarization and the DMG are planned (`add-release-pipe
 | [11](docs/research/11-inference-engines.md) | Inference engines |
 | [12](docs/research/12-rust-asr-audio.md) | Rust ASR and audio stacks |
 | [13](docs/research/13-notch-island.md) | Notch island |
+| [14](docs/research/14-second-brain.md) | Second brain: notes, history, temporal graph and the writing agent |
 
 Follow-up studies (`docs/research/gap-*.md`) cover macOS 27.3 permissions, the cleanup model, agent and summary quality, process layout, real meeting audio, data protection, model qualification, MCP hosting, memory budgets, dependency integration, the context graph, personalization, text insertion, long dictation, Command Mode, languages and external access. The synthesis indexes all of them.
 
