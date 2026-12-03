@@ -93,10 +93,19 @@ Requirements: an Apple silicon Mac on macOS 26.0 or later with **Xcode 26.0.1** 
 ```sh
 git clone https://github.com/camkeith/halo.git
 cd halo
-make bootstrap   # checks the Xcode version, installs the Metal Toolchain and the pinned XcodeGen, generates Halo.xcodeproj
-make build       # builds the Debug app into build/DerivedData
-make run         # builds and opens Halo
+make bootstrap     # checks the Xcode version, installs the Metal Toolchain and the pinned XcodeGen, generates Halo.xcodeproj
+make dev-signing   # optional, recommended: a local signing identity so macOS permissions survive rebuilds
+make build         # builds the Debug app into build/DerivedData
+make run           # builds and opens Halo
 ```
+
+`make dev-signing` creates a self-signed code-signing identity ("Halo Local Development") in its own keychain under `~/Library/Developer/HaloDevSigning/`, with a random password in a file only you can read there. It needs no Apple account and no admin rights, never changes your login keychain or trust settings, and adds that keychain to the end of your keychain search list (it prints the list before and after). From then on `make build`, `make run` and `make test` sign Debug builds with that identity, so macOS privacy permissions (Microphone, Accessibility and so on) keep applying after a rebuild. Without it, builds are signed ad hoc and macOS treats every rebuild as a new app. Running it again is safe; `make dev-signing-remove` restores the search list and deletes the keychain and its folder.
+
+Debug builds identify as `io.github.camkeith.halo.dev` (services `.dev.speech` and `.dev.llm`); Release builds keep `io.github.camkeith.halo`. Build and run through `make`: builds started from the Xcode window are signed ad hoc and do not keep permissions. Things to know:
+
+- The first Debug launch after the switch to the `.dev` ids compiles the speech model for the Neural Engine once (about 10 s on an M4 Max); later launches use the cache. The old cache folder `~/Library/Caches/io.github.camkeith.halo.speech` that earlier Debug builds created may be deleted.
+- Debug and Release share one model store, so installed models are not downloaded again.
+- The certificate is valid until 2036. When it expires, or when you remove and recreate the identity, Debug builds need their macOS permissions granted again once.
 
 At launch Halo pings both services and logs the round trip (subsystem `io.github.camkeith.halo`).
 
@@ -150,6 +159,8 @@ Other targets:
 
 | Command | What it does |
 |---|---|
+| `make dev-signing` | create or reuse the local Debug signing identity and add its keychain to the search list (idempotent) |
+| `make dev-signing-remove` | remove the local signing identity, its keychain and folder, and restore the keychain search list |
 | `make generate` | regenerate `Halo.xcodeproj` from `project.yml` |
 | `make resolve` | create or update the Swift package pins in `Package.resolved` |
 | `make test` | run the full test suite through `xcodebuild` |
@@ -161,7 +172,7 @@ Other targets:
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
 | `make clean` | remove `build/` |
 
-Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Builds from source are signed ad hoc for now.
+Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc until `add-release-pipeline` adds Developer ID signing.
 
 ## Project documents
 

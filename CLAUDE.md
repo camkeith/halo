@@ -17,6 +17,7 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 - **Exists:** the model store (`openspec/changes/add-model-store`): `ModelRegistry` pinning Parakeet Ultra and s1-mini by commit, size and SHA-256 (`HaloCore`), the `HaloModels` package with `ModelStore` (resumable verified downloads into `<org>/<name>@<revision>/`) and the app's `ResourceCoordinator` with per-model readiness, which verifies the installed models at launch; a Debug launch argument starts the onboarding downloads (no onboarding UI yet).
 - **Exists:** the project docs (`openspec/changes/add-project-docs`): README.md, this file, the package guides and the docs guard (`make docs-check`).
 - **Exists:** the speech service (`openspec/changes/add-speech-service`): the speech contract and `SpeechServiceClient` in `HaloCore`, the engine in `HaloML`'s `HaloSpeechEngine` hosted by `HaloSpeech.xpc`: Parakeet Ultra resident, Parakeet v2 and Apple `SpeechTranscriber` fallbacks, batch and sliding-window ASR, key-down prewarm, an ANE scheduler with dictation priority, an explicit language per session, `latency` signposts; Debug launch arguments transcribe a WAV file (no microphone capture or hotkey yet).
+- **Exists:** dev signing (`openspec/changes/add-dev-signing`): a local self-signed Debug signing identity in its own keychain (`make dev-signing`, no Apple account), so the designated requirement and TCC grants survive rebuilds; Debug bundle ids `io.github.camkeith.halo.dev` (`.speech`, `.llm`); the Debug-only library-validation exception kept (self-signed code has no Team ID); smoke check 13 (one signer for the app and both services, Release ad hoc).
 - **Proposal merged, not yet applied:** `add-notch-island` (depends on `add-floating-bar`).
 - **Everything else is planned**, in the order listed in the synthesis, section 10.
 
@@ -25,7 +26,7 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 | Area | Decision |
 |---|---|
 | Language and UI | Swift 6 (strict concurrency, warnings as errors). AppKit lifecycle and windows; SwiftUI views in AppKit hosting; `NSPanel` for the floating bar; TextKit 2 for long transcripts. No Rust, no web views in v1. |
-| Processes | All three processes exist. `HaloSpeech.xpc` now hosts ASR (Parakeet through FluidAudio, Apple `SpeechTranscriber` fallback); `HaloLLM.xpc` only answers a ping. The app's `ResourceCoordinator` model readiness and downloads exist; the other roles below are planned (VAD, diarization, the cleanup model, MLX models, the database). `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache). |
+| Processes | All three processes exist. `HaloSpeech.xpc` now hosts ASR (Parakeet through FluidAudio, Apple `SpeechTranscriber` fallback); `HaloLLM.xpc` only answers a ping. The app's `ResourceCoordinator` model readiness and downloads exist; the other roles below are planned (VAD, diarization, the cleanup model, MLX models, the database). `Halo.app` (`.regular`): UI, hotkeys, text insertion, audio capture, `ResourceCoordinator`, the only process that opens the database. `HaloSpeech.xpc`: FluidAudio on the ANE, VAD, diarization, and the CPU-only cleanup model. `HaloLLM.xpc`: MLX models (agent, summaries, rewrites, embeddings); first to be shed under memory pressure. No login-item helper. **XPC service bundle ids are permanent** (they key the Core ML cache): the Release ids `io.github.camkeith.halo.speech` and `.llm` never change; Debug uses `io.github.camkeith.halo.dev.speech` and `.dev.llm`, with their own Core ML cache. |
 | ASR | Exists: Parakeet Ultra int8 through FluidAudio on the CPU and ANE (`.cpuAndNeuralEngine`), loaded once and kept resident in `HaloSpeech.xpc`. Batch on release up to 15 s (240,000 samples), sliding window (11 s chunks, 2 s context) beyond. English falls back to Parakeet v2 (when installed), then Apple `SpeechTranscriber`; Japanese and Mandarin use `SpeechTranscriber` only when the locale is installed. Explicit language per session, no detection. Key-down prewarm and a 2 s re-warm during a hold. Never v3, never ASR on the GPU. Planned: VAD and diarization (`add-meeting-capture`), keyword boosting (`add-personalization`), the persisted language setting (`add-dictation`). |
 | Cleanup (planned) | Rule pre-pass, then s1-mini Q4_K_M on a source-built llama.cpp CPU library, then a guard with rule fallback. Pinned by commit and SHA-256. Rules only for terminals, code editors, Low Power Mode, non-English. Never give the cleanup model a glossary or screen context. |
 | LLM (planned) | mlx-swift-lm in `HaloLLM.xpc`; tier by `hw.memsize`: 8 GB none during calls, 16 GB Qwen3.5-4B, 32 GB Qwen3.5-9B, 48 GB+ Qwen3.6-35B-A3B. Admission control, shedding ladder, interactive work preempts background prefill. |
@@ -34,7 +35,7 @@ The source of truth for every decision below is [docs/research/00-synthesis.md](
 | Agent and MCP (planned) | Native tool calls with strict validation, provenance guard, approval by default, taint gate; MCP client on `modelcontextprotocol/swift-sdk` pinned by revision; servers spawned sandboxed with responsibility disclaim. |
 | Storage (planned) | One SQLCipher database via a GRDB fork in the app group container `HaloData.noindex/`, raw key in the data protection keychain, recovery key, encrypted audio frames with per-recording keys. |
 | macOS integration (planned) | Listen-only `CGEventTap` with Input Monitoring for Fn; `KeyboardShortcuts` for recorded chords; scope-aware insertion (paste first, AX write only for native AppKit, read-back verification, clipboard restore after read-back); three permission onboarding flows (macOS 26, 27.0 to 27.2, 27.3+). |
-| Distribution (planned) | Developer ID, Hardened Runtime, notarized DMG, Sparkle 2 updates. Not sandboxed, not on the Mac App Store. Models downloaded on first run, never bundled. |
+| Distribution (planned) | Developer ID, Hardened Runtime, notarized DMG, Sparkle 2 updates. Not sandboxed, not on the Mac App Store. Models downloaded on first run, never bundled. Exists: Debug builds signed with a local self-signed identity when `make dev-signing` has run; Release ad hoc until `add-release-pipeline`. |
 | Platform | Deployment target macOS 26.0, arm64 only. Built with Xcode 26.0.1 today (`.xcode-version`); upgrade to Xcode 27.2 is the planned change `upgrade-toolchain-xcode-27`. |
 
 ## 4. Repository layout
@@ -49,7 +50,7 @@ Packages/HaloUI/          generated Touchstone tokens, colors, type styles, bund
 Packages/HaloML/          the only package with ML dependencies: HaloSpeechEngine (FluidAudio) [exists], HaloLLMEngine (MLX) [stub]
 Packages/HaloModels/      model store, Hub downloads and ResourceCoordinator readiness; linked by Halo.app only [exists]
 Design/                   brand assets and Design/System/tokens.json (source of the generated tokens)          [exists]
-Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check                [exists]
+Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check, dev-signing   [exists]
 openspec/                 OpenSpec changes and specs                                                           [exists]
 docs/research/            research reports and the synthesis                                                   [exists]
 
@@ -63,7 +64,7 @@ Tools/halo/               `halo` CLI and MCP shim                               
 Dependency rules (enforced by `make lint` where noted):
 
 - `HaloCore` imports no UI, ML, media or system-integration framework and has no package dependencies (lint guards 1 and 2).
-- Only `HaloML` depends on ML packages (lint guard 5). Only `HaloLLM.xpc` links MLX; only `HaloSpeech.xpc` links FluidAudio. The app links neither (`project.yml`). Smoke check 7 keeps MLX's `default.metallib` inside `HaloLLM.xpc`; smoke check 12 rejects FluidAudio symbols in the app and `HaloLLM.xpc`.
+- Only `HaloML` depends on ML packages (lint guard 5). Only `HaloLLM.xpc` links MLX; only `HaloSpeech.xpc` links FluidAudio. The app links neither (`project.yml`). Smoke check 7 keeps MLX's `default.metallib` inside `HaloLLM.xpc`; smoke check 12 rejects FluidAudio symbols in the app and `HaloLLM.xpc`. Smoke check 13 requires one signer for the app and both services and keeps Release ad hoc.
 - Only `HaloModels` depends on `swift-huggingface` or imports a `HuggingFace` module, and no service imports `HaloModels`: only the app downloads models (lint guard 6, `hubConfinement`). Only `Halo.app` links `HaloModels` (`project.yml`); the services and `HaloAppTests` do not.
 - Services verify models with `HaloCore`'s `ModelVerifier` immediately before loading and compute their own install paths from `ModelRegistry` and `ModelStoreLocation`; no model path crosses XPC (add-speech-service D3).
 - No literal colors in `App` or `Packages/HaloUI/Sources` outside the generated tokens and `ColorToken.swift`; use `HaloUI` color tokens (lint guard 3).
@@ -89,6 +90,8 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 | `make design` | regenerate `HaloUI` tokens and the accent color from `Design/System/tokens.json` |
 | `make docs-check` | docs guard: fails if README.md or CLAUDE.md is missing, and checks that every `make` target named in them and in `Packages/*/CLAUDE.md` exists, CLAUDE.md names every package, each package has a CLAUDE.md, README.md names the pinned Xcode |
 | `make clean` | remove `build/` (keeps `.spm/` and `.tools/`) |
+| `make dev-signing` | create or reuse the local self-signed Debug signing identity in `~/Library/Developer/HaloDevSigning/` and append its keychain to the user search list (idempotent) |
+| `make dev-signing-remove` | remove that identity and its keychain, and restore the search list |
 
 Rules:
 
@@ -98,6 +101,7 @@ Rules:
 - `HaloSpeechEngineTests` runs only through `make test` (it is in `HaloML`). Its real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` reads the installed store (Parakeet Ultra required), never writes or downloads; never set that variable in CI.
 - Run Python as `/usr/bin/python3 -I`.
 - Never sign with `codesign --deep`.
+- Build and run Debug through `make`; Xcode GUI builds sign ad hoc and do not match TCC grants (add-dev-signing K1).
 - MLX compiles take minutes and saturate the CPU; do not run them during latency benchmarks.
 - A change is done when `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` pass.
 

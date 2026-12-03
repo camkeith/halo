@@ -13,7 +13,7 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 |---|---|---|
 | `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models` |
 | `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service) and `endOfSpeechToText` (app) |
-| `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`) |
+| `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`): a Release app gives `io.github.camkeith.halo.speech` and `.llm`, a Debug app (`io.github.camkeith.halo.dev`) gives `io.github.camkeith.halo.dev.speech` and `.dev.llm` |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
 | `HaloServiceXPC` | `Sources/HaloCore/ServiceContract.swift` | the `@objc` protocol both services export (`ping(withReply:)`) |
 | `ServiceClientError` | `Sources/HaloCore/ServiceContract.swift` | `connectionFailed`, `badReply` |
@@ -31,7 +31,7 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 | `ServicePingCheck` | `Sources/HaloCore/ServicePingCheck.swift` | pings a list of clients concurrently and logs each round trip; the app's launch diagnostic |
 | `ModelFile`, `ModelSpec` | `Sources/HaloCore/Models/ModelSpec.swift` | a model pinned to one Hugging Face commit: `id`, `repo` (`org/name`), 40-hex `revision`, files with size and SHA-256, license, attribution, `totalBytes` |
 | `ModelRegistry` | `Sources/HaloCore/Models/ModelRegistry.swift` | the compiled-in pins: `parakeetUltra`, `s1MiniQ4KM`, `parakeetV2` (add-speech-service D10; in `all`, not in `onboarding`), `onboarding` (Ultra and s1-mini, in that order), `all` (all three) |
-| `ModelStoreLocation` | `Sources/HaloCore/Models/ModelStoreLocation.swift` | `defaultRoot()` (interim `~/Library/Application Support/io.github.camkeith.halo/Models`, the only place the root is spelled), `installDirectory`, `stagingDirectory`, `hubCacheDirectory`; creates nothing |
+| `ModelStoreLocation` | `Sources/HaloCore/Models/ModelStoreLocation.swift` | `defaultRoot()` (interim `~/Library/Application Support/io.github.camkeith.halo/Models`, the only place the root is spelled; spelled from `HaloLog.subsystem`, not the bundle id, so Debug (`io.github.camkeith.halo.dev`) and Release share one store, add-dev-signing D6), `installDirectory`, `stagingDirectory`, `hubCacheDirectory`; creates nothing |
 | `ModelVerifier` | `Sources/HaloCore/Models/ModelVerifier.swift` | `verifyFile(_:at:)` and `verify(_:in:)`: exists (`ENOENT` or `ENOTDIR` is `missingFile`, other errors `unreadable`), no symbolic link in its repository-relative folders, regular file, not a symbolic link, size, then SHA-256 in 4 MiB reads |
 | `ModelIntegrityError` | `Sources/HaloCore/Models/ModelVerifier.swift` | `missingFile`, `notRegularFile`, `unreadable` (any I/O error other than "no such file", for example `EACCES` on a parent folder), `sizeMismatch`, `checksumMismatch`; repo-relative paths |
 

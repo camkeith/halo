@@ -234,7 +234,7 @@ Conventions for every task:
 
 ## 6. Synthesis and documentation
 
-- [ ] 6.1 Synthesis (D1). In `docs/research/00-synthesis.md`:
+- [x] 6.1 Synthesis (D1). In `docs/research/00-synthesis.md`:
   - **Row 2 gate:** in section 10, replace row 2's gate cell `Apple Development certificate (free or paid account)` with `none: self-signed local identity (lead decision 2026-12-02, add-dev-signing design.md D1)`.
   - **R1:** in the consequence cell, replace `stable TCC` with `stable TCC for shipped builds`, and append `; Debug builds use a self-signed identity (add-dev-signing)` to its mitigation cell.
   - **Executive summary item 9:** replace `stable TCC grants` with `stable TCC grants for shipped builds`.
@@ -244,7 +244,7 @@ Conventions for every task:
   - `grep -c 'self-signed local identity (lead decision 2026-12-02' docs/research/00-synthesis.md` prints `1`.
   - `grep -c 'stable TCC for shipped builds' docs/research/00-synthesis.md` prints `1`.
   - `git diff --stat docs/research/00-synthesis.md` shows 3 changed lines.
-- [ ] 6.2 README.md (documentation rule).
+- [x] 6.2 README.md (documentation rule).
   - **"Build from source":** after `make bootstrap`, add the optional but recommended step `make dev-signing`. Explain that it creates a local self-signed signing identity in its own keychain under `~/Library/Developer/HaloDevSigning/` (no Apple account, no admin rights), adds that keychain to the keychain search list, and signs Debug builds with it so macOS privacy permissions survive rebuilds; that without it builds are signed ad hoc; and that `make dev-signing-remove` undoes it.
   - **Debug app identity:** Debug builds identify as `io.github.camkeith.halo.dev` and Release as `io.github.camkeith.halo`. Build and run through `make`, because Xcode GUI builds sign ad hoc. The first Debug launch after this change recompiles the speech model once. The old cache folder `~/Library/Caches/io.github.camkeith.halo.speech` may be deleted. Certificate expiry (2036) and recreation reset Debug permissions once.
   - **"Other targets" table:** add rows for `make dev-signing` and `make dev-signing-remove`.
@@ -254,7 +254,7 @@ Conventions for every task:
   - `grep -c -E 'make dev-signing(-remove)?' README.md` prints at least `3`.
   - `grep -c 'io.github.camkeith.halo.dev' README.md` prints at least `1`.
   - `make docs-check` prints `ok docs-check`.
-- [ ] 6.3 CLAUDE.md.
+- [x] 6.3 CLAUDE.md.
   - **Section 2:** add an `**Exists:**` line for `openspec/changes/add-dev-signing`: the local self-signed Debug signing identity (`make dev-signing`), Debug bundle ids `io.github.camkeith.halo.dev` (`.speech`, `.llm`), the Debug-only library-validation exception kept, and smoke check 13.
   - **Section 3, "Processes" row:** state that the Release XPC ids are permanent and Debug uses `.dev` ids with their own Core ML cache.
   - **Section 3, "Distribution (planned)" row:** add "Exists: Debug builds signed with a local self-signed identity when `make dev-signing` has run; Release ad hoc until `add-release-pipeline`".
@@ -266,14 +266,14 @@ Conventions for every task:
   - `grep -c 'add-dev-signing' CLAUDE.md` prints at least `2`.
   - `grep -c -E 'make dev-signing' CLAUDE.md` prints at least `2`.
   - `make docs-check` prints `ok docs-check`.
-- [ ] 6.4 Package guides.
+- [x] 6.4 Package guides.
   - **`Packages/HaloCore/CLAUDE.md`:** the `ServiceKind` row says a Debug app derives `io.github.camkeith.halo.dev.speech` and `.dev.llm`. The `ModelStoreLocation` row says the root is spelled from `HaloLog.subsystem`, not the bundle id, so Debug (`.dev`) and Release share one store (add-dev-signing D6).
   - **`Packages/HaloML/CLAUDE.md` "Rules":** the `HaloSpeech` Core ML cache lives under the service's bundle id: `~/Library/Caches/io.github.camkeith.halo.dev.speech/` in Debug and `io.github.camkeith.halo.speech` in Release. The first Debug load after an id or OS change is a compile (add-dev-signing D6).
 
   Verify:
   - `grep -c 'halo.dev' Packages/HaloCore/CLAUDE.md Packages/HaloML/CLAUDE.md` prints at least `1` for each file.
   - `make docs-check` prints `ok docs-check`.
-- [ ] 6.5 Records. Verify:
+- [x] 6.5 Records. Verify:
   - design.md "Records" has dated lines for tasks 1.2, 4.1, 5.2, 5.3 and 5.4.
   - `grep -c -F -f "$KCDIR/keychain-password" openspec/changes/add-dev-signing/design.md` prints `0`.
 
