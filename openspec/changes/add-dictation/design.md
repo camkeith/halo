@@ -453,3 +453,6 @@ Each rejection or change above was decided by the reviser on the evidence named;
 ## Records
 
 Tasks add one dated line here per record.
+
+- 2026-12-03, task 1.1: baseline on `feature/add-dictation`, tree clean apart from this change. macOS build `25B78` (`sw_vers -buildVersion`), `Xcode 26.0.1`. `make bootstrap`, `make build` (`signing: 3293AC94B9D1A31F10F0257B73BADD07DB18E19B`, the local dev identity) and `make smoke` (checks 1 to 14 ok, no `FAIL`) exit 0; `make test` passed (`"result" : "Passed"`, `"failedTests" : 0`, 261 passed, 7 skipped). `make snapshots` exits 0 with 90 PNGs and no `key=false`.
+- 2026-12-03, task 1.2: `PROBE build/dictation/probe-0.json` printed `probe done` and `{"accessibilityTrusted":false,"listenEventPreflight":false,"microphone":"notDetermined","postEventPreflight":false}`. The Debug app has no grants yet (add-permissions-onboarding H1 not done), so task 12.4 records the clipboard path and owner check 14.4 decides the latency budget.

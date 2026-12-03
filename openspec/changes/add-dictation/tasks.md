@@ -25,8 +25,8 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Baseline. Verify: `git branch --show-current` prints `feature/add-dictation`; `git status --short` lists nothing outside `openspec/changes/add-dictation/`; `make bootstrap && make build && make smoke` exits 0 with no `FAIL` line and a `signing: <40 hex>` line (if ad hoc, run `make dev-signing` and build again); `make test` passes. Record `sw_vers -buildVersion`, `xcodebuild -version | head -1` and the current snapshot count (`ls build/snapshots 2>/dev/null | wc -l` after `make snapshots`, expected 90) under "Records".
-- [ ] 1.2 Grants of the Debug app. Run `mkdir -p build/dictation && PROBE build/dictation/probe-0.json`. Verify: it prints `probe done`. Record the JSON under "Records". `accessibilityTrusted` true means add-permissions-onboarding H1 is done and task 12.4 can measure end-to-end latency in the app; false means 12.4 records the clipboard path and owner check 14.4 decides.
+- [x] 1.1 Baseline. Verify: `git branch --show-current` prints `feature/add-dictation`; `git status --short` lists nothing outside `openspec/changes/add-dictation/`; `make bootstrap && make build && make smoke` exits 0 with no `FAIL` line and a `signing: <40 hex>` line (if ad hoc, run `make dev-signing` and build again); `make test` passes. Record `sw_vers -buildVersion`, `xcodebuild -version | head -1` and the current snapshot count (`ls build/snapshots 2>/dev/null | wc -l` after `make snapshots`, expected 90) under "Records".
+- [x] 1.2 Grants of the Debug app. Run `mkdir -p build/dictation && PROBE build/dictation/probe-0.json`. Verify: it prints `probe done`. Record the JSON under "Records". `accessibilityTrusted` true means add-permissions-onboarding H1 is done and task 12.4 can measure end-to-end latency in the app; false means 12.4 records the clipboard path and owner check 14.4 decides.
 
 ## 2. Dependency, harness skeleton and spike S1 (D1, D4, D18)
 
