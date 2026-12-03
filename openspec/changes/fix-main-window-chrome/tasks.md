@@ -157,7 +157,7 @@ Conventions for every task:
 
 ## 4. The fix
 
-- [ ] 4.1 Change `Packages/HaloUI/Sources/HaloUI/EmptyStateView.swift` to the D2 body:
+- [x] 4.1 Change `Packages/HaloUI/Sources/HaloUI/EmptyStateView.swift` to the D2 body:
   - Wrap the `VStack` in a `ScrollView`.
   - Keep the padding and `.frame(idealWidth: HaloTokens.Layout.readingMeasure, maxWidth: .infinity, alignment: .topLeading)` on the `VStack`, and drop `maxHeight`.
   - Add `.scrollBounceBehavior(.basedOnSize)` and `.background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)` on the `ScrollView`.
@@ -174,10 +174,10 @@ Conventions for every task:
   - `git diff --quiet Packages/HaloUI/Sources/HaloUI/MainWindowView.swift` succeeds.
   - `grep -nE 'titlebarSeparatorStyle|toolbarStyle|toolbarBackgroundVisibility' App/MainWindowController.swift Packages/HaloUI/Sources/HaloUI/MainWindowView.swift Packages/HaloUI/Sources/HaloUI/EmptyStateView.swift` prints nothing (spec "No band-hiding overrides in the main window").
   - `make lint && make build` exits 0.
-- [ ] 4.2 Run the tests after the fix. Verify:
+- [x] 4.2 Run the tests after the fix. Verify:
   - `make test` passes per the conventions, and the three new test cases are listed as passed.
   - `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test` passes (same build settings as `make test`, so no rebuild; the CI wiring is covered by the `make -n` checks in 2.4), `toolbarRegionMatchesDetail` is reported as skipped (`xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -A6 toolbarRegionMatchesDetail` shows `Skipped`), and `detailScrollViewSpansWindow` passed.
-- [ ] 4.3 Review the fixed window (spec "No band under the toolbar", "Text keeps its inset"). Run `T0=...; make snapshots`, then `sips -c 320 440 --cropOffset 0 360 $SNAP/main-window-dark.png --out build/snapshots-corner-dark.png` and the same for light. Read all four images. Verify, in both appearances:
+- [x] 4.3 Review the fixed window (spec "No band under the toolbar", "Text keeps its inset"). Run `T0=...; make snapshots`, then `sips -c 320 440 --cropOffset 0 360 $SNAP/main-window-dark.png --out build/snapshots-corner-dark.png` and the same for light. Read all four images. Verify, in both appearances:
   - (a) the toolbar region over the detail is the same ground as the body, with no band and no hairline;
   - (b) ground surrounds the sidebar's rounded corners, the top-right one included (crops), with no darker rectangle;
   - (c) the headline starts about 40 px (20 pt) right of the sidebar's edge and 40 px below the toolbar, top-leading, and the sentence reads "Dictations and meetings you record on this Mac appear here.";
@@ -186,7 +186,7 @@ Conventions for every task:
   - (f) nothing is gold.
 
   Then `cmp` against `build/snapshots-red/` shows that both files differ. Record the findings and the `key=` values.
-- [ ] 4.4 Check that a normal launch is unaffected. Run `make build`, then `T0=...; open $APP; sleep 8`. Verify:
+- [x] 4.4 Check that a normal launch is unaffected. Run `make build`, then `T0=...; open $APP; sleep 8`. Verify:
   - `LOG | grep -c 'ping ok'` prints at least `2`, and `LOG | grep -c 'snapshot'` prints `0`.
   - Then `QUIT`, and repeat the 2.1 saved-frame round trip: the origin reads back as `100 120`, and the original value is restored afterwards.
 
