@@ -32,7 +32,7 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTest
 - Gold (`goldInk`, `goldWash`, `markLight`, `markShadow`) means only "listening" or "provenance". Interaction and emphasis are graphite. No glow, shimmer or pulse.
 - Lint guard 5 (`mlConfinement`): HaloUI never imports MLX or FluidAudio.
 - Column views (fix-main-window-chrome D3): a detail or content column view owns one scroll view that fills the column (SwiftUI `ScrollView`, `List`, `Table`, or a TextKit 2 `NSTextView` in its `NSScrollView`), paints `ground` with `ignoresSafeAreaEdges: .all` so it runs under the floating sidebar and the toolbar, keeps text and controls inside the safe area with the DESIGN.md content inset, and never wraps another view's scroll view in a second one. In the main window, never hide a band with titlebar-separator, toolbar-style, toolbar-background or custom blur code.
-- Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift`.
+- Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift` with fixed content only, never user data. The target fails unless every window was key, so the PNGs show the active glass and graphite selection.
 - Never commit Apple icons or other third-party assets; the repository is public.
 
 ## Build and test

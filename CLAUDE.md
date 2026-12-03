@@ -93,7 +93,7 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 | `make clean` | remove `build/` (keeps `.spm/` and `.tools/`) |
 | `make dev-signing` | create or reuse the local self-signed Debug signing identity in `~/Library/Developer/HaloDevSigning/` and append its keychain to the user search list (idempotent) |
 | `make dev-signing-remove` | remove that identity and its keychain, and restore the search list |
-| `make snapshots` | Debug only: render every registered window in light and dark to `build/snapshots/` for review |
+| `make snapshots` | Debug only: render every registered window in light and dark to `build/snapshots/` for review; launches through `open` so windows are key, and fails on `key=false` or an unfinished run |
 
 Rules:
 

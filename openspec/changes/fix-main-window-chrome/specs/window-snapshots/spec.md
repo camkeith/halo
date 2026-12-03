@@ -50,6 +50,10 @@ Each snapshot SHALL be the window as the window server composites it: frame, rou
 - **WHEN** the snapshot command runs while the system is in light mode
 - **THEN** the dark PNG shows the dark appearance, and the system stays in light mode
 
+#### Scenario: No shadow
+- **WHEN** a snapshot PNG is read
+- **THEN** the pixels outside the window's four rounded corners have alpha 0
+
 #### Scenario: Colors are sRGB
 - **WHEN** `sips -g profile` reads a snapshot PNG
 - **THEN** it names an sRGB profile, and the detail body pixel is within 2/255 per channel of the `ground` token for that appearance
@@ -68,12 +72,27 @@ The command SHALL try to make each window key, and SHALL log one `ui` line per f
 - **WHEN** the command writes a file
 - **THEN** the `ui` log category and standard output each have one line `snapshot wrote <file name> key=<true|false> size=<w>x<h>` for it, and neither contains the folder path
 
+### Requirement: Snapshot run outcome
+After the last file the command SHALL print `snapshot done`. A failure SHALL print `snapshot failed` with the error type to standard output as well as the log. A run that has not finished after 120 seconds SHALL fail.
+
+#### Scenario: Finished run
+- **WHEN** the command has written every file
+- **THEN** standard output ends with the line `snapshot done` and the process exits 0
+
+#### Scenario: Stuck capture
+- **WHEN** a capture has not returned 120 seconds after launch
+- **THEN** the command prints and logs `snapshot failed: timeout` and exits 1
+
 ### Requirement: Make target for snapshots
-`make snapshots` SHALL build the Debug app, remove `build/snapshots`, run the snapshot command into `build/snapshots`, fail when the command exits non-zero, and list the written files. It SHALL refuse `CONFIG=Release`.
+`make snapshots` SHALL build the Debug app, remove `build/snapshots`, launch the app through LaunchServices so it is activated and its windows are key, run the snapshot command into `build/snapshots`, fail unless the command printed `snapshot done`, fail when any window was captured with `key=false`, and list the written files. It SHALL refuse `CONFIG=Release`.
 
 #### Scenario: Default run
 - **WHEN** `make snapshots` runs on the dev Mac
-- **THEN** it exits 0, and `build/snapshots` holds the light and dark PNG of every registered window
+- **THEN** it exits 0, `build/snapshots` holds the light and dark PNG of every registered window, and every printed line says `key=true`
+
+#### Scenario: Window not key
+- **WHEN** a window is captured while another app holds focus
+- **THEN** `make snapshots` prints the `key=false` line and exits non-zero
 
 #### Scenario: Release refused
 - **WHEN** `make snapshots CONFIG=Release` runs
@@ -91,7 +110,7 @@ Release builds SHALL NOT contain the snapshot argument or link ScreenCaptureKit.
 
 #### Scenario: Capture test compares chrome with ground
 - **WHEN** the capture test runs in either appearance
-- **THEN** it compares the toolbar region and the area beside the sidebar's top-right corner with the detail body, and the detail body with the `ground` token
+- **THEN** it compares the toolbar region and the area beside the sidebar's top-right corner with the detail body, the detail body with the `ground` token, and requires alpha 0 just outside the top-left rounded corner
 
 #### Scenario: Local skip
 - **WHEN** a developer runs `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test`

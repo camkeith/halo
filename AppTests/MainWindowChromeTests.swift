@@ -23,16 +23,16 @@ import Testing
         let sidebar = sidebarScrollViews(in: window)
         let all = descendants(of: content).compactMap { $0 as? NSScrollView }
         let detail = all.filter { view in
-            !sidebar.views.contains { $0 === view } && !hasScrollViewAncestor(view)
+            !sidebar.contains { $0 === view } && !hasScrollViewAncestor(view)
         }
         let rects = detail.map { $0.convert($0.bounds, to: nil) }
         let found =
             all.map { view in
-                let mark = sidebar.views.contains { $0 === view } ? "sidebar " : ""
+                let mark = sidebar.contains { $0 === view } ? "sidebar " : ""
                 return mark + NSStringFromRect(view.convert(view.bounds, to: nil))
             }
             .joined(separator: ", ")
-        let report = "scroll views (sidebar by \(sidebar.method)): [\(found)], bounds \(NSStringFromRect(bounds))"
+        let report = "scroll views: [\(found)], bounds \(NSStringFromRect(bounds))"
 
         #expect(!rects.isEmpty, "no detail scroll view; \(report)")
         #expect(
@@ -50,6 +50,7 @@ import Testing
 
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        .timeLimit(.minutes(1)),
         arguments: ["light", "dark"]
     )
     func toolbarRegionMatchesDetail(appearance: String) async throws {
@@ -68,7 +69,7 @@ import Testing
         let toolbarHeight = window.frame.height - window.contentLayoutRect.height
         let inset = HaloTokens.Layout.contentInset
         let sidebarMaxX = try #require(
-            sidebarScrollViews(in: window).views.map { $0.convert($0.bounds, to: nil).maxX }.max(),
+            sidebarScrollViews(in: window).map { $0.convert($0.bounds, to: nil).maxX }.max(),
             "no sidebar scroll view found"
         )
         // Points to pixels. colorAt(x:y:) has a top-left origin, so y is measured down from the window's top edge.
@@ -89,6 +90,12 @@ import Testing
         if pixels.allSatisfy({ $0.a == 0 }) || pixels.allSatisfy(isBlack) || isBlack(reference) {
             Issue.record("capture is blank; the GUI session must be awake and unlocked")
             return
+        }
+
+        // The pixel just outside the rounded top-left corner: transparent, since the capture has no shadow.
+        let outside = rgba(bitmap, 0, 0)
+        if outside.a != 0 {
+            Issue.record("the capture has the window shadow: alpha \(outside.a) outside the corner (\(appearance))")
         }
 
         let token = HaloTokens.Color.ground.value(for: name)
@@ -150,18 +157,12 @@ private func isBlack(_ color: RGBA) -> Bool { color.r == 0 && color.g == 0 && co
     return false
 }
 
-/// The sidebar's scroll views: those under the first arranged subview of the first split view in the content view,
-/// or, without a split view, inset scroll views no wider than the sidebar's maximum (D8).
-@MainActor private func sidebarScrollViews(in window: NSWindow) -> (views: [NSScrollView], method: String) {
-    guard let content = window.contentView else { return ([], "no content view") }
+/// The sidebar's scroll views: those under the first arranged subview of the first split view in the content view
+/// (D8).
+@MainActor private func sidebarScrollViews(in window: NSWindow) -> [NSScrollView] {
+    guard let content = window.contentView else { return [] }
     let all = descendants(of: content)
-    let scrollViews = all.compactMap { $0 as? NSScrollView }
-    if let split = all.lazy.compactMap({ $0 as? NSSplitView }).first, let column = split.arrangedSubviews.first {
-        return (scrollViews.filter { $0.isDescendant(of: column) }, "split view")
-    }
-    let fallback = scrollViews.filter {
-        let rect = $0.convert($0.bounds, to: nil)
-        return rect.minX > 0.5 && rect.width <= HaloTokens.Layout.sidebarMax
-    }
-    return (fallback, "fallback")
+    guard let split = all.lazy.compactMap({ $0 as? NSSplitView }).first, let column = split.arrangedSubviews.first
+    else { return [] }
+    return all.compactMap { $0 as? NSScrollView }.filter { $0.isDescendant(of: column) }
 }

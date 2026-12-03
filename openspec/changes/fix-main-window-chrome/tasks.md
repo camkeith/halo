@@ -10,11 +10,11 @@ Conventions for every task:
   ```sh
   APP=build/DerivedData/Build/Products/Debug/Halo.app
   SNAP=build/snapshots
-  LOG() { log show --start "$T0" --style compact --predicate 'subsystem == "io.github.camkeith.halo" AND process == "Halo"'; }
+  LOG() { /usr/bin/log show --start "$T0" --style compact --predicate 'subsystem == "io.github.camkeith.halo" AND process == "Halo"'; }
   SIZE() { sips -g pixelWidth -g pixelHeight "$1" | awk '/pixel/ {print $2}' | paste -sd x -; }
   QUIT() { osascript -e 'quit app id "io.github.camkeith.halo.dev"' 2>/dev/null || pkill -x Halo; sleep 2; }
   ```
-  Before each app launch, set `T0=$(date '+%Y-%m-%d %H:%M:%S')`. After each check, run `QUIT`.
+  `LOG` calls `/usr/bin/log`, because zsh has a `log` builtin (R9). Before each app launch, set `T0=$(date '+%Y-%m-%d %H:%M:%S')`. After each check, run `QUIT`.
 - **Capture needs an awake, unlocked GUI session** (design.md D7, K8). Before `make snapshots` or `make test`, make sure the display is awake and the session unlocked; for unattended runs, keep `caffeinate -d` running. If a capture still fails for that reason, record it and run with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`; never loosen a test.
 - A `make test` verify counts as passing only if `xcrun xcresulttool get test-results summary --path build/Test.xcresult` shows `"result" : "Passed"` and `"failedTests" : 0`.
 - Each task that records something in `design.md` adds one dated line under "Records", naming the task.
@@ -122,7 +122,7 @@ Conventions for every task:
 - [x] 3.1 Add `AppTests/MainWindowChromeTests.swift` (D8): a Swift Testing `@Suite @MainActor struct MainWindowChromeTests` with `@testable import Halo`, `import AppKit`, `import HaloUI` and `import Testing`.
   - **Test target dependency (D8, add-app-scaffold B2).** In `project.yml`, under `HaloAppTests` `dependencies`, add `- package: HaloUI` with `link: false` directly after the HaloCore entry, sharing its comment (built and importable, not linked; symbols come from the Halo test host). Never add it as a linked dependency. Run `make generate`.
   - **Shared helpers** (private, in the file):
-    - `sidebarScrollViews(in:)`: the `NSScrollView`s under the first arranged subview of the first `NSSplitView` under `window.contentView` (`arrangedSubviews`, `isDescendant(of:)`). If no `NSSplitView` is found, fall back to scroll views whose window rect has `minX` above 0.5 pt and a width of at most `HaloTokens.Layout.sidebarMax`, and record which identification was used under "Records".
+    - `sidebarScrollViews(in:)`: the `NSScrollView`s under the first arranged subview of the first `NSSplitView` under `window.contentView` (`arrangedSubviews`, `isDescendant(of:)`). Record that the split view was found under "Records" (R11; the planned fallback was removed in task 8.2 as dead code).
     - `sidebarMaxX`: the largest `maxX` of those scroll views' rects in window coordinates (`convert(bounds, to: nil)`).
   - **`@Test func detailScrollViewSpansWindow() async throws`:**
     - `let window = MainWindowController.makeWindow()`, `window.orderFront(nil)`, `window.contentView?.layoutSubtreeIfNeeded()`, `try await Task.sleep(for: .milliseconds(200))`.
@@ -134,7 +134,7 @@ Conventions for every task:
     - `window.close()`.
   - **`@Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"), arguments: ["light", "dark"]) func toolbarRegionMatchesDetail(appearance: String) async throws`:**
     - Make the window, set `window.appearance` (`.aqua` or `.darkAqua`), `center()`, `orderFront(nil)`, sleep 1.5 s, then `let image = try await WindowSnapshot.capture(window)`.
-    - Sample as D8 describes, with `NSBitmapImageRep(cgImage:)` and `colorAt(x:y:)` converted to `.sRGB`. `colorAt(x:y:)` uses a top-left origin: y is measured down from the window's top edge. Points are multiplied by `backingScaleFactor`, and every pixel in each range is sampled (no stride):
+    - Sample as D8 describes, with `NSBitmapImageRep(cgImage:)` and `colorAt(x:y:)`, its components read as they are, never through `usingColorSpace` (D7 "Measured cause", R11). `colorAt(x:y:)` uses a top-left origin: y is measured down from the window's top edge. Points are multiplied by `backingScaleFactor`, and every pixel in each range is sampled (no stride):
       - blank check first: if all sampled pixels have alpha 0, or all are pure black, or R is pure black, `Issue.record("capture is blank; the GUI session must be awake and unlocked")` and stop;
       - reference R at (W - 2 x inset, T + 120);
       - ground: each channel of R within 2/255 of `HaloTokens.Color.ground.value(for: .aqua or .darkAqua)` (an sRGB `0xrrggbb` value, so no literal color appears);
@@ -261,6 +261,13 @@ Conventions for every task:
   - `git status --short | grep -c '\.png'` prints `0`.
   - `pgrep -x Halo` prints nothing.
 - [x] 7.4 Records. Verify that design.md "Records" has dated lines for tasks 1.1, 2.5, 3.2 and 4.3.
+
+## 8. Review fixes
+
+- [x] 8.1 Snapshot without the window shadow (spec "No shadow"). In `grab()`, set `configuration.ignoreShadowsDisplay = true`. Verify: after `make snapshots`, the pixels at (0, 0), (5, 5), (10, 10), (2095, 4), (0, 1359) and (2099, 1359) px of both PNGs are (0, 0, 0, 0), and the body is still the `ground` token; record it (R15).
+- [x] 8.2 Capture test: assert alpha 0 at (0, 0) px, add `.timeLimit(.minutes(1))`, and remove the unused sidebar fallback and its `method` plumbing. Verify: `make test` passes with both capture cases run.
+- [x] 8.3 `make snapshots` through LaunchServices (spec "Make target for snapshots", "Window not key"): `open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args ...`, print the log, fail unless it has the line `snapshot done`, fail on `key=false`. The app prints `snapshot done` after the last file, prints `snapshot failed: <reason>` on failure, and fails with `timeout` after 120 s. Verify: `make snapshots` exits 0 and prints `key=true` for both files; README.md, CLAUDE.md and design.md D6, D7 match; record it (R15).
+- [x] 8.4 Run `make lint`, `make build`, `make smoke`, `make test` and `make docs-check`, and `openspec validate fix-main-window-chrome --strict`. Verify: all exit 0; record it (R16).
 
 ## Human checks (owner, not ticked by agents)
 

@@ -8,7 +8,8 @@
     /// (fix-main-window-chrome D5, D6).
     @MainActor
     enum WindowSnapshot {
-        // Later UI changes add their windows here, one line each, with a lowercase hyphenated name.
+        // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
+        // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
             ("main-window", MainWindowController.makeWindow)
         ]
@@ -30,11 +31,17 @@
             Task {
                 do {
                     try await run(folder: folder)
+                    // `make snapshots` launches through `open`, which hides the exit status, so it checks this line.
+                    print("snapshot done")
                     exit(0)
                 } catch {
-                    HaloLog.ui.error("snapshot failed: \(describe(error), privacy: .public)")
-                    exit(1)
+                    fail(describe(error))
                 }
+            }
+            // A stuck capture never hangs the caller.
+            Task {
+                try? await Task.sleep(for: .seconds(120))
+                fail("timeout")
             }
             return true
         }
@@ -82,6 +89,8 @@
             configuration.height = Int(sourceRect.height * scale)
             configuration.showsCursor = false
             configuration.backgroundColor = .clear
+            // A display filter draws the window shadow inside sourceRect unless told not to (R15).
+            configuration.ignoreShadowsDisplay = true
             // sRGB pixels compare directly with the sRGB design tokens (D7 "Colors").
             configuration.colorSpaceName = CGColorSpace.sRGB
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
@@ -117,6 +126,12 @@
                     window.close()
                 }
             }
+        }
+
+        private static func fail(_ reason: String) -> Never {
+            HaloLog.ui.error("snapshot failed: \(reason, privacy: .public)")
+            print("snapshot failed: \(reason)")
+            exit(1)
         }
 
         /// The error's type and case or code only; a description can embed a file path.
