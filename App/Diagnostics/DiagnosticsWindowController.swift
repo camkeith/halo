@@ -1,0 +1,212 @@
+import AppKit
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+import SwiftUI
+
+/// The Diagnostics window (design.md D11): the shared health report, model readiness and the speech status, live
+/// while the window is open, with each row's fix wired to System Settings and the Settings guide, Quit and Reopen
+/// or the model store.
+final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
+    /// A window showing fixed content; the snapshot fixtures and tests use it directly.
+    static func makeWindow(state: DiagnosticsViewState, actions: DiagnosticsActions) -> NSWindow {
+        makeWindow(rootView: DiagnosticsView(state: state, actions: actions))
+    }
+
+    private static func makeWindow(rootView: some View) -> NSWindow {
+        let size = NSSize(
+            width: HaloTokens.Layout.diagnosticsWindowWidth, height: HaloTokens.Layout.diagnosticsWindowHeight)
+        let hosting = NSHostingController(rootView: rootView)
+        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
+        hosting.sizingOptions = []
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
+        window.title = "Halo Diagnostics"
+        // A window created in code is released on close by default, which would break reopening it.
+        window.isReleasedWhenClosed = false
+        window.setContentSize(size)
+        window.contentMinSize = size
+        return window
+    }
+
+    private let live: DiagnosticsLive
+    private let monitor: HealthMonitor
+    private let coordinator: ResourceCoordinator?
+    private let speech: SpeechServiceClient?
+    private var window: NSWindow?
+    private var guide: SettingsGuidePanel?
+    private var liveToken: HealthMonitor.LiveToken?
+    private var speechTask: Task<Void, Never>?
+    /// Typing and hotkey panes opened from a fix; checked again after Halo comes back (D5 "Known caches").
+    private var openedPanes: Set<SystemSettingsPane> = []
+    private var activationObserver: (any NSObjectProtocol)?
+
+    /// How long a check may stay off after Halo comes back before Quit and Reopen is offered (D5 `staleDelay`).
+    private static let staleDelay: Duration = .seconds(3)
+
+    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: SpeechServiceClient?) {
+        self.monitor = monitor
+        self.coordinator = coordinator
+        self.speech = speech
+        live = DiagnosticsLive(monitor: monitor, coordinator: coordinator)
+        super.init()
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkStaleAfterReturn() }
+        }
+    }
+
+    isolated deinit {
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        speechTask?.cancel()
+    }
+
+    func show() {
+        let window = window ?? makeLiveWindow()
+        monitor.refresh()
+        if liveToken == nil { liveToken = monitor.beginLive() }
+        refreshSpeech()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guide?.close()
+        liveToken?.end()
+        liveToken = nil
+        speechTask?.cancel()
+        speechTask = nil
+    }
+
+    private func makeLiveWindow() -> NSWindow {
+        let actions = DiagnosticsActions(
+            fix: { [weak self] id in self?.perform(id) },
+            copyReport: { [weak self] in self?.copyReport() }
+        )
+        let window = Self.makeWindow(rootView: DiagnosticsHost(live: live, actions: actions))
+        window.delegate = self
+        window.center()
+        self.window = window
+        return window
+    }
+
+    /// Asks the speech service for its status now, then once a second while an engine is loading.
+    private func refreshSpeech() {
+        guard let speech, speechTask == nil else { return }
+        speechTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let status = try? await speech.prepare()
+                guard let self else { return }
+                live.speech = status
+                live.speechAnswered = true
+                guard status?.engines.values.contains(.loading) == true else { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            self?.speechTask = nil
+        }
+    }
+
+    private func perform(_ id: String) {
+        guard let fix = DiagnosticsFix(id: id) else { return }
+        switch fix {
+        case .requestMicrophone:
+            Task { [weak self] in
+                _ = await PermissionRequests.microphone()
+                self?.monitor.refresh()
+            }
+        case .open(let pane):
+            if pane == .typing || pane == .inputMonitoring { openedPanes.insert(pane) }
+            let guide = guide ?? SettingsGuidePanel(anchorWindow: window)
+            self.guide = guide
+            guide.show(pane: pane, regime: monitor.report.regime)
+            pane.open()
+            watchGrant(pane)
+        case .quitAndReopen:
+            Relaunch.quitAndReopen()
+        case .install(let model):
+            coordinator?.install(model)
+        }
+    }
+
+    /// Marks the guide Allowed when the check for its pane turns on; the window keeps the monitor polling.
+    private func watchGrant(_ pane: SystemSettingsPane) {
+        guard let guide, guide.pane == pane else { return }
+        if Self.isGranted(pane, monitor.report) {
+            guide.markAllowed()
+            return
+        }
+        withObservationTracking {
+            _ = monitor.report
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchGrant(pane) }
+        }
+    }
+
+    private static func isGranted(_ pane: SystemSettingsPane, _ report: HealthReport) -> Bool {
+        switch pane {
+        case .microphone: report.microphone == .granted
+        case .typing: report.scope != .notGranted
+        case .inputMonitoring: report.hotkeyReady
+        case .keyboard: report.globe == .doNothing
+        case .sound: report.inputDevice != nil
+        }
+    }
+
+    private func copyReport() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(DiagnosticsInputs.reportText(live.inputs), forType: .string)
+    }
+
+    /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
+    private func checkStaleAfterReturn() {
+        let panes = openedPanes.subtracting(live.stale)
+        guard !panes.isEmpty else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.staleDelay)
+            guard let self else { return }
+            monitor.refresh()
+            let report = monitor.report
+            for pane in panes {
+                if !Self.isGranted(pane, report) { live.stale.insert(pane) }
+            }
+        }
+    }
+}
+
+/// What the live window reads; the health report and readiness come from their own observable owners.
+@Observable final class DiagnosticsLive {
+    var speech: SpeechServiceStatus?
+    var speechAnswered = false
+    var stale: Set<SystemSettingsPane> = []
+
+    @ObservationIgnored private let monitor: HealthMonitor
+    @ObservationIgnored private let coordinator: ResourceCoordinator?
+
+    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?) {
+        self.monitor = monitor
+        self.coordinator = coordinator
+    }
+
+    var inputs: DiagnosticsInputs {
+        DiagnosticsInputs(
+            report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
+            speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt)
+    }
+}
+
+private struct DiagnosticsHost: View {
+    let live: DiagnosticsLive
+    let actions: DiagnosticsActions
+
+    var body: some View {
+        DiagnosticsView(state: DiagnosticsInputs.makeState(live.inputs), actions: actions)
+    }
+}

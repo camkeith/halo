@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloModels
+import HaloPlatform
 import HaloUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -8,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
     private var speechClient: SpeechServiceClient?
+    private var healthMonitor: HealthMonitor?
+    private var diagnosticsWindowController: DiagnosticsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -21,7 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
         #endif
-        statusItemController = StatusItemController { [weak self] in self?.showMainWindow() }
+        statusItemController = StatusItemController(
+            openWindow: { [weak self] in self?.showMainWindow() },
+            // Launch gating (task 7.4) routes here to onboarding; until then onboarding counts as complete.
+            openOnboarding: { [weak self] in self?.showMainWindow() },
+            openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+            menuWillShow: { [weak self] in self?.updateStatusItem() }
+        )
         mainWindowController = MainWindowController()
         showMainWindow()
 
@@ -32,6 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // A test host never touches the real model store (add-model-store design.md D3, D11).
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
+        let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
+        healthMonitor = monitor
+        HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
         let coordinator = ResourceCoordinator(store: .live())
         resourceCoordinator = coordinator
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
@@ -92,6 +105,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .ready: "ready"
         case .failed: "failed"
         }
+    }
+
+    /// Help › Halo Diagnostics and the status item's Diagnostics… (D11). A test host has no health monitor.
+    @objc func showDiagnostics(_ sender: Any?) {
+        guard let healthMonitor else { return }
+        let controller =
+            diagnosticsWindowController
+            ?? DiagnosticsWindowController(
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient)
+        diagnosticsWindowController = controller
+        controller.show()
+    }
+
+    /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).
+    private func updateStatusItem() {
+        guard let healthMonitor else { return }
+        healthMonitor.refresh()
+        // Skips and download consent are stored by onboarding (task 7.4 passes them); none are stored yet.
+        let attention = needsAttention(
+            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:], skipped: [],
+            downloadConsent: false)
+        statusItemController?.update(attention: attention, onboardingComplete: true)
     }
 
     private func showMainWindow() {
