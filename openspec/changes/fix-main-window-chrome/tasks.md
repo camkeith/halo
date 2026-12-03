@@ -244,23 +244,23 @@ Conventions for every task:
 
 ## 7. Final checks
 
-- [ ] 7.1 Verify that `make lint && make build && make smoke && make test && make docs-check` exits 0, with:
+- [x] 7.1 Verify that `make lint && make build && make smoke && make test && make docs-check` exits 0, with:
   - no `FAIL` in the smoke output;
   - `make test` passing per the conventions, the three new test cases passed.
 
   Then run `make build && make smoke` again, so the plain product is current.
-- [ ] 7.2 Release contains no snapshot tool (spec "Release binary"; this compiles MLX in Release and takes several minutes). Run `make build CONFIG=Release`. Verify:
+- [x] 7.2 Release contains no snapshot tool (spec "Release binary"; this compiles MLX in Release and takes several minutes). Run `make build CONFIG=Release`. Verify:
   - It exits 0.
   - `otool -L build/DerivedData/Build/Products/Release/Halo.app/Contents/MacOS/Halo | grep -c ScreenCaptureKit` prints `0`.
   - `strings build/DerivedData/Build/Products/Release/Halo.app/Contents/MacOS/Halo | grep -c HaloSnapshotWindows` prints `0`.
   - The Debug counterpart `otool -L $APP/Contents/MacOS/Halo.debug.dylib | grep -c ScreenCaptureKit` prints `1` (the check is meaningful). If the Debug app has no `Halo.debug.dylib`, use the executable and record it.
-- [ ] 7.3 Repository hygiene. Verify:
+- [x] 7.3 Repository hygiene. Verify:
   - `openspec validate fix-main-window-chrome --strict` exits 0.
   - `grep -rn "$(printf '\342\200\224')" openspec/changes/fix-main-window-chrome App AppTests Packages/HaloUI Makefile README.md CLAUDE.md docs/research/00-synthesis.md | wc -l` prints `0`.
   - `git status --short` lists only the paths in proposal.md "Impact" (including `project.yml` for the build-only HaloUI dependency and `openspec/changes/add-app-scaffold/tasks.md`) plus `openspec/changes/fix-main-window-chrome/`. `git diff project.yml` shows only the HaloUI `link: false` entry (and the K7 testability setting only if task 3.1 needed it, recorded).
   - `git status --short | grep -c '\.png'` prints `0`.
   - `pgrep -x Halo` prints nothing.
-- [ ] 7.4 Records. Verify that design.md "Records" has dated lines for tasks 1.1, 2.5, 3.2 and 4.3.
+- [x] 7.4 Records. Verify that design.md "Records" has dated lines for tasks 1.1, 2.5, 3.2 and 4.3.
 
 ## Human checks (owner, not ticked by agents)
 
