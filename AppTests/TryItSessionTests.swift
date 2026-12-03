@@ -1,0 +1,229 @@
+import Foundation
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// Try it's local test (design.md D10) with a fake capture (1 s of zeros), a fake speech service and a test clock
+/// the fake service advances by exactly 50 ms, so the measured latency is exact. No microphone, model or service.
+@Suite @MainActor struct TryItSessionTests {
+    typealias FakeCapture = OnboardingModelTests.FakeCapture
+    typealias FakeSpeech = OnboardingModelTests.FakeSpeech
+
+    @MainActor final class Harness {
+        let clock = TestClock()
+        let capture = FakeCapture()
+        let speech: FakeSpeech
+        var conditions = TryItConditions(
+            microphone: .granted,
+            status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
+        /// False when the model found no usable input device, so it holds no capture.
+        var captureRunning = true
+        private(set) var session: TryItSession!
+
+        init(language: DictationLanguage = .en) {
+            speech = FakeSpeech(clock: clock)
+            let capture = capture
+            session = TryItSession(
+                capture: { [unowned self] in captureRunning ? capture : nil }, transcriber: speech.transcriber,
+                conditions: { [unowned self] in conditions },
+                language: language, clock: clock)
+        }
+    }
+
+    /// Lets the session's tasks run without moving the test clock.
+    private func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    @Test func ultraResultHallmarkShowsTheMeasuredLatency() async {
+        let harness = Harness()
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.appended == 10 })
+        harness.session.toggle()
+        let expected = TryPhase.result(
+            text: "Hello from Halo.", hallmark: "on this Mac · Parakeet Ultra · 0.05 s", caption: nil)
+        #expect(await eventually { harness.session.phase == expected })
+        #expect(harness.speech.finished == 1)
+        #expect(harness.session.fastest == 0.05)
+    }
+
+    @Test func shortKeyHoldIsNotSent() async {
+        let harness = Harness()
+        harness.session.keyDown()
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(150))
+        harness.session.keyUp()
+        #expect(harness.session.phase == .message("Hold the key while you speak."))
+        await settle()
+        #expect(harness.speech.finished == 0)
+    }
+
+    @Test func longKeyHoldIsSent() async {
+        let harness = Harness()
+        harness.session.keyDown()
+        harness.clock.advance(by: .milliseconds(300))
+        harness.session.keyUp()
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    @Test func toggleTwiceTranscribesOnce() async {
+        let harness = Harness()
+        harness.session.toggle()
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: true))
+        harness.session.toggle()
+        #expect(await eventually { if case .result = harness.session.phase { true } else { false } })
+        #expect(harness.speech.finished == 1)
+    }
+
+    @Test func clickOnTheControlRecordsHandsFree() async {
+        let harness = Harness()
+        harness.session.controlDown()
+        harness.clock.advance(by: .milliseconds(100))
+        harness.session.controlUp()
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: true))
+        // The next press stops it; its release does nothing.
+        harness.session.controlDown()
+        harness.session.controlUp()
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    /// A recording stops at the 15 s cap and shows its result (D10).
+    @Test func recordingStopsAtTheCap() async {
+        let harness = Harness()
+        harness.session.toggle()
+        // The meter and the cap both sleep on the test clock.
+        #expect(await eventually { harness.clock.sleepers >= 2 })
+        harness.clock.advance(by: .milliseconds(14_990))
+        await settle()
+        #expect(harness.speech.finished == 0)
+        harness.clock.advance(by: .milliseconds(10))
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect(await eventually { if case .result = harness.session.phase { true } else { false } })
+    }
+
+    /// Key repeats while the control is held (Space repeats) do not restart the recording; the release after
+    /// 2 s sends it once.
+    @Test func repeatedPressesDoNotRestartTheRecording() async {
+        let harness = Harness()
+        harness.session.controlDown()
+        for _ in 0..<5 { harness.session.controlDown() }
+        harness.clock.advance(by: .seconds(2))
+        harness.session.controlUp()
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect(harness.capture.recordings == 1)
+        #expect(harness.speech.requests.count == 1)
+    }
+
+    @Test func cancelSendsNothing() async {
+        let harness = Harness()
+        harness.session.toggle()
+        harness.session.cancel()
+        #expect(harness.session.phase == .ready)
+        await settle()
+        #expect(harness.speech.finished == 0)
+    }
+
+    @Test func emptyTextShowsTheSilenceLine() async {
+        let harness = Harness()
+        harness.speech.transcript.text = "  "
+        harness.session.toggle()
+        harness.session.toggle()
+        #expect(
+            await eventually {
+                harness.session.phase == .message("Halo didn't catch any words. Hold a little longer and speak up.")
+            })
+    }
+
+    @Test func fallbackEngineAddsTheCaption() async {
+        let harness = Harness()
+        harness.conditions.status = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
+        harness.speech.transcript.engine = .appleSpeech
+        harness.session.toggle()
+        harness.session.toggle()
+        let expected = TryPhase.result(
+            text: "Hello from Halo.", hallmark: "on this Mac · Apple Speech · 0.05 s",
+            caption: "Parakeet Ultra is still loading, so Apple Speech wrote this. Try again in a moment.")
+        #expect(await eventually { harness.session.phase == expected })
+    }
+
+    @Test func microphoneNotGrantedNeedsTheMicrophone() {
+        let harness = Harness()
+        harness.conditions.microphone = .notDetermined
+        #expect(harness.session.phase == .microphoneNeeded(denied: false))
+        harness.session.toggle()
+        #expect(harness.capture.recordings == 0)
+        harness.conditions.microphone = .denied
+        #expect(harness.session.phase == .microphoneNeeded(denied: true))
+    }
+
+    /// Microphone allowed but no input device: Try it says so instead of an enabled control that does nothing.
+    @Test func noInputDeviceBlocksTheControl() {
+        let harness = Harness()
+        harness.captureRunning = false
+        #expect(harness.session.phase == .noInputDevice)
+        harness.session.toggle()
+        harness.session.controlDown()
+        #expect(harness.capture.recordings == 0)
+        #expect(harness.session.phase == .noInputDevice)
+        harness.captureRunning = true
+        #expect(harness.session.phase == .ready)
+    }
+
+    @Test func noEngineWhileUltraDownloadsWaits() {
+        let harness = Harness()
+        harness.conditions.status = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
+        harness.conditions.wait = WaitReason.from(
+            ultra: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: .loading)
+        #expect(harness.session.phase == .waitingForModel(.downloading))
+        harness.session.toggle()
+        #expect(harness.capture.recordings == 0)
+    }
+
+    // MARK: Language and Globe (task 8.3)
+
+    @Test func defaultLanguageFollowsTheSystemLanguage() async {
+        #expect(TryItSession.defaultLanguage(for: Locale(identifier: "de_DE")) == .de)
+        #expect(TryItSession.defaultLanguage(for: Locale(identifier: "ja_JP")) == .en)
+        let harness = Harness(language: TryItSession.defaultLanguage(for: Locale(identifier: "de_DE")))
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.language == .de)
+        harness.session.cancel()
+    }
+
+    @Test func choosingALanguageStoresNothing() {
+        let harness = OnboardingModelTests.Harness(step: .tryIt)
+        defer { harness.cleanUp() }
+        let before = harness.progress.defaults.persistentDomain(forName: harness.suiteName) ?? [:]
+        harness.model.actions.setLanguage("fr")
+        #expect(harness.model.state.language == "fr")
+        let after = harness.progress.defaults.persistentDomain(forName: harness.suiteName) ?? [:]
+        #expect(NSDictionary(dictionary: before).isEqual(to: after))
+    }
+
+    @Test func globeLineMatchesTheCopy() {
+        let harness = OnboardingModelTests.Harness(step: .tryIt)
+        defer { harness.cleanUp() }
+        let tail = " Set it to Do Nothing to use Fn with Halo."
+        let cases: [(Int?, String)] = [
+            (nil, "Your Globe key may open Emoji or switch input sources." + tail),
+            (2, "Your Globe key opens Emoji & Symbols." + tail),
+        ]
+        for (value, line) in cases {
+            harness.system.fnUsage = value
+            harness.monitor.refresh()
+            let state = OnboardingModel.makeState(harness.model.inputs)
+            #expect(state.globeLine == line)
+            #expect(state.headline == "Hold Control and Option and say hello.")
+        }
+        harness.system.fnUsage = 0
+        harness.monitor.refresh()
+        let state = OnboardingModel.makeState(harness.model.inputs)
+        #expect(state.globeLine == nil)
+        #expect(state.headline == "Hold Fn and say hello.")
+    }
+}

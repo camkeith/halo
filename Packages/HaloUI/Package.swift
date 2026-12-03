@@ -10,7 +10,7 @@ let package = Package(
     targets: [
         .target(
             name: "HaloUI",
-            resources: [.copy("Resources/Fonts")],
+            resources: [.copy("Resources/Fonts"), .copy("Resources/Brand")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(

@@ -1,0 +1,805 @@
+import Foundation
+
+/// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
+/// one case, one view and one line in the App's flow.
+public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
+    case welcome, microphone, typing, hotkey, tryIt, complete
+}
+
+/// A permission step's state (DESIGN.md "Row states", design.md D5).
+public enum PermissionPhase: String, Sendable, Equatable, CaseIterable {
+    case notRequested, waiting, granted, chosenAppsOnly, denied, stale
+
+    /// The permission row's accessibility value and words.
+    public var valueText: String {
+        switch self {
+        case .notRequested: "Not allowed yet"
+        case .waiting: "Waiting for macOS"
+        case .granted: "Allowed"
+        case .chosenAppsOnly: "Chosen apps only"
+        case .denied: "Not allowed"
+        case .stale: "Not detected yet"
+        }
+    }
+
+    var status: HealthStatus {
+        switch self {
+        case .granted: .ready
+        case .chosenAppsOnly, .denied: .attention
+        case .notRequested, .waiting, .stale: .pending
+        }
+    }
+}
+
+/// The microphone proof after the grant (design.md D10).
+public enum MicrophonePhase: String, Sendable, Equatable, CaseIterable {
+    case listening, heard, noSound, noDevice
+}
+
+/// What the Globe key does on its own; raw values match HaloPlatform's `GlobeKeyAction` (design.md D5, D10).
+public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
+    case doNothing, changeInputSource, emojiAndSymbols, startDictation, systemDefault
+}
+
+/// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness").
+public enum WaitReason: String, Sendable, Equatable, CaseIterable {
+    case notDownloaded, downloading, loading, downloadFailed, engineFailed
+
+    public var line: String {
+        switch self {
+        case .notDownloaded: "The speech model isn't downloaded yet. Download Models gets it from Hugging Face."
+        case .downloading: "Waiting for the speech model to finish downloading."
+        case .loading: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
+        case .downloadFailed: "The speech model didn't download. Try Again starts the download again."
+        case .engineFailed: "Parakeet Ultra couldn't start."
+        }
+    }
+}
+
+/// The Try it step's state (design.md D10, D13).
+public enum TryPhase: Sendable, Equatable {
+    case microphoneNeeded(denied: Bool)
+    /// The Microphone is allowed but no input device is usable, so nothing can record.
+    case noInputDevice
+    case waitingForModel(WaitReason)
+    case ready
+    /// `level` in dBFS, `elapsed` in seconds.
+    case listening(level: Double, elapsed: Double, handsFree: Bool)
+    case writing
+    /// `hallmark` from `hallmark(engine:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra.
+    case result(text: String, hallmark: String, caption: String?)
+    /// One of the three message lines below.
+    case message(String)
+
+    public static let tooShortMessage = "Hold the key while you speak."
+    public static let silenceMessage = "Halo didn't catch any words. Hold a little longer and speak up."
+    public static let failureMessage = "Halo couldn't transcribe that. Try again."
+
+    /// "on this Mac · Parakeet Ultra · 0.07 s": place first, then the engine and the measured seconds.
+    public static func hallmark(engine: String, seconds: Double) -> String {
+        "on this Mac · \(engine) · \(String(format: "%.2f", seconds)) s"
+    }
+
+    public static func fallbackCaption(engine: String) -> String {
+        "Parakeet Ultra is still loading, so \(engine) wrote this. Try again in a moment."
+    }
+
+    /// "0:02.4": minutes, seconds and tenths.
+    public static func timerText(_ elapsed: Double) -> String {
+        let tenths = Int((max(0, elapsed) * 10).rounded(.down))
+        return String(format: "%d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10)
+    }
+}
+
+/// One model on the plate's ledger (design.md D8).
+public struct LedgerRow: Sendable, Equatable, Identifiable {
+    public enum Phase: Sendable, Equatable {
+        case notDownloaded(totalBytes: Int64)
+        case queued(totalBytes: Int64)
+        case downloading(completed: Int64, total: Int64, bytesPerSecond: Double?, secondsLeft: Double?)
+        case verifying
+        case loading
+        case ready(hallmark: String)
+        case failed(message: String)
+    }
+
+    /// The model id, passed back to `retryModel`.
+    public var id: String
+    public var name: String
+    public var phase: Phase
+
+    public init(id: String, name: String, phase: Phase) {
+        self.id = id
+        self.name = name
+        self.phase = phase
+    }
+
+    /// "632.1 MB" (decimal megabytes, one decimal).
+    public static func megabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f MB", Double(bytes) / 1_000_000)
+    }
+
+    /// "0:05", or "1:02:05" past an hour.
+    public static func duration(_ seconds: Double) -> String {
+        let total = Int(max(0, seconds).rounded())
+        let (hours, minutes, secs) = (total / 3600, (total / 60) % 60, total % 60)
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// The Martian Mono status line; nil when the row shows a hallmark or a failure sentence instead.
+    public var statusText: String? {
+        switch phase {
+        case .notDownloaded(let total), .queued(let total): Self.megabytes(total)
+        case .downloading(let completed, let total, _, _):
+            "\(String(format: "%.1f", Double(completed) / 1_000_000)) / \(Self.megabytes(total))"
+        case .verifying: "verifying SHA-256"
+        case .loading: "loading"
+        case .ready, .failed: nil
+        }
+    }
+
+    /// "38.2 MB/s · 0:05 left" once the meter has a rate.
+    public var rateText: String? {
+        guard case .downloading(_, _, let rate?, let left) = phase else { return nil }
+        let speed = String(format: "%.1f MB/s", rate / 1_000_000)
+        guard let left else { return speed }
+        return "\(speed) · \(Self.duration(left)) left"
+    }
+
+    /// The download's fraction, for the 2 pt bar.
+    public var progress: Double? {
+        guard case .downloading(let completed, let total, _, _) = phase, total > 0 else { return nil }
+        return min(1, max(0, Double(completed) / Double(total)))
+    }
+
+    public var accessibilityValue: String {
+        switch phase {
+        case .notDownloaded(let total): "Not downloaded, \(Self.megabytes(total))"
+        case .queued(let total): "Queued, \(Self.megabytes(total))"
+        case .downloading: [statusText, rateText].compactMap { $0 }.joined(separator: ", ")
+        case .verifying: "Verifying SHA-256"
+        case .loading: "Loading"
+        case .ready(let hallmark): hallmark
+        case .failed(let message): message
+        }
+    }
+
+    /// Posted when the row changes to it: download completion and failures.
+    public var announcement: String? {
+        switch phase {
+        case .ready: "\(name) is ready."
+        case .failed(let message): message
+        default: nil
+        }
+    }
+}
+
+/// One line of the Complete step (design.md D13).
+public struct CompletionRow: Sendable, Equatable, Identifiable {
+    public enum Kind: Sendable, Equatable {
+        /// Words with a state glyph.
+        case status(HealthStatus)
+        /// A model's provenance hallmark.
+        case hallmark
+        /// A measured figure in Martian Mono.
+        case figure
+    }
+
+    public var name: String
+    public var value: String
+    public var kind: Kind
+    public var id: String { name }
+
+    public init(name: String, value: String, kind: Kind) {
+        self.name = name
+        self.value = value
+        self.kind = kind
+    }
+}
+
+/// A Try it language (synthesis D25); `id` is the dictation language code.
+public struct LanguageOption: Sendable, Equatable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// Every button the onboarding window can show, with its title (design.md D13).
+public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
+    case getStarted, downloadLater, allowMicrophone, waitingForMacOS, `continue`, openSoundSettings
+    case openSystemSettings, notNow, allowAllApps, keepChosenApps, quitAndReopen, skip, tryAgain, openHalo
+    case holdToTalk, openKeyboardSettings, downloadModels
+
+    public var title: String {
+        switch self {
+        case .getStarted: "Get Started"
+        case .downloadLater: "Download Later"
+        case .allowMicrophone: "Allow Microphone"
+        case .waitingForMacOS: "Waiting for macOS"
+        case .continue: "Continue"
+        case .openSoundSettings: "Open Sound Settings"
+        case .openSystemSettings: "Open System Settings"
+        case .notNow: "Not Now"
+        case .allowAllApps: "Allow All Apps"
+        case .keepChosenApps: "Keep Chosen Apps"
+        case .quitAndReopen: "Quit and Reopen"
+        case .skip: "Skip"
+        case .tryAgain: "Try Again"
+        case .openHalo: "Open Halo"
+        case .holdToTalk: "Hold to Talk"
+        case .openKeyboardSettings: "Open Keyboard Settings"
+        case .downloadModels: "Download Models"
+        }
+    }
+}
+
+/// What the onboarding window shows, as values; the App's pure state builder makes it and the views read only
+/// its computed copy and accessibility strings (design.md D12, D13, D14).
+public struct OnboardingViewState: Sendable, Equatable {
+    public var currentStep: OnboardingStep
+    /// The numbered steps in order (no Welcome or Complete).
+    public var numberedSteps: [OnboardingStep]
+    /// Steps the user passed with Not Now or Skip; the plate never marks them done.
+    public var skippedSteps: Set<OnboardingStep>
+    /// The typing permission's list as the running macOS names it ("Accessibility", "Device Control and Data
+    /// Access" or "System & App Protection Override").
+    public var typingListName: String
+    /// macOS 27.3 and later: typing is System & App Protection Override and Input Monitoring is its own step.
+    public var protectionOverride: Bool
+    /// The name macOS shows in its lists.
+    public var appName: String
+    /// The current permission step's state.
+    public var permission: PermissionPhase
+    public var microphonePhase: MicrophonePhase
+    public var deviceName: String?
+    public var bluetoothInput: Bool
+    /// The microphone step's level in dBFS.
+    public var level: Double
+    public var tryPhase: TryPhase
+    public var languages: [LanguageOption]
+    /// The chosen language's id.
+    public var language: String
+    public var globeKey: GlobeKey
+    public var ledger: [LedgerRow]
+    public var completion: [CompletionRow]
+    /// The written path to the current step's pane (the Settings guide's lines), empty when none applies.
+    public var guideLines: [String]
+    /// The mark's one turn on the window's first appearance in a process (design.md D9).
+    public var animateTurn: Bool
+
+    public init(
+        currentStep: OnboardingStep,
+        numberedSteps: [OnboardingStep],
+        skippedSteps: Set<OnboardingStep> = [],
+        typingListName: String,
+        protectionOverride: Bool = false,
+        appName: String,
+        permission: PermissionPhase = .notRequested,
+        microphonePhase: MicrophonePhase = .listening,
+        deviceName: String? = nil,
+        bluetoothInput: Bool = false,
+        level: Double = -.infinity,
+        tryPhase: TryPhase = .ready,
+        languages: [LanguageOption] = [],
+        language: String = "en",
+        globeKey: GlobeKey = .doNothing,
+        ledger: [LedgerRow] = [],
+        completion: [CompletionRow] = [],
+        guideLines: [String] = [],
+        animateTurn: Bool = false
+    ) {
+        self.currentStep = currentStep
+        self.numberedSteps = numberedSteps
+        self.skippedSteps = skippedSteps
+        self.typingListName = typingListName
+        self.protectionOverride = protectionOverride
+        self.appName = appName
+        self.permission = permission
+        self.microphonePhase = microphonePhase
+        self.deviceName = deviceName
+        self.bluetoothInput = bluetoothInput
+        self.level = level
+        self.tryPhase = tryPhase
+        self.languages = languages
+        self.language = language
+        self.globeKey = globeKey
+        self.ledger = ledger
+        self.completion = completion
+        self.guideLines = guideLines
+        self.animateTurn = animateTurn
+    }
+
+    // MARK: Step index
+
+    /// The plate's name for a numbered step.
+    public func name(of step: OnboardingStep) -> String {
+        switch step {
+        case .welcome: "Welcome"
+        case .microphone: "Microphone"
+        case .typing: typingListName
+        case .hotkey: "Input Monitoring"
+        case .tryIt: "Try it"
+        case .complete: "Complete"
+        }
+    }
+
+    /// 1-based position among the numbered steps, nil for Welcome and Complete.
+    public func number(of step: OnboardingStep) -> Int? {
+        numberedSteps.firstIndex(of: step).map { $0 + 1 }
+    }
+
+    /// Whether a numbered step other than the current one was passed with Not Now or Skip.
+    public func isSkipped(_ step: OnboardingStep) -> Bool {
+        step != currentStep && skippedSteps.contains(step)
+    }
+
+    /// Whether a numbered step is behind the current one and was not skipped.
+    public func isDone(_ step: OnboardingStep) -> Bool {
+        if isSkipped(step) { return false }
+        if currentStep == .complete { return true }
+        guard let index = numberedSteps.firstIndex(of: step), let current = numberedSteps.firstIndex(of: currentStep)
+        else { return false }
+        return index < current
+    }
+
+    /// The step index as one accessibility element: "Step 2 of 4, Accessibility", with the skipped steps named
+    /// ("3 of 4 steps done, Accessibility skipped" on Complete).
+    public var stepIndexLabel: String {
+        let total = numberedSteps.count
+        let skipped = numberedSteps.filter(isSkipped).map { name(of: $0) }
+        let skippedText = skipped.isEmpty ? "" : ", \(skipped.joined(separator: ", ")) skipped"
+        if let number = number(of: currentStep) {
+            return "Step \(number) of \(total), \(name(of: currentStep))\(skippedText)"
+        }
+        let names = numberedSteps.map { name(of: $0) }.joined(separator: ", ")
+        guard currentStep == .complete else { return "\(total) steps: \(names)" }
+        return skipped.isEmpty
+            ? "All \(total) steps done: \(names)" : "\(total - skipped.count) of \(total) steps done\(skippedText)"
+    }
+
+    // MARK: Copy (design.md D13)
+
+    private var microphoneDoesLine: String {
+        "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
+            + "The audio stays on this Mac."
+    }
+
+    private var microphoneShowsProof: Bool {
+        currentStep == .microphone && permission == .granted
+    }
+
+    public var headline: String {
+        switch currentStep {
+        case .welcome:
+            return "Your voice, written on this Mac."
+        case .microphone:
+            switch permission {
+            case .granted:
+                switch microphonePhase {
+                case .noDevice: return "Connect a microphone."
+                case .noSound: return "Halo can't hear anything yet."
+                case .listening, .heard: return "Halo can hear you."
+                }
+            case .denied: return "Halo can't hear you yet."
+            default: return "Let Halo hear you."
+            }
+        case .typing:
+            switch permission {
+            case .granted: return "Halo can type into every app."
+            case .chosenAppsOnly: return "Halo can type into the apps you chose."
+            default: return "Let Halo type for you."
+            }
+        case .hotkey:
+            return permission == .granted ? "Halo can notice the Fn key." : "Let Halo notice the Fn key."
+        case .tryIt:
+            if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
+            if tryPhase == .noInputDevice { return "Connect a microphone." }
+            return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+        case .complete:
+            return "Setup is complete."
+        }
+    }
+
+    public var paragraph: String? {
+        switch currentStep {
+        case .welcome:
+            return "Halo turns speech into text with models that run on your Mac. There's no account, "
+                + "and nothing leaves without asking."
+        case .microphone:
+            switch permission {
+            case .granted:
+                switch microphonePhase {
+                case .noDevice: return "No microphone is connected. Halo picks one up here as soon as you connect it."
+                case .noSound: return "The meter hasn't moved. Check the input in Sound Settings, then say something."
+                case .listening, .heard: return "Say something. The meter moves when Halo hears you."
+                }
+            case .denied:
+                return "Turn on \(appName) under Microphone in System Settings."
+            default:
+                return "Speech becomes text on this Mac, so the microphone is the one permission Halo can't work "
+                    + "without."
+            }
+        case .typing:
+            switch permission {
+            case .granted: return nil
+            case .chosenAppsOnly: return "Elsewhere it copies your words so you can press ⌘V."
+            default:
+                return "Halo types your words into the app you're using. macOS calls this permission "
+                    + "\(typingListName)."
+            }
+        case .hotkey:
+            if permission == .granted { return nil }
+            return protectionOverride
+                ? "Input Monitoring lets Halo start dictation when you hold Fn in any app."
+                : "Typing is off, so Halo needs Input Monitoring to notice when you hold Fn in other apps."
+        case .tryIt:
+            switch tryPhase {
+            case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
+            case .noInputDevice: return "No microphone is connected. Try it is ready as soon as you connect one."
+            case .waitingForModel(let reason): return reason.line
+            case .message(let message): return message
+            case .result: return nil
+            case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
+            }
+        case .complete:
+            return "Here's what's set up on this Mac. Diagnostics shows each of these and how to fix it."
+        }
+    }
+
+    /// The line saying what Halo does and does not do, in `callout` `ink2`.
+    public var doesLine: String? {
+        switch currentStep {
+        case .welcome:
+            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. "
+                + "Setup continues while they download."
+        case .microphone:
+            return permission == .granted ? nil : microphoneDoesLine
+        case .typing:
+            switch permission {
+            case .granted, .chosenAppsOnly: return nil
+            case .stale: return "Already turned it on? macOS applies it after Halo reopens."
+            default:
+                return "Halo uses it to type and to read the text next to your cursor. It never records your screen "
+                    + "or what you type."
+            }
+        case .hotkey:
+            switch permission {
+            case .granted: return nil
+            case .stale: return "Already turned it on? macOS applies it after Halo reopens."
+            default: return "Halo watches only for its shortcut keys. It never records what you type."
+            }
+        case .tryIt:
+            switch tryPhase {
+            case .microphoneNeeded: return microphoneDoesLine
+            case .ready:
+                return globeKey == .doNothing
+                    ? "No Fn key? Hold Control and Option. Or click the button to start and click again to stop."
+                    : "Or click the button to start and click again to stop."
+            default: return nil
+            }
+        case .complete:
+            return nil
+        }
+    }
+
+    /// A smaller note under the does line.
+    public var caption: String? {
+        switch (currentStep, permission) {
+        case (.typing, .notRequested), (.typing, .waiting), (.typing, .denied):
+            return protectionOverride
+                ? "Choose All apps. With Choose Apps, Halo types only into the apps you pick and copies everywhere "
+                    + "else."
+                : "Without it, Halo copies your words and you press ⌘V."
+        case (.typing, .chosenAppsOnly):
+            return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        case (.typing, .granted) where protectionOverride:
+            return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        default:
+            return nil
+        }
+    }
+
+    /// Try it's Globe key advice, while the key's action is not Do Nothing (design.md D10, K7).
+    public var globeLine: String? {
+        guard currentStep == .tryIt, globeKey != .doNothing else { return nil }
+        switch tryPhase {
+        case .ready, .waitingForModel, .message: break
+        default: return nil
+        }
+        let action =
+            switch globeKey {
+            case .changeInputSource: "Your Globe key switches input sources."
+            case .emojiAndSymbols: "Your Globe key opens Emoji & Symbols."
+            case .startDictation: "Your Globe key starts Apple Dictation."
+            case .systemDefault, .doNothing: "Your Globe key may open Emoji or switch input sources."
+            }
+        return "\(action) Set it to Do Nothing to use Fn with Halo."
+    }
+
+    // MARK: Microphone proof (design.md D10)
+
+    /// The input device line, shown after the grant.
+    public var deviceLine: String? {
+        guard microphoneShowsProof, microphonePhase != .noDevice else { return nil }
+        return deviceName
+    }
+
+    public var bluetoothLine: String? {
+        guard microphoneShowsProof, microphonePhase != .noDevice, bluetoothInput else { return nil }
+        return "AirPods and other Bluetooth mics switch to call quality while Halo listens. "
+            + "A wired or built-in mic sounds better."
+    }
+
+    /// "Heard you" or the no-sound line.
+    public var proofLine: String? {
+        guard microphoneShowsProof else { return nil }
+        switch microphonePhase {
+        case .heard: return "Heard you"
+        case .noSound: return "No sound from \(deviceName ?? "this microphone"). Check that it isn't muted."
+        case .listening, .noDevice: return nil
+        }
+    }
+
+    public var showsMicrophoneMeter: Bool {
+        microphoneShowsProof && microphonePhase != .noDevice
+    }
+
+    // MARK: Permission row
+
+    /// The permission the current step is about, nil when the step has none.
+    public var permissionName: String? {
+        switch currentStep {
+        case .microphone: return "Microphone"
+        case .typing: return typingListName
+        case .hotkey: return "Input Monitoring"
+        case .tryIt:
+            if case .microphoneNeeded = tryPhase { return "Microphone" }
+            return nil
+        case .welcome, .complete: return nil
+        }
+    }
+
+    /// The permission row's value ("Allowed", "Waiting for macOS").
+    public var permissionValue: String? {
+        guard permissionName != nil else { return nil }
+        if currentStep == .tryIt, case .microphoneNeeded(let denied) = tryPhase {
+            return (denied ? PermissionPhase.denied : .notRequested).valueText
+        }
+        return permission.valueText
+    }
+
+    public var permissionStatus: HealthStatus {
+        if currentStep == .tryIt, case .microphoneNeeded(let denied) = tryPhase {
+            return denied ? .attention : .pending
+        }
+        return permission.status
+    }
+
+    // MARK: Buttons
+
+    /// The trailing primary button; `.holdToTalk` is the Hold to Talk control.
+    public var primaryButton: OnboardingButton? {
+        switch currentStep {
+        case .welcome:
+            return .getStarted
+        case .microphone:
+            switch permission {
+            case .waiting: return .waitingForMacOS
+            case .granted: return microphonePhase == .noDevice ? .openSoundSettings : .continue
+            case .denied: return .openSystemSettings
+            default: return .allowMicrophone
+            }
+        case .typing, .hotkey:
+            switch permission {
+            case .granted: return .continue
+            case .chosenAppsOnly: return .allowAllApps
+            case .stale: return .quitAndReopen
+            default: return .openSystemSettings
+            }
+        case .tryIt:
+            switch tryPhase {
+            case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
+            case .noInputDevice: return .openSoundSettings
+            case .waitingForModel(.engineFailed), .waitingForModel(.downloadFailed), .message: return .tryAgain
+            case .waitingForModel(.notDownloaded): return .downloadModels
+            case .result: return .continue
+            case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
+            }
+        case .complete:
+            return .openHalo
+        }
+    }
+
+    public var primaryEnabled: Bool {
+        switch primaryButton {
+        case .waitingForMacOS: return false
+        case .holdToTalk:
+            switch tryPhase {
+            case .ready, .listening: return true
+            default: return false
+            }
+        default: return true
+        }
+    }
+
+    /// The leading plain buttons, in order.
+    public var secondaryButtons: [OnboardingButton] {
+        switch currentStep {
+        case .welcome:
+            return [.downloadLater]
+        case .microphone:
+            switch permission {
+            case .waiting: return []
+            case .granted:
+                switch microphonePhase {
+                case .noDevice: return [.continue]
+                case .noSound: return [.openSoundSettings]
+                case .listening, .heard: return []
+                }
+            default: return [.notNow]
+            }
+        case .typing, .hotkey:
+            switch permission {
+            case .granted: return []
+            case .chosenAppsOnly: return [.keepChosenApps]
+            default: return [.notNow]
+            }
+        case .tryIt:
+            switch tryPhase {
+            case .listening, .writing: return []
+            case .result: return [.tryAgain]
+            default: return [.skip]
+            }
+        case .complete:
+            return []
+        }
+    }
+
+    /// A secondary button inside the step body: Open Keyboard Settings under the Globe line while it shows, and Open System Settings under the written path on a stale typing or Input Monitoring
+    /// step (its actions row already holds Quit and Reopen and Not Now).
+    public var inlineButton: OnboardingButton? {
+        if globeLine != nil { return .openKeyboardSettings }
+        if currentStep == .typing || currentStep == .hotkey, permission == .stale { return .openSystemSettings }
+        return nil
+    }
+
+    /// The primary button's title, which the actions row shows: the Hold to Talk control's title, the download
+    /// with its size, or the button's own title.
+    public var primaryTitle: String? {
+        switch primaryButton {
+        case .holdToTalk: holdToTalkTitle
+        case .downloadModels: pendingDownloadTitle ?? OnboardingButton.downloadModels.title
+        default: primaryButton?.title
+        }
+    }
+
+    /// The Hold to Talk control's title: "Stop" while a hands-free recording runs.
+    public var holdToTalkTitle: String {
+        if case .listening(_, _, handsFree: true) = tryPhase { return "Stop" }
+        return OnboardingButton.holdToTalk.title
+    }
+
+    /// The Hold to Talk control's accessibility value: "Recording" while it records, else none.
+    public var holdToTalkValue: String? {
+        if case .listening = tryPhase { return "Recording" }
+        return nil
+    }
+
+    /// The ledger's one download control after Download Later: "Download Models (1.1 GB)". Nil on Welcome, where
+    /// Get Started is the consent, on Try it when the primary already is that download, and when no model waits for
+    /// consent.
+    public var ledgerDownloadTitle: String? {
+        guard currentStep != .welcome, primaryButton != .downloadModels else { return nil }
+        return pendingDownloadTitle
+    }
+
+    /// "Download Models (1.1 GB)" for the models that wait for consent; nil when none does.
+    private var pendingDownloadTitle: String? {
+        let totals = ledger.compactMap { row -> Int64? in
+            if case .notDownloaded(let total) = row.phase { return total }
+            return nil
+        }
+        guard !totals.isEmpty else { return nil }
+        let bytes = totals.reduce(0, +)
+        let size = bytes >= 1_000_000_000 ? String(format: "%.1f GB", Double(bytes) / 1e9) : LedgerRow.megabytes(bytes)
+        return "\(totals.count == 1 ? "Download Model" : "Download Models") (\(size))"
+    }
+
+    // MARK: Announcements (design.md D14)
+
+    /// Posted to VoiceOver when it changes.
+    public var announcement: String? {
+        switch currentStep {
+        case .microphone where microphoneShowsProof:
+            return proofLine ?? headline
+        case .tryIt:
+            switch tryPhase {
+            case .listening: return "Listening"
+            case .writing: return "Writing"
+            case .result(let text, _, _): return text
+            case .message(let message): return message
+            default: return headline
+            }
+        case .typing, .hotkey:
+            return permission == .granted ? "Allowed. \(headline)" : headline
+        default:
+            return headline
+        }
+    }
+}
+
+/// The onboarding window's actions (design.md D12). `primary` and `secondary` are the step's own actions; the
+/// others are named. Defaults do nothing, for fixtures.
+public struct OnboardingActions: Sendable {
+    public var primary: @MainActor @Sendable () -> Void
+    public var secondary: @MainActor @Sendable () -> Void
+    public var notNow: @MainActor @Sendable () -> Void
+    public var keepChosenApps: @MainActor @Sendable () -> Void
+    public var quitAndReopen: @MainActor @Sendable () -> Void
+    public var openKeyboardSettings: @MainActor @Sendable () -> Void
+    public var openSoundSettings: @MainActor @Sendable () -> Void
+    public var controlDown: @MainActor @Sendable () -> Void
+    public var controlUp: @MainActor @Sendable () -> Void
+    public var toggleRecording: @MainActor @Sendable () -> Void
+    public var cancelRecording: @MainActor @Sendable () -> Void
+    public var tryAgain: @MainActor @Sendable () -> Void
+    public var retryModel: @MainActor @Sendable (String) -> Void
+    /// The ledger's Download Models control and Try it's Download Models primary.
+    public var downloadModels: @MainActor @Sendable () -> Void
+    public var setLanguage: @MainActor @Sendable (String) -> Void
+
+    public init(
+        primary: @escaping @MainActor @Sendable () -> Void = {},
+        secondary: @escaping @MainActor @Sendable () -> Void = {},
+        notNow: @escaping @MainActor @Sendable () -> Void = {},
+        keepChosenApps: @escaping @MainActor @Sendable () -> Void = {},
+        quitAndReopen: @escaping @MainActor @Sendable () -> Void = {},
+        openKeyboardSettings: @escaping @MainActor @Sendable () -> Void = {},
+        openSoundSettings: @escaping @MainActor @Sendable () -> Void = {},
+        controlDown: @escaping @MainActor @Sendable () -> Void = {},
+        controlUp: @escaping @MainActor @Sendable () -> Void = {},
+        toggleRecording: @escaping @MainActor @Sendable () -> Void = {},
+        cancelRecording: @escaping @MainActor @Sendable () -> Void = {},
+        tryAgain: @escaping @MainActor @Sendable () -> Void = {},
+        retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        downloadModels: @escaping @MainActor @Sendable () -> Void = {},
+        setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+    ) {
+        self.primary = primary
+        self.secondary = secondary
+        self.notNow = notNow
+        self.keepChosenApps = keepChosenApps
+        self.quitAndReopen = quitAndReopen
+        self.openKeyboardSettings = openKeyboardSettings
+        self.openSoundSettings = openSoundSettings
+        self.controlDown = controlDown
+        self.controlUp = controlUp
+        self.toggleRecording = toggleRecording
+        self.cancelRecording = cancelRecording
+        self.tryAgain = tryAgain
+        self.retryModel = retryModel
+        self.downloadModels = downloadModels
+        self.setLanguage = setLanguage
+    }
+
+    /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.
+    @MainActor public func perform(_ button: OnboardingButton, asPrimary: Bool) {
+        switch button {
+        case .notNow, .skip: notNow()
+        case .keepChosenApps: keepChosenApps()
+        case .quitAndReopen: quitAndReopen()
+        case .openSoundSettings: openSoundSettings()
+        case .openKeyboardSettings: openKeyboardSettings()
+        case .tryAgain: tryAgain()
+        case .holdToTalk: toggleRecording()
+        case .downloadModels: downloadModels()
+        case .waitingForMacOS: break
+        default: asPrimary ? primary() : secondary()
+        }
+    }
+}

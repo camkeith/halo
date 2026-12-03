@@ -11,9 +11,12 @@ enum MainMenu {
                 item("Zoom", #selector(NSWindow.performZoom(_:))),
             ])
         NSApp.windowsMenu = windowMenu
+        // The app delegate answers this action at the end of the responder chain (add-permissions-onboarding D11).
+        let helpMenu = menu("Help", [item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:)))])
+        NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        for submenu in [appMenu(), editMenu(), viewMenu(), windowMenu] {
+        for submenu in [appMenu(), editMenu(), viewMenu(), windowMenu, helpMenu] {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)

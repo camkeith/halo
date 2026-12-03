@@ -5,14 +5,14 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 ## Manifest
 
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloUI`, targets `HaloUI` and `HaloUITests`. Warnings are errors.
-- No package dependencies. Resources: `Resources/Fonts` copied as is (`Bundle.module`).
+- No package dependencies. Resources: `Resources/Fonts` and `Resources/Brand` copied as is (`.copy`, `Bundle.module`).
 - Linked by `Halo.app` only; the XPC services do not link it.
 
 ## Public types that exist today
 
 | Type | File | Role |
 |---|---|---|
-| `HaloTokens` (`Color`, `Spacing`, `Radius`, `Layout`, `Typography`) | `Sources/HaloUI/Generated/Tokens.swift` | every token value, generated from `tokens.json` |
+| `HaloTokens` (`Color`, `Spacing`, `Radius`, `Layout`, `Onboarding`, `Motion`, `Typography`) | `Sources/HaloUI/Generated/Tokens.swift` | every token value, generated from `tokens.json`. `Onboarding`: `windowWidth` 760, `windowHeight` 520, `plateWidth` 280. `Motion` (seconds): `stamp`, `quick`, `land`, `drawOn`, `snap`, `turn`, `reduceMotionFade`, `liveAttack`, `liveRelease`. `Layout` adds `diagnosticsWindowWidth` 640, `diagnosticsWindowHeight` 560 and `settingsGuideWidth` 320 |
 | `Face` | `Sources/HaloUI/Generated/Tokens.swift` | `archivo`, `martianMono`, `sfPro`, `newYork` |
 | `ColorToken` | `Sources/HaloUI/ColorToken.swift` | light, dark and optional High Contrast sRGB values; `nsColor` and `color` resolve per appearance |
 | `TypeStyle` | `Sources/HaloUI/TypeStyle.swift` | face, size, line height, weight or variation axes, tracking, text style |
@@ -20,19 +20,32 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 | `View.haloTextStyle(_:)` | `Sources/HaloUI/HaloFonts.swift` | applies a type style's font, tracking and line height |
 | `MainWindowView` | `Sources/HaloUI/MainWindowView.swift` | `NavigationSplitView` with a Home row and the empty state; minimum size from `HaloTokens.Layout.mainWindowWidthMin` and `mainWindowHeightMin` |
 | `EmptyStateView` | `Sources/HaloUI/EmptyStateView.swift` | top-leading empty detail column in a scroll view; `ground` runs under the sidebar and the toolbar |
+| `HaloBrand` | `Sources/HaloUI/HaloBrand.swift` | `glossyMark` (the always-dark onboarding plate only) and `smallMark(dark:)`, loaded as vector images (`NSImage(contentsOf:)`) from `Resources/Brand/`: byte copies of `Design/Brand/logo/halo-mark.svg`, `halo-mark-small.svg` and `halo-mark-small-on-light.svg` |
+| `HallmarkView` | `Sources/HaloUI/HallmarkView.swift` | the provenance hallmark: 20 pt cartouche, small mark, text in Martian Mono `goldInk`, place first; lands with the stamp (a fade under Reduce Motion); `compact: true` drops the mark and condenses the face for the plate's ledger; reads as its text |
+| `LevelMeterView` | `Sources/HaloUI/LevelMeterView.swift` | `init(level:)`: 40 ticks from -60 to 0 dBFS, lit `goldInk` (it shows only while Halo captures), 1 s peak hold, Martian Mono scale labels; accessibility value is the level rounded to 5 dB ("Below -60 dB" under the floor), updated at most twice a second |
+| `HaloButtonStyle` | `Sources/HaloUI/HaloButtonStyle.swift` | `primary` (graphite), `secondary` (surface with `border`), `plain`; three sizes; labels never truncate; focus is the system ring |
+| `HealthStatus`, `StatusGlyph` | `Sources/HaloUI/StatusGlyph.swift` | `ready` (success), `attention` (warning), `problem` (error), `info`, `pending` (ink-3); never gold |
+| `OnboardingView`, `PlateView` | `Sources/HaloUI/Onboarding/` | the 760 by 520 onboarding content: the plate (Lydite in both appearances, inset 12 pt from the leading and bottom edges and 12 pt below the 28 pt titlebar, xl radius, fixed-seed grain, the glossy mark that turns once on first run, the step index with done, skipped and upcoming looks, the model ledger with one Download Models control after Download Later) and the column (one full-column `ScrollView` painting `ground` under the safe areas, the actions row pinned with `safeAreaInset`); the step bodies are in `Onboarding/Steps/` (permission, microphone, Try it, complete) |
+| `OnboardingViewState`, `OnboardingActions` | `Sources/HaloUI/Onboarding/OnboardingViewState.swift` | the value state every onboarding view reads, and the action closures. With `OnboardingStep` (`welcome`, `microphone`, `typing`, `hotkey`, `tryIt`, `complete`), `PermissionPhase` (`valueText`: "Not allowed yet", "Waiting for macOS", "Allowed", "Chosen apps only", "Not allowed", "Not detected yet"), `MicrophonePhase`, `GlobeKey`, `WaitReason` (the D10 waiting lines), `TryPhase` (`hallmark(engine:seconds:)`, `fallbackCaption(engine:)`, `timerText`), `LedgerRow`, `CompletionRow`, `LanguageOption` and `OnboardingButton` (the D13 titles) |
+| `SettingsGuideView` | `Sources/HaloUI/Onboarding/SettingsGuideView.swift` | the Settings guide content: title, the numbered written path, the closing "If Settings shows another page, close any open sheet." line, "Waiting for macOS" or "Allowed" with Back to Halo, and Close; the App's `NSPanel` draws the shadow |
+| `DiagnosticsView`, `DiagnosticsViewState`, `DiagnosticsActions` | `Sources/HaloUI/Diagnostics/` | sections of rows (name, glyph and words, a ready model's `hallmark`, consequence, at most one `Fix`), one scroll view painting `ground` under the safe areas, and a pinned footer with "Checked at" in Martian Mono and Copy Report |
 
 Fonts: `Archivo[wdth,wght].ttf` and `MartianMono[wdth,wght].ttf` with `OFL-Archivo.txt` and `OFL-MartianMono.txt` (SIL OFL 1.1). Smoke check 8 verifies their SHA-256 in the built app. SF Pro and New York come from the system and are never bundled.
 
-Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`. The main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, with `HaloUI` a build-only `link: false` dependency of the test target); its capture test needs an awake, unlocked GUI session and is skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`.
+Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`, `HaloBrandTests` (the three marks load as SVG image reps) and `OnboardingViewStateTests` with `DiagnosticsViewStateTests` (every D13 headline and primary title, the accessibility strings, and a sweep of states for TODO text, forbidden trust copy and em dashes). The main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, with `HaloUI` a build-only `link: false` dependency of the test target); its capture test needs an awake, unlocked GUI session and is skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`.
 
 ## Rules
 
 - `Sources/HaloUI/Generated/Tokens.swift` is generated by `Scripts/gen-design.py` (`make design`). Never edit it by hand; change `Design/System/tokens.json` and regenerate. `make lint` runs `gen-design.py --check` and fails if it is out of date. The same script writes the app's `AccentColor` asset.
 - Lint guard 3 (`literalColors`): no literal colors (component initializers, `#colorLiteral`, six-digit hex) in `App` or `Packages/HaloUI/Sources`. Only `Generated/Tokens.swift` and `ColorToken.swift` are exempt; tests are not scanned. Use `HaloTokens.Color`.
 - Gold (`goldInk`, `goldWash`, `markLight`, `markShadow`) means only "listening" or "provenance". Interaction and emphasis are graphite. No glow, shimmer or pulse.
+- Views take value states and action closures, never live objects, so tests and snapshot fixtures build them from fixed values.
+- Accessibility strings are state (add-permissions-onboarding D14): each step's `headline` (header trait), `stepIndexLabel` ("Step 2 of 4, Accessibility"), `primaryTitle` (the actions row's primary, Hold to Talk included), `secondaryButtons` titles, `permissionValue` and `announcement`, the ledger rows' `accessibilityValue` and `announcement`, and the Diagnostics rows' `accessibilityLabel` and `accessibilityValue` are computed properties that the views only read, and `HaloUITests` test them. The meter's value is `LevelMeterView.accessibilityValue(for:)`, which the meter itself applies at most twice a second. SwiftUI builds no accessibility tree without an assistive client, so there is no tree-walk test.
+- Lint guard 7 (`brandCopies`, `Scripts/lint-guards.sh`, run by `make lint`): every file in `Resources/Brand/` is a byte copy of its `Design/Brand/logo/` source (`cmp`). Change the source, then copy it.
+- Motion comes from `HaloTokens.Motion`; under Reduce Motion every transform becomes a `reduceMotionFade` opacity change and the mark does not turn.
 - Lint guard 5 (`mlConfinement`): HaloUI never imports MLX or FluidAudio.
 - Column views (fix-main-window-chrome D3): a detail or content column view owns one scroll view that fills the column (SwiftUI `ScrollView`, `List`, `Table`, or a TextKit 2 `NSTextView` in its `NSScrollView`), paints `ground` with `ignoresSafeAreaEdges: .all` so it runs under the floating sidebar and the toolbar, keeps text and controls inside the safe area with the DESIGN.md content inset, and never wraps another view's scroll view in a second one. In the main window, never hide a band with titlebar-separator, toolbar-style, toolbar-background or custom blur code.
-- Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift` with fixed content only, never user data. The target fails unless every window was key, so the PNGs show the active glass and graphite selection.
+- Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift` with fixed content only, never user data. The target fails unless every window was key, so the PNGs show the active glass and graphite selection; a non-activating panel (the Settings guide) logs `key=panel` and is exempt.
 - Never commit Apple icons or other third-party assets; the repository is public.
 
 ## Build and test
@@ -48,5 +61,5 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTest
 
 ## Planned
 
-- (planned) The floating bar renderer and live ribbon meter (`add-floating-bar`), and the notch island (`add-notch-island`, proposed).
-- (planned) `ReadingStyle`, transcript, meeting detail, library view modes, Ask, and onboarding views, as specified in DESIGN.md.
+- (planned) The floating bar renderer and live ribbon meter (`add-floating-bar`), which also adds the ribbon draw-on to the onboarding plate, and the notch island (`add-notch-island`, proposed).
+- (planned) `ReadingStyle`, transcript, meeting detail, library view modes and Ask, as specified in DESIGN.md. The onboarding views exist.

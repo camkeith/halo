@@ -1,0 +1,240 @@
+import AppKit
+import SwiftUI
+
+/// The onboarding window's leading plate (design.md D9): Lydite stone with a fixed grain in both appearances,
+/// inset 12 pt from the leading and bottom edges and starting 12 pt below the 28 pt titlebar (so the window
+/// buttons sit on the ground, clear of its corner), with the xl radius, holding the glossy mark, the step index
+/// and the model ledger (D8).
+public struct PlateView: View {
+    private let state: OnboardingViewState
+    private let actions: OnboardingActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turn: Double
+
+    @MainActor private static let glossyMark = HaloBrand.glossyMark
+    /// The window's titlebar band, which holds the close and minimize buttons.
+    private static let titlebarHeight: CGFloat = 28
+
+    public init(state: OnboardingViewState, actions: OnboardingActions) {
+        self.state = state
+        self.actions = actions
+        // The turn starts upside down and lands upright, so the still mark is the same with or without it.
+        _turn = State(initialValue: state.animateTurn ? -180 : 0)
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            if let mark = Self.glossyMark {
+                Image(nsImage: mark)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 96, height: 96)
+                    .rotationEffect(.degrees(turn))
+                    .accessibilityHidden(true)
+                    .padding(.top, HaloTokens.Spacing.xl)
+            }
+            StepIndexView(state: state)
+                .padding(.top, HaloTokens.Spacing.xl3)
+            Spacer(minLength: HaloTokens.Spacing.lg)
+            LedgerView(rows: state.ledger, downloadTitle: state.ledgerDownloadTitle, actions: actions)
+        }
+        .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            ZStack {
+                // Lydite `surface`, one step above the dark ground, so the plate keeps its edge in dark appearance.
+                shape.fill(HaloTokens.Color.surface.color)
+                GrainView().clipShape(shape)
+            }
+        }
+        .padding([.leading, .bottom], HaloTokens.Spacing.md)
+        .padding(.top, Self.titlebarHeight + HaloTokens.Spacing.md)
+        .environment(\.colorScheme, .dark)
+        .onAppear {
+            guard turn != 0 else { return }
+            if reduceMotion {
+                turn = 0
+            } else {
+                withAnimation(.easeInOut(duration: HaloTokens.Motion.turn)) { turn = 0 }
+            }
+        }
+    }
+}
+
+/// Fine stone grain: fixed-seed specks in `ink` at 3 percent, identical on every draw (DESIGN.md "Onboarding").
+private struct GrainView: View {
+    var body: some View {
+        Canvas { context, size in
+            var generator = SplitMix64(seed: 0x4841_4C4F)
+            var specks = Path()
+            let count = Int(size.width * size.height / 12)
+            for _ in 0..<count {
+                let x = Double(generator.next() % 10_000) / 10_000 * size.width
+                let y = Double(generator.next() % 10_000) / 10_000 * size.height
+                let side = generator.next() % 3 == 0 ? 1.5 : 1.0
+                specks.addRect(CGRect(x: x, y: y, width: side, height: side))
+            }
+            context.fill(specks, with: .color(HaloTokens.Color.ink.color.opacity(0.03)))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A small deterministic generator, so the grain never changes between draws or launches.
+private struct SplitMix64 {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+        state = seed
+    }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// One 24 pt row per numbered step: the numeral in Martian Mono (the success glyph once done, a dash in ink-3
+/// once skipped) and the name. The whole index is one accessibility element reading `stepIndexLabel`.
+private struct StepIndexView: View {
+    let state: OnboardingViewState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(state.numberedSteps, id: \.self) { step in
+                let current = step == state.currentStep
+                let done = state.isDone(step)
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                    Group {
+                        if done {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(HaloTokens.Color.success.color)
+                        } else if state.isSkipped(step) {
+                            Image(systemName: "minus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
+                        } else {
+                            Text("\(state.number(of: step) ?? 0)")
+                                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                                .foregroundStyle((current ? HaloTokens.Color.ink : HaloTokens.Color.ink3).color)
+                        }
+                    }
+                    .frame(width: 14, alignment: .leading)
+                    Text(state.name(of: step))
+                        .haloTextStyle(current ? HaloTokens.Typography.headline : HaloTokens.Typography.callout)
+                        .foregroundStyle(
+                            (current ? HaloTokens.Color.ink : done ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3)
+                                .color
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 24)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(state.stepIndexLabel)
+    }
+}
+
+/// The model ledger at the bottom of the plate (design.md D8), with one download control for the models that
+/// wait for consent after Download Later.
+private struct LedgerView: View {
+    let rows: [LedgerRow]
+    let downloadTitle: String?
+    let actions: OnboardingActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+            ForEach(rows) { row in
+                LedgerRowView(row: row, actions: actions)
+            }
+            if let downloadTitle {
+                Button(downloadTitle) { actions.downloadModels() }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
+        }
+    }
+}
+
+private struct LedgerRowView: View {
+    let row: LedgerRow
+    let actions: OnboardingActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                    Text(row.name)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                    if let status = row.statusText {
+                        Text(status)
+                            .haloTextStyle(HaloTokens.Typography.monoMeta)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.name)
+                .accessibilityValue(row.accessibilityValue)
+                Spacer(minLength: HaloTokens.Spacing.sm)
+                button
+            }
+            switch row.phase {
+            case .ready(let hallmark):
+                HallmarkView(text: hallmark, compact: true)
+            case .failed(let message):
+                Text(message)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            default:
+                EmptyView()
+            }
+            if let progress = row.progress {
+                ProgressBar(fraction: progress)
+            }
+            if let rate = row.rateText {
+                Text(rate)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: row.announcement) { _, announcement in
+            if let announcement { AccessibilityNotification.Announcement(announcement).post() }
+        }
+    }
+
+    @ViewBuilder private var button: some View {
+        switch row.phase {
+        case .failed:
+            Button(OnboardingButton.tryAgain.title) { actions.retryModel(row.id) }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// The 2 pt download bar: `sunken` track, `graphite` fill (never gold).
+private struct ProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(HaloTokens.Color.sunken.color)
+                Rectangle().fill(HaloTokens.Color.graphite.color).frame(width: proxy.size.width * fraction)
+            }
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
+    }
+}

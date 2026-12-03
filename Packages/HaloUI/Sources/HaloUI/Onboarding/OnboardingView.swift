@@ -1,0 +1,151 @@
+import SwiftUI
+
+/// The onboarding window's content (design.md D9): the plate in the leading `plateWidth`, and a column that owns
+/// one scroll view painting `ground` under the safe areas, with the actions row pinned below it. Every string
+/// comes from the state's computed copy (D13, D14).
+public struct OnboardingView: View {
+    private let state: OnboardingViewState
+    private let actions: OnboardingActions
+
+    public init(state: OnboardingViewState, actions: OnboardingActions) {
+        self.state = state
+        self.actions = actions
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            PlateView(state: state, actions: actions)
+                .frame(width: HaloTokens.Onboarding.plateWidth)
+            OnboardingColumn(state: state, actions: actions)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .ignoresSafeArea()
+    }
+}
+
+private struct OnboardingColumn: View {
+    let state: OnboardingViewState
+    let actions: OnboardingActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The column's content inset (design.md D9).
+    private static let side = HaloTokens.Spacing.xl4
+    private static let top: CGFloat = 56
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                content
+                    .id(state.currentStep)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
+                    )
+            }
+            .padding(.horizontal, Self.side)
+            .padding(.top, Self.top)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .animation(
+                .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                value: state.currentStep
+            )
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ActionsRow(state: state, actions: actions)
+        }
+        .onChange(of: state.announcement) { _, announcement in
+            if let announcement { AccessibilityNotification.Announcement(announcement).post() }
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(state.headline)
+                .haloTextStyle(HaloTokens.Typography.display)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let paragraph = state.paragraph {
+                Text(paragraph)
+                    .haloTextStyle(HaloTokens.Typography.body)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, HaloTokens.Spacing.lg)
+            }
+            if let doesLine = state.doesLine {
+                Text(doesLine)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, HaloTokens.Spacing.md)
+            }
+            if let caption = state.caption {
+                Text(caption)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, HaloTokens.Spacing.sm)
+            }
+            stepBody
+                .padding(.top, HaloTokens.Spacing.lg)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var stepBody: some View {
+        switch state.currentStep {
+        case .welcome: EmptyView()
+        case .microphone: MicrophoneStepBody(state: state)
+        case .typing, .hotkey: PermissionStepBody(state: state, actions: actions)
+        case .tryIt: TryItStepBody(state: state, actions: actions)
+        case .complete: CompleteStepBody(rows: state.completion)
+        }
+    }
+}
+
+/// The actions row, pinned below the scrolling content (design.md D9): plain secondary buttons leading, the
+/// primary trailing with Return. No step binds Esc, so Esc never skips (D14).
+private struct ActionsRow: View {
+    let state: OnboardingViewState
+    let actions: OnboardingActions
+
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            ForEach(state.secondaryButtons, id: \.self) { button in
+                Button(button.title) { actions.perform(button, asPrimary: false) }
+                    .buttonStyle(HaloButtonStyle(.plain, size: .large))
+            }
+            Spacer(minLength: HaloTokens.Spacing.md)
+            if let primary = state.primaryButton, let title = state.primaryTitle {
+                if primary == .holdToTalk {
+                    HoldToTalkButton(
+                        title: title, value: state.holdToTalkValue, enabled: state.primaryEnabled,
+                        listening: state.isListening, actions: actions)
+                } else {
+                    Button(title) { actions.perform(primary, asPrimary: true) }
+                        .buttonStyle(HaloButtonStyle(.primary, size: .large))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!state.primaryEnabled)
+                }
+            }
+        }
+        // The plain buttons' own 16 pt padding lines their labels up with the column's 48 pt inset.
+        .padding(.leading, HaloTokens.Spacing.xl3)
+        .padding(.trailing, HaloTokens.Spacing.xl4)
+        .padding(.top, HaloTokens.Spacing.md)
+        .padding(.bottom, HaloTokens.Spacing.xl2)
+        .background(HaloTokens.Color.ground.color)
+    }
+}
+
+extension OnboardingViewState {
+    var isListening: Bool {
+        if currentStep == .tryIt, case .listening = tryPhase { return true }
+        return false
+    }
+}

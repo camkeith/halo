@@ -1,13 +1,21 @@
 import AppKit
 import HaloCore
 import HaloModels
+import HaloPlatform
 import HaloUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
+    /// The onboarding model installs; outlives the onboarding window (design.md D8).
+    private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    private var healthMonitor: HealthMonitor?
+    private var diagnosticsWindowController: DiagnosticsWindowController?
+    private var onboardingWindowController: OnboardingWindowController?
+    private var onboardingModel: OnboardingModel?
+    private let progress = OnboardingProgress(defaults: .standard)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -18,25 +26,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
             // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
             if WindowSnapshot.runIfRequested() { return }
+            // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
+            if PermissionProbe.runIfRequested() { return }
         #endif
-        statusItemController = StatusItemController { [weak self] in self?.showMainWindow() }
-        mainWindowController = MainWindowController()
-        showMainWindow()
+        statusItemController = StatusItemController(
+            openWindow: { [weak self] in self?.showMainWindow() },
+            openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
+            openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+            menuWillShow: { [weak self] in self?.updateStatusItem() }
+        )
 
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
         Task {
             _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
         }
 
-        // A test host never touches the real model store (add-model-store design.md D3, D11).
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            showMainWindow()
+            return
+        }
+        // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
+        let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
+        healthMonitor = monitor
+        HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
         let coordinator = ResourceCoordinator(store: .live())
         resourceCoordinator = coordinator
+        let installs = OnboardingInstalls(installer: coordinator)
+        onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
+
+        // Onboarding replaces the main window until it is complete, at the saved step (D12).
+        let launch = LaunchRoute.decide(progress: progress)
+        switch launch.route {
+        case .mainWindow:
+            showMainWindow()
+        case .onboarding:
+            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech)
+            onboarding.show()
+        }
+        updateStatusItem()
+
         Task {
             await coordinator.refresh()
+            // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
+            // resuming from the bytes kept in staging (D8).
+            if launch.resumeInstalls { installs.start() }
             #if DEBUG
                 // Debug trigger: launch arguments only, so a persisted default never starts a download.
                 let arguments = ProcessInfo.processInfo.arguments
@@ -79,8 +116,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showMainWindow()
+        if let onboardingWindowController {
+            onboardingWindowController.show()
+        } else {
+            showMainWindow()
+        }
         return true
+    }
+
+    /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
+    private func makeOnboarding(
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient
+    ) -> OnboardingWindowController {
+        let guide = SettingsGuidePanel(anchorWindow: nil)
+        let model = OnboardingModel(
+            progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
+            makeCapture: { MicrophoneCapture() }, installs: installs,
+            prepare: { try await speech.prepare() }, transcriber: .live(speech))
+        let controller = OnboardingWindowController(model: model)
+        guide.anchorWindow = controller.window
+        model.onComplete = { [weak self] in self?.finishOnboarding() }
+        onboardingModel = model
+        onboardingWindowController = controller
+        return controller
+    }
+
+    private func finishOnboarding() {
+        onboardingWindowController?.close()
+        onboardingWindowController = nil
+        onboardingModel = nil
+        updateStatusItem()
+        showMainWindow()
     }
 
     private static func stateName(_ state: SpeechEngineState) -> String {
@@ -92,8 +158,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Help › Halo Diagnostics and the status item's Diagnostics… (D11). A test host has no health monitor.
+    @objc func showDiagnostics(_ sender: Any?) {
+        guard let healthMonitor else { return }
+        let controller =
+            diagnosticsWindowController
+            ?? DiagnosticsWindowController(
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient)
+        diagnosticsWindowController = controller
+        controller.show()
+    }
+
+    /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).
+    private func updateStatusItem() {
+        guard let healthMonitor else { return }
+        healthMonitor.refresh()
+        let attention = needsAttention(
+            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
+            skipped: progress.skipped, downloadConsent: progress.downloadConsent)
+        statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
+    }
+
+    /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
-        mainWindowController?.show()
+        let controller = mainWindowController ?? MainWindowController()
+        mainWindowController = controller
+        controller.show()
         NSApp.activate()
     }
 }

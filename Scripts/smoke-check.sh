@@ -183,4 +183,12 @@ for b in "$APP" "$SPEECH" "$LLM"; do
 done
 report 13 signing-identity "$p"
 
+# 14. The microphone works under the Hardened Runtime: the signed entitlements hold audio-input and
+# Info.plist explains the request (add-permissions-onboarding D17).
+p=""
+ents=$(codesign -d --entitlements :- "$APP" 2>/dev/null)
+grep -qF 'com.apple.security.device.audio-input' <<< "$ents" || p+="entitlement com.apple.security.device.audio-input missing; "
+[ -n "$(plist "$APP" NSMicrophoneUsageDescription)" ] || p+="NSMicrophoneUsageDescription empty; "
+report 14 microphone "$p"
+
 exit "$failed"

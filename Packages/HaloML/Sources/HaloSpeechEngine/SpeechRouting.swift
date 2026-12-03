@@ -1,30 +1,9 @@
 import FluidAudio
 import HaloCore
 
-/// Which engine serves a language, evaluated once at `beginSession` (add-speech-service D4). There is no detection:
-/// every session names its language.
+/// The Apple locale and the FluidAudio hint per language. The engine table itself is
+/// `SpeechServiceStatus.engine(for:ultra:v2:appleLanguages:)` in `HaloCore` (add-permissions-onboarding D3).
 public enum SpeechRouting {
-    /// The D4 table: English falls Ultra, v2, Apple; de, fr, es, pt, it fall Ultra, Apple; the other Ultra languages
-    /// have only Ultra; ja and zh have only Apple. Nil means `noEngine`.
-    public static func engine(
-        for language: DictationLanguage, ultra: SpeechEngineState, v2: SpeechEngineState,
-        appleLanguages: Set<DictationLanguage>
-    ) -> SpeechEngineID? {
-        let apple: SpeechEngineID? = appleLanguages.contains(language) ? .appleSpeech : nil
-        switch language {
-        case .en:
-            if ultra == .ready { return .ultra }
-            if v2 == .ready { return .parakeetV2 }
-            return apple
-        case .de, .fr, .es, .pt, .it:
-            return ultra == .ready ? .ultra : apple
-        case .ja, .zh:
-            return apple
-        default:
-            return ultra == .ready ? .ultra : nil
-        }
-    }
-
     /// The one Apple `SpeechTranscriber` locale per language; nil where Halo has no Apple fallback.
     public static func appleLocaleIdentifier(for language: DictationLanguage) -> String? {
         switch language {

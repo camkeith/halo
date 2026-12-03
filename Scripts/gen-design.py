@@ -138,6 +138,23 @@ def swift_source(tokens):
                     layout.append((camel(key) + sub[:1].upper() + sub[1:], subvalue))
     out += numeric_enum("Layout", layout)
 
+    onboarding = tokens["onboarding"]
+    out += numeric_enum("Onboarding", [
+        ("windowWidth", onboarding["window"][0]),
+        ("windowHeight", onboarding["window"][1]),
+        ("plateWidth", onboarding["plateWidth"]),
+    ])
+
+    motion = tokens["motion"]
+    seconds = [(camel(k), v) for k, v in motion["durations"].items()]
+    seconds += [("liveAttack", motion["live"]["attackMs"]), ("liveRelease", motion["live"]["releaseMs"])]
+    out.append("    public enum Motion {")
+    for key, ms in sorted(seconds):
+        if not is_number(ms):
+            fail("motion %s: not a number: %r" % (key, ms))
+        out.append("        public static let %s: Double = %s" % (key, repr(ms / 1000)))
+    out.append("    }")
+
     out.append("    public enum Typography {")
     styles = tokens["typography"]["styles"]
     for key in sorted(styles, key=camel):

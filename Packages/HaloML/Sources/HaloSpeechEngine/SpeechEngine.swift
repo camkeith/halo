@@ -102,7 +102,7 @@ public actor SpeechEngine {
     }
 
     private func route(_ language: DictationLanguage) -> SpeechEngineID? {
-        SpeechRouting.engine(
+        SpeechServiceStatus.engine(
             for: language, ultra: states[.ultra] ?? .notInstalled, v2: states[.parakeetV2] ?? .notInstalled,
             appleLanguages: appleLanguages)
     }

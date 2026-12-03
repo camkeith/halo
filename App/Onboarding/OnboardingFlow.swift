@@ -1,0 +1,51 @@
+import Foundation
+import HaloPlatform
+import HaloUI
+
+/// Which onboarding steps run, in order, for the running permission regime (design.md D4). A later change adds a
+/// step as one case, one view and one line here (D12).
+enum OnboardingFlow {
+    /// Welcome, the numbered steps, then Complete. Before 27.3 Input Monitoring joins before Try it only when typing
+    /// is skipped or not fully granted, because full typing trust also lets a listen-only tap see keys (K2). On
+    /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override.
+    static func steps(regime: PermissionRegime, scope: ControlScope, skipped: Set<OnboardingStep>) -> [OnboardingStep] {
+        switch regime {
+        case .accessibility, .deviceControl:
+            let hotkey = skipped.contains(.typing) || scope != .full
+            return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [.tryIt, .complete]
+        case .protectionOverride:
+            return [.welcome, .microphone, .hotkey, .typing, .tryIt, .complete]
+        }
+    }
+}
+
+/// Onboarding progress in an injected `UserDefaults`, so tests use a suite (design.md D12). No language is stored.
+struct OnboardingProgress {
+    static let completedKey = "onboarding.completed"
+    static let stepKey = "onboarding.step"
+    static let skippedKey = "onboarding.skipped"
+    static let downloadConsentKey = "onboarding.downloadConsent"
+
+    let defaults: UserDefaults
+
+    var completed: Bool {
+        get { defaults.bool(forKey: Self.completedKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.completedKey) }
+    }
+
+    /// The step to reopen at; nil before the first step is stored or for an unknown value.
+    var step: OnboardingStep? {
+        get { defaults.string(forKey: Self.stepKey).flatMap(OnboardingStep.init(rawValue:)) }
+        nonmutating set { defaults.set(newValue?.rawValue, forKey: Self.stepKey) }
+    }
+
+    var skipped: Set<OnboardingStep> {
+        get { Set((defaults.stringArray(forKey: Self.skippedKey) ?? []).compactMap(OnboardingStep.init(rawValue:))) }
+        nonmutating set { defaults.set(newValue.map(\.rawValue).sorted(), forKey: Self.skippedKey) }
+    }
+
+    var downloadConsent: Bool {
+        get { defaults.bool(forKey: Self.downloadConsentKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.downloadConsentKey) }
+    }
+}

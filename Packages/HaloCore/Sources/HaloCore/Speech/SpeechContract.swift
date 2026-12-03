@@ -59,6 +59,38 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
         self.engines = engines
         self.appleLanguages = appleLanguages
     }
+
+    /// Which engine serves a language, evaluated once at `beginSession` (add-speech-service D4). There is no
+    /// detection: every session names its language. The D4 table: English falls Ultra, v2, Apple; de, fr, es, pt, it
+    /// fall Ultra, Apple; the other Ultra languages have only Ultra; ja and zh have only Apple. Nil means `noEngine`.
+    public static func engine(
+        for language: DictationLanguage, ultra: SpeechEngineState, v2: SpeechEngineState,
+        appleLanguages: Set<DictationLanguage>
+    ) -> SpeechEngineID? {
+        let apple: SpeechEngineID? = appleLanguages.contains(language) ? .appleSpeech : nil
+        switch language {
+        case .en:
+            if ultra == .ready { return .ultra }
+            if v2 == .ready { return .parakeetV2 }
+            return apple
+        case .de, .fr, .es, .pt, .it:
+            return ultra == .ready ? .ultra : apple
+        case .ja, .zh:
+            return apple
+        default:
+            return ultra == .ready ? .ultra : nil
+        }
+    }
+
+    /// The engine this status would route `language` to; an engine missing from `engines` counts as not installed.
+    public func engine(for language: DictationLanguage) -> SpeechEngineID? {
+        Self.engine(
+            for: language, ultra: engines[.ultra] ?? .notInstalled, v2: engines[.parakeetV2] ?? .notInstalled,
+            appleLanguages: Set(appleLanguages))
+    }
+
+    /// Whether a session in `language` would start now (add-permissions-onboarding D3).
+    public func canServe(_ language: DictationLanguage) -> Bool { engine(for: language) != nil }
 }
 
 /// The argument of `beginSession`.

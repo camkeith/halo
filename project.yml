@@ -36,6 +36,8 @@ packages:
     path: Packages/HaloML
   HaloModels:
     path: Packages/HaloModels
+  HaloPlatform:
+    path: Packages/HaloPlatform
 
 targets:
   Halo:
@@ -55,6 +57,7 @@ targets:
       - package: HaloCore
       - package: HaloUI
       - package: HaloModels
+      - package: HaloPlatform
       - target: HaloSpeech
       - target: HaloLLM
     settings:
@@ -63,6 +66,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Halo turns your speech into text on this Mac."
         ASSETCATALOG_COMPILER_APPICON_NAME: Halo
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
@@ -123,6 +127,10 @@ targets:
         link: false
       - package: HaloUI
         link: false
+      - package: HaloPlatform
+        link: false
+      - package: HaloModels
+        link: false
     settings:
       base:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
@@ -142,6 +150,7 @@ schemes:
         - package: HaloCore/HaloCoreTests
         - package: HaloUI/HaloUITests
         - package: HaloModels/HaloModelsTests
+        - package: HaloPlatform/HaloPlatformTests
         - package: HaloML/HaloSpeechEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
       environmentVariables:

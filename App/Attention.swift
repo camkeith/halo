@@ -1,0 +1,26 @@
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+
+/// Whether the status item leads with "Halo Needs Attention" once onboarding is complete (design.md D11): the
+/// Microphone is not granted (skipped or not), typing is not granted and its step was not skipped, Fn listening
+/// is off where the flow needs it and its step was not skipped, or an onboarding model failed or is missing after
+/// download consent.
+func needsAttention(
+    report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness], skipped: Set<OnboardingStep>,
+    downloadConsent: Bool
+) -> Bool {
+    if report.microphone != .granted { return true }
+    if report.scope == .notGranted && !skipped.contains(.typing) { return true }
+    // The hotkey step is in the flow on 27.3, and before 27.3 only when typing is not fully granted (D4).
+    let hotkeyNeeded = report.regime == .protectionOverride || report.scope != .full
+    if hotkeyNeeded && !report.hotkeyReady && !skipped.contains(.hotkey) { return true }
+    guard downloadConsent else { return false }
+    return ModelRegistry.onboarding.contains { spec in
+        switch readiness[spec.id] ?? .missing {
+        case .missing, .failed: true
+        case .downloading, .verifying, .ready: false
+        }
+    }
+}
