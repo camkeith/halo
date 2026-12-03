@@ -279,18 +279,18 @@ Conventions for every task:
 
 ## 7. Final checks
 
-- [ ] 7.1 Verify that `make lint && make build && make smoke && make test && make docs-check` exits 0, with:
+- [x] 7.1 Verify that `make lint && make build && make smoke && make test && make docs-check` exits 0, with:
   - the build log line `signing: <SHA-1>`;
   - no `FAIL` in the smoke output;
   - `make test` passing per the conventions.
 
   Then run `make build && make smoke` again so the plain product is current.
-- [ ] 7.2 Verify the repository hygiene:
+- [x] 7.2 Verify the repository hygiene:
   - `openspec validate add-dev-signing --strict` exits 0.
   - `grep -rn "$(printf '\342\200\224')" openspec/changes/add-dev-signing Scripts/dev-signing.sh Scripts/smoke-check.sh Makefile project.yml README.md CLAUDE.md Packages/HaloCore/CLAUDE.md Packages/HaloML/CLAUDE.md docs/research/00-synthesis.md | wc -l` prints `0`.
   - `grep -rn 'dev-signing' .github/workflows | wc -l` prints `0`.
   - `git status --short` lists only the paths named in proposal.md "Impact" plus `openspec/changes/add-dev-signing/`.
-- [ ] 7.3 The identity is left installed. Verify:
+- [x] 7.3 The identity is left installed. Verify:
   - `LIST` prints the 1.2 baseline lines plus `$KC` last.
   - `Scripts/dev-signing.sh identity Debug` prints the SHA-1 recorded in 4.1.
   - Halo is not running (`pgrep -x Halo` prints nothing).
