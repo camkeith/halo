@@ -121,6 +121,8 @@ targets:
       # Built and importable, not linked: symbols come from the Halo test host (D3, build review B2).
       - package: HaloCore
         link: false
+      - package: HaloUI
+        link: false
     settings:
       base:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo

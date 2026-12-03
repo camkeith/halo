@@ -155,6 +155,14 @@ An opt-in suite runs the installed speech models on audio made with `say` (it ne
 TEST_RUNNER_HALO_MODEL_TESTS=1 make test
 ```
 
+`make test` also includes a main-window capture test that needs an awake, unlocked GUI session (CI skips it). If your session cannot have one, skip that test locally:
+
+```sh
+TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
+```
+
+Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (today `main-window`), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state, and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
+
 Other targets:
 
 | Command | What it does |
@@ -164,6 +172,7 @@ Other targets:
 | `make generate` | regenerate `Halo.xcodeproj` from `project.yml` |
 | `make resolve` | create or update the Swift package pins in `Package.resolved` |
 | `make test` | run the full test suite through `xcodebuild` |
+| `make snapshots` | render every registered window in light and dark to `build/snapshots/` (Debug only) |
 | `make test-core` | run the `HaloCore` package tests with SwiftPM (fast, no Xcode project) |
 | `make smoke` | structural checks of the built app: embedded services, bundle ids, signatures, Hardened Runtime, fonts, icon (run it before `make test`) |
 | `make lint` | swift-format lint, design token check, brand color check and the repository's source guards |

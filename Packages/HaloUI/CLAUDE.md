@@ -19,11 +19,11 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 | `HaloFonts` | `Sources/HaloUI/HaloFonts.swift` | `registerBundledFonts()`, `font(_:)`; sets the `wdth` and `wght` axes through Core Text |
 | `View.haloTextStyle(_:)` | `Sources/HaloUI/HaloFonts.swift` | applies a type style's font, tracking and line height |
 | `MainWindowView` | `Sources/HaloUI/MainWindowView.swift` | `NavigationSplitView` with a Home row and the empty state; minimum size from `HaloTokens.Layout.mainWindowWidthMin` and `mainWindowHeightMin` |
-| `EmptyStateView` | `Sources/HaloUI/EmptyStateView.swift` | top-leading empty detail column |
+| `EmptyStateView` | `Sources/HaloUI/EmptyStateView.swift` | top-leading empty detail column in a scroll view; `ground` runs under the sidebar and the toolbar |
 
 Fonts: `Archivo[wdth,wght].ttf` and `MartianMono[wdth,wght].ttf` with `OFL-Archivo.txt` and `OFL-MartianMono.txt` (SIL OFL 1.1). Smoke check 8 verifies their SHA-256 in the built app. SF Pro and New York come from the system and are never bundled.
 
-Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`.
+Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`. The main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, with `HaloUI` a build-only `link: false` dependency of the test target); its capture test needs an awake, unlocked GUI session and is skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`.
 
 ## Rules
 
@@ -31,6 +31,8 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTest
 - Lint guard 3 (`literalColors`): no literal colors (component initializers, `#colorLiteral`, six-digit hex) in `App` or `Packages/HaloUI/Sources`. Only `Generated/Tokens.swift` and `ColorToken.swift` are exempt; tests are not scanned. Use `HaloTokens.Color`.
 - Gold (`goldInk`, `goldWash`, `markLight`, `markShadow`) means only "listening" or "provenance". Interaction and emphasis are graphite. No glow, shimmer or pulse.
 - Lint guard 5 (`mlConfinement`): HaloUI never imports MLX or FluidAudio.
+- Column views (fix-main-window-chrome D3): a detail or content column view owns one scroll view that fills the column (SwiftUI `ScrollView`, `List`, `Table`, or a TextKit 2 `NSTextView` in its `NSScrollView`), paints `ground` with `ignoresSafeAreaEdges: .all` so it runs under the floating sidebar and the toolbar, keeps text and controls inside the safe area with the DESIGN.md content inset, and never wraps another view's scroll view in a second one. In the main window, never hide a band with titlebar-separator, toolbar-style, toolbar-background or custom blur code.
+- Review UI changes as whole windows with `make snapshots` (light and dark PNGs in `build/snapshots/`); register new windows in `App/WindowSnapshot.swift` with fixed content only, never user data. The target fails unless every window was key, so the PNGs show the active glass and graphite selection.
 - Never commit Apple icons or other third-party assets; the repository is public.
 
 ## Build and test

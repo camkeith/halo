@@ -15,6 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
         }
+        #if DEBUG
+            // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
+            if WindowSnapshot.runIfRequested() { return }
+        #endif
         statusItemController = StatusItemController { [weak self] in self?.showMainWindow() }
         mainWindowController = MainWindowController()
         showMainWindow()
