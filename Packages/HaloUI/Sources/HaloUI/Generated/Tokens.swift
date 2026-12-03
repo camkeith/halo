@@ -73,6 +73,8 @@ public enum HaloTokens {
         public static let contentListIdeal: CGFloat = 320
         public static let contentListMax: CGFloat = 420
         public static let contentListMin: CGFloat = 280
+        public static let diagnosticsWindowHeight: CGFloat = 560
+        public static let diagnosticsWindowWidth: CGFloat = 640
         public static let inspectorIdeal: CGFloat = 320
         public static let inspectorMax: CGFloat = 420
         public static let inspectorMin: CGFloat = 260
@@ -84,12 +86,29 @@ public enum HaloTokens {
         public static let paragraphGap: CGFloat = 12
         public static let readingMeasure: CGFloat = 680
         public static let sectionGap: CGFloat = 32
+        public static let settingsGuideWidth: CGFloat = 320
         public static let sidebarIdeal: CGFloat = 220
         public static let sidebarMax: CGFloat = 280
         public static let sidebarMin: CGFloat = 200
         public static let transcriptCollapseBelow: CGFloat = 560
         public static let transcriptSpeakerGutter: CGFloat = 96
         public static let transcriptTimestampGutter: CGFloat = 64
+    }
+    public enum Onboarding {
+        public static let plateWidth: CGFloat = 280
+        public static let windowHeight: CGFloat = 520
+        public static let windowWidth: CGFloat = 760
+    }
+    public enum Motion {
+        public static let drawOn: Double = 0.22
+        public static let land: Double = 0.18
+        public static let liveAttack: Double = 0.015
+        public static let liveRelease: Double = 0.12
+        public static let quick: Double = 0.14
+        public static let reduceMotionFade: Double = 0.12
+        public static let snap: Double = 0.22
+        public static let stamp: Double = 0.09
+        public static let turn: Double = 0.28
     }
     public enum Typography {
         public static let body = TypeStyle(face: .sfPro, size: 13, lineHeight: 16, weight: .regular, wght: nil, wdth: nil, tracking: nil, textStyle: .body)

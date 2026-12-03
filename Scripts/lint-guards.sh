@@ -58,4 +58,12 @@ report hubConfinement "$(
     grep -rnE --include='*.swift' --exclude-dir=.build "$MODELS_IMPORTS" Services
 )"
 
+# 7. The brand images in HaloUI are byte copies of their Design/Brand/logo sources (add-permissions-onboarding D17).
+report brandCopies "$(
+    for copy in Packages/HaloUI/Sources/HaloUI/Resources/Brand/*.svg; do
+        [ -e "$copy" ] || continue
+        cmp -s "$copy" "Design/Brand/logo/$(basename "$copy")" || echo "$copy:1:"
+    done
+)"
+
 exit $failed
