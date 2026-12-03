@@ -80,3 +80,83 @@ import Testing
         }
     }
 }
+
+/// The engine routing table (add-speech-service D4), moved here from `HaloML`'s `SpeechRouting`
+/// (add-permissions-onboarding D3), and `canServe`.
+@Suite struct SpeechRoutingTableTests {
+    private let failed = SpeechEngineState.failed(description: "x")
+    private let allApple = Set(DictationLanguage.allCases)
+
+    private func route(
+        _ language: DictationLanguage, ultra: SpeechEngineState, v2: SpeechEngineState = .notInstalled,
+        apple: Set<DictationLanguage> = []
+    ) -> SpeechEngineID? {
+        SpeechServiceStatus.engine(for: language, ultra: ultra, v2: v2, appleLanguages: apple)
+    }
+
+    private func status(
+        ultra: SpeechEngineState? = nil, v2: SpeechEngineState? = nil, apple: [DictationLanguage]
+    ) -> SpeechServiceStatus {
+        var engines: [SpeechEngineID: SpeechEngineState] = [:]
+        engines[.ultra] = ultra
+        engines[.parakeetV2] = v2
+        return SpeechServiceStatus(engines: engines, appleLanguages: apple)
+    }
+
+    @Test func englishFallsUltraThenV2ThenAppleThenNothing() {
+        #expect(route(.en, ultra: .ready, v2: .ready, apple: [.en]) == .ultra)
+        #expect(route(.en, ultra: .loading, v2: .ready, apple: [.en]) == .parakeetV2)
+        #expect(route(.en, ultra: failed, v2: .notInstalled, apple: [.en]) == .appleSpeech)
+        #expect(route(.en, ultra: .notInstalled, v2: .loading, apple: [.de]) == nil)
+    }
+
+    @Test(arguments: [DictationLanguage.de, .fr, .es, .pt, .it])
+    func appleBackedLanguagesFallUltraThenApple(_ language: DictationLanguage) {
+        #expect(route(language, ultra: .ready, v2: .ready, apple: [language]) == .ultra)
+        #expect(route(language, ultra: failed, v2: .ready, apple: [language]) == .appleSpeech)
+        #expect(route(language, ultra: .loading, v2: .ready, apple: [.en]) == nil)
+    }
+
+    @Test func germanWithUltraFailedGoesToApple() {
+        #expect(route(.de, ultra: failed, apple: [.de]) == .appleSpeech)
+    }
+
+    @Test func ultraOnlyLanguagesHaveNoFallback() {
+        let ultraOnly = DictationLanguage.allCases.filter {
+            $0.isUltraLanguage && ![.en, .de, .fr, .es, .pt, .it].contains($0)
+        }
+        #expect(ultraOnly.count == 19)
+        for language in ultraOnly {
+            #expect(route(language, ultra: .ready, v2: .ready, apple: allApple) == .ultra)
+            #expect(route(language, ultra: .loading, v2: .ready, apple: allApple) == nil)
+        }
+        #expect(route(.nl, ultra: .loading, v2: .ready, apple: allApple) == nil)
+    }
+
+    @Test(arguments: [DictationLanguage.ja, .zh])
+    func japaneseAndChineseNeverReachParakeet(_ language: DictationLanguage) {
+        #expect(route(language, ultra: .ready, v2: .ready, apple: allApple) == .appleSpeech)
+        #expect(route(language, ultra: .ready, v2: .ready, apple: [.en]) == nil)
+    }
+
+    @Test func instanceRoutingReadsTheStatus() {
+        let current = status(ultra: .loading, v2: .ready, apple: [.en, .ja])
+        #expect(current.engine(for: .en) == .parakeetV2)
+        #expect(current.engine(for: .ja) == .appleSpeech)
+        #expect(current.engine(for: .nl) == nil)
+    }
+
+    @Test func canServeFollowsTheTable() {
+        #expect(status(ultra: .loading, v2: .notInstalled, apple: [.en]).canServe(.en))
+        #expect(!status(ultra: .loading, apple: DictationLanguage.allCases).canServe(.nl))
+        #expect(status(ultra: .failed(description: "x"), apple: [.de]).canServe(.de))
+        #expect(!status(ultra: .failed(description: "x"), apple: []).canServe(.de))
+    }
+
+    @Test func emptyStatusServesNothing() {
+        let empty = status(apple: [])
+        for language in DictationLanguage.allCases {
+            #expect(!empty.canServe(language))
+        }
+    }
+}
