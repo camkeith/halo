@@ -19,6 +19,10 @@ settings:
     CURRENT_PROJECT_VERSION: 1
     HALO_BUNDLE_ID: io.github.camkeith.halo
   configs:
+    # Debug gets its own ids, so its TCC rows, defaults and Core ML cache stay apart from Release
+    # (synthesis section 10 row 2; add-dev-signing design.md D5).
+    Debug:
+      HALO_BUNDLE_ID: io.github.camkeith.halo.dev
     # Xcode injects get-task-allow by default; Release signatures carry only the entitlements files (D10).
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO

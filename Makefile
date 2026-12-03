@@ -8,6 +8,8 @@ CONFIG ?= Debug
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+# The signer of the last successful build or test of $(CONFIG): a SHA-1 or adhoc (add-dev-signing D4).
+SIGNER_STAMP := $(DERIVED)/signer-$(CONFIG)
 
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
@@ -19,7 +21,8 @@ PBXPROJ := Halo.xcodeproj/project.pbxproj
 # Packages without a Tests folder drop out of the list.
 SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
-.PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke
+.PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
+	dev-signing dev-signing-remove
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -50,23 +53,34 @@ resolve:
 	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
 		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm
 
+# Debug signs with the local identity when `make dev-signing` has run, ad hoc otherwise (add-dev-signing D4).
+# Xcode does not re-copy an embedded service whose only change is its signature, so a build whose
+# signer differs from the last one removes the embedded services first.
 build:
-	xcodebuild build $(XCODEBUILD_FLAGS)
+	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
+	echo "signing: $${identity:-ad hoc}"; \
+	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
+	set -x; xcodebuild build $(XCODEBUILD_FLAGS) $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 run: build
 	open $(APP)
 
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
-	Scripts/smoke-check.sh $(APP)
+	Scripts/smoke-check.sh $(APP) $(CONFIG)
 
 # Keeps .spm and .tools.
 clean:
 	rm -rf build
 
 test:
-	rm -rf build/Test.xcresult
-	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult
+	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
+	echo "signing: $${identity:-ad hoc}"; \
+	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
+	set -x; rm -rf build/Test.xcresult; \
+	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 test-core:
 	swift test --package-path Packages/HaloCore
@@ -88,3 +102,10 @@ design:
 
 docs-check:
 	Scripts/docs-check.sh
+
+# A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
+dev-signing:
+	Scripts/dev-signing.sh install
+
+dev-signing-remove:
+	Scripts/dev-signing.sh remove

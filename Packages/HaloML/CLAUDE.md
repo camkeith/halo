@@ -42,6 +42,7 @@ The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1
 - CPU and Neural Engine only (`.cpuAndNeuralEngine`); never `.all`, never the GPU for ASR. Never Parakeet v3.
 - Call `SpeechLibraryLogging.apply()` before anything touches FluidAudio. Halo's own speech lines are `.notice` with `privacy: .public` values and never contain transcript text, its length, or audio. A failed model's error description (it can name the install path) is logged only with `privacy: .private`.
 - Apple speech assets are never downloaded or reserved here; the service uses only locales already installed.
+- The `HaloSpeech` Core ML (e5) cache lives under the service's bundle id: `~/Library/Caches/io.github.camkeith.halo.dev.speech/` in Debug and `~/Library/Caches/io.github.camkeith.halo.speech/` in Release. The first Debug load after a bundle id or OS change is a compile (about 10 s for Ultra on an M4 Max), logged as `compile`; sessions use the fallbacks until it finishes (add-speech-service D3, add-dev-signing D6).
 - Core ML work on the Parakeet models goes through `AneScheduler`, except the chunk decodes a sliding-window session runs while it streams (add-speech-service D7).
 
 ## Dependency rules
