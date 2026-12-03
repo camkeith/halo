@@ -32,7 +32,8 @@ final class SettingsGuidePanel: NSPanel {
     /// The guide's distance from the visible frame's top and trailing edges.
     private static let edgeInset = HaloTokens.Spacing.xl2
 
-    private weak var anchorWindow: NSWindow?
+    /// The onboarding or Diagnostics window; set after the panel when the window is made later.
+    weak var anchorWindow: NSWindow?
     private let hosting: NSHostingView<GuideContent>
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     /// The pane the guide is showing, nil while hidden.
@@ -57,10 +58,11 @@ final class SettingsGuidePanel: NSPanel {
         contentView = hosting
     }
 
-    /// Shows the written path for `pane` with "Waiting for macOS". A pane without guide lines shows nothing.
-    func show(pane: SystemSettingsPane, regime: PermissionRegime) {
+    /// Shows the written path for `pane` with "Waiting for macOS", or `lines` in its place (Allow All Apps on
+    /// 27.3). A pane without guide lines shows nothing.
+    func show(pane: SystemSettingsPane, regime: PermissionRegime, lines: [String]? = nil) {
         let appName = FileManager.default.displayName(atPath: Bundle.main.bundlePath)
-        let lines = pane.guideLines(regime: regime, appName: appName)
+        let lines = lines ?? pane.guideLines(regime: regime, appName: appName)
         guard !lines.isEmpty else { return }
         self.pane = pane
         render(title: Self.title(pane, regime: regime), lines: lines, phase: .waiting)

@@ -1,0 +1,66 @@
+import AppKit
+import HaloCore
+import HaloModels
+import HaloPlatform
+
+/// The capture the onboarding model drives (design.md D10, D12 "Injection"). `MicrophoneCapture` is the real one;
+/// tests pass a fake, so no test opens the microphone.
+protocol MicrophoneCapturing: AnyObject {
+    /// The smoothed input level in dBFS.
+    var level: Double { get }
+    /// Device changes and the loss of the input device.
+    var events: AsyncStream<MicrophoneCaptureEvent> { get }
+    func start() throws
+    func stop()
+}
+
+extension MicrophoneCapture: MicrophoneCapturing {}
+
+/// The model store as onboarding sees it (design.md D8); `ResourceCoordinator` is the real one.
+protocol ModelInstalling: AnyObject {
+    var readiness: [ModelSpec.ID: ModelReadiness] { get }
+    /// Starts installing `id` and returns the install's task, nil when there is nothing to install.
+    @discardableResult func install(_ id: ModelSpec.ID) -> Task<Void, Never>?
+}
+
+extension ResourceCoordinator: ModelInstalling {}
+
+/// What onboarding does to the system: open panes, ask for permissions, request activation and relaunch
+/// (design.md D5). Tests pass recording fakes, so no test requests a permission or opens System Settings.
+struct OnboardingEffects {
+    var openPane: @MainActor (SystemSettingsPane) -> Void
+    /// Shows the system Microphone alert; returns whether access is granted.
+    var requestMicrophone: @MainActor () async -> Bool
+    /// The typing prompt (`AXIsProcessTrustedWithOptions` with the prompt option).
+    var promptTyping: @MainActor () -> Void
+    var requestPostEvent: @MainActor () -> Void
+    var requestListen: @MainActor () -> Void
+    /// Asks for Halo to come forward after a grant; a request only (cooperative activation, K17).
+    var activate: @MainActor () -> Void
+    var quitAndReopen: @MainActor () -> Void
+
+    static let live = OnboardingEffects(
+        openPane: { $0.open() },
+        requestMicrophone: { await PermissionRequests.microphone() },
+        promptTyping: { PermissionRequests.promptTyping() },
+        requestPostEvent: { PermissionRequests.requestPostEvent() },
+        requestListen: { PermissionRequests.requestListen() },
+        activate: { if !NSApp.isActive { NSApp.activate() } },
+        quitAndReopen: { Relaunch.quitAndReopen() }
+    )
+}
+
+/// The Settings guide as onboarding drives it (design.md D7).
+struct GuidePresenter {
+    /// Shows the written path for a pane, or the given lines in its place.
+    var show: @MainActor (SystemSettingsPane, PermissionRegime, [String]?) -> Void
+    var markAllowed: @MainActor () -> Void
+    var close: @MainActor () -> Void
+
+    static func live(_ panel: SettingsGuidePanel) -> GuidePresenter {
+        GuidePresenter(
+            show: { [weak panel] pane, regime, lines in panel?.show(pane: pane, regime: regime, lines: lines) },
+            markAllowed: { [weak panel] in panel?.markAllowed() },
+            close: { [weak panel] in panel?.close() })
+    }
+}

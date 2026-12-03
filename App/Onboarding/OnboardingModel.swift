@@ -1,0 +1,480 @@
+import AppKit
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+import Observation
+
+/// The onboarding flow's live state (design.md D5, D12): which step shows, the permission requests, live grant
+/// detection with the injected delays, the microphone proof, skips and progress. Everything that touches the
+/// system is injected, so tests drive it with fakes. The view state comes from the pure `makeState`.
+@MainActor @Observable final class OnboardingModel {
+    private(set) var step: OnboardingStep
+    private var skipped: Set<OnboardingStep>
+    private var requestingMicrophone = false
+    private var stale = false
+    private var microphoneCheck: MicrophoneCheck.Result = .listening
+    private var captureHasNoDevice = false
+    private var level = MicrophoneCapture.floor
+
+    /// Runs when the user presses Open Halo on Complete, after `onboarding.completed` is stored.
+    @ObservationIgnored var onComplete: () -> Void = {}
+
+    @ObservationIgnored private let progress: OnboardingProgress
+    @ObservationIgnored private let monitor: HealthMonitor
+    @ObservationIgnored private let effects: OnboardingEffects
+    @ObservationIgnored private let guide: GuidePresenter
+    @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
+    @ObservationIgnored private let installer: any ModelInstalling
+    @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
+    @ObservationIgnored private let appName: String
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let advanceDelay: Duration
+    @ObservationIgnored private let staleDelay: Duration
+    /// How often the meter samples the capture's level.
+    @ObservationIgnored private let meterInterval: Duration
+
+    /// Time since the window first opened, for the step log (D12); nil until then.
+    @ObservationIgnored private var elapsed: (() -> Duration)?
+    /// `MicrophoneCheck` measures in continuous instants; this base plus `elapsed` keeps it on the injected clock.
+    @ObservationIgnored private let checkBase = ContinuousClock.now
+    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var liveToken: HealthMonitor.LiveToken?
+    @ObservationIgnored private var granted = false
+    /// Halo opened the typing or Input Monitoring pane on this step and has not come back yet (D5).
+    @ObservationIgnored private var awaitingReturn = false
+    /// The typing prompt runs once per process (D5).
+    @ObservationIgnored private var typingRequested = false
+    @ObservationIgnored private var capture: (any MicrophoneCapturing)?
+    @ObservationIgnored private var check = MicrophoneCheck()
+    @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsTask: Task<Void, Never>?
+    @ObservationIgnored private var advanceTask: Task<Void, Never>?
+    @ObservationIgnored private var staleTask: Task<Void, Never>?
+    @ObservationIgnored private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
+
+    /// `monitor` holds the probes and the 500 ms poll interval, so onboarding, Diagnostics and the status item share
+    /// one report (D11). The step starts at the saved one, moved forward when the flow no longer has it.
+    init(
+        progress: OnboardingProgress,
+        monitor: HealthMonitor,
+        effects: OnboardingEffects,
+        guide: GuidePresenter,
+        makeCapture: @escaping () -> any MicrophoneCapturing,
+        installer: any ModelInstalling,
+        prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+        appName: String = FileManager.default.displayName(atPath: Bundle.main.bundlePath),
+        clock: any Clock<Duration> = ContinuousClock(),
+        advanceDelay: Duration = .milliseconds(600),
+        staleDelay: Duration = .seconds(3),
+        meterInterval: Duration = .milliseconds(33)
+    ) {
+        self.progress = progress
+        self.monitor = monitor
+        self.effects = effects
+        self.guide = guide
+        self.makeCapture = makeCapture
+        self.installer = installer
+        self.prepare = prepare
+        self.appName = appName
+        self.clock = clock
+        self.advanceDelay = advanceDelay
+        self.staleDelay = staleDelay
+        self.meterInterval = meterInterval
+        skipped = progress.skipped
+        step = .welcome
+        step = resolve(progress.step ?? .welcome)
+        watchReport()
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applicationDidBecomeActive() }
+        }
+    }
+
+    isolated deinit {
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        for task in [meterTask, eventsTask, advanceTask, staleTask] { task?.cancel() }
+        capture?.stop()
+    }
+
+    // MARK: View
+
+    var inputs: OnboardingInputs {
+        OnboardingInputs(
+            step: step, report: monitor.report, skipped: skipped, appName: appName,
+            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
+            captureHasNoDevice: captureHasNoDevice, level: level, animateTurn: true)
+    }
+
+    var state: OnboardingViewState { Self.makeState(inputs) }
+
+    var actions: OnboardingActions {
+        OnboardingActions(
+            primary: { [weak self] in self?.primary() },
+            secondary: { [weak self] in self?.secondary() },
+            notNow: { [weak self] in self?.notNow() },
+            keepChosenApps: { [weak self] in self?.advance() },
+            quitAndReopen: { [weak self] in self?.effects.quitAndReopen() },
+            openKeyboardSettings: { [weak self] in self?.openWithGuide(.keyboard) },
+            openSoundSettings: { [weak self] in self?.effects.openPane(.sound) }
+        )
+    }
+
+    // MARK: Window
+
+    /// The window is showing: the first time, the saved step is entered and logged; later, its live checks and
+    /// the microphone resume.
+    func windowDidShow() {
+        guard !visible else { return }
+        visible = true
+        if elapsed == nil {
+            elapsed = clock.stopwatch()
+            enter(step)
+        } else {
+            startStep()
+        }
+    }
+
+    /// The window closed: the microphone, polling and guide stop; the step stays stored (D12).
+    func windowDidClose() {
+        guard visible else { return }
+        visible = false
+        stopStep()
+        guide.close()
+    }
+
+    /// Installs the onboarding models one at a time, in order, so each disk space check sees the one before (D8).
+    func startModelInstalls() {
+        guard installTask == nil else { return }
+        installTask = Task { [weak self, installer] in
+            for spec in ModelRegistry.onboarding { await installer.install(spec.id)?.value }
+            self?.installTask = nil
+        }
+    }
+
+    // MARK: Steps
+
+    private var flow: [OnboardingStep] {
+        let report = monitor.report
+        return OnboardingFlow.steps(regime: report.regime, scope: report.scope, skipped: skipped)
+    }
+
+    /// `step` when the flow has it, else the next step the flow has in the canonical order.
+    private func resolve(_ step: OnboardingStep) -> OnboardingStep {
+        let flow = flow
+        if flow.contains(step) { return step }
+        let order = OnboardingStep.allCases
+        let index = order.firstIndex(of: step) ?? 0
+        return flow.first { order.firstIndex(of: $0) ?? 0 > index } ?? .complete
+    }
+
+    private func advance() {
+        let flow = flow
+        if let index = flow.firstIndex(of: step), flow.indices.contains(index + 1) {
+            go(to: flow[index + 1])
+        } else {
+            let next = resolve(step)
+            go(to: next == step ? .complete : next)
+        }
+    }
+
+    /// Stops the microphone and the step's checks before the step changes (D10), then enters the next one.
+    private func go(to next: OnboardingStep) {
+        stopStep()
+        enter(next)
+    }
+
+    private func enter(_ next: OnboardingStep) {
+        step = next
+        stale = false
+        requestingMicrophone = false
+        awaitingReturn = false
+        microphoneCheck = .listening
+        progress.step = next
+        let seconds = elapsed.map { Self.seconds($0()) } ?? 0
+        HaloLog.app.notice(
+            "onboarding step=\(next.rawValue, privacy: .public) at_s=\(String(format: "%.1f", seconds), privacy: .public)"
+        )
+        startStep()
+    }
+
+    /// The live checks for a step that shows a permission, the microphone for a granted Microphone step, and the
+    /// advance for a step that is already granted.
+    private func startStep() {
+        guard visible else { return }
+        switch step {
+        case .microphone, .typing, .hotkey, .tryIt:
+            if liveToken == nil { liveToken = monitor.beginLive() }
+            monitor.refresh()
+        case .welcome, .complete:
+            break
+        }
+        granted = isGranted(step)
+        guard granted else { return }
+        switch step {
+        case .microphone: startCapture()
+        case .typing, .hotkey: scheduleAdvance()
+        default: break
+        }
+    }
+
+    private func stopStep() {
+        advanceTask?.cancel()
+        advanceTask = nil
+        staleTask?.cancel()
+        staleTask = nil
+        stopCapture()
+        liveToken?.end()
+        liveToken = nil
+    }
+
+    private func isGranted(_ step: OnboardingStep) -> Bool {
+        let report = monitor.report
+        return switch step {
+        case .microphone, .tryIt: report.microphone == .granted
+        case .typing: report.scope == .full
+        case .hotkey: report.hotkeyReady
+        case .welcome, .complete: false
+        }
+    }
+
+    /// Whether the step's check still reads off, for Quit and Reopen. Choose Apps is an answer, not a stale check.
+    private func stillOff(_ step: OnboardingStep) -> Bool {
+        let report = monitor.report
+        return switch step {
+        case .typing: report.scope == .notGranted
+        case .hotkey: !report.hotkeyReady
+        default: false
+        }
+    }
+
+    private func scheduleAdvance() {
+        advanceTask?.cancel()
+        let from = step
+        advanceTask = Task { [weak self, clock, advanceDelay] in
+            try? await clock.sleep(for: advanceDelay)
+            guard !Task.isCancelled, let self, step == from else { return }
+            advance()
+        }
+    }
+
+    // MARK: Live detection (D5)
+
+    private func watchReport() {
+        withObservationTracking {
+            _ = monitor.report
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.reportChanged()
+                self?.watchReport()
+            }
+        }
+    }
+
+    private func reportChanged() {
+        guard visible else { return }
+        let report = monitor.report
+        if report.microphone != .notDetermined { requestingMicrophone = false }
+        let now = isGranted(step)
+        defer { granted = now }
+        if now && !granted {
+            // The granted state stamps in the view; Halo asks to come forward and the guide says Allowed.
+            stale = false
+            effects.activate()
+            guide.markAllowed()
+            switch step {
+            case .microphone: startCapture()
+            case .typing, .hotkey: scheduleAdvance()
+            default: break
+            }
+        } else if step == .microphone, now, capture == nil, report.inputDevice != nil {
+            // A microphone connected while the step shows "Connect a microphone." (D10).
+            startCapture()
+        }
+    }
+
+    /// Halo came back. After it opened the typing or Input Monitoring pane, a check still off `staleDelay` later
+    /// offers Quit and Reopen (D5 "Known caches"). The Microphone check is live, so it never does.
+    func applicationDidBecomeActive() {
+        guard visible, awaitingReturn, step == .typing || step == .hotkey else { return }
+        awaitingReturn = false
+        let from = step
+        staleTask?.cancel()
+        staleTask = Task { [weak self, clock, staleDelay] in
+            try? await clock.sleep(for: staleDelay)
+            guard !Task.isCancelled, let self, step == from else { return }
+            monitor.refresh()
+            if stillOff(from) { stale = true }
+        }
+    }
+
+    // MARK: Actions (D5, D13)
+
+    private func primary() {
+        let report = monitor.report
+        switch step {
+        case .welcome:
+            progress.downloadConsent = true
+            startModelInstalls()
+            advance()
+        case .microphone, .tryIt:
+            switch report.microphone {
+            case .notDetermined: requestMicrophone()
+            case .denied, .restricted: openWithGuide(.microphone)
+            case .granted: advance()
+            }
+        case .typing:
+            switch report.scope {
+            case .full:
+                advance()
+            case .chosenAppsOnly:
+                openWithGuide(.typing, lines: SystemSettingsPane.allAppsGuideLines(appName: appName))
+            case .notGranted:
+                requestTyping()
+            }
+        case .hotkey:
+            if report.hotkeyReady {
+                advance()
+            } else {
+                effects.requestListen()
+                openWithGuide(.inputMonitoring)
+            }
+        case .complete:
+            stopStep()
+            progress.completed = true
+            onComplete()
+        }
+    }
+
+    /// Download Later on Welcome, Continue on a Microphone step without a device, and Open System Settings in
+    /// the body of a stale typing or Input Monitoring step.
+    private func secondary() {
+        switch step {
+        case .welcome, .microphone: advance()
+        case .typing: openWithGuide(.typing)
+        case .hotkey: openWithGuide(.inputMonitoring)
+        case .tryIt, .complete: break
+        }
+    }
+
+    private func notNow() {
+        skipped.insert(step)
+        progress.skipped = skipped
+        advance()
+    }
+
+    private func requestMicrophone() {
+        requestingMicrophone = true
+        Task { [weak self, effects] in
+            _ = await effects.requestMicrophone()
+            self?.requestingMicrophone = false
+            self?.monitor.refresh()
+        }
+    }
+
+    /// Before 27.3 the first press shows the system prompt (which offers its own Open System Settings) with the
+    /// guide, and later presses open the pane. On 27.3 the request calls run once (they may list Halo under
+    /// "Recently Requested"), then every press opens the pane with the guide.
+    private func requestTyping() {
+        let regime = monitor.report.regime
+        if regime == .protectionOverride {
+            if !typingRequested {
+                effects.requestPostEvent()
+                effects.promptTyping()
+                typingRequested = true
+            }
+            openWithGuide(.typing)
+        } else if !typingRequested {
+            typingRequested = true
+            effects.promptTyping()
+            guide.show(.typing, regime, nil)
+            awaitingReturn = true
+        } else {
+            openWithGuide(.typing)
+        }
+    }
+
+    private func openWithGuide(_ pane: SystemSettingsPane, lines: [String]? = nil) {
+        guide.show(pane, monitor.report.regime, lines)
+        effects.openPane(pane)
+        if pane == .typing || pane == .inputMonitoring { awaitingReturn = true }
+    }
+
+    // MARK: Microphone proof (D10)
+
+    private func startCapture() {
+        stopCapture()
+        let capture = makeCapture()
+        do {
+            try capture.start()
+        } catch {
+            captureHasNoDevice = true
+            return
+        }
+        captureHasNoDevice = false
+        self.capture = capture
+        check = MicrophoneCheck()
+        microphoneCheck = .listening
+        let events = capture.events
+        eventsTask = Task { [weak self] in
+            for await event in events { self?.captureEvent(event) }
+        }
+        meterTask = Task { [weak self, clock, meterInterval] in
+            while !Task.isCancelled {
+                self?.sampleLevel()
+                try? await clock.sleep(for: meterInterval)
+            }
+        }
+    }
+
+    private func stopCapture() {
+        meterTask?.cancel()
+        meterTask = nil
+        eventsTask?.cancel()
+        eventsTask = nil
+        capture?.stop()
+        capture = nil
+        level = MicrophoneCapture.floor
+    }
+
+    private func captureEvent(_ event: MicrophoneCaptureEvent) {
+        switch event {
+        case .deviceChanged:
+            guard microphoneCheck != .heard else { return }
+            check = MicrophoneCheck()
+            microphoneCheck = .listening
+        case .noInputDevice:
+            stopCapture()
+            captureHasNoDevice = true
+        }
+    }
+
+    private func sampleLevel() {
+        guard let capture else { return }
+        let now = capture.level
+        if abs(now - level) >= 0.1 { level = now }
+        let instant = checkBase + (elapsed?() ?? .zero)
+        let result = check.update(level: now, at: instant)
+        guard result != microphoneCheck else { return }
+        microphoneCheck = result
+        // "Heard you" stamps, then the step advances; Continue stays available (D5, D10).
+        if result == .heard, step == .microphone { scheduleAdvance() }
+    }
+
+    // MARK: Time
+
+    private static func seconds(_ duration: Duration) -> Double {
+        let parts = duration.components
+        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+    }
+}
+
+extension Clock where Duration == Swift.Duration {
+    /// The time since this call, read from this clock.
+    fileprivate func stopwatch() -> () -> Swift.Duration {
+        let start = now
+        return { start.duration(to: now) }
+    }
+}

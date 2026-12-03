@@ -60,6 +60,14 @@ struct SystemSettingsPaneTests {
             ])
     }
 
+    @Test func allAppsLines() {
+        #expect(
+            SystemSettingsPane.allAppsGuideLines(appName: "Halo") == [
+                "Click (i) next to Halo, then choose the option that lets it control all apps.",
+                "If you don't see it, remove Halo with − and add it again with +.", end,
+            ])
+    }
+
     @Test func soundHasNoGuide() {
         #expect(SystemSettingsPane.sound.guideLines(regime: .accessibility, appName: "Halo").isEmpty)
     }

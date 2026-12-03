@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
+    private var onboardingWindowController: OnboardingWindowController?
+    private var onboardingModel: OnboardingModel?
+    private let progress = OnboardingProgress(defaults: .standard)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -26,21 +29,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
-            // Launch gating (task 7.4) routes here to onboarding; until then onboarding counts as complete.
-            openOnboarding: { [weak self] in self?.showMainWindow() },
+            openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
             openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
             menuWillShow: { [weak self] in self?.updateStatusItem() }
         )
-        mainWindowController = MainWindowController()
-        showMainWindow()
 
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
         Task {
             _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
         }
 
-        // A test host never touches the real model store (add-model-store design.md D3, D11).
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            showMainWindow()
+            return
+        }
         // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
@@ -50,8 +53,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
+
+        // Onboarding replaces the main window until it is complete, at the saved step (D12).
+        let launch = LaunchRoute.decide(progress: progress)
+        switch launch.route {
+        case .mainWindow:
+            showMainWindow()
+        case .onboarding:
+            let onboarding = makeOnboarding(monitor: monitor, coordinator: coordinator, speech: speech)
+            onboarding.show()
+        }
+        updateStatusItem()
+
         Task {
             await coordinator.refresh()
+            // Consent was given in an earlier run: the installs resume from the bytes kept in staging (D8).
+            if launch.resumeInstalls { onboardingModel?.startModelInstalls() }
             #if DEBUG
                 // Debug trigger: launch arguments only, so a persisted default never starts a download.
                 let arguments = ProcessInfo.processInfo.arguments
@@ -94,8 +111,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showMainWindow()
+        if let onboardingWindowController {
+            onboardingWindowController.show()
+        } else {
+            showMainWindow()
+        }
         return true
+    }
+
+    /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
+    private func makeOnboarding(
+        monitor: HealthMonitor, coordinator: ResourceCoordinator, speech: SpeechServiceClient
+    ) -> OnboardingWindowController {
+        let guide = SettingsGuidePanel(anchorWindow: nil)
+        let model = OnboardingModel(
+            progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
+            makeCapture: { MicrophoneCapture() }, installer: coordinator,
+            prepare: { try await speech.prepare() })
+        let controller = OnboardingWindowController(model: model)
+        guide.anchorWindow = controller.window
+        model.onComplete = { [weak self] in self?.finishOnboarding() }
+        onboardingModel = model
+        onboardingWindowController = controller
+        return controller
+    }
+
+    private func finishOnboarding() {
+        onboardingWindowController?.close()
+        onboardingWindowController = nil
+        onboardingModel = nil
+        updateStatusItem()
+        showMainWindow()
     }
 
     private static func stateName(_ state: SpeechEngineState) -> String {
@@ -122,15 +168,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         guard let healthMonitor else { return }
         healthMonitor.refresh()
-        // Skips and download consent are stored by onboarding (task 7.4 passes them); none are stored yet.
         let attention = needsAttention(
-            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:], skipped: [],
-            downloadConsent: false)
-        statusItemController?.update(attention: attention, onboardingComplete: true)
+            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
+            skipped: progress.skipped, downloadConsent: progress.downloadConsent)
+        statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
     }
 
+    /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
-        mainWindowController?.show()
+        let controller = mainWindowController ?? MainWindowController()
+        mainWindowController = controller
+        controller.show()
         NSApp.activate()
     }
 }

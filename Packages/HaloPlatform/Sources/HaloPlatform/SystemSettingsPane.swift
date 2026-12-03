@@ -56,6 +56,14 @@ public enum SystemSettingsPane: String, Sendable, CaseIterable {
         return lines.isEmpty ? [] : lines + [Self.endLine]
     }
 
+    /// The typing guide for Allow All Apps when macOS 27.3 granted only chosen apps (design.md D13).
+    public static func allAppsGuideLines(appName: String) -> [String] {
+        [
+            "Click (i) next to \(appName), then choose the option that lets it control all apps.",
+            "If you don't see it, remove \(appName) with − and add it again with +.", endLine,
+        ]
+    }
+
     /// Opens the pane, or the Privacy & Security root when no handler takes the pane's URL.
     @MainActor public func open() {
         if !NSWorkspace.shared.open(url) {
