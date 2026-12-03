@@ -125,7 +125,8 @@ struct HoldToTalkButton: View {
                     },
                 including: enabled ? .all : .subviews
             )
-            .focusable()
+            // A disabled control takes no focus, so it shows no focus ring.
+            .focusable(enabled)
             .onKeyPress(.space, phases: [.down, .repeat, .up]) { press in
                 guard enabled else { return .ignored }
                 switch press.phase {

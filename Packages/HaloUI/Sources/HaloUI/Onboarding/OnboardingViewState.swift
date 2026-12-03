@@ -241,6 +241,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var currentStep: OnboardingStep
     /// The numbered steps in order (no Welcome or Complete).
     public var numberedSteps: [OnboardingStep]
+    /// Steps the user passed with Not Now or Skip; the plate never marks them done.
+    public var skippedSteps: Set<OnboardingStep>
     /// The typing permission's list as the running macOS names it ("Accessibility", "Device Control and Data
     /// Access" or "System & App Protection Override").
     public var typingListName: String
@@ -270,6 +272,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     public init(
         currentStep: OnboardingStep,
         numberedSteps: [OnboardingStep],
+        skippedSteps: Set<OnboardingStep> = [],
         typingListName: String,
         protectionOverride: Bool = false,
         appName: String,
@@ -289,6 +292,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
+        self.skippedSteps = skippedSteps
         self.typingListName = typingListName
         self.protectionOverride = protectionOverride
         self.appName = appName
@@ -326,8 +330,9 @@ public struct OnboardingViewState: Sendable, Equatable {
         numberedSteps.firstIndex(of: step).map { $0 + 1 }
     }
 
-    /// Whether a numbered step is behind the current one.
+    /// Whether a numbered step is behind the current one and was not skipped.
     public func isDone(_ step: OnboardingStep) -> Bool {
+        if skippedSteps.contains(step) { return false }
         if currentStep == .complete { return true }
         guard let index = numberedSteps.firstIndex(of: step), let current = numberedSteps.firstIndex(of: currentStep)
         else { return false }

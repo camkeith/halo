@@ -1,0 +1,256 @@
+#if DEBUG
+    import AppKit
+    import Foundation
+    import HaloCore
+    import HaloModels
+    import HaloPlatform
+    import HaloUI
+
+    /// Fixed onboarding, Settings guide and Diagnostics windows for `make snapshots` and the window tests
+    /// (design.md D15). Each window comes from fixed `OnboardingInputs` or `DiagnosticsInputs` passed through the real
+    /// state mapping, with no-op actions; nothing live runs (no probes, timers, audio or services). Fixed content only,
+    /// never user data.
+    @MainActor
+    enum OnboardingFixtures {
+        // MARK: Windows
+
+        static func window(_ inputs: OnboardingInputs) -> NSWindow {
+            OnboardingWindowController.makeWindow(
+                state: OnboardingModel.makeState(inputs), actions: OnboardingActions())
+        }
+
+        static func diagnosticsWindow(_ inputs: DiagnosticsInputs) -> NSWindow {
+            DiagnosticsWindowController.makeWindow(
+                state: DiagnosticsInputs.makeState(inputs), actions: DiagnosticsActions())
+        }
+
+        /// The real guide panel, showing `pane`'s written path, or Allowed with Back to Halo.
+        static func guide(_ pane: SystemSettingsPane, regime: PermissionRegime, allowed: Bool = false) -> NSWindow {
+            let panel = SettingsGuidePanel(anchorWindow: nil)
+            panel.show(pane: pane, regime: regime)
+            if allowed { panel.markAllowed() }
+            return panel
+        }
+
+        // MARK: Reports
+
+        static let builtIn = InputDevice(name: "Built-in Microphone", isBluetooth: false)
+        static let airPods = InputDevice(name: "AirPods Pro", isBluetooth: true)
+
+        /// A report from fake probes; by default macOS 26.1 with nothing granted yet and the Globe key on Do Nothing.
+        static func report(
+            major: Int = 26, minor: Int = 1, microphone: MicrophoneAccess = .notDetermined,
+            device: InputDevice? = builtIn, trusted: Bool = false, allApps: Bool = true, inputMonitoring: Bool = false,
+            fnUsage: Int? = 0
+        ) -> HealthReport {
+            let protectionOverride = major > 27 || (major == 27 && minor >= 3)
+            return HealthReport.check(
+                PermissionProbes(
+                    microphone: { microphone }, inputDevice: { device }, accessibilityTrusted: { trusted },
+                    allAppsTrusted: { protectionOverride ? allApps : nil }, listenAccess: { inputMonitoring },
+                    listenPreflight: { false }, postPreflight: { false }, fnUsage: { fnUsage },
+                    secureInput: { false }, pasteboard: { .default }),
+                facts: SystemFacts(
+                    osVersion: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0),
+                    signature: .certificate))
+        }
+
+        /// Everything granted on macOS 26.1.
+        static var granted: HealthReport { report(microphone: .granted, trusted: true) }
+
+        // MARK: Ledger (design.md D8)
+
+        static let ultra = ModelRegistry.parakeetUltra
+        static let s1Mini = ModelRegistry.s1MiniQ4KM
+        static let storeFolder = URL(filePath: "/Models")
+
+        static func row(_ spec: ModelSpec, _ readiness: ModelReadiness?, consent: Bool = true) -> LedgerRow {
+            LedgerRow.make(spec: spec, readiness: readiness, consent: consent, meter: nil, engine: .ready)
+        }
+
+        /// A download at a fixed 38.2 MB/s, with the time left that rate gives.
+        static func downloadingRow(_ spec: ModelSpec, completed: Int64) -> LedgerRow {
+            let rate = 38_200_000.0
+            return LedgerRow(
+                id: spec.id, name: spec.displayName,
+                phase: .downloading(
+                    completed: completed, total: spec.totalBytes, bytesPerSecond: rate,
+                    secondsLeft: Double(spec.totalBytes - completed) / rate))
+        }
+
+        /// 412.3 of 632.2 MB at 38.2 MB/s, 0:06 left.
+        static var ultraDownloading: LedgerRow { downloadingRow(ultra, completed: 412_300_000) }
+
+        static var ultraLoading: LedgerRow {
+            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .loading)
+        }
+
+        static var ultraEngineFailed: LedgerRow {
+            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .failed)
+        }
+
+        static var ultraDownloadFailed: LedgerRow {
+            row(ultra, .failed(.download(description: "offline")))
+        }
+
+        static var notDownloaded: [LedgerRow] { [row(ultra, nil, consent: false), row(s1Mini, nil, consent: false)] }
+        static var downloading: [LedgerRow] { [ultraDownloading, row(s1Mini, nil)] }
+        static var verifying: [LedgerRow] { [row(ultra, .verifying), row(s1Mini, nil)] }
+        static var loading: [LedgerRow] {
+            [ultraLoading, downloadingRow(s1Mini, completed: 96_400_000)]
+        }
+        static var ready: [LedgerRow] { [row(ultra, .ready(storeFolder)), row(s1Mini, .ready(storeFolder))] }
+        static var failed: [LedgerRow] { [ultraDownloadFailed, row(s1Mini, nil)] }
+
+        // MARK: Onboarding inputs (design.md D13, D15)
+
+        /// The fixture meter level in dBFS.
+        static let level = -18.0
+        static let transcript = "Hello from Halo."
+        static let latency = 0.07
+
+        static func inputs(
+            _ step: OnboardingStep, _ report: HealthReport, ledger: [LedgerRow] = downloading,
+            configure: (inout OnboardingInputs) -> Void = { _ in }
+        ) -> OnboardingInputs {
+            var inputs = OnboardingInputs(step: step, report: report, level: level, ledger: ledger)
+            configure(&inputs)
+            return inputs
+        }
+
+        static var welcome: OnboardingInputs { inputs(.welcome, report(), ledger: notDownloaded) }
+        static var microphone: OnboardingInputs { inputs(.microphone, report()) }
+        static var microphoneWaiting: OnboardingInputs {
+            inputs(.microphone, report()) { $0.requestingMicrophone = true }
+        }
+        static var microphoneGranted: OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted)) { $0.microphoneCheck = .heard }
+        }
+        /// Nothing heard for 5 s, so the meter rests at the floor.
+        static var microphoneNoSound: OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted)) {
+                $0.microphoneCheck = .noSound
+                $0.level = MicrophoneCapture.floor
+            }
+        }
+        static var microphoneNoDevice: OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted, device: nil)) { $0.level = MicrophoneCapture.floor }
+        }
+        static var microphoneBluetooth: OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted, device: airPods))
+        }
+        static var microphoneDenied: OnboardingInputs { inputs(.microphone, report(microphone: .denied)) }
+
+        static var typingMacOS26: OnboardingInputs { inputs(.typing, report(microphone: .granted)) }
+        static var typingMacOS27: OnboardingInputs {
+            inputs(.typing, report(major: 27, minor: 0, microphone: .granted))
+        }
+        /// On 27.3 Input Monitoring comes before typing, so it is already allowed here.
+        static var typingMacOS273: OnboardingInputs {
+            inputs(.typing, report(major: 27, minor: 3, microphone: .granted, inputMonitoring: true))
+        }
+        static var typingChosenApps: OnboardingInputs {
+            inputs(
+                .typing,
+                report(
+                    major: 27, minor: 3, microphone: .granted, trusted: true, allApps: false, inputMonitoring: true))
+        }
+        static var typingStale: OnboardingInputs { inputs(.typing, report(microphone: .granted)) { $0.stale = true } }
+        static var hotkeyMacOS273: OnboardingInputs {
+            inputs(.hotkey, report(major: 27, minor: 3, microphone: .granted))
+        }
+        static var hotkeyTypingSkipped: OnboardingInputs {
+            inputs(.hotkey, report(microphone: .granted)) { $0.skipped = [.typing] }
+        }
+        static var hotkeyStale: OnboardingInputs {
+            inputs(.hotkey, report(microphone: .granted)) {
+                $0.skipped = [.typing]
+                $0.stale = true
+            }
+        }
+
+        static func tryIt(
+            _ phase: TryPhase, ledger: [LedgerRow] = ready, report: HealthReport = granted
+        ) -> OnboardingInputs {
+            inputs(.tryIt, report, ledger: ledger) { $0.tryPhase = phase }
+        }
+
+        /// The Microphone step was skipped.
+        static var tryMicrophoneNeeded: OnboardingInputs {
+            var inputs = tryIt(.ready, report: report(trusted: true))
+            inputs.skipped = [.microphone]
+            return inputs
+        }
+        static var tryWaitingForModel: OnboardingInputs {
+            tryIt(.waitingForModel(.downloading), ledger: downloading)
+        }
+        static var tryModelFailed: OnboardingInputs { tryIt(.waitingForModel(.downloadFailed), ledger: failed) }
+        static var tryEngineFailed: OnboardingInputs {
+            tryIt(.waitingForModel(.engineFailed), ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
+        }
+        static var tryReady: OnboardingInputs { tryIt(.ready) }
+        /// The Globe key preference is absent, so it keeps its system default.
+        static var tryGlobeAdvice: OnboardingInputs {
+            tryIt(.ready, report: report(microphone: .granted, trusted: true, fnUsage: nil))
+        }
+        static var tryListening: OnboardingInputs { tryIt(.listening(level: level, elapsed: 2.4, handsFree: false)) }
+        static var tryHandsFree: OnboardingInputs { tryIt(.listening(level: level, elapsed: 2.4, handsFree: true)) }
+        static var tryTooShort: OnboardingInputs { tryIt(.message(TryPhase.tooShortMessage)) }
+        static var trySilence: OnboardingInputs { tryIt(.message(TryPhase.silenceMessage)) }
+        static var tryError: OnboardingInputs { tryIt(.message(TryPhase.failureMessage)) }
+        static var tryResult: OnboardingInputs {
+            tryIt(
+                .result(
+                    text: transcript,
+                    hallmark: TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: latency),
+                    caption: nil))
+        }
+        static var tryFallbackEngine: OnboardingInputs {
+            let engine = SpeechEngineID.appleSpeech.displayName
+            return tryIt(
+                .result(
+                    text: transcript, hallmark: TryPhase.hallmark(engine: engine, seconds: latency),
+                    caption: TryPhase.fallbackCaption(engine: engine)),
+                ledger: [ultraLoading, row(s1Mini, .ready(storeFolder))])
+        }
+
+        /// The ledger's states, shown on the Microphone step.
+        static func ledger(_ rows: [LedgerRow]) -> OnboardingInputs { inputs(.microphone, report(), ledger: rows) }
+
+        static var complete: OnboardingInputs {
+            inputs(.complete, granted, ledger: ready) { $0.fastestTest = latency }
+        }
+        static var completeClipboardOnly: OnboardingInputs {
+            inputs(.complete, report(microphone: .granted), ledger: ready) {
+                $0.skipped = [.typing, .hotkey]
+                $0.fastestTest = latency
+            }
+        }
+
+        // MARK: Diagnostics inputs (design.md D11)
+
+        /// 2026-12-03 14:02:31 UTC.
+        static let checkedAt = Date(timeIntervalSince1970: 1_796_306_551)
+
+        static var diagnostics: DiagnosticsInputs {
+            DiagnosticsInputs(
+                report: granted,
+                readiness: [ultra.id: .ready(storeFolder), s1Mini.id: .ready(storeFolder)],
+                speech: SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en, .de]),
+                speechAnswered: true, checkedAt: checkedAt)
+        }
+
+        /// Microphone denied, typing off, Fn off, the Globe key on its default, S1-mini failed and Ultra loading.
+        static var diagnosticsAttention: DiagnosticsInputs {
+            DiagnosticsInputs(
+                report: report(microphone: .denied, fnUsage: nil),
+                readiness: [
+                    ultra.id: .ready(storeFolder), s1Mini.id: .failed(.download(description: "offline")),
+                ],
+                speech: SpeechServiceStatus(
+                    engines: [.ultra: .loading, .parakeetV2: .notInstalled], appleLanguages: [.en, .de]),
+                speechAnswered: true, checkedAt: checkedAt)
+        }
+    }
+#endif

@@ -187,6 +187,10 @@ import Testing
         #expect(state(.microphone).isDone(.microphone) == false)
         #expect(state(.typing).isDone(.microphone))
         #expect(state(.complete).isDone(.tryIt))
+        var skipped = state(.complete)
+        skipped.skippedSteps = [.typing]
+        #expect(skipped.isDone(.typing) == false)
+        #expect(skipped.isDone(.microphone))
     }
 
     @Test func permissionValues() {

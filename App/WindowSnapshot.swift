@@ -11,8 +11,52 @@
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
-            ("main-window", MainWindowController.makeWindow)
+            ("main-window", MainWindowController.makeWindow),
+            ("onboarding-welcome", { F.window(F.welcome) }),
+            ("onboarding-microphone", { F.window(F.microphone) }),
+            ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
+            ("onboarding-microphone-granted", { F.window(F.microphoneGranted) }),
+            ("onboarding-microphone-no-sound", { F.window(F.microphoneNoSound) }),
+            ("onboarding-microphone-no-device", { F.window(F.microphoneNoDevice) }),
+            ("onboarding-microphone-bluetooth", { F.window(F.microphoneBluetooth) }),
+            ("onboarding-microphone-denied", { F.window(F.microphoneDenied) }),
+            ("onboarding-typing-macos26", { F.window(F.typingMacOS26) }),
+            ("onboarding-typing-macos27", { F.window(F.typingMacOS27) }),
+            ("onboarding-typing-macos27-3", { F.window(F.typingMacOS273) }),
+            ("onboarding-typing-chosen-apps", { F.window(F.typingChosenApps) }),
+            ("onboarding-typing-stale", { F.window(F.typingStale) }),
+            ("onboarding-hotkey-macos27-3", { F.window(F.hotkeyMacOS273) }),
+            ("onboarding-hotkey-typing-skipped", { F.window(F.hotkeyTypingSkipped) }),
+            ("onboarding-hotkey-stale", { F.window(F.hotkeyStale) }),
+            ("onboarding-try-microphone-needed", { F.window(F.tryMicrophoneNeeded) }),
+            ("onboarding-try-waiting-for-model", { F.window(F.tryWaitingForModel) }),
+            ("onboarding-try-model-failed", { F.window(F.tryModelFailed) }),
+            ("onboarding-try-engine-failed", { F.window(F.tryEngineFailed) }),
+            ("onboarding-try-ready", { F.window(F.tryReady) }),
+            ("onboarding-try-globe-advice", { F.window(F.tryGlobeAdvice) }),
+            ("onboarding-try-listening", { F.window(F.tryListening) }),
+            ("onboarding-try-hands-free", { F.window(F.tryHandsFree) }),
+            ("onboarding-try-too-short", { F.window(F.tryTooShort) }),
+            ("onboarding-try-silence", { F.window(F.trySilence) }),
+            ("onboarding-try-error", { F.window(F.tryError) }),
+            ("onboarding-try-result", { F.window(F.tryResult) }),
+            ("onboarding-try-fallback-engine", { F.window(F.tryFallbackEngine) }),
+            ("onboarding-ledger-not-downloaded", { F.window(F.ledger(F.notDownloaded)) }),
+            ("onboarding-ledger-downloading", { F.window(F.ledger(F.downloading)) }),
+            ("onboarding-ledger-verifying", { F.window(F.ledger(F.verifying)) }),
+            ("onboarding-ledger-loading", { F.window(F.ledger(F.loading)) }),
+            ("onboarding-ledger-ready", { F.window(F.ledger(F.ready)) }),
+            ("onboarding-ledger-failed", { F.window(F.ledger(F.failed)) }),
+            ("onboarding-complete", { F.window(F.complete) }),
+            ("onboarding-complete-clipboard-only", { F.window(F.completeClipboardOnly) }),
+            ("settings-guide-accessibility", { F.guide(.typing, regime: .accessibility) }),
+            ("settings-guide-protection-override", { F.guide(.typing, regime: .protectionOverride) }),
+            ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
+            ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
+            ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
         ]
+
+        private typealias F = OnboardingFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -40,7 +84,7 @@
             }
             // A stuck capture never hangs the caller.
             Task {
-                try? await Task.sleep(for: .seconds(120))
+                try? await Task.sleep(for: .seconds(300))
                 fail("timeout")
             }
             return true
@@ -113,7 +157,9 @@
                     window.displayIfNeeded()
                     // Lets the glass and the toolbar settle (D6, K2).
                     try await Task.sleep(for: .seconds(1.5))
-                    let key = window.isKeyWindow
+                    // The Settings guide never becomes key by design (D15), so its line says so instead.
+                    let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
+                    let key = isGuide ? "panel" : "\(window.isKeyWindow)"
                     let image = try await capture(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }

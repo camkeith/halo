@@ -39,6 +39,7 @@ extension OnboardingModel {
         return OnboardingViewState(
             currentStep: inputs.step,
             numberedSteps: flow.filter { $0 != .welcome && $0 != .complete },
+            skippedSteps: inputs.skipped,
             typingListName: report.regime.typingListName,
             protectionOverride: report.regime == .protectionOverride,
             appName: inputs.appName,
