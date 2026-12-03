@@ -10,7 +10,7 @@ struct HealthReportTests {
     {
         PermissionProbes(
             microphone: { .granted },
-            inputDevice: { InputDevice(name: "Test Mic", isBluetooth: false) },
+            inputDevice: { InputDevice(name: "Test Mic", uid: "TestMic", transport: .wired) },
             accessibilityTrusted: { trusted },
             allAppsTrusted: { allApps },
             listenAccess: { listen },

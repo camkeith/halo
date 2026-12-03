@@ -3,23 +3,6 @@ import HaloCore
 import HaloModels
 import HaloPlatform
 
-/// The capture the onboarding model drives (design.md D10, D12 "Injection"). `MicrophoneCapture` is the real one;
-/// tests pass a fake, so no test opens the microphone.
-protocol MicrophoneCapturing: AnyObject {
-    /// The smoothed input level in dBFS.
-    var level: Double { get }
-    /// Device changes and the loss of the input device.
-    var events: AsyncStream<MicrophoneCaptureEvent> { get }
-    func start() throws
-    func stop()
-    /// Starts collecting 16 kHz mono chunks from the running capture, in order.
-    func beginRecording() -> AsyncStream<[Float]>
-    /// Flushes the last chunk and ends the stream.
-    func endRecording()
-}
-
-extension MicrophoneCapture: MicrophoneCapturing {}
-
 /// The model store as onboarding sees it (design.md D8); `ResourceCoordinator` is the real one.
 protocol ModelInstalling: AnyObject {
     var readiness: [ModelSpec.ID: ModelReadiness] { get }

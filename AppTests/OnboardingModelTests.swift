@@ -17,7 +17,8 @@ import Testing
         var microphone = MicrophoneAccess.granted
         var trusted = false
         var listen = false
-        var device: InputDevice? = InputDevice(name: "Built-in Microphone", isBluetooth: false)
+        var device: InputDevice? = InputDevice(
+            name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
         var fnUsage: Int? = 0
         /// The 27.3 all-apps answer; nil before 27.3.
         var allApps: Bool?
@@ -49,6 +50,8 @@ import Testing
         /// Successful starts.
         var started = 0
         var stops = 0
+        var prepares = 0
+        var pauses = 0
         var recordings = 0
         var onStop: () -> Void = {}
         private var recording: AsyncStream<[Float]>.Continuation?
@@ -64,9 +67,17 @@ import Testing
             (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
+        func prepare() throws {
+            prepares += 1
+        }
+
         func stop() {
             stops += 1
             onStop()
+        }
+
+        func pauseInput() {
+            pauses += 1
         }
 
         func emit(_ event: MicrophoneCaptureEvent) {
@@ -519,7 +530,7 @@ import Testing
         #expect(harness.capture.stops == 1)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(harness.capture.started == 1)
-        harness.system.device = InputDevice(name: "AirPods Pro", isBluetooth: true)
+        harness.system.device = InputDevice(name: "AirPods Pro", uid: "AirPodsPro:input", transport: .bluetooth)
         #expect(await eventually { harness.capture.started == 2 })
         #expect(harness.model.state.headline == "Halo can hear you.")
         #expect(harness.model.state.deviceLine == "AirPods Pro")

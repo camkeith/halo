@@ -11,7 +11,10 @@ import Testing
     /// A report from fake probes: Microphone granted with a built-in device, typing not granted, Fn off.
     static let report = HealthReport.check(
         PermissionProbes(
-            microphone: { .granted }, inputDevice: { InputDevice(name: "Built-in Microphone", isBluetooth: false) },
+            microphone: { .granted },
+            inputDevice: {
+                InputDevice(name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
+            },
             accessibilityTrusted: { false }, allAppsTrusted: { nil }, listenAccess: { false },
             listenPreflight: { false }, postPreflight: { false }, fnUsage: { nil }, secureInput: { false },
             pasteboard: { .default }),

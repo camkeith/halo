@@ -34,8 +34,9 @@
 
         // MARK: Reports
 
-        static let builtIn = InputDevice(name: "Built-in Microphone", isBluetooth: false)
-        static let airPods = InputDevice(name: "AirPods Pro", isBluetooth: true)
+        static let builtIn = InputDevice(
+            name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
+        static let airPods = InputDevice(name: "AirPods Pro", uid: "AirPodsPro:input", transport: .bluetooth)
 
         /// A report from fake probes; by default macOS 26.1 with nothing granted yet and the Globe key on Do Nothing.
         static func report(
