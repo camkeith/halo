@@ -111,7 +111,7 @@ Conventions for every task:
 
 - [x] 3.1 Makefile (D3, D4, D8):
   - Add the targets `dev-signing` (runs `Scripts/dev-signing.sh install`) and `dev-signing-remove` (runs `Scripts/dev-signing.sh remove`) to `.PHONY`, with a one-line comment naming design.md D3.
-  - Change `build` and `test` to the D4 recipe: `identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1`, then echo `signing: <hash or ad hoc>`, then `set -x` and the existing `xcodebuild` command plus `$${identity:+CODE_SIGN_IDENTITY=$$identity}`. `test` keeps `rm -rf build/Test.xcresult` and `-resultBundlePath build/Test.xcresult`.
+  - Change `build` and `test` to the D4 recipe: `identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1`, then echo `signing: <hash or ad hoc>`, then `set -x` and the existing `xcodebuild` command plus `$${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual}` (the style setting was added in task 5.1, see design.md D4). `test` keeps `rm -rf build/Test.xcresult` and `-resultBundlePath build/Test.xcresult`.
   - Change `smoke` to `Scripts/smoke-check.sh $(APP) $(CONFIG)`.
 
   Verify:
@@ -162,14 +162,14 @@ Conventions for every task:
 
 ## 5. Signed builds: stability, launch, library validation, tests
 
-- [ ] 5.1 Signed Debug build (D4). Run `make build 2>&1 | tee build/dev-signing-5.1.log`. Verify:
+- [x] 5.1 Signed Debug build (D4). Run `make build 2>&1 | tee build/dev-signing-5.1.log`. Verify:
   - `grep -c "^signing: $(Scripts/dev-signing.sh identity Debug)" build/dev-signing-5.1.log` prints `1`.
   - For each of `"$APP" "$SP" "$LL"`, `DR` prints `identifier "<its id from 3.2>" and certificate leaf = H"<the SHA-1 in lowercase>"`.
   - `codesign -dv "$APP" 2>&1 | grep -E 'flags=.*runtime'` matches, and `codesign -dv "$APP" 2>&1 | grep -c 'TeamIdentifier=not set'` prints `1`.
   - `DR "$APP/Contents/MacOS/Halo.debug.dylib"` contains the same leaf.
   - `codesign --verify --strict --deep "$APP"` exits 0.
   - `make smoke` prints `ok 13 signing-identity` and no `FAIL`.
-- [ ] 5.2 Requirement stability across rebuilds (D11; spec "Rebuild after a source change keeps the requirement").
+- [x] 5.2 Requirement stability across rebuilds (D11; spec "Rebuild after a source change keeps the requirement").
   1. Save build 1: `for b in "$APP" "$SP" "$LL"; do DR "$b"; done > $BASE/dr1.txt; CDH "$APP" > $BASE/cdh1.txt; shasum -a 256 "$APP/Contents/MacOS/Halo.debug.dylib" > $BASE/dylib1.txt`. Guard: `test -s $BASE/dr1.txt && head -1 $BASE/dr1.txt | grep -q 'certificate leaf = H'` succeeds; if not, stop (an empty requirement would make step 3 and 4 meaningless).
   2. Make a temporary code change: append `private func devSigningRebuildProbe() -> Int { 1 }` as the last line of `App/MainMenu.swift`, then run `make build`.
   3. Verify:
@@ -184,7 +184,7 @@ Conventions for every task:
      - `for b in "$APP" "$SP" "$LL"; do DR "$b"; done | diff - $BASE/dr1.txt` prints nothing.
      - `git status --short App` prints nothing.
   6. Record both cdhashes (build 1 and build 2) and the DR line under "Records".
-- [ ] 5.3 Launch, pings and Ultra from the store (D5, D6, D7). Make sure the 5.2 product is current (`make build`) and Halo is not running (`pgrep -x Halo` prints nothing).
+- [x] 5.3 Launch, pings and Ultra from the store (D5, D6, D7). Make sure the 5.2 product is current (`make build`) and Halo is not running (`pgrep -x Halo` prints nothing).
   1. **First launch.** Set `T0`, run `open "$APP"`, and wait up to 120 s for `LOG | grep 'model ultra id=parakeet-ultra-coreml state=ready'`. Verify:
      - `LOG | grep -c 'ping ok service=speech'` and `LOG | grep -c 'ping ok service=llm'` each print at least `1`, and `LOG | grep -c 'ping failed'` prints `0`.
      - `LOG` shows the models line `parakeet-ultra-coreml ready` (the store verified at launch) and the speech line for Ultra going `loading` then `ready`.
@@ -200,29 +200,29 @@ Conventions for every task:
      - `LOG | grep 'endOfSpeechToText' | grep -c 'engine=ultra'` prints at least `1`.
      - Then `QUIT; rm -rf "$D"`.
   4. **If a service fails** to launch with "different Team IDs" in the log, do not add entitlements: record it under design.md D7 and stop for the lead (D7 last paragraph). Record the load times and the result under "Records".
-- [ ] 5.4 Library validation measured on Halo (D7; spec "Exception removed").
-  1. `make build BUILD_SETTINGS='CODE_SIGN_ENTITLEMENTS=App/Halo.entitlements'`.
+- [x] 5.4 Library validation measured on Halo (D7; spec "Exception removed").
+  1. `make build BUILD_SETTINGS="CODE_SIGN_ENTITLEMENTS=$PWD/App/Halo.entitlements"`. The path must be absolute: a relative command-line value reaches the package resource bundle targets too and resolves against each package's folder (found in this task, see "Records").
   2. Verify that `codesign -d --entitlements - "$APP" 2>&1 | grep -c disable-library-validation` prints `0`.
   3. Run `("$APP/Contents/MacOS/Halo" > build/dev-signing-lv.log 2>&1 & echo $! > build/dev-signing-lv.pid); sleep 5; kill "$(cat build/dev-signing-lv.pid)" 2>/dev/null; true`.
   4. Expected: `grep -c 'different Team IDs' build/dev-signing-lv.log` is at least `1`, naming `Halo.debug.dylib`.
   5. Restore with `make build`. Verify that `codesign -d --entitlements - "$APP" 2>&1 | grep -c disable-library-validation` prints `1` and `make smoke` passes.
   6. Record the dyld line under "Records". If the app unexpectedly launched without the entitlement, record that too, keep the entitlement (the hosted tests need it, add-app-scaffold D10) and note it under open question 2.
-- [ ] 5.5 Hosted tests with the identity. Run `make test 2>&1 | tee build/dev-signing-5.5.log`. Verify:
+- [x] 5.5 Hosted tests with the identity. Run `make test 2>&1 | tee build/dev-signing-5.5.log`. Verify:
   - It passes per the conventions, and `grep -c '^signing: ' build/dev-signing-5.5.log` prints `1` and names the SHA-1.
   - `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c ServicePingTests` is greater than `0`.
   - `codesign -d -r- build/DerivedData/Build/Products/Debug/Halo.app/Contents/PlugIns/HaloAppTests.xctest 2>&1 | grep -c 'certificate leaf'` prints `1`.
   - Then `make build && make smoke` exits 0 with no `FAIL` (plain product again).
-- [ ] 5.6 Smoke negative on a copy (spec "Mixed signers").
+- [x] 5.6 Smoke negative on a copy (spec "Mixed signers").
   1. `T=$(mktemp -d); ditto "$APP" "$T/Halo.app"; codesign -f -s - -o runtime --preserve-metadata=identifier,entitlements,flags "$T/Halo.app/Contents/XPCServices/HaloLLM.xpc"`.
   2. Verify that `Scripts/smoke-check.sh "$T/Halo.app" Debug; echo "exit=$?"` prints a `FAIL 13 signing-identity` line naming `HaloLLM.xpc` and `exit=1`.
   3. Then `rm -rf "$T"`. The real product is untouched: `make smoke` passes.
-- [ ] 5.7 Release stays ad hoc (spec "Release on the dev Mac"). Run `make build CONFIG=Release 2>&1 | tee build/dev-signing-5.7.log` (it compiles every package; wait for it). Verify:
+- [x] 5.7 Release stays ad hoc (spec "Release on the dev Mac"). Run `make build CONFIG=Release 2>&1 | tee build/dev-signing-5.7.log` (it compiles every package; wait for it). Verify:
   - `grep -c '^signing: ad hoc' build/dev-signing-5.7.log` prints `1`.
   - `make smoke CONFIG=Release` prints `ok 2 bundle-ids-and-versions` and `ok 13 signing-identity` and no `FAIL`.
   - For each Release bundle (`R=build/DerivedData/Build/Products/Release/Halo.app` plus its two services), `codesign -dv` prints `Signature=adhoc`.
   - `codesign -d --entitlements - "$R" 2>&1 | grep -c disable-library-validation` prints `0`.
 
-- [ ] 5.8 Fail-closed and unlock through `make` (spec "A broken identity fails the build" and "Locked keychain after a restart"). Needs only the identity from 4.1.
+- [x] 5.8 Fail-closed and unlock through `make` (spec "A broken identity fails the build" and "Locked keychain after a restart"). Needs only the identity from 4.1.
   1. **Broken identity.** `S2=$(mktemp -d); : > "$S2/halo-dev.keychain-db"`. This touches no real keychain: the script stops at the missing password file.
      - `HALO_DEV_SIGNING_DIR="$S2" make build > build/dev-signing-broken.log 2>&1; echo "exit=$?"` prints a non-zero exit. `grep -c 'make dev-signing' build/dev-signing-broken.log` is at least `1`, and `grep -cE '^signing:|xcodebuild build' build/dev-signing-broken.log` prints `0`.
      - `HALO_DEV_SIGNING_DIR="$S2" make test > build/dev-signing-broken-test.log 2>&1; echo "exit=$?"` prints a non-zero exit. `grep -c 'make dev-signing' build/dev-signing-broken-test.log` is at least `1`, and `grep -cE '^signing:|xcodebuild (build-for-testing|test)' build/dev-signing-broken-test.log` prints `0`.

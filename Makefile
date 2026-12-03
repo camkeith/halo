@@ -8,6 +8,8 @@ CONFIG ?= Debug
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
+# The signer of the last successful build or test of $(CONFIG): a SHA-1 or adhoc (add-dev-signing D4).
+SIGNER_STAMP := $(DERIVED)/signer-$(CONFIG)
 
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
@@ -52,10 +54,14 @@ resolve:
 		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm
 
 # Debug signs with the local identity when `make dev-signing` has run, ad hoc otherwise (add-dev-signing D4).
+# Xcode does not re-copy an embedded service whose only change is its signature, so a build whose
+# signer differs from the last one removes the embedded services first.
 build:
 	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
 	echo "signing: $${identity:-ad hoc}"; \
-	set -x; xcodebuild build $(XCODEBUILD_FLAGS) $${identity:+CODE_SIGN_IDENTITY=$$identity}
+	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
+	set -x; xcodebuild build $(XCODEBUILD_FLAGS) $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 run: build
 	open $(APP)
@@ -71,8 +77,10 @@ clean:
 test:
 	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
 	echo "signing: $${identity:-ad hoc}"; \
+	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
 	set -x; rm -rf build/Test.xcresult; \
-	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity}
+	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 test-core:
 	swift test --package-path Packages/HaloCore
