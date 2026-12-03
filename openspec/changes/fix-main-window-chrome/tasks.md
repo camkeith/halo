@@ -31,7 +31,7 @@ Conventions for every task:
 
 ## 2. Window factory and snapshot tool
 
-- [ ] 2.1 Window factory (D4). In `App/MainWindowController.swift`, add `static func makeWindow() -> NSWindow`, holding today's steps:
+- [x] 2.1 Window factory (D4). In `App/MainWindowController.swift`, add `static func makeWindow() -> NSWindow`, holding today's steps:
   - the `NSHostingController(rootView: MainWindowView())` with `sceneBridgingOptions = .all`;
   - the `NSWindow` with the same style mask;
   - `contentViewController = hosting` and `isReleasedWhenClosed = false`;
@@ -44,7 +44,7 @@ Conventions for every task:
   - `awk '/init\(\)/,/^    }$/' App/MainWindowController.swift | grep -nE 'center\(\)|setFrameAutosaveName' | cut -d: -f2- | tr -d ' ' | paste -sd ' ' -` lists `window.center()` before `window.setFrameAutosaveName("HaloMainWindow")` (spec scenario "Window frame is remembered" from add-app-scaffold depends on this order, design.md D4).
   - `make build` exits 0.
   - **Saved-frame round trip.** Set `T0`, `open $APP`, `sleep 8`, `QUIT`, so a saved frame exists. Save it: `ORIG=$(defaults read io.github.camkeith.halo.dev "NSWindow Frame HaloMainWindow")`. Write a distinctive one that keeps the screen part: `defaults write io.github.camkeith.halo.dev "NSWindow Frame HaloMainWindow" "$(echo "$ORIG" | awk '{ $1 = 100; $2 = 120; print }') "`. Then `open $APP`, `sleep 8`, `QUIT`, and `defaults read io.github.camkeith.halo.dev "NSWindow Frame HaloMainWindow" | awk '{ print $1, $2 }'` prints `100 120` (if `center()` overrode the restored frame, the saved origin would change). Finally restore with `defaults write io.github.camkeith.halo.dev "NSWindow Frame HaloMainWindow" "$ORIG"`.
-- [ ] 2.2 Add `App/WindowSnapshot.swift` (D5, D6). Requirements:
+- [x] 2.2 Add `App/WindowSnapshot.swift` (D5, D6). Requirements:
   - **File layout.** The first line is `#if DEBUG` and the last non-empty line is `#endif`. It imports `AppKit`, `HaloCore` (for `HaloLog`) and `ScreenCaptureKit`.
   - **`enum WindowSnapshot`** is `@MainActor` and holds:
     - **Registry.** `static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [("main-window", MainWindowController.makeWindow)]`, with a one-line comment saying later UI changes add their windows here.
@@ -75,7 +75,7 @@ Conventions for every task:
   - `grep -c 'nonisolated' App/WindowSnapshot.swift` prints at least `1`, and `grep -c 'colorSpaceName = CGColorSpace.sRGB' App/WindowSnapshot.swift` prints `1`.
   - `grep -c 'String(describing' App/WindowSnapshot.swift` prints `0`.
   - `make build` and `make lint` exit 0.
-- [ ] 2.3 Hook it into launch (D6). In `App/AppDelegate.swift`, `applicationDidFinishLaunching`, directly after the font registration `do`/`catch`, add:
+- [x] 2.3 Hook it into launch (D6). In `App/AppDelegate.swift`, `applicationDidFinishLaunching`, directly after the font registration `do`/`catch`, add:
   ```swift
   #if DEBUG
       // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
@@ -85,7 +85,7 @@ Conventions for every task:
   Verify:
   - `grep -n 'WindowSnapshot.runIfRequested' App/AppDelegate.swift` prints one line whose number is lower than the line of `statusItemController = StatusItemController`.
   - `make build` exits 0.
-- [ ] 2.4 Makefile (D6, D8).
+- [x] 2.4 Makefile (D6, D8).
   - **`snapshots` target.** Add `snapshots` to `.PHONY`, with a one-line comment naming fix-main-window-chrome D6, and this recipe:
     ```make
     snapshots:
@@ -101,7 +101,7 @@ Conventions for every task:
   - `make snapshots CONFIG=Release; echo "exit=$?"` prints the error line and `exit=2`, and no `xcodebuild` line.
   - `make -n test CI=true | grep -c 'TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 xcodebuild test'` prints `1`.
   - `make -n test | grep -c 'TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS'` prints `0`.
-- [ ] 2.5 Snapshot the unfixed window: the expected-red evidence and a stability check. Run `A0=$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light); T0=$(date '+%Y-%m-%d %H:%M:%S'); make snapshots`. Verify:
+- [x] 2.5 Snapshot the unfixed window: the expected-red evidence and a stability check. Run `A0=$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light); T0=$(date '+%Y-%m-%d %H:%M:%S'); make snapshots`. Verify:
   - `[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light)" = "$A0" ]` succeeds: the system appearance is unchanged (spec "System appearance untouched").
   - It exits 0, and `ls $SNAP` prints exactly `main-window-dark.png` and `main-window-light.png`.
   - `SIZE $SNAP/main-window-light.png` and `SIZE $SNAP/main-window-dark.png` each print `2100x1360`.
@@ -112,7 +112,7 @@ Conventions for every task:
   - **Reading the PNGs.** In the dark PNG, a grey band with a hairline at its bottom edge sits above the detail, holds the title, and starts at the sidebar's right edge (the bug, R1); the light PNG shows the lighter band. The sidebar shows real glass with the Home row, not a white panel.
   - **Stability.** Copy the PNGs to `build/snapshots-red/`, run `make snapshots` twice more, and compare with `cmp`. If the files differ, look at both; the differences must be limited to anti-aliasing invisible at 100 percent. Otherwise raise the wait in 2.2 to 2.5 s and repeat.
   - Record the `key=` values, the stability result, the body pixels against the token, and what the PNGs show. If `key=false`, record it; the capture test does not depend on key state.
-- [ ] 2.6 Failure paths (spec "Relative folder refused", "Unwritable folder", "Stored preference with the same name"). Verify:
+- [x] 2.6 Failure paths (spec "Relative folder refused", "Unwritable folder", "Stored preference with the same name"). Verify:
   - `T0=...; "$APP/Contents/MacOS/Halo" -HaloSnapshotWindows build/rel; echo "exit=$?"` prints `exit=1`; `test ! -e build/rel` succeeds; `LOG | grep -c 'snapshot failed'` prints `1`.
   - `T0=...; "$APP/Contents/MacOS/Halo" -HaloSnapshotWindows /System/HaloSnapshotProbe; echo "exit=$?"` prints `exit=1`; `LOG | grep 'snapshot failed'` names an error type; and `LOG | grep 'snapshot failed' | grep -c HaloSnapshotProbe` prints `0`.
   - Run `defaults write io.github.camkeith.halo.dev HaloSnapshotWindows -string "$PWD/build/pref"`, then `T0=...; open $APP; sleep 8`. `test ! -e build/pref` succeeds, `LOG | grep -c 'ping ok'` prints at least `2`, and the main window is open (`osascript -e 'tell application "System Events" to count windows of process "Halo"'` prints at least `1`; if System Events is not permitted, record that and rely on the ping lines). Then `QUIT` and `defaults delete io.github.camkeith.halo.dev HaloSnapshotWindows`.

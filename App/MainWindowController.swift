@@ -7,6 +7,15 @@ final class MainWindowController {
     private let window: NSWindow
 
     init() {
+        let window = Self.makeWindow()
+        // After the content and size are set, so a saved frame replaces the centered default one.
+        window.center()
+        window.setFrameAutosaveName("HaloMainWindow")
+        self.window = window
+    }
+
+    /// The main window without a saved frame; the snapshot tool and tests use it directly (fix-main-window-chrome D4).
+    static func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: MainWindowView())
         // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
         hosting.sceneBridgingOptions = .all
@@ -28,10 +37,7 @@ final class MainWindowController {
         window.setContentSize(
             NSSize(width: HaloTokens.Layout.mainWindowWidthIdeal, height: HaloTokens.Layout.mainWindowHeightIdeal)
         )
-        // After the content and size are set, so a saved frame replaces the centered default one.
-        window.center()
-        window.setFrameAutosaveName("HaloMainWindow")
-        self.window = window
+        return window
     }
 
     func show() {

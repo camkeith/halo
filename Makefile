@@ -22,7 +22,7 @@ PBXPROJ := Halo.xcodeproj/project.pbxproj
 SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove
+	dev-signing dev-signing-remove snapshots
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -74,13 +74,22 @@ smoke:
 clean:
 	rm -rf build
 
+# The capture tests are skipped on CI runners (fix-main-window-chrome D8).
 test:
 	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
 	echo "signing: $${identity:-ad hoc}"; \
 	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
 	set -x; rm -rf build/Test.xcresult; \
-	xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
 		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
+
+# Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
+snapshots:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: snapshots are Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	@$(MAKE) --no-print-directory build
+	rm -rf build/snapshots
+	$(APP)/Contents/MacOS/Halo -HaloSnapshotWindows "$(CURDIR)/build/snapshots"
+	ls -1 build/snapshots
 
 test-core:
 	swift test --package-path Packages/HaloCore
