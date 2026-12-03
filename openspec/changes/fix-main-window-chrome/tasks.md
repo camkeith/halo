@@ -192,7 +192,7 @@ Conventions for every task:
 
 ## 5. Synthesis row
 
-- [ ] 5.1 In `docs/research/00-synthesis.md` section 10, insert directly after the row `| 2 | \`add-dev-signing\` | ...` this row:
+- [x] 5.1 In `docs/research/00-synthesis.md` section 10, insert directly after the row `| 2 | \`add-dev-signing\` | ...` this row:
   ```
   | 2a | `fix-main-window-chrome` | owner-reported fix (2026-12-02), amends the add-app-scaffold main window: the detail ground runs under the floating sidebar and the toolbar with no band or divider (the detail view owns its scroll view); Debug-only whole-window snapshot command (`-HaloSnapshotWindows`, `make snapshots`) reused by every later UI change | 0, 2 | none |
   ```
