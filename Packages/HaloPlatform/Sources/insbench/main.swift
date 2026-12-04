@@ -33,6 +33,8 @@ case "fixture":
     runFixture(Array(arguments.dropFirst()))
 case "keys":
     runKeys(Array(arguments.dropFirst()))
+case "layouts":
+    runLayouts()
 case "capture":
     runCapture(Array(arguments.dropFirst()))
 default:
