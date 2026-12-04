@@ -1,0 +1,187 @@
+import ApplicationServices
+import Dispatch
+
+/// An opaque handle to an accessibility element held by the `AccessibilityClient`. Two reads
+/// of `CFEqual` elements give the same token, so comparing tokens compares elements (the D7
+/// focus-change rule). The raw value has no meaning outside the client that made it.
+public struct ElementToken: Sendable, Hashable {
+    public let rawValue: UInt64
+
+    /// For fakes; the live client makes its own tokens.
+    public init(rawValue: UInt64) { self.rawValue = rawValue }
+}
+
+/// The focused element's facts at one read (add-dictation design.md D8).
+public struct FocusedElement: Sendable, Equatable {
+    public var token: ElementToken
+    /// The element's `AXWindow`, nil when it has none.
+    public var window: ElementToken?
+    public var role: String?
+    public var subrole: String?
+    /// Whether `kAXSelectedTextAttribute` is settable.
+    public var selectedTextSettable: Bool
+    /// Whether an `AXWebArea` is among its first 8 ancestors.
+    public var hasWebAreaAncestor: Bool
+
+    public init(
+        token: ElementToken, window: ElementToken?, role: String?, subrole: String?,
+        selectedTextSettable: Bool, hasWebAreaAncestor: Bool
+    ) {
+        self.token = token
+        self.window = window
+        self.role = role
+        self.subrole = subrole
+        self.selectedTextSettable = selectedTextSettable
+        self.hasWebAreaAncestor = hasWebAreaAncestor
+    }
+
+    /// The focused element is a password field.
+    public var isSecure: Bool { subrole == "AXSecureTextField" }
+}
+
+/// What one read of an app's focused element found.
+public enum FocusRead: Sendable, Equatable {
+    /// An AX call returned `kAXErrorAPIDisabled`.
+    case apiDisabled
+    /// AX answered and no element has focus.
+    case noFocusedElement
+    /// AX did not answer (timeout or another error), or the read was not made.
+    case unreadable
+    case focused(FocusedElement)
+}
+
+/// A text element's value and caret, read after an insertion to verify it (D8). Held in
+/// memory only and never logged.
+public struct TextState: Sendable, Equatable {
+    public var value: String
+    /// The UTF-16 offset of the end of the selection, nil when the element has no range.
+    public var caret: Int?
+
+    public init(value: String, caret: Int?) {
+        self.value = value
+        self.caret = caret
+    }
+}
+
+/// The AX calls insertion makes (D8). Every call runs on one dedicated queue, never on the
+/// main thread; elements stay inside the client and callers hold `ElementToken`s.
+public protocol AccessibilityClient: Sendable {
+    /// The focused element of the app with this pid, read from the app's element.
+    func focusedTarget(pid: pid_t) async -> FocusRead
+    /// Sets `kAXSelectedTextAttribute`; false when the call failed or the token is unknown.
+    func write(_ text: String, to token: ElementToken) async -> Bool
+    /// The element's string value and caret; nil when it exposes no readable string value.
+    func readBack(token: ElementToken) async -> TextState?
+    /// Reads the app element's `AXRole` once, which makes Chromium and Electron build their
+    /// AX tree. Sets no attribute.
+    func readRole(pid: pid_t) async
+}
+
+/// The live client (D2 "Swift 6 shapes"): an actor whose executor is its own serial queue, so
+/// AX IPC (up to the 0.25 s messaging timeout) never blocks the cooperative pool or the main
+/// thread. The token-to-element map is actor state, bounded to the last 32 elements.
+public actor LiveAccessibilityClient: AccessibilityClient {
+    private static let mapLimit = 32
+    private static let ancestorLimit = 8
+
+    private let queue = DispatchSerialQueue(label: "io.github.camkeith.halo.ax")
+    private var elements: [(token: ElementToken, element: AXUIElement)] = []
+    private var nextToken: UInt64 = 1
+
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    /// Sets the 0.25 s messaging timeout on the system-wide element, which applies to every
+    /// element this process messages. Create one client per process.
+    public init() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    public func focusedTarget(pid: pid_t) -> FocusRead {
+        let app = AXUIElementCreateApplication(pid)
+        var focused: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) {
+        case .success: break
+        case .apiDisabled: return .apiDisabled
+        case .noValue, .attributeUnsupported: return .noFocusedElement
+        default: return .unreadable
+        }
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .noFocusedElement }
+        let element = focused as! AXUIElement
+        var settable = DarwinBoolean(false)
+        let settableStatus = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
+        return .focused(
+            FocusedElement(
+                token: token(for: element),
+                window: elementAttribute(element, kAXWindowAttribute).map(token(for:)),
+                role: stringAttribute(element, kAXRoleAttribute),
+                subrole: stringAttribute(element, kAXSubroleAttribute),
+                selectedTextSettable: settableStatus == .success && settable.boolValue,
+                hasWebAreaAncestor: hasWebAreaAncestor(element)))
+    }
+
+    public func write(_ text: String, to token: ElementToken) -> Bool {
+        guard let element = element(for: token) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    public func readBack(token: ElementToken) -> TextState? {
+        guard let element = element(for: token) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
+            let string = value as? String
+        else { return nil }
+        return TextState(value: string, caret: caret(of: element))
+    }
+
+    public func readRole(pid: pid_t) {
+        _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
+    }
+
+    private func caret(of element: AXUIElement) -> Int? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
+        return range.location + range.length
+    }
+
+    private func hasWebAreaAncestor(_ element: AXUIElement) -> Bool {
+        var current = element
+        for _ in 0..<Self.ancestorLimit {
+            guard let parent = elementAttribute(current, kAXParentAttribute) else { return false }
+            if stringAttribute(parent, kAXRoleAttribute) == "AXWebArea" { return true }
+            current = parent
+        }
+        return false
+    }
+
+    private func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    /// The token of an element `CFEqual` to this one, or a new token.
+    private func token(for element: AXUIElement) -> ElementToken {
+        if let known = elements.first(where: { CFEqual($0.element, element) }) { return known.token }
+        let token = ElementToken(rawValue: nextToken)
+        nextToken += 1
+        elements.append((token, element))
+        if elements.count > Self.mapLimit { elements.removeFirst() }
+        return token
+    }
+
+    private func element(for token: ElementToken) -> AXUIElement? {
+        elements.first(where: { $0.token == token })?.element
+    }
+}

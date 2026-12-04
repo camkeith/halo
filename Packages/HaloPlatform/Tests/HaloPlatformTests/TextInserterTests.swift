@@ -1,0 +1,303 @@
+import AppKit
+import Carbon.HIToolbox
+import CoreGraphics
+import HaloPlatform
+import Testing
+
+@MainActor
+struct TextInserterTests {
+    static let text = "Halo check: café 🚀."
+
+    private let world = World()
+
+    private func inserter(
+        snapshotter: (any ClipboardSnapshotting)? = nil,
+        pasteboard: FakePasteboard? = nil,
+        scope: ControlScope = .full,
+        trusted: Bool = true,
+        pasteKey: CGKeyCode? = 9,
+        inputMode: Bool = false,
+        os: OperatingSystemVersion = OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0)
+    ) -> TextInserter {
+        TextInserter(
+            accessibility: world,
+            pasteboard: pasteboard ?? FakePasteboard(world: world),
+            snapshotter: snapshotter ?? FakeSnapshotter(world: world),
+            poster: world.makePoster(),
+            clock: world.clock,
+            scope: { scope },
+            trusted: { _ in trusted },
+            pasteKey: { pasteKey },
+            inputMode: { inputMode },
+            osVersion: os)
+    }
+
+    private var chordDowns: Int { world.snapshot.events.filter { $0.down && $0.keyCode == 9 }.count }
+
+    // MARK: AX write
+
+    @Test func axWriteVerifiesWithoutThePasteboard() async {
+        let snapshotter = FakeSnapshotter(world: world)
+        let result = await inserter(snapshotter: snapshotter).insert(Self.text, into: fakeTarget(.native))
+        #expect(result.route.code == "axWrite")
+        #expect(result.verify == .verified)
+        #expect(result.restore == .none)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.changeCount == 10)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(snapshotter.startCount == 0)
+        #expect(world.snapshot.value.value == "Hi " + Self.text)
+    }
+
+    @Test func axUnchangedPastesOnce() async {
+        world.update { $0.writeLanding = .ignores }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.native))
+        #expect(world.snapshot.axWrites == 1)
+        #expect(chordDowns == 1)
+        #expect(result.route == .paste(keyCode: 9))
+        #expect(result.verify == .verified)
+        #expect(result.restore == .restored)
+    }
+
+    @Test func axChangedButWrongIsUnverifiedWithoutPaste() async {
+        world.update { $0.writeLanding = .wrong }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.native))
+        #expect(result.route.code == "axWrite")
+        #expect(result.verify == .unverified)
+        #expect(result.outcome == .inserted(.unverified))
+        #expect(world.snapshot.axWrites == 1)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .user)
+    }
+
+    // MARK: Paste and restore
+
+    @Test func verifiedPasteRestoresAtOnce() async {
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web))
+        #expect(result.route == .paste(keyCode: 9))
+        #expect(result.verify == .verified)
+        #expect(result.restore == .restored)
+        #expect(result.receipt)
+        #expect(world.snapshot.restoredAt == result.verifiedAt)
+        #expect(world.snapshot.clip == .restored)
+        #expect(world.snapshot.targetGot == .promise(Self.text))
+    }
+
+    @Test func unverifiedRestoresAfterOneSecond() async throws {
+        world.update { $0.readable = false }
+        var landed: [DictationOutcome] = []
+        var restoresAtLanding = -1
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web)) { outcome in
+            landed.append(outcome)
+            restoresAtLanding = world.snapshot.restores
+        }
+        #expect(result.verify == .unverified)
+        #expect(result.restore == .restored)
+        #expect(landed == [.inserted(.unverified)])
+        #expect(restoresAtLanding == 0)
+        let dispatched = try #require(result.dispatchedAt)
+        let restored = try #require(world.snapshot.restoredAt)
+        #expect(restored - dispatched >= .seconds(1))
+    }
+
+    @Test func failedPasteNeverRestoresAndCopies() async {
+        world.update { $0.keyLanding = .ignores }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web))
+        #expect(result.verify == .failed)
+        #expect(result.restore == .kept)
+        #expect(result.outcome == .failed(.copiedInstead(.couldNotType, appName: "Notes")))
+        #expect(world.snapshot.restores == 0)
+        #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
+    @Test func aCopyMeanwhileSkipsTheRestore() async {
+        world.update {
+            $0.readable = false
+            $0.copyAtFirstRead = true
+        }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web))
+        #expect(result.verify == .unverified)
+        #expect(result.restore == .skippedChanged)
+        #expect(world.snapshot.restores == 0)
+        #expect(world.snapshot.clip == .userCopy)
+    }
+
+    @Test func aTargetReadingAfterTheChordGetsTheTranscript() async throws {
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web))
+        let state = world.snapshot
+        #expect(state.targetGot == .promise(Self.text))
+        #expect(state.restoresWhenTargetRead == 0)
+        let read = try #require(state.targetReadAt)
+        let chord = try #require(state.chordAt)
+        #expect(read - chord >= .milliseconds(5))
+        #expect(result.restore == .restored)
+    }
+
+    @Test func clipboardPrivacyTakesNoSnapshot() async {
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .ask
+        let snapshotter = FakeSnapshotter(world: world)
+        let pending = PendingSnapshot()
+        let result = await inserter(
+            snapshotter: snapshotter, pasteboard: pasteboard,
+            os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), snapshot: pending)
+        #expect(snapshotter.startCount == 0)
+        #expect(pending.isCancelled)
+        #expect(result.restore == .skippedPolicy)
+        #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
+    @Test func aChangedClipboardIsSnapshottedAgain() async {
+        let snapshotter = FakeSnapshotter(world: world)
+        let pending = snapshotter.start()
+        world.update { $0.changeCount += 1 }
+        let result = await inserter(snapshotter: snapshotter).insert(
+            Self.text, into: fakeTarget(.web), snapshot: pending)
+        #expect(snapshotter.startCount == 2)
+        #expect(result.restore == .restored)
+    }
+
+    /// The snapshot blocks its own queue for up to 5 s. Main-actor probes scheduled while it
+    /// blocks must run within 10 ms; the fastest of 20 is checked, because other suites running
+    /// in parallel also use the main actor.
+    @Test func aSlowSnapshotNeverBlocksAndSkipsTheRestore() async throws {
+        let snapshotter = FakeSnapshotter(world: world, mode: .slow)
+        defer { snapshotter.release() }
+        let pending = snapshotter.start()
+        let inserter = inserter(snapshotter: snapshotter)
+        let insertion = Task { await inserter.insert(Self.text, into: fakeTarget(.web), snapshot: pending) }
+        var fastest = Duration.seconds(1)
+        for _ in 0..<20 {
+            let scheduled = ContinuousClock.now
+            fastest = min(fastest, await Task { @MainActor in ContinuousClock.now - scheduled }.value)
+        }
+        let result = await insertion.value
+        #expect(snapshotter.isBlocked)
+        #expect(fastest < .milliseconds(10))
+        #expect(result.restore == .skippedLarge)
+        #expect(result.verify == .verified)
+        #expect(pending.isCancelled)
+        let dispatched = try #require(result.dispatchedAt)
+        #expect(dispatched <= .milliseconds(100))
+        #expect(world.snapshot.restores == 0)
+    }
+
+    @Test func aSnapshotOverTheLimitSkipsTheRestore() async {
+        let result = await inserter(snapshotter: FakeSnapshotter(world: world, mode: .tooLarge))
+            .insert(Self.text, into: fakeTarget(.web))
+        #expect(result.verify == .verified)
+        #expect(result.restore == .skippedLarge)
+        #expect(world.snapshot.restores == 0)
+    }
+
+    @Test func theLiveSnapshotterDropsAClipboardOverItsLimit() async throws {
+        let name = NSPasteboard.Name("halo-test-\(UUID().uuidString)")
+        let pasteboard = NSPasteboard(name: name)
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setData(Data(count: 4096), forType: .tiff)
+        let clock = FakeClock()
+        let small = await ClipboardSnapshotter(name: name, limit: 1024).start().value(within: .seconds(5), clock: clock)
+        #expect(small == nil)
+        let whole = try #require(
+            await ClipboardSnapshotter(name: name).start().value(within: .seconds(5), clock: SystemInsertionClock()))
+        #expect(whole.changeCount == pasteboard.changeCount)
+        let tiff = ClipboardSnapshot.Entry(type: NSPasteboard.PasteboardType.tiff.rawValue, data: Data(count: 4096))
+        #expect(whole.items.flatMap { $0 }.contains(tiff))
+    }
+
+    // MARK: Routes that copy or refuse
+
+    @Test func aSecureFieldIsRefusedWithoutAWrite() async {
+        let result = await inserter().insert(Self.text, into: fakeTarget(.native, secure: true))
+        #expect(result.route == .refused)
+        #expect(result.outcome == .failed(.notInserted(.secureField, appName: "Notes")))
+        #expect(world.snapshot.axWrites == 0)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .user)
+    }
+
+    @Test func anUntrustedChosenAppIsCopiedWithoutPosting() async {
+        let result = await inserter(scope: .chosenAppsOnly, trusted: false).insert(Self.text, into: fakeTarget(.web))
+        #expect(result.outcome == .failed(.copiedInstead(.appNotAllowed, appName: "Notes")))
+        #expect(result.restore == .kept)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .plain(Self.text))
+    }
+
+    // MARK: Terminals, input modes and typing
+
+    @Test func aTerminalGetsTheShapedTextByPasteOnly() async {
+        world.update { $0.value = TextState(value: "% ", caret: nil) }
+        let result = await inserter().insert("ls\nla\n", into: fakeTarget(.terminal))
+        #expect(result.route == .paste(keyCode: 9))
+        #expect(result.verify == .verified)
+        #expect(world.snapshot.targetGot == .promise("ls la"))
+        #expect(!world.snapshot.events.contains { $0.keyCode == 0 })
+    }
+
+    @Test func aTerminalWithoutAPasteKeyIsNeverTyped() async {
+        let result = await inserter(pasteKey: nil).insert("ls\n", into: fakeTarget(.terminal))
+        #expect(result.route == .clipboardOnly(.couldNotType))
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    @Test func anInputModeIsNeverTyped() async {
+        let result = await inserter(pasteKey: nil, inputMode: true).insert(Self.text, into: fakeTarget(.web))
+        #expect(result.route == .clipboardOnly(.couldNotType))
+        #expect(world.snapshot.events.isEmpty)
+        let pasted = await inserter(inputMode: true).insert(Self.text, into: fakeTarget(.web))
+        #expect(pasted.route == .paste(keyCode: 9))
+    }
+
+    @Test func heldModifiersDelayTheChord() async {
+        world.update { $0.heldPolls = 3 }
+        _ = await inserter().insert(Self.text, into: fakeTarget(.web))
+        #expect(world.snapshot.flagCallsAtFirstPost == 4)
+        #expect(chordDowns == 1)
+    }
+
+    @Test func withoutAPasteKeyTheTextIsTypedInChunks() async {
+        let text = String(repeating: "a", count: 19) + "🚀" + String(repeating: "b", count: 30)
+        let result = await inserter(pasteKey: nil).insert(text, into: fakeTarget(.web))
+        #expect(result.route == .typing)
+        #expect(result.verify == .verified)
+        let downs = world.snapshot.events.filter(\.down)
+        #expect(downs.allSatisfy { $0.keyCode == 0 && $0.unicode.count <= 20 && $0.flags == 0 })
+        #expect(downs.map { String(decoding: $0.unicode, as: UTF16.self) }.joined() == text)
+        #expect(world.snapshot.clip == .user)
+    }
+
+    @Test func theChordCarriesOnlyCommandAndTheMarker() async {
+        _ = await inserter().insert(Self.text, into: fakeTarget(.web, pid: 777))
+        let command = Int64(kVK_Command)
+        let commandFlag = CGEventFlags.maskCommand.rawValue
+        let events = world.snapshot.events
+        #expect(events.map(\.down) == [true, true, false, false])
+        #expect(events.map(\.keyCode) == [command, 9, 9, command])
+        #expect(events.map(\.flags) == [commandFlag, commandFlag, commandFlag, 0])
+        #expect(events.allSatisfy { $0.marker == TapFilter.marker && $0.pid == 777 })
+    }
+
+    // MARK: Pure parts
+
+    @Test func chunksKeepSurrogatePairsWhole() {
+        let chunks = UnicodeTyper.chunks(String(repeating: "x", count: 19) + "🚀🚀" + String(repeating: "y", count: 17))
+        #expect(chunks.map(\.count) == [19, 20, 1])
+        #expect(chunks.allSatisfy { $0.count <= 20 })
+        #expect(UnicodeTyper.chunks("").isEmpty)
+    }
+
+    @Test func landedAtCaretMatchesTheTextBeforeTheCaret() {
+        #expect(TextInserter.landedAtCaret(TextState(value: "Hi café end", caret: 7), text: "café"))
+        #expect(!TextInserter.landedAtCaret(TextState(value: "Hi café end", caret: 11), text: "café"))
+        #expect(TextInserter.landedAtCaret(TextState(value: "Hi café", caret: nil), text: "café"))
+        #expect(!TextInserter.landedAtCaret(TextState(value: "é", caret: 1), text: "café"))
+        #expect(TextInserter.terminalLanded(TextState(value: "% ls la\n", caret: nil), text: "ls la"))
+        #expect(
+            TextInserter.writeLanded(
+                TextState(value: "Hi xyz", caret: 2), before: TextState(value: "Hi ", caret: 3), text: "xyz"))
+    }
+}
