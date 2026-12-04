@@ -22,7 +22,7 @@ PBXPROJ := Halo.xcodeproj/project.pbxproj
 SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots
+	dev-signing dev-signing-remove snapshots site site-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -114,6 +114,14 @@ format:
 
 design:
 	$(PYTHON) -I Scripts/gen-design.py
+	$(PYTHON) -I Scripts/gen-site.py
+
+# Serves website/ at its production path /halo/ on 127.0.0.1 only (add-website D24).
+site:
+	mkdir -p build/site
+	ln -sfn "$(CURDIR)/website" build/site/halo
+	@echo "http://127.0.0.1:8787/halo/"
+	$(PYTHON) -I -m http.server --bind 127.0.0.1 --directory build/site 8787
 
 docs-check:
 	Scripts/docs-check.sh
