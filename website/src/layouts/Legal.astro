@@ -1,0 +1,37 @@
+---
+// A legal page (add-website D23, D32): the title as the only h1, the effective date in mono, a
+// table of contents from the ## headings, and the Markdown at the reading measure. No script.
+import type { MarkdownHeading } from 'astro';
+import Base from './Base.astro';
+import type { Page } from '../site';
+
+interface Props {
+  page: Page;
+  title: string;
+  effectiveDate: string;
+  headings: MarkdownHeading[];
+}
+
+const { page, title, effectiveDate, headings } = Astro.props;
+---
+<Base title={`${title} · Halo`} page={page}>
+  <main class="legal">
+    <article class="frame legal-doc">
+      <header class="legal-head">
+        <h1>{title}</h1>
+        <p class="legal-date">Effective date: <time datetime={effectiveDate}>{effectiveDate}</time></p>
+      </header>
+      <nav class="legal-toc" aria-labelledby="contents">
+        <h2 id="contents">Contents</h2>
+        <ol>
+          {headings.filter((heading) => heading.depth === 2).map((heading) => (
+            <li><a href={`#${heading.slug}`}>{heading.text}</a></li>
+          ))}
+        </ol>
+      </nav>
+      <div class="legal-body">
+        <slot />
+      </div>
+    </article>
+  </main>
+</Base>

@@ -14,7 +14,7 @@ Adds the Privacy Policy and Terms of Service: canonical plain Markdown in `docs/
 - **THEN** `astro build` prints the file, the line number and the unsupported construct and exits 1
 
 ### Requirement: Cross-document links and outside documents
-The website build SHALL rewrite links to the other legal document to its page on the site (`/privacy/` or `/terms/`, keeping any fragment), leaving the Markdown unchanged. Outside documents (the GitHub Privacy Statement, the GitHub Terms of Service, the Hugging Face Privacy Policy) SHALL be named exactly in text, not linked.
+The website build SHALL rewrite links to the other legal document to its page on the site (`/privacy/` or `/terms/`, keeping any fragment), leaving the Markdown unchanged. Outside documents (the GitHub Privacy Statement, the GitHub Terms of Service, the Hugging Face Privacy Policy, the AWS Privacy Notice) SHALL be named exactly in text, not linked.
 
 #### Scenario: Cross-document link
 - **WHEN** `docs/legal/privacy.md` links to `terms.md#recording-and-consent` and `make site-build` runs
@@ -85,11 +85,11 @@ The Privacy Policy SHALL explain each macOS permission Halo asks for and why, an
 - **THEN** every statement has a source and none promises more than the design (for example, no "secure erase" and no "nothing ever leaves")
 
 ### Requirement: Privacy Policy: the website
-The Privacy Policy SHALL say that the website is served by Amazon Web Services (Amazon CloudFront and Amazon S3) with no access logs turned on, no cookies and no analytics, and that AWS processes visitors' IP addresses to deliver the pages under its own privacy notice.
+The Privacy Policy SHALL say that the website is served by Amazon Web Services (Amazon CloudFront and Amazon S3) with no access logs, no cookies and no analytics scripts or tracking; that AWS shows the project aggregate traffic reports and how long they cover; and that AWS processes visitors' request data on the project's behalf, under the AWS Privacy Notice for its own purposes, possibly in the United States and other countries.
 
 #### Scenario: Website hosting
 - **WHEN** the website section of the Privacy Policy is read
-- **THEN** it names Amazon CloudFront and Amazon S3, says no access logs are turned on, no cookies are set and no analytics run, names the AWS Privacy Notice, and does not mention GitHub Pages
+- **THEN** it names Amazon CloudFront and Amazon S3, says no access logs are turned on, no cookies are set and no analytics scripts or tracking run, describes the aggregate reports (at most 60 days for the reports by page, linking site, country, browser and operating system; request counts, data transferred and error rates as hourly metrics for up to 15 months and as totals on AWS bills), says AWS processes visitors' IP addresses and other request data on our behalf, possibly in the United States and other countries, names the AWS Privacy Notice, says links to the source code and the issues page lead to GitHub under the GitHub Privacy Statement, and does not mention GitHub Pages
 
 ### Requirement: Privacy Policy: recording indicator
 The Privacy Policy SHALL say that Halo never records on its own and shows that it is recording for as long as it records, in the bar or, while the bar is hidden (for example while presenting), with a dot in the menu bar.

@@ -143,10 +143,10 @@ A CloudFront response headers policy SHALL send HSTS, `X-Content-Type-Options: n
 - **THEN** it sets each of those headers with override on, and its CSP comes from the file
 
 ### Requirement: No access logs
-The website infrastructure SHALL configure no access logging of any kind: no S3 server access logs, no CloudFront standard or real-time logs.
+The website infrastructure SHALL configure no access logging of any kind: no S3 server access logs, no CloudFront standard or real-time logs, and no CloudFront Function log output.
 
 #### Scenario: No logs
-- **WHEN** `infra/website/*.tf` is searched for `logging_config`, `aws_s3_bucket_logging`, `realtime_log_config` and `aws_cloudwatch_log_delivery`
+- **WHEN** `infra/website/*.tf` is searched for `logging_config`, `aws_s3_bucket_logging`, `realtime_log_config`, `aws_cloudwatch_log_delivery` and `target_bucket`, and `infra/website/*.tf` and `infra/website/functions/*.js` are searched for `console.log`
 - **THEN** there is no match, and `make site-check` fails if one is added
 
 ### Requirement: Deploy guards

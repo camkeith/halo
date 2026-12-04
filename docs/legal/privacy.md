@@ -121,7 +121,7 @@ Halo is not directed to children under 13. Halo does not send us personal inform
 
 ## This website
 
-This website is hosted by GitHub Pages. GitHub may log visitors' IP addresses and other request data under the GitHub Privacy Statement. The site sets no cookies, runs no analytics and loads nothing from other sites; its fonts and images are served from the site itself. Links to the source code take you to GitHub.
+This website is served by Amazon Web Services (Amazon CloudFront and Amazon S3) for the Halo project. We turn on no access logs for it, it sets no cookies and it runs no analytics scripts or tracking. AWS also shows us aggregate reports about the site's traffic, such as request counts, the most requested pages, the sites that link to it, and visitors' countries, browsers and operating systems; they are totals, not a record of individual visits. The reports by page, linking site, country, browser and operating system cover at most the last 60 days; request counts, data transferred and error rates stay available longer, as hourly metrics for up to 15 months and as totals by region on AWS bills. To deliver the pages, AWS processes visitors' IP addresses and other request data on our behalf, and under the AWS Privacy Notice for any purposes of its own; it may process this data in the United States and other countries. Fonts and images are served from the site itself; links to the source code and the issues page take you to GitHub, where the GitHub Privacy Statement applies.
 
 ## Changes to this policy
 

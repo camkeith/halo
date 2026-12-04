@@ -1,0 +1,15 @@
+---
+// The shared nav (add-website D4, D31): the outlined lockup home link and the page's one action.
+import { repository } from '../site';
+---
+<header class="site-nav">
+  <div class="frame nav-row">
+    <a class="nav-home" href="/">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
+        <img src="/brand/halo-lockup.svg" alt="Halo home" width="102" height="36" />
+      </picture>
+    </a>
+    <a class="button" href={repository}>View on GitHub</a>
+  </div>
+</header>

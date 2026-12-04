@@ -1,15 +1,11 @@
 ---
-// Placeholder until task 20.1 writes the features page; it imports the site styles so the build bundles them (task 18.3).
-import '../styles/site.css';
+// Placeholder until task 20.1 writes the features page: the shared layout and the hero copy (D4).
+import Base from '../layouts/Base.astro';
 ---
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Halo</title>
-  </head>
-  <body>
-    <h1>Halo</h1>
-  </body>
-</html>
+<Base title="Halo · Dictation, meetings and notes on your Mac" page="index">
+  <main class="band band-ground hero">
+    <div class="frame">
+      <h1>Say it. It's typed the moment you let go.</h1>
+    </div>
+  </main>
+</Base>

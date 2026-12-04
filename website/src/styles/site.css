@@ -520,6 +520,11 @@ h2 {
 .legal-body strong { color: var(--ink); font-weight: 600; }
 .legal-body code { overflow-wrap: anywhere; }
 
+/* 404 (D4) */
+.notfound { padding-block: var(--space-6xl) calc(var(--space-6xl) * 2); }
+.notfound h1 { margin-bottom: var(--space-3xl); }
+.notfound p + p { margin-top: var(--space-lg); }
+
 /* Layout (D9, D19): copy in columns 1 to 5 and the plate in 6 to 12 from 960 px; one column below. */
 @media (min-width: 960px) {
   .copy { grid-column: 1 / span 5; }

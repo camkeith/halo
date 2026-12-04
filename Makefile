@@ -120,7 +120,6 @@ format:
 
 design:
 	$(PYTHON) -I Scripts/gen-design.py
-	$(PYTHON) -I Scripts/gen-site.py
 
 # Edits the website with astro dev on 127.0.0.1 only; npm ci only when the lock is newer (add-website D40).
 site:

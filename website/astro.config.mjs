@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, passthroughImageService } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import react from '@astrojs/react';
+import { legalMarkdown } from './src/lib/legal-markdown.ts';
 
 // The site origin with a trailing slash, set in one place (the Makefile, or the deploy script).
 const site = process.env.SITE_URL;
@@ -27,7 +28,8 @@ export default defineConfig({
   },
   integrations: [react()],
   markdown: {
-    processor: unified({ smartypants: false }),
+    // SmartyPants off so the page text matches the Markdown; the legal subset guard (D32).
+    processor: unified({ remarkPlugins: [legalMarkdown], smartypants: false }),
   },
   image: { service: passthroughImageService() },
   devToolbar: { enabled: false },
