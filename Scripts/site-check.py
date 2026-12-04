@@ -30,6 +30,7 @@ CSP_FILE = INFRA / "content-security-policy.txt"
 TOKENS = ROOT / "Design" / "System" / "tokens.json"
 BRAND_SOURCES = [ROOT / "Design" / "Brand" / "logo", ROOT / "Design" / "Brand" / "Glyphs"]
 FONT_SOURCES = ROOT / "Packages" / "HaloUI" / "Sources" / "HaloUI" / "Resources" / "Fonts"
+DEPLOY_SCRIPT = ROOT / "Scripts" / "site-deploy.sh"
 
 REPOSITORY = "https://github.com/camkeith/halo"
 SVG_NAMESPACES = {"http" + "://www.w3.org/2000/svg", "http" + "://www.w3.org/1999/xlink"}
@@ -145,7 +146,7 @@ def source_files() -> list[Path]:
             parts = p.relative_to(INFRA).parts
             if p.is_file() and ".terraform" not in parts and ".tfstate" not in p.name:
                 files.append(p)
-    for p in (ROOT / "Scripts/site-check.py", ROOT / "Scripts/site-deploy.sh", ROOT / ".github/workflows/website.yml"):
+    for p in (ROOT / "Scripts/site-check.py", DEPLOY_SCRIPT, ROOT / ".github/workflows/website.yml"):
         if p.exists():
             files.append(p)
     return files
@@ -176,6 +177,9 @@ def check_urls(path: Path, text: str) -> None:
     for m in URL.finditer(text):
         url = m.group(2).rstrip(".,;:")
         if allowed_repository(url) or (m.group(1) and url in SVG_NAMESPACES):
+            continue
+        # The deploy script builds SITE_URL from a shell variable (the Terraform output), not a fixed address.
+        if path == DEPLOY_SCRIPT and url.split("://", 1)[1].startswith("$"):
             continue
         fail(path, line_of(text, m.start(2)), f"absolute URL {url}")
     for m in PROTOCOL_RELATIVE.finditer(text):

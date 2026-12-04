@@ -29,7 +29,7 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check infra-check
+	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -143,6 +143,10 @@ site-check:
 	(cd website && $(ASTRO) check --minimumFailingSeverity hint) || status=1; \
 	SITE_URL=$(SITE_URL) $(PYTHON) -I Scripts/site-check.py || status=1; \
 	exit $$status
+
+# Builds with the CloudFront origin and publishes to S3, lead only; refuses a dirty tree or missing outputs (D38).
+site-deploy:
+	TERRAFORM=$(TERRAFORM) TERRAFORM_PINNED=$(TERRAFORM_PINNED) Scripts/site-deploy.sh
 
 # Format, provider lock and validation of infra/website with no backend and no AWS call (add-website D37, D40).
 # With the default TERRAFORM, the installer re-checks the archive's SHA-256 and re-extracts the binary on every
