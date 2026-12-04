@@ -11,8 +11,10 @@ let usage = """
       fixture --report <dir> [--focus <field>]
           a window with native and web text fields that records their text
           and a key log into <dir>
-      insert (--pid <n> --field <id> | --frontmost) --trials <n> [--large-clipboard] [--hold <s>]
-          runs the real text inserter and checks the result
+      insert (--pid <n> --field <id> [--report <dir>] | --frontmost [--expect-pid <n>]) --trials <n>
+             [--large-clipboard] [--hold <s>]
+          runs the real text inserter and checks the result; --report defaults to
+          build/dictation/fx; exits 3 when the frontmost app is a terminal or not the expected pid
       layouts
           the Cmd+V key code for every installed keyboard layout
       keys (--synthetic --report <dir> | --tap-timing | --seconds <n> [--key <k>] [--chord] | --post-fn <ms>)
@@ -31,6 +33,8 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "fixture":
     runFixture(Array(arguments.dropFirst()))
+case "insert":
+    runInsert(Array(arguments.dropFirst()))
 case "keys":
     runKeys(Array(arguments.dropFirst()))
 case "layouts":
