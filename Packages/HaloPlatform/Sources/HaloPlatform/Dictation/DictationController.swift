@@ -1,0 +1,974 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import HaloCore
+import Observation
+import os
+
+/// Whether any key event arrived while Halo was not the active app since the listener started (add-dictation
+/// design.md D3 "Delivery evidence"). Settings and onboarding's Any app step use it to tell when macOS delivers no
+/// keys at all.
+public enum BackgroundDelivery: Sendable, Equatable {
+    case unknown
+    case seen
+}
+
+/// The key listener's own state (D13): Diagnostics and Settings show a failure while the permission reads granted.
+public enum ListenerState: Sendable, Equatable {
+    case off
+    case listening
+    /// Creating the modifier tap failed.
+    case failed
+}
+
+/// The single source of dictation announcements to VoiceOver (D11): the floating bar and the notch island render
+/// the state but never announce it again.
+public struct Announcer: Sendable {
+    public var announce: @MainActor @Sendable (String) -> Void
+
+    public init(announce: @escaping @MainActor @Sendable (String) -> Void) {
+        self.announce = announce
+    }
+
+    /// `NSAccessibility.post(element:notification:userInfo:)` with `.announcementRequested` at high priority.
+    public static let live = Announcer { text in
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+}
+
+/// `mach_timebase_info` as a value: ticks times `numer` over `denom` is nanoseconds (125/3 on Apple silicon).
+public struct MachTimebase: Sendable, Equatable {
+    public var numer: UInt32
+    public var denom: UInt32
+
+    public init(numer: UInt32, denom: UInt32) {
+        self.numer = numer
+        self.denom = denom
+    }
+
+    /// This Mac's timebase.
+    public static var live: MachTimebase {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return MachTimebase(numer: info.numer, denom: info.denom)
+    }
+
+    public func nanoseconds(_ ticks: UInt64) -> UInt64 {
+        let numer = UInt64(numer)
+        let denom = UInt64(max(denom, 1))
+        return ticks / denom * numer + ticks % denom * numer / denom
+    }
+
+    /// Milliseconds from `start` to `end` (both mach ticks), rounded; 0 when `end` is not after `start`.
+    public func milliseconds(from start: UInt64, to end: UInt64) -> Int {
+        guard end > start else { return 0 }
+        return Int((Double(nanoseconds(end - start)) / 1_000_000).rounded())
+    }
+}
+
+/// The inputs the microphone resolution reads (D6).
+public struct InputEnvironment: Sendable, Equatable {
+    public var defaultInput: InputDevice?
+    public var devices: [InputDevice]
+    public var lidClosed: Bool
+
+    public init(defaultInput: InputDevice?, devices: [InputDevice], lidClosed: Bool) {
+        self.defaultInput = defaultInput
+        self.devices = devices
+        self.lidClosed = lidClosed
+    }
+
+    /// The default input, every input device and the lid, read from CoreAudio and the IORegistry.
+    public static func current() -> InputEnvironment {
+        InputEnvironment(
+            defaultInput: InputDevice.current(), devices: InputDevice.all(), lidClosed: ClamshellState.read() == .closed
+        )
+    }
+}
+
+/// One dictation from key-down to the result (add-dictation design.md D3, D5, D6, D7, D9, D10, D11, D15): it maps
+/// key events through `KeyMapper` into `DictationMachine`, keeps the session-only keys registered exactly while
+/// they apply, runs capture, the speech session and the insertion queue, and publishes one observable `state` and a
+/// `signals()` stream. Every seam is injected, so the whole pipeline runs with fakes in tests.
+///
+/// Main actor. It never blocks: AX, the clipboard snapshot, key posting and the speech service are awaited on their
+/// own executors. Transcript text lives only in memory (the speech client, `lastTranscript`, the pasteboard item)
+/// and never reaches a log line.
+@MainActor @Observable public final class DictationController {
+    /// Everything the controller drives. The app passes the live pieces; tests pass fakes.
+    public struct Dependencies {
+        public var source: any KeyEventSource
+        /// Makes the session-key registrar's seam with the press handler (live: `CarbonSessionHotkeys`).
+        public var hotkeys: @MainActor (@escaping @MainActor (SessionHotkey) -> Void) -> any HotkeyRegistering
+        public var shortcuts: ShortcutLookup
+        public var settings: DictationSettings
+        public var capture: any MicrophoneCapturing
+        public var microphoneAccess: @MainActor () -> MicrophoneAccess
+        public var inputs: @MainActor () -> InputEnvironment
+        public var transcriber: DictationTranscriber
+        public var inserter: TextInserter
+        public var accessibility: any AccessibilityClient
+        public var scope: @MainActor () -> ControlScope
+        public var trusted: @MainActor (String) -> Bool
+        public var frontmost: @MainActor () -> FrontmostApp?
+        /// Halo is the active app (for `backgroundDelivery`).
+        public var isActive: @MainActor () -> Bool
+        public var voiceOverRunning: @MainActor () -> Bool
+        public var announcer: Announcer
+        public var clock: any InsertionClock
+        public var timebase: MachTimebase
+        /// How long capture keeps running after a stop, so the audio the tap has not delivered yet (up to one
+        /// 100 ms buffer, task 5.4) reaches the session.
+        public var captureTail: Duration
+
+        public init(
+            source: any KeyEventSource,
+            hotkeys: @escaping @MainActor (@escaping @MainActor (SessionHotkey) -> Void) -> any HotkeyRegistering,
+            shortcuts: ShortcutLookup,
+            settings: DictationSettings,
+            capture: any MicrophoneCapturing,
+            microphoneAccess: @escaping @MainActor () -> MicrophoneAccess,
+            inputs: @escaping @MainActor () -> InputEnvironment,
+            transcriber: DictationTranscriber,
+            inserter: TextInserter,
+            accessibility: any AccessibilityClient,
+            scope: @escaping @MainActor () -> ControlScope,
+            trusted: @escaping @MainActor (String) -> Bool,
+            frontmost: @escaping @MainActor () -> FrontmostApp?,
+            isActive: @escaping @MainActor () -> Bool,
+            voiceOverRunning: @escaping @MainActor () -> Bool,
+            announcer: Announcer,
+            clock: any InsertionClock,
+            timebase: MachTimebase = .live,
+            captureTail: Duration = .milliseconds(100)
+        ) {
+            self.source = source
+            self.hotkeys = hotkeys
+            self.shortcuts = shortcuts
+            self.settings = settings
+            self.capture = capture
+            self.microphoneAccess = microphoneAccess
+            self.inputs = inputs
+            self.transcriber = transcriber
+            self.inserter = inserter
+            self.accessibility = accessibility
+            self.scope = scope
+            self.trusted = trusted
+            self.frontmost = frontmost
+            self.isActive = isActive
+            self.voiceOverRunning = voiceOverRunning
+            self.announcer = announcer
+            self.clock = clock
+            self.timebase = timebase
+            self.captureTail = captureTail
+        }
+    }
+
+    /// How long an inserted or failed outcome stays the state before `idle` (D10).
+    public static let outcomeDisplay: Duration = .milliseconds(1_500)
+    /// The listening push-to-talk session's flags check (D3 "Reconcile").
+    public static let reconcileInterval: Duration = .milliseconds(250)
+
+    // MARK: Published
+
+    /// The one observable dictation state (D10).
+    public private(set) var state = DictationState.idle
+    /// How the last session ended; stays readable after `state` returns to idle.
+    public private(set) var lastOutcome: DictationOutcome?
+    /// When `lastOutcome` was set.
+    public private(set) var lastOutcomeDate: Date?
+    /// The most recent transcript (D9); in memory only.
+    public private(set) var lastTranscript: LastTranscript?
+    /// The target read at the current or last session's key-down (add-notch-island D3 input 4).
+    public private(set) var target: InsertionTarget?
+    public private(set) var backgroundDelivery = BackgroundDelivery.unknown
+    public private(set) var listener = ListenerState.off
+    /// The last session's key-down to first audio, in milliseconds (D6).
+    public private(set) var keyToAudioMilliseconds: Int?
+    /// While true (onboarding's Try it is visible, D12) key events, session keys and shortcuts are ignored and no
+    /// session key is registered; the tap stays alive.
+    public var suspended = false {
+        didSet { if suspended != oldValue { afterTransition() } }
+    }
+
+    /// The capture's smoothed level in dBFS, for a display link; not observable at display rate (D10).
+    public var level: Double { capture.level }
+
+    // MARK: State
+
+    @MainActor private final class Session {
+        let number: SessionNumber
+        let id = UUID()
+        var mode: DictationMode
+        let language: DictationLanguage
+        let keyMachTime: UInt64
+        var targetRead: Task<InsertionTarget?, Never>?
+        var forward: Task<Bool, Never>?
+        var beginError: (any Error)?
+        var engine: SpeechEngineID?
+        var samples = 0
+        var captureLost = false
+        var snapshot: PendingSnapshot?
+        var snapshotTimer: Task<Void, Never>?
+        var stoppedAt: Duration?
+        var landedAt: Duration?
+        var pauses = 0
+        /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
+        var cancelled = false
+        /// Its result goes through the insertion queue, which logs the done line.
+        var delivering = false
+        var appName: String?
+        var keyToAudio: OSSignpostIntervalState?
+        var endToInsert: OSSignpostIntervalState?
+
+        init(number: SessionNumber, mode: DictationMode, language: DictationLanguage, keyMachTime: UInt64) {
+            self.number = number
+            self.mode = mode
+            self.language = language
+            self.keyMachTime = keyMachTime
+        }
+    }
+
+    /// A finished speech session.
+    private enum SessionResult {
+        case transcript(Transcript)
+        case failure(DictationFailure)
+    }
+
+    @ObservationIgnored private let source: any KeyEventSource
+    @ObservationIgnored private let shortcuts: ShortcutLookup
+    @ObservationIgnored private let settings: DictationSettings
+    @ObservationIgnored private let capture: any MicrophoneCapturing
+    @ObservationIgnored private let microphoneAccess: @MainActor () -> MicrophoneAccess
+    @ObservationIgnored private let inputs: @MainActor () -> InputEnvironment
+    @ObservationIgnored private let transcriber: DictationTranscriber
+    @ObservationIgnored private let inserter: TextInserter
+    @ObservationIgnored private let accessibility: any AccessibilityClient
+    @ObservationIgnored private let scope: @MainActor () -> ControlScope
+    @ObservationIgnored private let trusted: @MainActor (String) -> Bool
+    @ObservationIgnored private let frontmost: @MainActor () -> FrontmostApp?
+    @ObservationIgnored private let isActive: @MainActor () -> Bool
+    @ObservationIgnored private let voiceOverRunning: @MainActor () -> Bool
+    @ObservationIgnored private let announcer: Announcer
+    @ObservationIgnored private let clock: any InsertionClock
+    @ObservationIgnored private let timebase: MachTimebase
+    @ObservationIgnored private let captureTail: Duration
+
+    @ObservationIgnored private var registrar: SessionKeyRegistrar?
+    @ObservationIgnored private var mapper = KeyMapper()
+    @ObservationIgnored private var machine = DictationMachine()
+    @ObservationIgnored private var sessions: [SessionNumber: Session] = [:]
+    @ObservationIgnored private var inputQueue: [MachineInput] = []
+    @ObservationIgnored private var feeding = false
+    @ObservationIgnored private var keyTapRunning = false
+    /// The key-down event of the session the next `beginSession` effect creates.
+    @ObservationIgnored private var pendingKeyMachTime: UInt64?
+    /// The app a menu start targets.
+    @ObservationIgnored private var pendingFrontmost: FrontmostApp?
+    /// Whether the last `startCapture` effect started capture.
+    @ObservationIgnored private var captureStarted = false
+    /// The session capture records for, nil when the engine is only prepared.
+    @ObservationIgnored private var capturing: SessionNumber?
+    /// The default input's UID when capture was last prepared.
+    @ObservationIgnored private var preparedDefaultUID: String??
+    /// The last speech-service step; the next session begins after it (add-speech-service K7).
+    @ObservationIgnored private var serviceTail: Task<Void, Never>?
+    /// The last queued insertion; results insert one at a time in session order (D7).
+    @ObservationIgnored private var insertionTail: Task<Void, Never>?
+    @ObservationIgnored private var shownOutcome: DictationState?
+    @ObservationIgnored private var outcomeTimer: Task<Void, Never>?
+    @ObservationIgnored private var capTimer: Task<Void, Never>?
+    @ObservationIgnored private var pauseTimer: Task<Void, Never>?
+    @ObservationIgnored private var reconcileTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsTask: Task<Void, Never>?
+    @ObservationIgnored private var captureEventsTask: Task<Void, Never>?
+    @ObservationIgnored private var subscribers: [UUID: AsyncStream<DictationSignal>.Continuation] = [:]
+
+    public init(_ dependencies: Dependencies) {
+        source = dependencies.source
+        shortcuts = dependencies.shortcuts
+        settings = dependencies.settings
+        capture = dependencies.capture
+        microphoneAccess = dependencies.microphoneAccess
+        inputs = dependencies.inputs
+        transcriber = dependencies.transcriber
+        inserter = dependencies.inserter
+        accessibility = dependencies.accessibility
+        scope = dependencies.scope
+        trusted = dependencies.trusted
+        frontmost = dependencies.frontmost
+        isActive = dependencies.isActive
+        voiceOverRunning = dependencies.voiceOverRunning
+        announcer = dependencies.announcer
+        clock = dependencies.clock
+        timebase = dependencies.timebase
+        captureTail = dependencies.captureTail
+        let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
+        registrar = SessionKeyRegistrar(registering, pauseChord: nil)
+    }
+
+    isolated deinit {
+        for task in [eventsTask, captureEventsTask, reconcileTask, capTimer, pauseTimer, outcomeTimer] {
+            task?.cancel()
+        }
+        registrar?.apply([])
+        for continuation in subscribers.values { continuation.finish() }
+    }
+
+    // MARK: Lifecycle
+
+    /// Creates the key listener (when the health monitor reports hotkey listening ready, D3), starts consuming its
+    /// events and the capture's events, and prepares capture.
+    public func startListening() {
+        if eventsTask == nil {
+            eventsTask = Task { [weak self, events = source.events] in
+                for await event in events { self?.handle(event) }
+            }
+        }
+        if captureEventsTask == nil {
+            captureEventsTask = Task { [weak self, events = capture.events] in
+                for await event in events { self?.handle(event) }
+            }
+        }
+        if listener != .listening {
+            do {
+                try source.start()
+                listener = .listening
+                backgroundDelivery = .unknown
+            } catch {
+                listener = .failed
+            }
+        }
+        prepareCapture()
+    }
+
+    /// Removes the key listener (hotkey listening went off). Sessions in progress end through the reconcile.
+    public func stopListening() {
+        source.stop()
+        keyTapRunning = false
+        listener = .off
+    }
+
+    /// Resolves the microphone and prepares the capture engine without starting it, so the indicator stays off (D6).
+    /// Runs only while Microphone is granted and no session records. Call it on launch, wake, the grant, a settings
+    /// change, a device change and a lid change.
+    public func prepareCapture() {
+        guard microphoneAccess() == .granted, capturing == nil else { return }
+        let environment = inputs()
+        let resolution = settings.microphone.resolve(
+            defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed,
+            lastKnownName: settings.microphoneName)
+        capture.select(deviceUID: resolution.device?.uid)
+        do {
+            try capture.prepare()
+            preparedDefaultUID = .some(environment.defaultInput?.uid)
+        } catch {
+            preparedDefaultUID = nil
+        }
+    }
+
+    /// The Mac is going to sleep: a running session ends without inserting (`notInserted(.interrupted)`).
+    public func systemWillSleep() {
+        feed(.sleep)
+    }
+
+    // MARK: Signals
+
+    /// A new stream per subscriber: every `keyDown` is followed by exactly one `settled` for the same session id,
+    /// delivered in order from the main actor (D10). DictationGuard (synthesis row 13) subscribes here.
+    public func signals() -> AsyncStream<DictationSignal> {
+        let (stream, continuation) = AsyncStream.makeStream(of: DictationSignal.self)
+        let key = UUID()
+        subscribers[key] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.subscribers[key] = nil }
+        }
+        return stream
+    }
+
+    // MARK: Commands
+
+    /// Start Dictation in the status item menu: a toggle session into the app that is frontmost (status item menus
+    /// do not activate Halo).
+    public func startFromMenu() {
+        guard !suspended, machine.snapshot.active == nil else { return }
+        pendingFrontmost = frontmost()
+        feed(.toggle)
+        pendingFrontmost = nil
+    }
+
+    /// Stop Dictation in the status item menu: ends a locked session and inserts.
+    public func stop() {
+        guard machine.snapshot.active != nil else { return }
+        feed(.toggle)
+    }
+
+    /// Pause or Resume Dictation in the status item menu (locked sessions only).
+    public func togglePause() {
+        feed(.pause)
+    }
+
+    /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
+    public func shortcutPressed(_ action: ShortcutAction) {
+        guard !suspended else { return }
+        switch action {
+        case .toggleDictation: feed(.toggle)
+        case .pasteLastTranscript: pasteLast()
+        case .copyLastTranscript: copyLast()
+        case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        }
+    }
+
+    /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
+    /// (D9). Does nothing when none is stored.
+    public func pasteLast() {
+        guard let text = lastTranscript?.text, let app = frontmost() else { return }
+        let previous = insertionTail
+        insertionTail = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let target = await InsertionTarget.capture(
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+            _ = await inserter.insert(text, into: target)
+        }
+    }
+
+    /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
+    public func copyLast() {
+        guard let text = lastTranscript?.text else { return }
+        inserter.copy(text)
+    }
+
+    // MARK: Events
+
+    private func handle(_ event: KeyEvent) {
+        if !isActive(), backgroundDelivery == .unknown { backgroundDelivery = .seen }
+        guard !suspended else { return }
+        mapper.key = settings.key
+        mapper.controlOption = settings.controlOption
+        mapper.voiceOverRunning = voiceOverRunning()
+        let machTime = event.machTime ?? mach_absolute_time()
+        // Before mapping: inside the tap callback the session flags lag by the current event (task 3.4).
+        for input in mapper.reconcile(flags: source.currentFlags(), at: machTime) { feed(input) }
+        switch mapper.map(event) {
+        case .none:
+            break
+        case .input(let input):
+            if case .keyDown(let time, _) = input { pendingKeyMachTime = time }
+            feed(input)
+            pendingKeyMachTime = nil
+        case .reconcile:
+            reconcile()
+        }
+        updateKeyTap()
+    }
+
+    private func handle(_ event: MicrophoneCaptureEvent) {
+        guard event == .noInputDevice, let number = capturing else { return }
+        sessions[number]?.captureLost = true
+        feed(.captureLost)
+    }
+
+    private func sessionHotkeyPressed(_ hotkey: SessionHotkey) {
+        guard !suspended, let key = registrar?.key(for: hotkey) else { return }
+        switch key {
+        case .space: feed(.space)
+        case .escape: feed(.escape)
+        case .pause: feed(.pause)
+        }
+    }
+
+    /// Releases what `currentFlags()` no longer reports held.
+    private func reconcile() {
+        for input in mapper.reconcile(flags: source.currentFlags(), at: mach_absolute_time()) { feed(input) }
+        updateKeyTap()
+    }
+
+    /// The key tap exists only while the dictation key or the chord is held (D3).
+    private func updateKeyTap() {
+        let wanted = mapper.isHeld && listener == .listening
+        guard wanted != keyTapRunning else { return }
+        keyTapRunning = wanted
+        if wanted { source.startKeyTap() } else { source.stopKeyTap() }
+    }
+
+    // MARK: Machine
+
+    private func feed(_ input: MachineInput) {
+        inputQueue.append(input)
+        guard !feeding else { return }
+        feeding = true
+        while !inputQueue.isEmpty {
+            let next = inputQueue.removeFirst()
+            machine.configuration.keyBehavior = settings.keyBehavior
+            machine.configuration.fnSpace = settings.keySpace
+            for effect in machine.handle(next, at: clock.now) { perform(effect) }
+        }
+        feeding = false
+        afterTransition()
+    }
+
+    private func perform(_ effect: MachineEffect) {
+        switch effect {
+        case .startCapture: startCapture()
+        case .prewarm:
+            let language = settings.language
+            Task { [transcriber] in await transcriber.prewarm(language) }
+        case .beginSession(let number, let mode): beginSession(number, mode: mode)
+        case .pauseCapture(let number):
+            guard let session = sessions[number] else { return }
+            capture.pauseInput()
+            session.pauses += 1
+            HaloLog.app.notice("dictation pause")
+        case .resumeCapture:
+            do {
+                try capture.start()
+                HaloLog.app.notice("dictation resume")
+            } catch {
+                if let number = capturing { sessions[number]?.captureLost = true }
+                inputQueue.append(.captureLost)
+            }
+        case .cancel(let number): cancel(number)
+        case .cancelKeepingTranscript(let number): cancelKeepingTranscript(number)
+        case .finish(let number, let holding): finish(number, holding: holding)
+        case .signal(.keyDown(let number)): keyDownSignal(number)
+        case .signal(.settled(let number, let outcome)): settledSignal(number, outcome: outcome)
+        case .scheduleCap(let after):
+            capTimer?.cancel()
+            capTimer = timer(after: after, feeding: .capReached)
+        case .schedulePauseExpiry(let after):
+            pauseTimer?.cancel()
+            pauseTimer = timer(after: after, feeding: .pauseExpired)
+        case .cancelTimers:
+            capTimer?.cancel()
+            pauseTimer?.cancel()
+            capTimer = nil
+            pauseTimer = nil
+        }
+    }
+
+    private func timer(after duration: Duration, feeding input: MachineInput) -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            await clock.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.feed(input)
+        }
+    }
+
+    /// After every transition: the published state, the session keys and the reconcile check.
+    private func afterTransition() {
+        refreshState()
+        registrar?.pauseChord = shortcuts.chord(.pauseDictation)
+        let desired = SessionKeys.desired(
+            for: machine.snapshot, keySpace: settings.keySpace, key: settings.key, chordHeld: mapper.chordHeld)
+        registrar?.apply(suspended ? [] : desired)
+        let listening = machine.snapshot.active.map { $0.mode == .pushToTalk && !$0.isPaused } ?? false
+        if listening, reconcileTask == nil {
+            reconcileTask = Task { [weak self, clock] in
+                while !Task.isCancelled {
+                    await clock.sleep(for: Self.reconcileInterval)
+                    guard !Task.isCancelled else { return }
+                    self?.reconcile()
+                }
+            }
+        } else if !listening, let task = reconcileTask {
+            task.cancel()
+            reconcileTask = nil
+        }
+    }
+
+    private func refreshState() {
+        let snapshot = machine.snapshot
+        let next: DictationState
+        if let active = snapshot.active, let session = sessions[active.id] {
+            session.mode = active.mode
+            next =
+                active.isPaused
+                ? .paused(active.mode, sessionID: session.id) : .listening(active.mode, sessionID: session.id)
+        } else if let first = snapshot.finalizing.first, let session = sessions[first] {
+            next = .finalizing(sessionID: session.id)
+        } else {
+            next = shownOutcome ?? .idle
+        }
+        guard next != state else { return }
+        let previous = state
+        state = next
+        announce(from: previous, to: next)
+    }
+
+    /// "Listening", "Paused", "Text inserted into <App>", "Couldn't type here. Copied instead." (D11, DESIGN.md
+    /// "Accessibility").
+    private func announce(from previous: DictationState, to next: DictationState) {
+        switch next {
+        case .listening:
+            if case .listening = previous { return }
+            announcer.announce("Listening")
+        case .paused:
+            announcer.announce("Paused")
+        case .inserted(_, let appName):
+            announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
+        case .failed(.copiedInstead):
+            announcer.announce("Couldn't type here. Copied instead.")
+        case .idle, .finalizing, .failed:
+            break
+        }
+    }
+
+    // MARK: Session effects
+
+    private func startCapture() {
+        captureStarted = false
+        guard microphoneAccess() == .granted else { return }
+        // A default input that changed since the engine was prepared: rebuild on the newly resolved device.
+        let defaultUID = inputs().defaultInput?.uid
+        if capturing == nil, preparedDefaultUID != .some(defaultUID) {
+            prepareCapture()
+            HaloLog.app.notice("capture rebuilt")
+        }
+        do {
+            try capture.start()
+            captureStarted = true
+        } catch {
+            captureStarted = false
+        }
+    }
+
+    private func beginSession(_ number: SessionNumber, mode: DictationMode) {
+        let session = Session(
+            number: number, mode: mode, language: settings.language,
+            keyMachTime: pendingKeyMachTime ?? mach_absolute_time())
+        sessions[number] = session
+        HaloLog.app.notice(
+            "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
+        )
+        if captureStarted {
+            capturing = number
+            let chunks = capture.beginRecording()
+            let signposter = HaloLog.signposter
+            session.keyToAudio = signposter.beginInterval("keyToAudio", id: signposter.makeSignpostID())
+            session.forward = forward(session, chunks: chunks)
+        } else {
+            session.captureLost = true
+            inputQueue.append(.captureLost)
+        }
+        let app = pendingFrontmost ?? frontmost()
+        session.targetRead = Task { [weak self] in
+            guard let app, let self else { return nil }
+            let target = await InsertionTarget.capture(
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+            targetRead(target, for: session)
+            return target
+        }
+        if mode == .pushToTalk {
+            session.snapshotTimer = Task { [weak self, clock] in
+                await clock.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self, machine.snapshot.active?.id == number, session.snapshot == nil
+                else { return }
+                session.snapshot = inserter.beginSnapshot()
+            }
+        } else {
+            session.snapshot = inserter.beginSnapshot()
+        }
+    }
+
+    /// Begins the speech session after the previous one's reply and streams the chunks in order (D7).
+    private func forward(_ session: Session, chunks: AsyncStream<[Float]>) -> Task<Bool, Never> {
+        let predecessor = serviceTail
+        let request = SpeechSessionRequest(sessionID: session.id, language: session.language)
+        return Task { [weak self, transcriber] in
+            await predecessor?.value
+            guard !Task.isCancelled else { return false }
+            do {
+                session.engine = try await transcriber.begin(request)
+            } catch {
+                session.beginError = error
+                return false
+            }
+            for await chunk in chunks {
+                if session.samples == 0 { self?.firstAudio(session) }
+                session.samples += chunk.count
+                await transcriber.append(session.id, chunk)
+            }
+            return true
+        }
+    }
+
+    private func firstAudio(_ session: Session) {
+        if let state = session.keyToAudio {
+            HaloLog.signposter.endInterval("keyToAudio", state)
+            session.keyToAudio = nil
+        }
+        guard let hostTime = capture.firstBufferHostTime else { return }
+        let milliseconds = timebase.milliseconds(from: session.keyMachTime, to: hostTime)
+        keyToAudioMilliseconds = milliseconds
+        HaloLog.app.notice("dictation audio keyToAudioMs=\(milliseconds, privacy: .public)")
+    }
+
+    private func targetRead(_ read: InsertionTarget, for session: Session) {
+        target = read
+        if read.isSecure { feed(.secureFieldDetected(session.number)) }
+    }
+
+    /// Stops capture for `session`, after the tail when `tail` (a stop that keeps the audio), then prepares it again
+    /// off the hotkey path. A later session that took the capture over is left alone.
+    private func stopCapture(_ session: Session, tail: Bool) {
+        guard capturing == session.number else { return }
+        guard tail, captureTail > .zero else { return releaseCapture() }
+        let number = session.number
+        Task { [weak self, clock, captureTail] in
+            await clock.sleep(for: captureTail)
+            guard let self, capturing == number else { return }
+            releaseCapture()
+        }
+    }
+
+    private func releaseCapture() {
+        capture.stop()
+        capturing = nil
+        prepareCapture()
+    }
+
+    /// Ends the session and drops everything: the audio, the speech session and the snapshot.
+    private func cancel(_ number: SessionNumber) {
+        guard let session = sessions[number] else { return }
+        session.snapshotTimer?.cancel()
+        session.snapshot?.cancel()
+        stopCapture(session, tail: false)
+        let forward = session.forward
+        forward?.cancel()
+        let id = session.id
+        serviceTail = Task { [transcriber] in
+            if await forward?.value == true { await transcriber.cancel(id) }
+        }
+    }
+
+    /// Esc after 300 ms or while finishing: the result is finished in the background and kept for Paste Last,
+    /// flagged cancelled, never inserted (D5, D9).
+    private func cancelKeepingTranscript(_ number: SessionNumber) {
+        guard let session = sessions[number] else { return }
+        session.cancelled = true
+        session.snapshotTimer?.cancel()
+        session.snapshot?.cancel()
+        stopCapture(session, tail: false)
+        // A finishing session's queued delivery keeps the transcript.
+        guard !session.delivering else { return }
+        let completion = transcribe(session)
+        serviceTail = Task { _ = await completion.value }
+        Task { [weak self] in
+            if case .transcript(let transcript) = await completion.value { self?.keep(transcript, cancelled: true) }
+        }
+    }
+
+    /// Stops listening and queues the result for insertion in session order (D7).
+    private func finish(_ number: SessionNumber, holding: HoldReason?) {
+        guard let session = sessions[number] else { return }
+        session.snapshotTimer?.cancel()
+        session.stoppedAt = clock.now
+        let signposter = HaloLog.signposter
+        session.endToInsert = signposter.beginInterval("endOfSpeechToInserted", id: signposter.makeSignpostID())
+        stopCapture(session, tail: true)
+        session.delivering = true
+        let completion = transcribe(session)
+        serviceTail = Task { _ = await completion.value }
+        let previous = insertionTail
+        insertionTail = Task { [weak self] in
+            await previous?.value
+            let result = await completion.value
+            await self?.deliver(session, holding: holding, result: result)
+        }
+    }
+
+    /// Finishes the speech session once its audio has been sent.
+    private func transcribe(_ session: Session) -> Task<SessionResult, Never> {
+        let forward = session.forward
+        return Task { [transcriber] in
+            guard let forward else { return .failure(.microphoneUnavailable) }
+            guard await forward.value else {
+                if case SpeechServiceError.noEngine? = session.beginError { return .failure(.noSpeechEngine) }
+                return .failure(.transcriptionFailed)
+            }
+            if session.captureLost, session.samples == 0 {
+                await transcriber.cancel(session.id)
+                return .failure(.microphoneUnavailable)
+            }
+            do {
+                return .transcript(try await transcriber.finish(session.id))
+            } catch SpeechServiceError.noEngine {
+                return .failure(.noSpeechEngine)
+            } catch {
+                return .failure(.transcriptionFailed)
+            }
+        }
+    }
+
+    /// Inserts, copies or holds a finished session's words, then settles it and logs its done line.
+    private func deliver(_ session: Session, holding: HoldReason?, result: SessionResult) async {
+        defer { sessions[session.number] = nil }
+        var insertion: InsertionResult?
+        var outcome: DictationOutcome
+        switch result {
+        case .failure(let failure):
+            outcome = .failed(failure)
+        case .transcript(let transcript):
+            session.engine = transcript.engine
+            let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty {
+                outcome = .failed(.nothingHeard)
+            } else if session.cancelled {
+                keep(transcript, cancelled: true)
+                outcome = .cancelled
+            } else {
+                keep(transcript, cancelled: false)
+                let start = await session.targetRead?.value
+                if let holding {
+                    outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                } else if let app = frontmost() ?? start?.app {
+                    let now = await InsertionTarget.capture(
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                    if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                        outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
+                    } else {
+                        session.appName = now.app.name
+                        let inserted = await inserter.insert(words, into: now, snapshot: session.snapshot) {
+                            landed(session, outcome: $0)
+                        }
+                        insertion = inserted
+                        outcome = inserted.outcome
+                    }
+                } else {
+                    outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                }
+            }
+        }
+        if insertion == nil { session.snapshot?.cancel() }
+        if session.cancelled { outcome = .cancelled }
+        if session.landedAt == nil { feed(.settled(session.number, outcome)) }
+        logDone(session, outcome: outcome, insertion: insertion)
+    }
+
+    private func keep(_ transcript: Transcript, cancelled: Bool) {
+        let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        lastTranscript = LastTranscript(text: words, language: transcript.language, time: Date(), cancelled: cancelled)
+    }
+
+    /// The words reached the field (or the clipboard): the state shows it at once, before an unverified restore's
+    /// wait.
+    private func landed(_ session: Session, outcome: DictationOutcome) {
+        session.landedAt = clock.now
+        if let state = session.endToInsert {
+            HaloLog.signposter.endInterval("endOfSpeechToInserted", state)
+            session.endToInsert = nil
+        }
+        feed(.settled(session.number, outcome))
+    }
+
+    /// D7's focus-change rule for a locked session: with no text element at the start there is nothing to protect;
+    /// web and Chromium compare the app and the window (their leaf elements are rebuilt); others the app and the
+    /// element.
+    static func focusChanged(from start: InsertionTarget?, to now: InsertionTarget) -> Bool {
+        guard let start, start.hasTextField else { return false }
+        guard start.app.pid == now.app.pid else { return true }
+        switch start.appClass {
+        case .web, .chromium: return start.element?.window != now.element?.window
+        case .native, .terminal, .other: return start.element?.token != now.element?.token
+        }
+    }
+
+    /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
+    private func typingAllowed(_ app: FrontmostApp) -> Bool {
+        switch scope() {
+        case .full: true
+        case .chosenAppsOnly: app.bundleID.map(trusted) ?? false
+        case .notGranted: false
+        }
+    }
+
+    // MARK: Signals and outcomes
+
+    private func keyDownSignal(_ number: SessionNumber) {
+        guard let session = sessions[number] else { return }
+        outcomeTimer?.cancel()
+        outcomeTimer = nil
+        shownOutcome = nil
+        publish(.keyDown(sessionID: session.id, uptimeNanoseconds: timebase.nanoseconds(session.keyMachTime)))
+    }
+
+    private func settledSignal(_ number: SessionNumber, outcome: DictationOutcome) {
+        guard let session = sessions[number] else { return }
+        let endToInsert = endToInsertMilliseconds(session)
+        publish(
+            .settled(
+                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine))
+        lastOutcome = outcome
+        lastOutcomeDate = Date()
+        switch outcome {
+        case .inserted(let verification): show(.inserted(verification, appName: session.appName))
+        case .failed(let failure): show(.failed(failure))
+        case .cancelled, .discarded: break
+        }
+        guard !session.delivering else { return }
+        logDone(session, outcome: outcome, insertion: nil)
+        sessions[number] = nil
+    }
+
+    /// Shows an inserted or failed outcome for 1.5 s (D10).
+    private func show(_ outcome: DictationState) {
+        shownOutcome = outcome
+        outcomeTimer?.cancel()
+        outcomeTimer = Task { [weak self, clock] in
+            await clock.sleep(for: Self.outcomeDisplay)
+            guard !Task.isCancelled, let self else { return }
+            shownOutcome = nil
+            outcomeTimer = nil
+            refreshState()
+        }
+    }
+
+    private func publish(_ signal: DictationSignal) {
+        for continuation in subscribers.values { continuation.yield(signal) }
+    }
+
+    private func endToInsertMilliseconds(_ session: Session) -> Int? {
+        guard let stoppedAt = session.stoppedAt, let landedAt = session.landedAt else { return nil }
+        let parts = (landedAt - stoppedAt).components
+        return Int((Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15).rounded())
+    }
+
+    // MARK: Logging (D15)
+
+    /// One line per session, public codes only: never text, its length, app names, bundle ids or device names.
+    private func logDone(_ session: Session, outcome: DictationOutcome, insertion: InsertionResult?) {
+        // Intervals a session never reached (no audio, nothing landed) end with it.
+        if let state = session.keyToAudio { HaloLog.signposter.endInterval("keyToAudio", state) }
+        if let state = session.endToInsert { HaloLog.signposter.endInterval("endOfSpeechToInserted", state) }
+        session.keyToAudio = nil
+        session.endToInsert = nil
+        let codes = Self.codes(outcome)
+        let endToInsert = endToInsertMilliseconds(session).map(String.init) ?? "none"
+        let line =
+            "dictation done mode=\(session.mode.rawValue) outcome=\(codes.outcome) reason=\(codes.reason)"
+            + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
+            + " verify=\(insertion?.verify.rawValue ?? "none") restore=\(insertion?.restore.rawValue ?? "none")"
+            + " receipt=\(insertion?.receipt == true ? "yes" : "no") engine=\(session.engine?.rawValue ?? "none")"
+            + " audioMs=\(session.samples / 16) endToInsertMs=\(endToInsert) pauses=\(session.pauses)"
+        HaloLog.app.notice("\(line, privacy: .public)")
+    }
+
+    /// The `outcome=` and `reason=` codes.
+    static func codes(_ outcome: DictationOutcome) -> (outcome: String, reason: String) {
+        switch outcome {
+        case .inserted: ("inserted", "none")
+        case .cancelled: ("cancelled", "none")
+        case .discarded: ("discarded", "none")
+        case .failed(.copiedInstead(let reason, _)): ("copied", reason.rawValue)
+        case .failed(.notInserted(let reason, _)): ("notInserted", reason.rawValue)
+        case .failed(.microphoneUnavailable): ("failed", "microphoneUnavailable")
+        case .failed(.noSpeechEngine): ("failed", "noSpeechEngine")
+        case .failed(.transcriptionFailed): ("failed", "transcriptionFailed")
+        case .failed(.nothingHeard): ("failed", "nothingHeard")
+        }
+    }
+}

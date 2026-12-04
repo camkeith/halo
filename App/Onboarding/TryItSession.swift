@@ -4,25 +4,6 @@ import HaloPlatform
 import HaloUI
 import Observation
 
-/// The speech service as Try it uses it (design.md D10 "Pipeline"); `live` wraps the app's client, tests pass
-/// fakes. The client already logs only numbers, never the text.
-struct SpeechTranscriber {
-    var prewarm: @Sendable (DictationLanguage) async -> Void
-    var begin: @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID
-    var append: @Sendable (UUID, [Float]) async -> Void
-    var finish: @Sendable (UUID) async throws -> Transcript
-    var cancel: @Sendable (UUID) async -> Void
-
-    static func live(_ client: SpeechServiceClient) -> SpeechTranscriber {
-        SpeechTranscriber(
-            prewarm: { await client.prewarm($0) },
-            begin: { try await client.beginSession($0) },
-            append: { await client.appendAudio(sessionID: $0, samples: $1) },
-            finish: { try await client.finishSession(sessionID: $0) },
-            cancel: { await client.cancelSession(sessionID: $0) })
-    }
-}
-
 /// What Try it needs before it can record (design.md D10 "Readiness"), read from the model on demand.
 struct TryItConditions {
     var microphone: MicrophoneAccess
@@ -65,7 +46,7 @@ struct TryItConditions {
     private var elapsed = 0.0
 
     @ObservationIgnored private let capture: () -> (any MicrophoneCapturing)?
-    @ObservationIgnored private let transcriber: SpeechTranscriber
+    @ObservationIgnored private let transcriber: DictationTranscriber
     @ObservationIgnored private let conditions: () -> TryItConditions
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let minimumHold: Duration
@@ -87,7 +68,7 @@ struct TryItConditions {
 
     init(
         capture: @escaping () -> (any MicrophoneCapturing)?,
-        transcriber: SpeechTranscriber,
+        transcriber: DictationTranscriber,
         conditions: @escaping () -> TryItConditions,
         language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
         clock: any Clock<Duration> = ContinuousClock(),

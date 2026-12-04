@@ -22,6 +22,10 @@ public enum MicrophoneCaptureEvent: Sendable, Equatable {
     var level: Double { get }
     /// Device changes and the loss of the input device.
     var events: AsyncStream<MicrophoneCaptureEvent> { get }
+    /// The host time (mach ticks) of the first buffer since the last `start()`, nil until it arrives.
+    var firstBufferHostTime: UInt64? { get }
+    /// Pins the next `prepare()` or `start()` to the input with this UID; nil follows the system default input.
+    func select(deviceUID: String?)
     /// Builds the engine and its tap without starting the input, so the microphone indicator stays off.
     func prepare() throws
     func start() throws

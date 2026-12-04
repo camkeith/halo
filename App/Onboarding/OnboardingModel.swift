@@ -82,7 +82,7 @@ import Observation
         makeCapture: @escaping () -> any MicrophoneCapturing,
         installs: OnboardingInstalls,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
-        transcriber: SpeechTranscriber,
+        transcriber: DictationTranscriber,
         language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
         appName: String = FileManager.default.displayName(atPath: Bundle.main.bundlePath),
         clock: any Clock<Duration> = ContinuousClock(),

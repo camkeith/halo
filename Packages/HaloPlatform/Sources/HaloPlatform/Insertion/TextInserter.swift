@@ -161,6 +161,20 @@ public final class TextInserter {
         return result
     }
 
+    /// Starts the session's clipboard snapshot on the snapshotter's queue when the clipboard policy lets Halo read
+    /// it (D7, D8); nil when it does not, so a macOS 27 Ask policy never sees a read.
+    public func beginSnapshot() -> PendingSnapshot? {
+        guard ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior) else {
+            return nil
+        }
+        return snapshotter.start()
+    }
+
+    /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy.
+    public func copy(_ text: String) {
+        _ = pasteboard.writePlain(text, markers: false)
+    }
+
     // MARK: Routes
 
     /// A paste's clipboard restore, run after `onLanded`.

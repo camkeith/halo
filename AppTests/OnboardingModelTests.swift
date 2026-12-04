@@ -80,6 +80,14 @@ import Testing
             pauses += 1
         }
 
+        var firstBufferHostTime: UInt64? { nil }
+        /// The UID of each `select(deviceUID:)` call, in order.
+        var selected: [String?] = []
+
+        func select(deviceUID: String?) {
+            selected.append(deviceUID)
+        }
+
         func emit(_ event: MicrophoneCaptureEvent) {
             eventContinuation.yield(event)
         }
@@ -153,8 +161,8 @@ import Testing
             return transcript
         }
 
-        var transcriber: SpeechTranscriber {
-            SpeechTranscriber(
+        var transcriber: DictationTranscriber {
+            DictationTranscriber(
                 prewarm: { _ in },
                 begin: { await self.begin($0) },
                 append: { _, _ in await MainActor.run { self.appended += 1 } },
