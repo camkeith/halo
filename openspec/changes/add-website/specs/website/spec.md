@@ -137,6 +137,17 @@ After hydration, with Reduce Motion off, an island SHALL apply its start frame o
 - **WHEN** the page is opened scrolled to the Ask section, so its plate is visible when the island hydrates
 - **THEN** the plate keeps its end frame without flashing to a start frame, and its corner control reads "Replay"
 
+### Requirement: Hero plays on page load
+The hero SHALL be the one exception to showing the end frame before hydration and to the Landing mid-page rule: it SHALL arm when it hydrates within the first 2 s of the page even with its plate in view, and until it arms, a browser running scripts with motion allowed SHALL show the hero's start frame, then its end frame by 2.4 s if the island never arms.
+
+#### Scenario: Hero on load
+- **WHEN** the page loads at 1440 by 900 with motion allowed
+- **THEN** the hero plate never shows its typed line before the fn key press, and the sequence plays once
+
+#### Scenario: Hero scripts blocked
+- **WHEN** the page loads with scripting enabled but the island scripts fail to load
+- **THEN** the hero plate shows the typed line and its hallmark within 2.4 s, and no Replay control is shown
+
 ### Requirement: JavaScript only for demonstrations
 React, Motion and Astro's island runtime SHALL load only on the features page, as same-origin files, with at most 110 KB of gzip-compressed JavaScript in total; the privacy, terms and 404 pages SHALL load no JavaScript. Halo's own website code SHALL call no `requestAnimationFrame` and add no scroll listener.
 
