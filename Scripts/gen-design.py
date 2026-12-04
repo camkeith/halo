@@ -4,7 +4,7 @@ usage: python3 -I Scripts/gen-design.py [--check]      (stdlib only, Python 3.9+
 
 Writes Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift,
 App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json (design.md D7) and
-website/assets/tokens.css (add-website D6).
+website/src/styles/tokens.css (add-website D6, D33).
 --check regenerates in memory, prints each out-of-date path and exits 1 if any differ.
 """
 import json
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TOKENS = ROOT / "Design/System/tokens.json"
 SWIFT_OUT = ROOT / "Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift"
 ACCENT_OUT = ROOT / "App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json"
-CSS_OUT = ROOT / "website/assets/tokens.css"
+CSS_OUT = ROOT / "website/src/styles/tokens.css"
 
 WEIGHTS = {
     w.lower(): w
