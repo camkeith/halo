@@ -111,7 +111,14 @@ final class InsertRun {
             return
         }
         if let fixture = options.fixture {
-            line.append(("focused", "\(await focus(fixture))"))
+            let focused = await focus(fixture)
+            line.append(("focused", "\(focused)"))
+            // A field that never took focus fails the trial without inserting into another field.
+            guard focused else {
+                line.append(("landed", "false"))
+                emit(line)
+                return
+            }
         }
 
         var target = await InsertionTarget.capture(app: app, readFocus: true, accessibility: accessibility)
@@ -229,17 +236,21 @@ final class InsertRun {
     }
 
     /// Focuses the fixture field through AX (`AXIdentifier` for the native views,
-    /// `AXDOMIdentifier` for the web fields) and waits up to 1 s for the fixture to report it.
+    /// `AXDOMIdentifier` for the web fields) and waits up to 1 s for the fixture to report it,
+    /// asking again every 200 ms: right after an activation, AppKit restores the window's
+    /// previous first responder and can undo the first request (task 12.2 record).
     private func focus(_ fixture: (pid: pid_t, field: FixtureField, report: URL)) async -> Bool {
         let pid = fixture.pid
         let identifier = fixture.field.rawValue
-        _ = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: AXFieldFocus.focus(pid: pid, identifier: identifier))
-            }
-        }
         let focusFile = fixture.report.appendingPathComponent("focus")
-        for _ in 0..<50 {
+        for attempt in 0..<50 {
+            if attempt % 10 == 0 {
+                _ = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        continuation.resume(returning: AXFieldFocus.focus(pid: pid, identifier: identifier))
+                    }
+                }
+            }
             if (try? String(contentsOf: focusFile, encoding: .utf8)) == identifier { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }

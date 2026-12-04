@@ -2,7 +2,8 @@
 // (spike S1) registers each session chord through the real `CarbonSessionHotkeys`, posts it
 // at the HID level into the fixture, and judges from the fixture's key log whether the
 // hotkey fired, whether the key leaked into the app, and whether it reaches the app again
-// once unregistered. `--seconds` runs the real listener and mapper; `--tap-timing` times
+// once unregistered. `--seconds` runs the real listener and mapper; `--post-fn` holds Fn
+// for a running Halo (task 12.5); `--tap-timing` times
 // the key tap's creation (task 3.4). Output is codes only.
 
 import AppKit
@@ -152,6 +153,13 @@ final class SyntheticKeysRun {
 @MainActor
 func runKeys(_ arguments: [String]) -> Never {
     if arguments.contains("--tap-timing") { runTapTiming() }
+    if let text = option("--post-fn", in: arguments) {
+        guard let milliseconds = Int(text), milliseconds > 0 else {
+            printUsage()
+            exit(2)
+        }
+        postFn(holdMilliseconds: milliseconds, report: option("--report", in: arguments) ?? "build/dictation/fx")
+    }
     if let text = option("--seconds", in: arguments) {
         let keyName = option("--key", in: arguments) ?? DictationKey.fn.rawValue
         guard let seconds = Double(text), seconds > 0, let key = DictationKey(rawValue: keyName) else {
@@ -229,6 +237,37 @@ func runListener(seconds: Double, key: DictationKey, chord: Bool) -> Never {
         exit(0)
     }
     app.run()
+    exit(0)
+}
+
+/// `keys --post-fn <ms> [--report <dir>]` (task 12.5): posts Fn down, waits, then Fn up at the
+/// HID level, so a running Halo's listener sees a push-to-talk hold. Exits 3 unless the fixture
+/// of `<dir>` is frontmost, so the key never reaches another app.
+func postFn(holdMilliseconds: Int, report: String) -> Never {
+    let pidText = (try? String(contentsOfFile: report + "/fixture.pid", encoding: .utf8)) ?? ""
+    guard let fixturePID = pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)),
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == fixturePID
+    else {
+        emitLine("fixture not frontmost")
+        exit(3)
+    }
+    let source = CGEventSource(stateID: .hidSystemState)
+    func post(down: Bool) -> Bool {
+        // 63 is kVK_Function; a modifier key is a flagsChanged event.
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 63, keyDown: down) else { return false }
+        event.type = .flagsChanged
+        event.flags = down ? .maskSecondaryFn : []
+        event.post(tap: .cghidEventTap)
+        return true
+    }
+    guard post(down: true) else {
+        emitLine("{\"postFn\":\"failed\"}")
+        exit(1)
+    }
+    emitLine("{\"postFn\":\"down\"}")
+    usleep(useconds_t(holdMilliseconds) * 1000)
+    _ = post(down: false)
+    emitLine("{\"postFn\":\"up\"}")
     exit(0)
 }
 
