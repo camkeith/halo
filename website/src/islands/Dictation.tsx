@@ -5,9 +5,10 @@
 // outside the window, and the text lands in one piece after release (K2).
 import { useEffect, useRef } from 'react';
 import { useDemo } from './lib/useDemo';
-import { Glyph, Hallmark, Keycap, Meter, latencyOf } from './lib/marks';
+import { Glyph, Hallmark, Keycap, latencyOf } from './lib/marks';
+import { LiveMark, STREAK_PATHS, TURN, streakPoints } from './lib/live';
 import { Split } from './lib/Split';
-import { STEP_LOW, STEP_UP, fill, lower, meterPoints, upper } from './lib/meter';
+import { STEP_LEVEL, level, levelPoints } from './lib/meter';
 import { fadeIn, fadeOut, reveal, rise, stamp, wipeIn, wipeOut, type Point, type Timeline } from './lib/timeline';
 
 const SPEECH = 170; // ms per spoken word (D10)
@@ -22,17 +23,11 @@ function hold(t: Timeline) {
   ]);
   rise(t, '.dict-bar', 60);
   const end = reveal(t, '.said-raw .w', 200, SPEECH) + SPEECH;
+  // The level rises from the bottom with the voice (D42).
   const from = 140;
-  const drawn = from + m.drawOn;
-  t.track('.dict-bar .lobe-up', 'clipPath', [
-    [from, upper(0, 0)],
-    [drawn, upper(0.5, 0)],
-    ...meterPoints(drawn, end - drawn, 'low', 0, STEP_UP).slice(1),
-  ]);
-  t.track('.dict-bar .lobe-low', 'clipPath', [
-    [from, lower(0, 0)],
-    [drawn, lower(0.4, 0)],
-    ...meterPoints(drawn, end - drawn, 'high', 0, STEP_LOW).slice(1),
+  t.track('.dict-bar .lv-level', 'clipPath', [
+    [from, level(0)],
+    ...levelPoints(from + m.quick, end - from - m.quick),
   ]);
 }
 
@@ -45,15 +40,37 @@ function letGo(t: Timeline) {
     [0, 'translateY(1px)'],
     [m.quick, 'none'],
   ]);
-  t.track('.dict-bar .lobe-up', 'clipPath', [
-    [0, upper(STEP_UP, 0)],
-    [m.stamp, upper(1, 0)],
+  // On release the level drains to the waist; after 150 ms the hourglass goes dark and the streak
+  // runs until the text is ready; then the lower lobe fills and the hourglass turns over (D42).
+  const ready = latency + m.quick + TURN;
+  t.track('.dict-bar .lv-level', 'clipPath', [
+    [0, level(STEP_LEVEL)],
+    [m.quick, level(0.5)],
+    [latency, level(0.5)],
+    [latency + 1, level(0)],
+    [latency + 1 + m.quick, level(0.5)],
   ]);
-  t.track('.dict-bar .lobe-low', 'clipPath', [
-    [0, lower(STEP_LOW, 0)],
-    [m.quick, lower(0, 0)],
-    [150, fill(0, 0), 'linear'],
-    [latency, fill(1, 0), 'linear'],
+  t.track('.dict-bar .lv-level', 'opacity', [
+    [0, 1],
+    [150, 1],
+    [150 + m.fade, 0, 'linear'],
+    [latency, 0],
+    [latency + 1, 1],
+  ]);
+  t.track('.dict-bar .lv-night', 'opacity', fadeIn(150, m.fade, 'linear'));
+  t.track('.dict-bar .lv-streak', 'opacity', [
+    [0, 0],
+    [150, 0],
+    [150 + m.quick, 1],
+    [latency, 1],
+    [latency + m.quick, 0],
+  ]);
+  for (const p of STREAK_PATHS)
+    t.track(`.dict-bar ${p.selector}`, 'strokeDashoffset', streakPoints(p.strand, p.part, 150, latency - 150));
+  t.track('.dict-bar .live', 'transform', [
+    [0, 'none'],
+    [latency + m.quick, 'none'],
+    [ready, 'rotate(180deg)', m.inOut],
   ]);
   t.track('.dict-bar .bar-label', 'opacity', fadeIn(150, m.fade, 'linear'));
   t.track('.composer .typed', 'opacity', fadeIn(latency, m.quick));
@@ -67,10 +84,10 @@ function letGo(t: Timeline) {
     [latency, 0],
     [latency + 1, 1],
   ]);
-  t.track('.dict-bar', 'opacity', fadeOut(latency, m.land));
+  t.track('.dict-bar', 'opacity', fadeOut(ready, m.land));
   t.track('.dict-bar', 'transform', [
-    [latency, 'none'],
-    [latency + m.land, 'translateY(2px)'],
+    [ready, 'none'],
+    [ready + m.land, 'translateY(2px)'],
   ]);
   stamp(t, '.msg-window .hallmark', latency + 100);
   // The cleanup, explained on the Said lane: hairlines strike the fillers and the false start,
@@ -240,7 +257,7 @@ export default function Dictation() {
       <Keycap />
       <div className="bar bar-ptt dict-bar" aria-hidden="true">
         <span className="well">
-          <Meter />
+          <LiveMark id="lv-dict" state="listening" streak={demo.hydrated} />
         </span>
         <span className="bar-label">Writing</span>
       </div>

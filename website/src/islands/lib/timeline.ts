@@ -31,7 +31,11 @@ let cached: MotionTokens | undefined;
 export function motionTokens(): MotionTokens {
   if (cached) return cached;
   const css = getComputedStyle(document.documentElement);
-  const ms = (name: string) => parseFloat(css.getPropertyValue(name));
+  // The build's CSS minifier rewrites 140ms as .14s, so read the unit.
+  const ms = (name: string) => {
+    const v = css.getPropertyValue(name).trim();
+    return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000);
+  };
   const bezier = (name: string): Bezier => {
     const n = css.getPropertyValue(name).match(/-?[\d.]+/g)?.map(Number) ?? [];
     if (n.length !== 4) throw new Error(`${name} is not a cubic-bezier`);

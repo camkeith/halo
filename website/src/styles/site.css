@@ -340,31 +340,66 @@ h2 {
   height: 14px;
   background: url("/brand/halo-mark-thick-small-on-light.svg") center / 128% no-repeat;
 }
-.glyph-paused, .glyph-writing {
+/* The processing still: Writing under Reduce Motion (D42). */
+.glyph-writing {
   display: block;
   width: 28px;
   height: 28px;
-  background: url("/brand/halo-paused-on-light.svg") center / 28px no-repeat;
+  background: url("/brand/halo-processing-on-light.svg") center / 28px no-repeat;
 }
-.glyph-writing { background-image: url("/brand/halo-processing-on-light.svg"); }
 @media (prefers-color-scheme: dark) {
   .mk { background-image: url("/brand/halo-mark-thick-small.svg"); }
-  .glyph-paused { background-image: url("/brand/halo-paused.svg"); }
   .glyph-writing { background-image: url("/brand/halo-processing.svg"); }
 }
 .lydite .mk { background-image: url("/brand/halo-mark-thick-small.svg"); }
 
-/* The meter (D10): a 25 percent ghost under two lobes revealed by clip-path from the waist outward;
-   .meter-step is the static stepped frame shown under Reduce Motion (D18). */
+/* The meter (D10), now only the Meetings summary's "Writing summary" mark: a 25 percent ghost under
+   two lobes revealed by clip-path from the waist outward. */
 .meter { position: relative; display: inline-block; flex: none; width: var(--bar-mark); height: var(--bar-mark); }
 .meter > .mk { position: absolute; inset: 0; width: 100%; height: 100%; }
 .meter > .ghost { opacity: 0.25; }
-/* Lobe insets match islands/lib/meter.ts: the lobes overlap 0.4 percent at the waist, and the
-   stepped frame is the level the meter tracks end on (0.56 upper, 0.36 lower). */
+/* Lobe insets match islands/lib/meter.ts: the lobes overlap 0.4 percent at the waist. */
 .meter > .lobe-up { clip-path: inset(0% 0% 49.8% 0%); }
 .meter > .lobe-low { clip-path: inset(49.8% 0% 0% 0%); }
-.meter-step > .lobe-up { clip-path: inset(22.09% 0% 49.8% 0%); }
-.meter-step > .lobe-low { clip-path: inset(49.8% 0% 32.13% 0%); }
+
+/* The live mark (D42): the bar's state is the animation. Each layer fills the mark's box (the
+   mark's height), so a level of 0.5 is the waist. The still frames below match islands/lib/meter.ts
+   (STEP_LEVEL 0.62; Warming up drawn 60 percent from the waist) and are the end frames, the strip
+   and what Reduce Motion and no JavaScript show. */
+.live { position: relative; display: inline-block; flex: none; width: var(--bar-mark); height: var(--bar-mark); }
+.live > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.live > .lv-ghost { opacity: 0.25; }
+/* The ribbon as a mask over a neutral: lv-dark is Paused's ink-3; lv-night is Writing's dark
+   hourglass, the near-black icon ground on Limestone and border on Lydite, so the dark-ground gold
+   streak reads on both. */
+.lv-dark, .lv-night {
+  display: block;
+  background: var(--ink-3);
+  -webkit-mask: url("/brand/halo-mark-thick-small.svg") center / 128% no-repeat;
+  mask: url("/brand/halo-mark-thick-small.svg") center / 128% no-repeat;
+  opacity: 0;
+}
+.lv-night { background: var(--icon-ground-top); }
+@media (prefers-color-scheme: dark) { .lv-night { background: var(--border); } }
+.lydite .lv-night { background: var(--border); }
+.lv-level { clip-path: inset(100% 0% 0% 0%); }
+.lv-streak { opacity: 0; overflow: visible; }
+.lv-streak path { fill: none; stroke: var(--mark-light); }
+.lv-streak .lv-tail { stroke-opacity: 0.45; }
+.live > .lv-badge { inset: auto; left: 86.11%; top: 86.11%; width: 41.67%; height: 41.67%; fill: var(--ink-2); opacity: 0; }
+.lv-is-warm .lv-level { clip-path: inset(20% 0% 20% 0%); }
+.lv-is-listening .lv-level { clip-path: inset(38% 0% 0% 0%); }
+.lv-is-writing .lv-level { opacity: 0; }
+.lv-is-writing :is(.lv-night, .lv-streak) { opacity: 1; }
+.lv-is-paused .lv-level { opacity: 0; }
+.lv-is-paused .lv-dark { opacity: 1; clip-path: inset(38% 0% 0% 0%); }
+.lv-is-paused .lv-badge { opacity: 1; }
+.island .lv-ghost, .island-spec .lv-ghost { opacity: 0.45; }
+.well > .glyph-writing { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .well > .lv-is-writing { display: none; }
+  .well > .glyph-writing { display: block; }
+}
 
 /* Warning and info glyphs, drawn inline in currentColor (D8). */
 .glyph { width: 16px; height: 16px; flex: none; fill: currentColor; }
@@ -402,7 +437,10 @@ h2 {
 }
 .well > * { grid-area: 1 / 1; }
 .well > .mk { width: var(--bar-mark); height: var(--bar-mark); }
-.bar-label { color: var(--ink); }
+/* The words stay for VoiceOver and Differentiate Without Color but are secondary (D42); the
+   meeting bar's "Recording" stays in ink, since consent must never be ambiguous. */
+.bar-label { color: var(--ink-2); font-weight: 400; }
+.bar-meeting .bar-label { color: var(--ink); font-weight: 500; }
 .bar-timer {
   font: var(--type-mono-timer-wght) var(--type-mono-timer-size) / var(--type-mono-timer-line) var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -609,7 +647,7 @@ h2 {
   --f-code: var(--type-mono-code-wght) var(--type-mono-code-size) / var(--type-mono-code-line) var(--font-mono);
 }
 .demo { min-width: 0; }
-.is-playing .w, .is-playing .bar, .is-playing .lobe-up, .is-playing .lobe-low { will-change: opacity, transform, clip-path; }
+.is-playing .w, .is-playing .bar, .is-playing .lobe-up, .is-playing .lobe-low, .is-playing .live > * { will-change: opacity, transform, clip-path; }
 .replay ~ * { min-width: 0; }
 
 /* Hero (D11): the plate in columns 1 to 5, the copy in 6 to 12; a Lydite plate in both schemes. */
@@ -690,7 +728,6 @@ h2 {
 .tile-label { font: 600 var(--type-body-size) / var(--type-body-line) var(--font-ui); color: var(--ink-2); margin-bottom: var(--space-sm); }
 .dict-demo > .keycap { position: absolute; left: var(--plate-pad); bottom: var(--plate-pad); }
 .dict-bar { position: absolute; bottom: 16px; left: calc(50% - 56px); opacity: 0; }
-.dict-bar .lobe-low { clip-path: inset(49.8% 0% 0% 0%); }
 .dict-demo :is(.typed, .c0, .c1, .hallmark, .keycap-down, .dict-bar, .bar-label, .tile, .t-text) {
   transition: opacity var(--dur-reduce-motion-fade) linear;
 }
@@ -704,8 +741,6 @@ h2 {
 [data-step="0"] .said-raw .w { opacity: 0; }
 [data-step="1"] .dict-bar { opacity: 1; }
 :is([data-step="0"], [data-step="1"]) .dict-bar .bar-label { opacity: 0; }
-[data-step="1"] .dict-bar .lobe-up { clip-path: inset(22.09% 0% 49.8% 0%); }
-[data-step="1"] .dict-bar .lobe-low { clip-path: inset(49.8% 0% 32.13% 0%); }
 [data-step="1"] .keycap-down { opacity: 1; }
 [data-step="1"] .keycap-label { transform: translateY(1px); }
 @container (max-width: 479px) {
@@ -946,16 +981,13 @@ h2 {
 .hull { left: 56px; width: 187px; }
 .wings { left: 0; width: 299px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; clip-path: inset(0px 56px 0px 56px round 0px 0px 14px 14px); }
 .wing { display: inline-flex; align-items: center; gap: 8px; opacity: 0; }
-.meter-island { width: 18px; height: 18px; }
-.meter-island > .ghost { opacity: 0.45; }
 .island-figure { display: inline-grid; justify-items: end; }
 .island-figure > * { grid-area: 1 / 1; }
 .island-strike { font: var(--f-timer); color: var(--ink-2); opacity: 0; }
 .stage-bar { position: absolute; bottom: 12px; left: calc(50% - 118px); }
-.stage-bar .well > .meter { opacity: 0; }
 .stack { display: inline-grid; }
 .stack > * { grid-area: 1 / 1; }
-.l-listen, .l-write { opacity: 0; }
+.l-warm, .l-listen, .l-write { opacity: 0; }
 .bar-btn > .glyph { grid-area: 1 / 1; }
 .ic-pause { opacity: 0; }
 .glyph-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

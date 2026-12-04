@@ -11,7 +11,8 @@ import SecondBrain from '../islands/SecondBrain';
 import Ask from '../islands/Ask';
 import BarNotch from '../islands/BarNotch';
 import OnThisMac from '../islands/OnThisMac';
-import { Glyph, Meter } from '../islands/lib/marks';
+import { Glyph } from '../islands/lib/marks';
+import { LiveMark } from '../islands/lib/live';
 import { availability, repository } from '../site';
 
 // Hydrate about one viewport early, so arming happens out of view (D31, K20).
@@ -114,17 +115,17 @@ const steps = [
           <BarNotch client:visible={early} />
           <ul class="strip" slot="after">
             <li class="specimen">
-              <span class="bar spec-warm"><span class="well" aria-hidden="true"><i class="mk"></i></span><span class="bar-label">Warming up</span></span>
+              <span class="bar spec-warm"><span class="well" aria-hidden="true"><LiveMark id="lv-s-warm" state="warm" /></span><span class="bar-label">Warming up</span></span>
             </li>
             <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><Meter className="meter-step" /></span><span class="bar-label">Listening</span> <span class="bar-timer">00:07</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-listen" state="listening" /></span><span class="bar-label">Listening</span> <span class="bar-timer">00:07</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
               <span class="spec-caption">Live while you speak</span>
             </li>
             <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><i class="glyph-paused"></i></span><span class="bar-label">Paused</span> <span class="bar-timer">00:41</span><span class="bar-btn" aria-hidden="true"><Glyph name="resume" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-pause" state="paused" badge /></span><span class="bar-label">Paused</span> <span class="bar-timer">00:41</span><span class="bar-btn" aria-hidden="true"><Glyph name="resume" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
             </li>
             <li class="specimen">
-              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><i class="glyph-writing"></i></span><span class="bar-label">Writing</span></span>
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-write" state="writing" streak /><i class="glyph-writing"></i></span><span class="bar-label">Writing</span></span>
             </li>
             <li class="specimen">
               <span class="bar bar-meeting"><span class="rec-dot" aria-hidden="true"></span><span class="bar-label">Recording</span> <span class="bar-timer">18:42</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="stop" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="open" /></span></span>
@@ -134,7 +135,7 @@ const steps = [
               <span class="notice"><Glyph name="warn" /><span><span class="notice-title">Couldn't type here. Copied instead.</span> <span class="notice-line">Cmd-V to paste</span></span></span>
             </li>
             <li class="specimen">
-              <span class="island-spec lydite"><span class="wing-l" aria-hidden="true"><Meter className="meter-island meter-step" /></span><span class="wing-r"><span class="vh">Listening</span><span class="bar-timer">00:07</span></span></span>
+              <span class="island-spec lydite"><span class="wing-l" aria-hidden="true"><LiveMark id="lv-s-island" state="listening" /></span><span class="wing-r"><span class="vh">Listening</span><span class="bar-timer">00:07</span></span></span>
               <span class="spec-caption">Around the notch</span>
             </li>
           </ul>

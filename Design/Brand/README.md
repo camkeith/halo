@@ -75,6 +75,7 @@ The floating bar's mark, one file per state and appearance. Each is a 28 x 28 pt
 | Listening | `halo-listening.svg`, `-on-light.svg`, `-template.svg` | The ribbon is the meter. The undrawn ribbon shows at 25 percent; the drawn part is full matte gold. Each lobe is revealed from the waist outward with a horizontal cut, as the website's meter draws it. The file is a still frame (upper 72 percent, lower 42 percent). |
 | Processing | `halo-processing.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in matte gold; gold (mark-light at 90 percent) settles in the lower chamber, drawn behind the ribbon. Still frame at 45 percent. |
 | Paused | `halo-paused.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in ink-3, plus a pause badge: a 7.5 pt ink-2 disc (#acb3af dark, #474d4a light) with the bars knocked out, in the well's bottom-right corner, 1.5 pt clear of the ribbon. The mark never turns on its side. |
+| Live mark | `halo-live.json` | The geometry of the animated mark (DESIGN.md "Live mark", add-website D42) on the same 28 pt canvas: the ribbon outline, the two strands' centerlines (front: top apex, crossing, bottom apex; back: bottom apex, crossing, top apex; each `halfLength` long, together one loop), a clip for each strand's streak (the ribbon minus the other strand, so the streak passes over the crossing on the front strand and under it on the back one), the streak's stroke width (3.6 pt: the ribbon and its faces, never the far side of a lobe) and the pause badge. The website draws its bar and island from it; `add-floating-bar` builds its Core Animation layers from the same numbers. |
 
 ### `source/`
 
@@ -82,7 +83,7 @@ The generator (Python) and the conformance lint. See Regenerating and Conformanc
 
 | File | Role |
 | --- | --- |
-| `make.py` | Builds every asset; steps `logo thick icon menubar glyphs lockup banner verify sheet` |
+| `make.py` | Builds every asset; steps `logo thick icon menubar glyphs lockup banner verify sheet` (`glyphs` also writes `Glyphs/halo-live.json`) |
 | `brand.py` | Geometry presets (`MASTER`, `SMALL`, `THICK_SMALL`), the glossy skins (`SKINS`, including `glass` and `glass-onlight` for the thick mark), the matte pairs (`SIMPLE`), neutral tokens, the meter (`lobes`) and settle geometry for the glyphs, SVG writers |
 | `geom.py`, `template.py` | The fitted centerline, ribbon construction and the pixel-fitted menu bar masters |
 | `wordmark.py` | Outlines Archivo with HarfBuzz shaping, and reports ink bounds |
@@ -145,7 +146,7 @@ Do:
 
 - Use the glossy masters only where the design system allows glossy; use matte everywhere in the app.
 - Use the single-colour master when only one ink is available.
-- Let the ribbon itself carry state: it draws with your voice, gold settles in the lower chamber while Halo writes, and a badge (not a rotation, not opacity alone) marks pause.
+- Let the ribbon itself carry state: it fills from the bottom with your voice, a gold streak loops the dark hourglass while Halo writes, and a badge (not a rotation, not opacity alone) marks pause.
 
 Don't:
 
@@ -217,15 +218,15 @@ statusItem.button?.image = image
 
 ## Floating bar glyphs and motion
 
-The glyph files are still frames and design references. In the app the live mark is drawn by Core Animation from the same geometry (DESIGN.md, "Live mark"):
+The glyph files are still frames and design references. The state is carried by motion, not by the word (DESIGN.md, "Live mark", add-website D42); in the app the live mark is drawn by Core Animation from `Glyphs/halo-live.json`:
 
-- **Listening:** a `CAShapeLayer` mask strokes the ribbon's centerline (line width wider than the ribbon) with `strokeEnd` driven by the smoothed input level (15 ms attack, 120 ms release) through a `CADisplayLink` that stops when the bar is hidden. The upper lobe follows low-band energy and the lower lobe high-band energy. The undrawn ribbon shows at 25 percent. No rings, sweeps or waveform bars.
-- **Processing:** appears only after 150 ms. The mark is static in gold and the lower lobe fills over the real processing time (the hourglass settling), never a canned loop. On insertion the lower lobe completes and the bar collapses in 180 ms.
-- **Paused:** the mark goes static in ink-3 and the pause badge appears; Resume replaces Pause.
+- **Listening:** the hourglass fills from the bottom like a level gauge, its height the smoothed input level (15 ms attack, 120 ms release): a `CALayer` mask rectangle rising from the ribbon's bottom, driven by a `CADisplayLink` that stops when the bar is hidden. Quiet speech fills the lower lobe; loud speech rises through the waist. The undrawn ribbon shows at 25 percent. No rings, sweeps or waveform bars.
+- **Writing (processing):** appears only after 150 ms. The level drains to the waist and the hourglass goes dark while one gold streak with a tapered tail loops the figure-eight (one loop per 1.4 s, linear) until the text is ready: a dashed centerline `CAShapeLayer` per strand, masked by that strand's clip, animating `lineDashPhase`. No glow, shimmer or pulse.
+- **Ready:** the lower lobe fills with gold and the mark makes one half turn (240 ms) as the text lands; the bar then collapses in 180 ms.
+- **Paused:** the level freezes and settles to ink-3 over 180 ms while the pause badge slides on; then nothing moves.
+- **Warming up:** the ribbon draws on determinately from the waist as the model loads.
 - **Idle:** static ink-3 mark, off by default, never animates.
-- **Reduce Motion:** transforms become 120 ms opacity changes; the live level still steps without easing; processing is a static mark plus "Writing".
-
-The geometry for the meter lives in `brand.py` (`lobes`, `settle`): use the same centerline parameters so the app's mask follows the real ribbon.
+- **Reduce Motion:** no streak and no turn; transforms become 120 ms opacity changes; the live level still steps without easing; Writing is the static processing still plus "Writing".
 
 ## Typography in the logo
 

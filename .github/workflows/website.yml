@@ -9,6 +9,7 @@ on:
       - "infra/website/**"
       - "docs/legal/**"
       - "Design/System/tokens.json"
+      - "Design/Brand/**"
       - "Scripts/gen-design.py"
       - "Scripts/site-check.py"
       - "Scripts/site-deploy.sh"

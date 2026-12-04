@@ -270,7 +270,7 @@ Each Ask anchor SHALL be a button that switches the source preview to its source
 - **THEN** the source preview shows the edited Pricing review note line with "due Thursday" on gold-wash
 
 ### Requirement: Bar and notch demonstration
-The bar and notch demo SHALL show a stylized screen with an abstract notch and the floating bar at true size, and SHALL play in sequence, never both at once: the bar in Listening, Writing and Typed with the island hull at rest; then the island in Listening, Writing and its Strike showing "0.38 s" in ink-2, with the bar absent and the caption "Around the notch"; then the bar in Listening, ending Paused. No bezel, camera, keyboard, device outline or menu bar SHALL be drawn.
+The bar and notch demo SHALL show a stylized screen with an abstract notch and the floating bar at true size, and SHALL play in sequence, never both at once: the bar in Warming up, Listening, Writing and Typed with the island hull at rest; then the island in Listening, Writing and its Strike showing "0.38 s" in ink-2, with the bar absent and the caption "Around the notch"; then the bar in Listening, ending Paused. No bezel, camera, keyboard, device outline or menu bar SHALL be drawn.
 
 #### Scenario: Resting frame
 - **WHEN** the autoplay finishes
@@ -279,6 +279,24 @@ The bar and notch demo SHALL show a stylized screen with an abstract notch and t
 #### Scenario: One indicator at a time
 - **WHEN** the autoplay is sampled at any moment
 - **THEN** the bar and the island are never both showing a dictation state
+
+### Requirement: The bar's state is the animation
+The bar and island marks SHALL carry their state through the motion of the thick ribbon built from `Design/Brand/Glyphs/halo-live.json` (design.md D42): a gold level rising from the bottom while Listening, one gold streak looping a dark hourglass while Writing, a lower-lobe fill and 240 ms half turn on ready, a freeze to ink-3 with the badge for Paused, and a draw-on from the waist for Warming up. State labels SHALL stay as secondary text.
+
+#### Scenario: The streak closes the loop
+- **WHEN** the bar demo's Writing is sampled six times across one loop
+- **THEN** the streak appears in the lower lobe, through the crossing and in the upper lobe in turn, and returns to where it started without a jump
+
+#### Scenario: Writing only after 150 ms
+- **WHEN** a demo's mark is sampled within 150 ms of release
+- **THEN** no streak and no dark hourglass show yet
+
+### Requirement: Bar motion limits
+The bar and island motions SHALL use only Web Animations of transform, opacity, stroke-dashoffset and clip-path, SHALL stop when their demo is done, off screen or hidden, and SHALL have no glow, shimmer or pulse. Under Reduce Motion or without JavaScript the marks SHALL show still frames, and the strip's Writing specimen SHALL show the static processing glyph.
+
+#### Scenario: Reduce Motion
+- **WHEN** the page loads with `prefers-reduced-motion: reduce`
+- **THEN** no streak or level moves, the bar shows its paused still, and the strip's Writing specimen shows the processing glyph
 
 ### Requirement: Bar state strip
 Under the stage a static strip of seven true-size specimens (Warming up; Listening, captioned "Live while you speak"; Paused; Writing; Recording, captioned "Meetings stay in the bar."; Couldn't type here; the island in Listening, captioned "Around the notch") SHALL show every state at rest. The specimens SHALL NOT be controls and SHALL NOT move or tick; their drawn art SHALL be hidden from assistive technology and their state labels SHALL stay readable text.

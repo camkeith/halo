@@ -175,7 +175,7 @@ Only the lead SHALL run `make site-deploy` and `terraform apply`; agents and CI 
 - **THEN** no step references a secret, AWS credentials or a deploy
 
 ### Requirement: Website CI triggers and permissions
-`.github/workflows/website.yml` SHALL run on pull requests that change `website/**`, `infra/website/**`, `docs/legal/**`, `Design/System/tokens.json`, `Scripts/gen-design.py`, `Scripts/site-check.py`, `Scripts/site-deploy.sh`, the `Makefile` or the workflow itself, on `ubuntu-latest` with only `contents: read` and a `timeout-minutes` limit, and SHALL NOT deploy.
+`.github/workflows/website.yml` SHALL run on pull requests that change `website/**`, `infra/website/**`, `docs/legal/**`, `Design/System/tokens.json`, `Design/Brand/**` (the brand copies and the live mark geometry), `Scripts/gen-design.py`, `Scripts/site-check.py`, `Scripts/site-deploy.sh`, the `Makefile` or the workflow itself, on `ubuntu-latest` with only `contents: read` and a `timeout-minutes` limit, and SHALL NOT deploy.
 
 #### Scenario: Unrelated pull request
 - **WHEN** a pull request changes only `App/`

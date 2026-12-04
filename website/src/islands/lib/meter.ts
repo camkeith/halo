@@ -93,3 +93,29 @@ export function hourglass(
   ]);
   return done;
 }
+
+// The live mark's level (D42): the hourglass fills from the bottom like a gauge, its height the
+// voice's loudness, so quiet speech fills the lower lobe and loud speech rises through the waist.
+// The level box is the mark's height, so 0.5 is the waist.
+
+/** The ribbon revealed from the bottom up to `l` (0 empty, 0.5 the waist, 1 full). */
+export const level = (l: number): string => `inset(${((1 - l) * 100).toFixed(2)}% 0% 0% 0%)`;
+/** The ribbon drawn on from the waist outward to `l` (Warming up). */
+export const fromWaist = (l: number): string => {
+  const e = (50 * (1 - l)).toFixed(2);
+  return `inset(${e}% 0% ${e}% 0%)`;
+};
+/** The still level: the strip, the paused freeze and the stepped frame under Reduce Motion. */
+export const STEP_LEVEL = 0.62;
+
+/** The level track from `ms` for `duration`: the scripted loudness through the follower, mapped
+ * to 0.26 (a quiet syllable, low in the lower lobe) to 0.92 (loud, high in the upper lobe), ending
+ * at `last`. */
+export function levelPoints(ms: number, duration: number, last = STEP_LEVEL): Point[] {
+  const ys = levels(duration, 'low', 0);
+  return ys.map((y, i): Point => [
+    ms + Math.min(i * SAMPLE, duration),
+    level(i === ys.length - 1 ? last : 0.12 + 0.8 * y),
+    'linear',
+  ]);
+}

@@ -1,16 +1,5 @@
-// Shared pieces of the demonstrations: the meter mark, the hallmark, the keycap, the carets and
+// Shared pieces of the demonstrations: the hallmark, the keycap, the carets and
 // the small glyphs drawn in currentColor (add-website D8, D9). No Apple symbol is used.
-
-/** The mark as a meter: a 25 percent ghost and two lobes clipped from the waist (D10). */
-export function Meter({ className = '' }: { className?: string }) {
-  return (
-    <span className={`meter ${className}`} aria-hidden="true">
-      <i className="mk ghost" />
-      <i className="mk lobe-up" />
-      <i className="mk lobe-low" />
-    </span>
-  );
-}
 
 /** A hallmark: place, model, latency and time in gold-ink, one per machine-written block (D9).
  * `latency` drives the processing fill, so the figure and the fill cannot drift (D10). */
