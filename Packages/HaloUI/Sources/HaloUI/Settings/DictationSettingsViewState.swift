@@ -106,31 +106,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     }
 
     /// An input device in the picker; `id` is its UID.
-    public struct Device: Sendable, Equatable, Hashable, Identifiable {
-        public var id: String
-        public var name: String
-        /// Virtual and aggregate inputs, listed under Other Devices.
-        public var other: Bool
-
-        public init(id: String, name: String, other: Bool = false) {
-            self.id = id
-            self.name = name
-            self.other = other
-        }
-    }
+    public typealias Device = MicrophoneChoice.Device
 
     /// Why the microphone in use is not simply the one picked (D6, D14).
-    public enum DeviceNote: Sendable, Equatable {
-        case none
-        /// Automatic uses the built-in mic while this Bluetooth input is the default.
-        case avoidedBluetooth(device: String)
-        /// The lid is closed, so Halo uses this device.
-        case lidClosed(device: String)
-        /// The default input is this virtual device, which Automatic never picks.
-        case avoidedVirtual(device: String)
-        /// The chosen device is not connected.
-        case missing(device: String)
-    }
+    public typealias DeviceNote = MicrophoneChoice.Note
 
     /// A Status row's one action.
     public enum StatusAction: String, Sendable, Equatable, CaseIterable {
@@ -375,39 +354,26 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     // MARK: Microphone
 
-    public static let microphoneTitle = "Microphone"
-    public static let otherDevicesTitle = "Other Devices"
+    public static let microphoneTitle = MicrophoneChoice.title
+    public static let otherDevicesTitle = MicrophoneChoice.otherDevicesTitle
     public static let microphoneFooter =
         "Automatic uses your Mac's input, but switches to the built-in mic when a Bluetooth headset is the input, "
         + "so the headset keeps full audio quality."
 
+    /// The picker's values.
+    public var microphoneChoice: MicrophoneChoice {
+        MicrophoneChoice(
+            devices: devices, selected: selectedDevice, automaticDevice: automaticDevice, note: deviceNote)
+    }
+
     /// "Automatic (MacBook Pro Microphone)", or "Automatic" when nothing resolves.
-    public var automaticTitle: String {
-        automaticDevice.map { "Automatic (\($0))" } ?? "Automatic"
-    }
-
-    public var mainDevices: [Device] { devices.filter { !$0.other } }
-    public var otherDevices: [Device] { devices.filter(\.other) }
-
+    public var automaticTitle: String { microphoneChoice.automaticTitle }
+    public var mainDevices: [Device] { microphoneChoice.mainDevices }
+    public var otherDevices: [Device] { microphoneChoice.otherDevices }
     /// The picker's current title: the chosen device, a missing one by its last known name, or Automatic.
-    public var selectedTitle: String {
-        guard let selectedDevice else { return automaticTitle }
-        if let device = devices.first(where: { $0.id == selectedDevice }) { return device.name }
-        if case .missing(let name) = deviceNote { return name }
-        return automaticTitle
-    }
-
+    public var selectedTitle: String { microphoneChoice.selectedTitle }
     /// The line under the picker (D14), nil when the device in use is simply the one picked.
-    public var microphoneLine: String? {
-        switch deviceNote {
-        case .none: nil
-        case .avoidedBluetooth(let device):
-            "Halo uses the built-in mic while \(device) is connected, so your audio stays at full quality."
-        case .lidClosed(let device): "Your Mac's lid is closed, so Halo uses \(device)."
-        case .avoidedVirtual(let device): "Halo doesn't pick virtual devices like \(device) on its own."
-        case .missing(let device): "\(device) isn't connected. Halo uses Automatic until it's back."
-        }
-    }
+    public var microphoneLine: String? { deviceNote.line }
 
     /// The meter shows while Microphone is allowed.
     public var showsMeter: Bool { microphone == .granted }

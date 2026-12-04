@@ -88,7 +88,7 @@ public struct DictationSettingsView: View {
 
     private var microphone: some View {
         Section {
-            MicrophonePicker(state: state, select: actions.setMicrophone)
+            MicrophonePicker(choice: state.microphoneChoice, select: actions.setMicrophone)
             if let line = state.microphoneLine {
                 SettingsLine(text: line)
             }

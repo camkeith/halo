@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mainWindow:
             showMainWindow()
         case .onboarding:
-            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech)
+            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
             onboarding.show()
         }
         updateStatusItem()
@@ -141,13 +141,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
     private func makeOnboarding(
-        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let model = OnboardingModel(
             progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
             makeCapture: { MicrophoneCapture() }, installs: installs,
-            prepare: { try await speech.prepare() }, transcriber: .live(speech))
+            prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
+            practiceNote: PracticeNote())
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }

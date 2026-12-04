@@ -124,21 +124,31 @@
         static var microphoneWaiting: OnboardingInputs {
             inputs(.microphone, report()) { $0.requestingMicrophone = true }
         }
+        /// The built-in microphone as the default input, the only device.
+        static let builtInOnly = InputEnvironment(defaultInput: builtIn, devices: [builtIn], lidClosed: false)
+
         static var microphoneGranted: OnboardingInputs {
-            inputs(.microphone, report(microphone: .granted)) { $0.microphoneCheck = .heard }
+            inputs(.microphone, report(microphone: .granted)) {
+                $0.microphoneCheck = .heard
+                $0.environment = builtInOnly
+            }
         }
         /// Nothing heard for 5 s, so the meter rests at the floor.
         static var microphoneNoSound: OnboardingInputs {
             inputs(.microphone, report(microphone: .granted)) {
                 $0.microphoneCheck = .noSound
                 $0.level = MicrophoneCapture.floor
+                $0.environment = builtInOnly
             }
         }
         static var microphoneNoDevice: OnboardingInputs {
             inputs(.microphone, report(microphone: .granted, device: nil)) { $0.level = MicrophoneCapture.floor }
         }
+        /// AirPods are the default input; Automatic uses the built-in microphone (add-dictation D6, D12).
         static var microphoneBluetooth: OnboardingInputs {
-            inputs(.microphone, report(microphone: .granted, device: airPods))
+            inputs(.microphone, report(microphone: .granted, device: airPods)) {
+                $0.environment = InputEnvironment(defaultInput: airPods, devices: [builtIn, airPods], lidClosed: false)
+            }
         }
         static var microphoneDenied: OnboardingInputs { inputs(.microphone, report(microphone: .denied)) }
 

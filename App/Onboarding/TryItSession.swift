@@ -16,7 +16,7 @@ struct TryItConditions {
 /// The Try it step's local test (design.md D2, D10): Fn or Control and Option while the onboarding window is key,
 /// or the Hold to Talk control, records through the running capture, streams 16 kHz audio to the speech service
 /// and shows the words with the time from stop to transcript. The text lives only in `phase` and is never logged
-/// or stored; the language is in memory only (add-dictation owns the stored setting).
+/// or stored; the language is the stored dictation language `dictation.language` (add-dictation D12).
 @MainActor @Observable final class TryItSession {
     /// The v1 full languages (synthesis D25), in picker order.
     static let languages: [(language: DictationLanguage, name: String)] = [
@@ -30,7 +30,11 @@ struct TryItConditions {
         return languages.first { $0.language.rawValue == code }?.language ?? .en
     }
 
-    var language: DictationLanguage
+    /// Reads and writes `dictation.language`, so the choice here is the dictation language (add-dictation D12).
+    var language: DictationLanguage {
+        get { settings.language }
+        set { settings.language = newValue }
+    }
     /// The fastest measured test in this process, in seconds, for the Complete step.
     private(set) var fastest: Double?
 
@@ -45,6 +49,7 @@ struct TryItConditions {
     private var level = MicrophoneCapture.floor
     private var elapsed = 0.0
 
+    @ObservationIgnored private let settings: DictationSettings
     @ObservationIgnored private let capture: () -> (any MicrophoneCapturing)?
     @ObservationIgnored private let transcriber: DictationTranscriber
     @ObservationIgnored private let conditions: () -> TryItConditions
@@ -70,7 +75,7 @@ struct TryItConditions {
         capture: @escaping () -> (any MicrophoneCapturing)?,
         transcriber: DictationTranscriber,
         conditions: @escaping () -> TryItConditions,
-        language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
+        settings: DictationSettings,
         clock: any Clock<Duration> = ContinuousClock(),
         minimumHold: Duration = .milliseconds(300),
         cap: Duration = .seconds(15),
@@ -79,7 +84,7 @@ struct TryItConditions {
         self.capture = capture
         self.transcriber = transcriber
         self.conditions = conditions
-        self.language = language
+        self.settings = settings
         self.clock = clock
         self.minimumHold = minimumHold
         self.cap = cap
