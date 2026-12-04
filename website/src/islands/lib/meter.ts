@@ -5,7 +5,7 @@
 import type { Point, Timeline, Target } from './timeline';
 
 /** Where the gold sits inside the clipped box, as a percent from the top or bottom edge: 0 for
- * the small marks (drawn at 128 percent), 10.9 for the glossy hero layers (112 to 912 of 1024). */
+ * the small marks (drawn at 128 percent), 10.9 for the thick hero mark (112 to 912 of 1024). */
 export type Edge = number;
 
 const WAIST = 49.8; // a 0.4 percent overlap at the waist, so the lobes never show a seam

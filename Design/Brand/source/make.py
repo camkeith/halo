@@ -2,9 +2,9 @@
 
 usage (from this folder; needs resvg, Xcode 26 for `verify`, cairo for the PDF):
   HALO_FONT=/path/to/Archivo.ttf DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
-  uv run --with numpy --with skia-pathops --with pillow --with fonttools \
-         --with uharfbuzz --with cairosvg python make.py [step ...]
-steps: logo icon menubar glyphs lockup banner verify sheet (default: all)
+  uv run --python /usr/bin/python3 --with numpy --with skia-pathops --with pillow --with fonttools \
+         --with uharfbuzz --with cairosvg python -I make.py [step ...]
+steps: logo thick icon menubar glyphs lockup banner verify sheet (default: all)
 env:   HALO_FONT        Archivo variable TTF (OFL, Google Fonts) for the wordmark
        HALO_SYS_ICONS   optional folder of Apple app icon PNGs for the Dock row of the sheet
        HALO_BRAND_OUT   output folder (default: the parent of this folder)
@@ -18,11 +18,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the script's folder off the path
+
 import numpy as np
 from PIL import Image, ImageFilter
 
-from brand import (INK, INK_2, INK_3, MASTER, SIMPLE, SKINS, SMALL, circle_d, circle_pa, compose, mark_layers,
-                   meter, pause_badge_d, place, rrect_d, settle, simple_mark, squircle_path, stops, svg_doc)
+from brand import (INK, INK_2, INK_3, MASTER, SIMPLE, SKINS, SMALL, THICK_SMALL, circle_d, circle_pa, compose,
+                   lobes, mark_layers, pause_badge_d, place, rrect_d, settle, simple_mark, squircle_path, stops,
+                   svg_doc)
 from geom import op, path_d
 from template import template_geom, template_svg, tight_bounds
 
@@ -80,6 +83,10 @@ def small_at(cx, cy, height):
     return place(SMALL, cx, cy, height, key="band")
 
 
+def thick_small_at(cx, cy, height):
+    return place(THICK_SMALL, cx, cy, height)
+
+
 def step_logo():
     g = master_at(512, 512, MARK_H)
     x0, y0, x1, y1 = tight_bounds(g["sil"])
@@ -101,6 +108,28 @@ def step_logo():
     write("logo/halo-mark-small.svg", svg_doc(1024, 1024, defs, body, "Halo mark, small sizes"))
     defs, body = simple_mark(gs, "light", "halo-small", prec=1)
     write("logo/halo-mark-small-on-light.svg", svg_doc(1024, 1024, defs, body, "Halo mark, small sizes, light surfaces"))
+
+
+# ------------------------------------------------------------------ thick masters
+# The owner's thick hourglass: the app icon's ribbon, the Halo.icon layer stack (ribbon-base,
+# ribbon-under-face, ribbon-light-face, ribbon-shade, waist-highlight, bottom to top, normal blend,
+# full opacity, as icon.json composes them) without the squircle ground. It is the master for large
+# and lockup use; THICK_SMALL is its matte optical small version for 14 to 32 px.
+THICK_SKINS = {"dark": "glass", "light": "glass-onlight"}
+
+
+def step_thick():
+    g = master_at(512, 512, MARK_H)
+    for pal, name, title in (("dark", "halo-mark-thick.svg", "Halo mark, thick"),
+                             ("light", "halo-mark-thick-on-light.svg", "Halo mark, thick, light surfaces")):
+        defs, body = compose(mark_layers(g, THICK_SKINS[pal], pfx="halo"))
+        write(f"logo/{name}", svg_doc(1024, 1024, defs, body, title))
+    gs = thick_small_at(512, 512, MARK_H)
+    for pal, name, title in (("dark", "halo-mark-thick-small.svg", "Halo mark, thick, small sizes"),
+                             ("light", "halo-mark-thick-small-on-light.svg",
+                              "Halo mark, thick, small sizes, light surfaces")):
+        defs, body = simple_mark(gs, pal, "halo-small", key="sil", prec=1)
+        write(f"logo/{name}", svg_doc(1024, 1024, defs, body, title))
 
 
 # ------------------------------------------------------------------ app icon
@@ -341,9 +370,10 @@ def step_menubar():
 
 # ------------------------------------------------------------------ floating-bar glyphs
 # DESIGN.md "Floating dictation bar": the mark sits in a 28 pt opaque well (tokens.json floatingBar).
-# Each glyph is the well's content on a 28 pt canvas; the app draws the well itself.
+# Each glyph is the well's content on a 28 pt canvas; the app draws the well itself. The mark is the
+# thick small master (THICK_SMALL), the icon's ribbon in matte.
 WELL = 28            # floatingBar.wellSize
-WELL_MARK = 18       # floatingBar.markSize: the small optical master, 18 pt tall
+WELL_MARK = 18       # floatingBar.markSize: the thick small master, 18 pt tall
 GHOST = 0.25         # the undrawn ribbon while listening ("the same ribbon at 25 percent")
 LEVEL = (0.72, 0.42)  # still frame of the live level: upper lobe (low band), lower lobe (high band)
 SETTLE = 0.45        # still frame of processing: how far gold has settled in the lower chamber
@@ -356,19 +386,20 @@ def glyph_svgs():
     """{state: {"dark": svg, "on-light": svg, "template": svg}}.
 
     idle        mark static in ink-3; never gold, never animates
-    listening   the ribbon is the meter: drawn part in matte gold over the same ribbon at 25 percent
+    listening   the ribbon is the meter: each lobe revealed from the waist in matte gold over the same
+                ribbon at 25 percent
     processing  mark static in matte gold; gold (mark-light, 90 percent) settles in the lower chamber
     paused      mark static in ink-3 plus a pause badge (ink-2 disc, bars knocked out); the mark
                 never turns on its side
     """
-    g = small_at(WELL / 2, WELL / 2, WELL_MARK)
-    d = path_d(g["band"], 3)
-    x0, y0, x1, y1 = tight_bounds(g["band"])
-    lit = path_d(meter(g, *LEVEL), 3)
+    g = thick_small_at(WELL / 2, WELL / 2, WELL_MARK)
+    d = path_d(g["sil"], 3)
+    x0, y0, x1, y1 = tight_bounds(g["sil"])
+    lit = path_d(lobes(g, *LEVEL), 3)
     sand = path_d(settle(g, SETTLE), 3)
     bx, by, br = BADGE
     # the badge must sit clear of the ribbon (no knockout needed, nothing overlaps)
-    assert not list(op(g["band"], circle_pa(bx, by, br + 1.0), "and").segments), "badge touches the mark"
+    assert not list(op(g["sil"], circle_pa(bx, by, br + 1.0), "and").segments), "badge touches the mark"
     badge = pause_badge_d(bx, by, br)
 
     def gold(pal):
@@ -427,8 +458,7 @@ def word_at(text, cap, x=0.0, baseline=0.0, **kw):
 
 
 def lockup_svg(pal, ink, mark_h=LOCKUP_MARK):
-    """Matte lockup: the master silhouette in the two-stop matte gold (a lockup is never glossy;
-    glossy is only for the icon, the onboarding plate and the site hero), wordmark in ink."""
+    """Lockup: the thick mark (the icon's ribbon, step_thick) and the wordmark in ink."""
     cap = mark_h / 1.6
     g = master_at(0, 0, mark_h)
     x0, y0, x1, y1 = tight_bounds(g["band"])
@@ -443,7 +473,7 @@ def lockup_svg(pal, ink, mark_h=LOCKUP_MARK):
     assert abs(m["ink"][0] - (pad + mw + gap)) < 0.01 and m["ink"][1] > pad
     W, H = pad + mw + gap + (ix1 - ix0) + pad, mark_h + 2 * pad
     g = master_at(pad + mw / 2, cy, mark_h)
-    defs, body = simple_mark(g, pal, "lk", key="band", prec=2)
+    defs, body = compose(mark_layers(g, THICK_SKINS[pal], pfx="lk", prec=2))
     body += f'<path d="{d}" fill="{ink}"/>'
     return svg_doc(f"{W:.2f}", f"{H:.2f}", defs, body, "Halo", vb=f"0 0 {W:.2f} {H:.2f}"), (W, H)
 
@@ -465,7 +495,7 @@ BANNER_TAG = ("Dictate into any app. Capture every meeting.", "Heard and written
 
 def step_banner():
     """README and social banner, Persuade surface: left-weighted on a 12-column grid, a Lydite plate
-    with fine grain holding the glossy mark (left 5 columns), the wordmark and one line of copy
+    with fine grain holding the thick mark (left 5 columns), the wordmark and one line of copy
     (right 7). No glow, no spotlight gradient, no gold rule: gold is the mark and nothing else."""
     W, H, M, GUT = 1600, 400, 40, 24
     rng = np.random.default_rng(11)
@@ -477,10 +507,10 @@ def step_banner():
     col = col * (1 - a[..., None]) + stone(col, rng) * a[..., None]   # grain on the plate only
     col += tpdf_noise(col.shape, rng, 1.0)
     img = Image.fromarray(np.clip(np.round(col), 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    # the plate's 1 px rule edge, the glossy mark centred in the plate
+    # the plate's 1 px rule edge, the thick mark centred in the plate
     body = f'<path d="{plate}" fill="none" stroke="{RULE_DARK}" stroke-width="1"/>'
     g = master_at((px0 + px1) / 2, H / 2, 232)
-    defs, mk = compose(mark_layers(g, "rich", pfx="bn"))
+    defs, mk = compose(mark_layers(g, THICK_SKINS["dark"], pfx="bn"))
     body += mk
     # wordmark (ink) and two lines of copy (ink-2), 48 px right of the plate as in the system's hero
     tx = px1 + 48
@@ -590,8 +620,8 @@ def step_sheet():
     label(M, y, "App icon, Halo.icon (macOS 26, rendered by Apple's ictool)")
     tw = 500
     x = M + 640 + 36
-    for name, svg, bg in (("halo-mark.svg, glossy, on Lydite", "halo-mark.svg", LYD),
-                          ("halo-mark-on-light.svg, glossy, on Limestone", "halo-mark-on-light.svg", LIME),
+    for name, svg, bg in (("halo-mark-thick.svg, on Lydite", "halo-mark-thick.svg", LYD),
+                          ("halo-mark-thick-on-light.svg, on Limestone", "halo-mark-thick-on-light.svg", LIME),
                           ("halo-mark-mono.svg (master silhouette)", "halo-mark-mono.svg", "#f6f8f7")):
         im = rsvg(OUT / "logo" / svg, tw, tw)
         S.alpha_composite(tile(im, (tw + 40, 640), bg), (x, y + 40))
@@ -736,7 +766,7 @@ def step_sheet():
 
 
 if __name__ == "__main__":
-    steps = sys.argv[1:] or ["logo", "icon", "menubar", "glyphs", "lockup", "banner", "verify", "sheet"]
+    steps = sys.argv[1:] or ["logo", "thick", "icon", "menubar", "glyphs", "lockup", "banner", "verify", "sheet"]
     for s in steps:
         print("==", s)
         globals()["step_" + s]()

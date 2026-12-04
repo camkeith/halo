@@ -1,14 +1,14 @@
-// Hero island (add-website D11): "your voice draws the mark". The glossy mark fades in turned
-// 180 degrees and turns upright once per page load; the fn key is pressed, the gold draws on from
-// the waist and follows a scripted level; on release the truthful processing fill runs, then the
-// sentence lands in the field in one piece and the hallmark stamps. Push-to-talk: nothing is
-// typed until release.
+// Hero island (add-website D11): "your voice draws the mark". The thick mark (the app icon's
+// ribbon) fades in turned 180 degrees and turns upright once per page load; the fn key is
+// pressed, the gold draws on from the waist and follows a scripted level; on release the truthful
+// processing fill runs, then the sentence lands in the field in one piece and the hallmark stamps.
+// Push-to-talk: nothing is typed until release.
 import { useDemo } from './lib/useDemo';
 import { Hallmark, Keycap, latencyOf } from './lib/marks';
 import { hourglass } from './lib/meter';
 import { fadeIn, stamp, type Point, type Timeline } from './lib/timeline';
 
-const GLOSSY = 10.9; // the gold spans 112 to 912 of the 1024 viewBox
+const THICK = 10.9; // the gold spans 112 to 912 of the 1024 viewBox
 
 let turned = false; // the 180 degree turn plays once per page load
 
@@ -32,7 +32,7 @@ function build(t: Timeline, _step: number, { replay }: { replay: boolean }) {
     [0, 1],
     [press, 1],
   ];
-  const typed = hourglass(t, '.m-up', '.m-low', GLOSSY, { from, release, latency, before });
+  const typed = hourglass(t, '.m-up', '.m-low', THICK, { from, release, latency, before });
   const key: Point[] = [
     [0, 0],
     [press, 0],
@@ -71,9 +71,9 @@ export default function Hero() {
       {demo.control}
       <div className="hero-mark" aria-hidden="true">
         <span className="mark-turn">
-          <img className="m-ghost" src="/brand/halo-mark.svg" alt="" />
-          <img className="m-up" src="/brand/halo-mark.svg" alt="" />
-          <img className="m-low" src="/brand/halo-mark.svg" alt="" />
+          <img className="m-ghost" src="/brand/halo-mark-thick.svg" alt="" />
+          <img className="m-up" src="/brand/halo-mark-thick.svg" alt="" />
+          <img className="m-low" src="/brand/halo-mark-thick.svg" alt="" />
         </span>
       </div>
       <div className="hero-input">

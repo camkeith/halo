@@ -174,11 +174,26 @@ At release the upper lobe SHALL wind to full while the lower lobe drains to its 
 - **THEN** the lower lobe only drains, then fills once over 230 ms, and the hallmark reads "0.38 s"
 
 ### Requirement: Hero demonstration
-The hero SHALL show the glossy mark on a Lydite plate turning 180 degrees once per page load, then a press of a drawn fn key, the gold drawing on and following a scripted level while listening, the truthful processing fill, a sentence landing in the field and a hallmark stamping "on this Mac · Parakeet · 0.38 s". The hero copy SHALL be painted at first paint and never animated.
+The hero SHALL show the thick mark (the app icon's ribbon) on a Lydite plate turning 180 degrees once per page load, then a press of a drawn fn key, the gold drawing on and following a scripted level while listening, the truthful processing fill, a sentence landing in the field and a hallmark stamping "on this Mac · Parakeet · 0.38 s". The hero copy SHALL be painted at first paint and never animated.
 
 #### Scenario: Replay skips the turn
 - **WHEN** the visitor presses the hero's Replay
 - **THEN** the sequence plays again from the key press without the 180 degree turn
+
+### Requirement: The thick mark everywhere
+Every place the site draws the Halo mark SHALL use the thick hourglass, the ribbon of the app icon: `halo-mark-thick.svg` and the lockups built from it at large and lockup sizes, and the thick small masters (the same ribbon in matte, crossover break opened) from 14 to 32 px. The favicon and Apple touch icon SHALL be rendered from `Design/Brand/AppIcon/AppIcon.appiconset`.
+
+#### Scenario: No thin master is served
+- **WHEN** the built site in `website/dist/` is listed
+- **THEN** `brand/` holds `halo-mark-thick.svg` and the thick small masters, and no `halo-mark.svg`, `halo-mark-small.svg` or `halo-mark-small-on-light.svg`, and no page or stylesheet references them
+
+#### Scenario: Every mark is thick
+- **WHEN** the nav and footer lockups, the hero mark, the hallmarks, the bar and island glyphs and meters, the 404 page and the Open Graph image are inspected
+- **THEN** each draws the thick ribbon, never a thinner master
+
+#### Scenario: The hero matches the icon
+- **WHEN** the hero's end frame is compared side by side with the app icon rendered by Apple's `ictool`
+- **THEN** the ribbon has the icon's width, faces and crossover, without the squircle ground
 
 ### Requirement: Dictation scene
 At viewports at least 1024 px wide and 700 px tall the dictation plate SHALL be sticky beside three step blocks (Hold, Let go, Lands) whose active step is chosen by an observer, with an ink active step, ink-3 inactive steps and a graphite rail marker. Scrolling back SHALL show the active step's end frame without reverse playback. Below that size the steps SHALL be a static list followed by one plate that plays them as one timeline (the end frame under Reduce Motion).

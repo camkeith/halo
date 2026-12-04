@@ -331,13 +331,14 @@ h2 {
   box-decoration-break: clone;
 }
 
-/* Marks (D8): the matte small masters, switched by scheme; Lydite scopes always use the dark one. */
+/* Marks (D8): the thick small masters (the icon ribbon in matte), switched by scheme; Lydite scopes
+   always use the dark one. */
 .mk {
   display: inline-block;
   flex: none;
   width: 14px;
   height: 14px;
-  background: url("/brand/halo-mark-small-on-light.svg") center / 128% no-repeat;
+  background: url("/brand/halo-mark-thick-small-on-light.svg") center / 128% no-repeat;
 }
 .glyph-paused, .glyph-writing {
   display: block;
@@ -347,11 +348,11 @@ h2 {
 }
 .glyph-writing { background-image: url("/brand/halo-processing-on-light.svg"); }
 @media (prefers-color-scheme: dark) {
-  .mk { background-image: url("/brand/halo-mark-small.svg"); }
+  .mk { background-image: url("/brand/halo-mark-thick-small.svg"); }
   .glyph-paused { background-image: url("/brand/halo-paused.svg"); }
   .glyph-writing { background-image: url("/brand/halo-processing.svg"); }
 }
-.lydite .mk { background-image: url("/brand/halo-mark-small.svg"); }
+.lydite .mk { background-image: url("/brand/halo-mark-thick-small.svg"); }
 
 /* The meter (D10): a 25 percent ghost under two lobes revealed by clip-path from the waist outward;
    .meter-step is the static stepped frame shown under Reduce Motion (D18). */
