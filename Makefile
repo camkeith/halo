@@ -23,12 +23,13 @@ SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Te
 
 # The website's origin with a trailing slash; make site-deploy passes the CloudFront domain (add-website D34).
 SITE_URL ?= http://127.0.0.1:8787/
-TERRAFORM ?= .tools/terraform-1.17.2/terraform
+TERRAFORM_PINNED := .tools/terraform-1.17.2/terraform
+TERRAFORM ?= $(TERRAFORM_PINNED)
 # Astro runs from website/ with its telemetry off, never through npx (add-website D29).
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check
+	dev-signing dev-signing-remove snapshots site site-build site-preview site-check infra-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -142,6 +143,15 @@ site-check:
 	(cd website && $(ASTRO) check --minimumFailingSeverity hint) || status=1; \
 	SITE_URL=$(SITE_URL) $(PYTHON) -I Scripts/site-check.py || status=1; \
 	exit $$status
+
+# Format, provider lock and validation of infra/website with no backend and no AWS call (add-website D37, D40).
+# With the default TERRAFORM, the installer re-checks the archive's SHA-256 and re-extracts the binary on every
+# run, so no unverified Terraform runs; CI passes TERRAFORM=terraform.
+infra-check:
+	@if [ "$(TERRAFORM)" = "$(TERRAFORM_PINNED)" ]; then Scripts/install-terraform.sh; fi
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website fmt -check -recursive
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website init -backend=false -input=false -lockfile=readonly
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website validate
 
 docs-check:
 	Scripts/docs-check.sh
