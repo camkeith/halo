@@ -21,8 +21,14 @@ PBXPROJ := Halo.xcodeproj/project.pbxproj
 # Packages without a Tests folder drop out of the list.
 SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
+# The website's origin with a trailing slash; make site-deploy passes the CloudFront domain (add-website D34).
+SITE_URL ?= http://127.0.0.1:8787/
+TERRAFORM ?= .tools/terraform-1.17.2/terraform
+# Astro runs from website/ with its telemetry off, never through npx (add-website D29).
+ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
+
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-check
+	dev-signing dev-signing-remove snapshots site site-build site-preview site-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -116,12 +122,18 @@ design:
 	$(PYTHON) -I Scripts/gen-design.py
 	$(PYTHON) -I Scripts/gen-site.py
 
-# Serves website/ at its production path /halo/ on 127.0.0.1 only (add-website D24).
+# Edits the website with astro dev on 127.0.0.1 only; npm ci only when the lock is newer (add-website D40).
 site:
-	mkdir -p build/site
-	ln -sfn "$(CURDIR)/website" build/site/halo
-	@echo "http://127.0.0.1:8787/halo/"
-	$(PYTHON) -I -m http.server --bind 127.0.0.1 --directory build/site 8787
+	cd website && if [ ! node_modules/.package-lock.json -nt package-lock.json ]; then npm ci; fi
+	cd website && $(ASTRO) dev --host 127.0.0.1 --port 8787
+
+# Builds the static site into website/dist with SITE_URL.
+site-build:
+	cd website && npm ci && $(ASTRO) build
+
+# Serves the built site on 127.0.0.1 only, with the production Content-Security-Policy header (D35).
+site-preview: site-build
+	cd website && $(ASTRO) preview --host 127.0.0.1 --port 8787
 
 docs-check:
 	Scripts/docs-check.sh
