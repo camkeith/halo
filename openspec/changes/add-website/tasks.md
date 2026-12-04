@@ -13,8 +13,8 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Baseline. Verify: `git branch --show-current` prints `feature/add-website`; `git status --short` lists nothing outside `openspec/changes/add-website/`; `make lint` and `make docs-check` exit 0 before any change (record the result; if `make lint` fails on swift-format for reasons unrelated to this change, record the failing line and continue, never fix unrelated files); `openspec validate add-website --strict` passes.
-- [ ] 1.2 Tool check. Verify and record: `/usr/bin/python3 --version` (3.9 or later); `/opt/anaconda3/bin/python3 -I -c 'import fontTools, brotli; print(fontTools.version)'` prints `4.51.0` (or record the version); `sips --version` works; `which actionlint` (record whether it exists; it is optional).
+- [x] 1.1 Baseline. Verify: `git branch --show-current` prints `feature/add-website`; `git status --short` lists nothing outside `openspec/changes/add-website/`; `make lint` and `make docs-check` exit 0 before any change (record the result; if `make lint` fails on swift-format for reasons unrelated to this change, record the failing line and continue, never fix unrelated files); `openspec validate add-website --strict` passes.
+- [x] 1.2 Tool check. Verify and record: `/usr/bin/python3 --version` (3.9 or later); `/opt/anaconda3/bin/python3 -I -c 'import fontTools, brotli; print(fontTools.version)'` prints `4.51.0` (or record the version); `sips --version` works; `which actionlint` (record whether it exists; it is optional).
 
 ## 2. Web tokens (D6)
 

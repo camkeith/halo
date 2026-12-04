@@ -594,3 +594,5 @@ An independent plan review raised 32 findings. Each was checked against the sour
 (One dated line per task that records something.)
 - 2026-12-04 proposal: proposal, design, three spec deltas and tasks written on `feature/add-website`; `openspec validate add-website --strict` passes; action pins in D26 looked up with `gh api`; `/opt/anaconda3/bin/python3` imports fontTools 4.51.0 and brotli; `pathops` is not importable from either Python (D1, K4).
 - 2026-12-04 plan review: 32 findings applied or resolved as recorded in "Plan review"; `openspec validate add-website --strict` passes.
+- 2026-12-04 task 1.1: on `feature/add-website`, `git status --short` clean (proposal already committed in a957ff0); before any change `make lint` exits 0 (swift-format, tokens, brand colors 28/28 SVG and 1/1 icon.json, all eight source guards ok), `make docs-check` prints `ok docs-check`, `openspec validate add-website --strict` reports the change valid.
+- 2026-12-04 task 1.2: `/usr/bin/python3` is 3.9.6; `/opt/anaconda3/bin/python3 -I` imports fontTools 4.51.0 and brotli; `sips --version` prints `sips-316`; `actionlint` exists at `/opt/homebrew/bin/actionlint`.
