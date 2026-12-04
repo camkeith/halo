@@ -166,10 +166,10 @@ Sections 17 to 27 are the 2026-12-04 replan (D28). Where a task below says that 
 
 ## 25. Docs (D41)
 
-- [ ] 25.1 README.md: the Website section of D41. Verify: `make docs-check` prints `ok docs-check`.
-- [ ] 25.2 CLAUDE.md: status line, layout rows, `Scripts/` row, make targets table rows and the website rules paragraph of D41. Verify: `make docs-check` passes; the paragraph contains "no third-party requests", "no access logs", "tokens.css", the AWS rule (agents never apply or write to AWS; the lead deploys) and the honesty rule.
-- [ ] 25.3 DESIGN.md: "Loading (web, README, previews)" for self-hosted WOFF2 subsets in `website/src/assets/fonts/` with the instancing ranges, keeping the stacks and the README lockup sentence; the Decisions Log row (2026-12-04). Verify: `grep -n 'fonts.googleapis' DESIGN.md` no longer describes the website's loading; no em dash added.
-- [ ] 25.4 Synthesis section 10: row 2b `add-website` with the D41 text. Verify: the row has the same five columns as its neighbors.
+- [x] 25.1 README.md: the Website section of D41. Verify: `make docs-check` prints `ok docs-check`.
+- [x] 25.2 CLAUDE.md: status line, layout rows, `Scripts/` row, make targets table rows and the website rules paragraph of D41. Verify: `make docs-check` passes; the paragraph contains "no third-party requests", "no access logs", "tokens.css", the AWS rule (agents never apply or write to AWS; the lead deploys) and the honesty rule.
+- [x] 25.3 DESIGN.md: "Loading (web, README, previews)" for self-hosted WOFF2 subsets in `website/src/assets/fonts/` with the instancing ranges, keeping the stacks and the README lockup sentence; the Decisions Log row (2026-12-04). Verify: `grep -n 'fonts.googleapis' DESIGN.md` no longer describes the website's loading; no em dash added.
+- [x] 25.4 Synthesis section 10: row 2b `add-website` with the D41 text. Verify: the row has the same five columns as its neighbors.
 
 ## 26. Final checks and QA
 
