@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Adds Halo's public features page under `website/`: its structure, the demonstration for each feature, the motion rules, Reduce Motion, responsive layout, light and dark, accessibility, honesty rules, metadata, icons and the 404 page.
+Adds Halo's public features page under `website/`: its structure, the demonstration for each feature, the motion rules, Reduce Motion, responsive layout, light and dark, accessibility, honesty rules, metadata, icons and the 404 page. (Replanned 2026-12-04, design.md D28: the site is built with Astro, and each demonstration is a React island animated with Motion.)
 
 ## ADDED Requirements
 
 ### Requirement: One features page
-`website/index.html` SHALL contain, in this order, a sticky nav, a hero, six feature sections (Dictation as one scene of Hold, Let go and Lands; Meetings; Second brain; Ask; the floating bar and the notch island; On this Mac) and a footer, with the copy given in design.md D4. It SHALL NOT contain testimonials, pricing, a blog, a team section, a newsletter or email capture, a cookie banner or an FAQ.
+The features page (`/`, built from `website/src/pages/index.astro`) SHALL contain, in this order, a sticky nav, a hero, six feature sections (Dictation as one scene of Hold, Let go and Lands; Meetings; Second brain; Ask; the floating bar and the notch island; On this Mac) and a footer, with the copy given in design.md D4. It SHALL NOT contain testimonials, pricing, a blog, a team section, a newsletter or email capture, a cookie banner or an FAQ.
 
 #### Scenario: Section order
 - **WHEN** the page is loaded at 1440 by 900
@@ -22,25 +22,25 @@ Adds Halo's public features page under `website/`: its structure, the demonstrat
 - **THEN** its scroll height is at most 8,100 px at 1440 by 900 and at most 11,500 px at 390 by 844
 
 ### Requirement: Availability and the only action
-The page's only call to action SHALL be a link to `https://github.com/camkeith/halo` labelled "View on GitHub", styled as the one graphite primary button in the nav, the hero and the footer. The availability line SHALL show the constant in `Scripts/site/site.json` as real text. The site SHALL NOT show an App Store badge, Apple logo, SF Symbol image, Apple product image or third-party asset.
+The page's only call to action SHALL be a link to `https://github.com/camkeith/halo` labelled "View on GitHub", styled as the one graphite primary button in the nav, the hero and the footer. The availability line SHALL show the `availability` constant in `website/src/site.ts` as real text. The site SHALL NOT show an App Store badge, Apple logo, SF Symbol image, Apple product image or third-party asset.
 
 #### Scenario: Changing availability
-- **WHEN** the owner changes `availability` in `Scripts/site/site.json` and runs `make design`
+- **WHEN** the owner changes `availability` in `website/src/site.ts` and runs `make site-check`
 - **THEN** every availability line and every page description on the site shows the new text and `make site-check` passes
 
 #### Scenario: One primary button
 - **WHEN** the page's buttons and links with a graphite background are listed
-- **THEN** they are exactly the three "View on GitHub" links on `index.html` (other graphite fills, such as the rail marker, the timeline brush and the progress fill, are not buttons or links)
+- **THEN** they are exactly the three "View on GitHub" links on the features page (other graphite fills, such as the rail marker, the timeline brush and the progress fill, are not buttons or links)
 
 ### Requirement: No third-party requests and no cookies
-Every resource a page loads SHALL come from the site's own origin. The site SHALL set no cookies and use no analytics, tracker, embed, web storage or network API in its script.
+Every resource a page loads SHALL come from the site's own origin, and every page SHALL work under the Content Security Policy of `infra/website/content-security-policy.txt`. The site SHALL set no cookies and use no analytics, tracker, embed, web storage or network API in its own code.
 
 #### Scenario: Request log
-- **WHEN** `http://127.0.0.1:8787/halo/` is loaded in a browser and scrolled to the end
-- **THEN** every entry of `performance.getEntriesByType('resource')` has the origin `http://127.0.0.1:8787` and `document.cookie` is empty
+- **WHEN** `http://127.0.0.1:8787/` is loaded from `make site-preview` in a browser and scrolled to the end
+- **THEN** every entry of `performance.getEntriesByType('resource')` has the origin `http://127.0.0.1:8787`, `document.cookie` is empty, and the console shows no Content Security Policy violation
 
 ### Requirement: Colors from tokens
-Every color in the site's HTML, CSS and JavaScript SHALL be a custom property from the generated `website/assets/tokens.css`, except the two `theme-color` values (equal to `ground` light and dark) and byte-identical brand image copies. Light and dark SHALL follow `prefers-color-scheme`, High Contrast values SHALL apply under `prefers-contrast: more`, and the hero plate and the notch island SHALL use Lydite values in both schemes.
+Every color in the site's sources (Astro, TypeScript and CSS) SHALL be a custom property from the generated `website/src/styles/tokens.css`, except the two `theme-color` values (equal to `ground` light and dark) and byte-identical brand image copies. Light and dark SHALL follow `prefers-color-scheme`, High Contrast values SHALL apply under `prefers-contrast: more`, and the hero plate and the notch island SHALL use Lydite values in both schemes.
 
 #### Scenario: Dark appearance
 - **WHEN** the page is shown with `prefers-color-scheme: dark`
@@ -51,11 +51,11 @@ Every color in the site's HTML, CSS and JavaScript SHALL be a custom property fr
 - **THEN** each one is a hallmark, a citation anchor, a cited span, the listening meter, the recording dot or a mark, and none is a button other than a citation anchor, a link, a selection, a rail marker, a brush, a progress fill, a graph node or edge, or "on this Mac" place text
 
 ### Requirement: Self-hosted fonts
-Archivo and Martian Mono SHALL be served from `website/assets/fonts/` with their OFL license files, and SF Pro and New York SHALL come from system font stacks only; no font SHALL be loaded from another origin and no Apple font SHALL be bundled.
+Archivo and Martian Mono SHALL be served from the site's own origin as content-hashed WOFF2 files under `/_astro/` (sources in `website/src/assets/fonts/`), with their OFL license files under `/fonts/`, and SF Pro and New York SHALL come from system font stacks only; no font SHALL be loaded from another origin, inlined as a `data:` URL, or bundled from Apple.
 
 #### Scenario: Font files
 - **WHEN** the page's font requests are listed
-- **THEN** they are the two files under `assets/fonts/` and both OFL files are linked from the footer
+- **THEN** they are the two hashed WOFF2 files under `/_astro/` and both OFL files under `/fonts/` are linked from the footer
 
 ### Requirement: Motion rules
 Animations SHALL change only `transform`, `opacity`, SVG `stroke-dashoffset` and `clip-path`, with the durations and curves of `tokens.json` and no overshoot; no transition SHALL exceed 280 ms, except the meter tracks and the linear fills that depict elapsed time (processing and progress). There SHALL be no scroll listener, scrubbing, parallax, glow, shimmer, pulse, marquee or particle effect. Animated SVG node groups SHALL scale about their own centers.
@@ -105,7 +105,7 @@ While a demo plays, its corner control SHALL read "Skip" and jump the demo to it
 - **THEN** the demo jumps to its end frame and the control reads "Replay"
 
 ### Requirement: Reduce Motion and no JavaScript
-Under `prefers-reduced-motion: reduce`, and when JavaScript does not run, every demo SHALL show its finished end frame on load, the hero turn SHALL be skipped, and the meters SHALL show a static stepped frame. Under Reduce Motion every transition SHALL be an opacity change of 120 ms with no transform, Replay SHALL be hidden, and the live controls SHALL stay visible and keep working. Without JavaScript, Replay and the live controls SHALL be hidden.
+Under `prefers-reduced-motion: reduce`, when JavaScript does not run, and before an island hydrates, every demo SHALL show its server-rendered end frame, the hero turn SHALL be skipped, and the meters SHALL show a static stepped frame. Under Reduce Motion every transition SHALL be an opacity change of 120 ms with no transform, Replay SHALL be hidden, and the live controls SHALL stay visible and keep working. Without JavaScript, Replay and the live controls SHALL NOT be rendered.
 
 #### Scenario: Reduce Motion end frames
 - **WHEN** the page loads with `prefers-reduced-motion: reduce`
@@ -119,16 +119,34 @@ Under `prefers-reduced-motion: reduce`, and when JavaScript does not run, every 
 - **WHEN** the page loads with JavaScript disabled
 - **THEN** every demo shows its end frame and no Replay button or live control is visible
 
-### Requirement: Script and motion classes
-The inline head script SHALL mark the page with one class whenever JavaScript runs and a second class only when Reduce Motion is off; demo start frames SHALL depend on the second class and live controls on the first. Turning Reduce Motion on mid-session SHALL remove the second class and finish every demo. If `site.js` fails to arm, every demo SHALL fall back to its end frame within 3 seconds.
+### Requirement: Islands render the end frame
+Each of the seven demonstrations (hero, dictation, meetings, second brain, Ask, bar and notch, On this Mac) SHALL be one React island hydrated when it nears the viewport, whose server render is its end frame; everything else on every page SHALL be static HTML and CSS. If an island fails while arming or playing, it SHALL show its end frame. The built HTML SHALL contain no `style` attribute.
+
+#### Scenario: Script fails
+- **WHEN** the island scripts fail to load
+- **THEN** every demo shows its server-rendered end frame and no live control or Replay button is shown
+
+### Requirement: Arming after hydration
+After hydration, with Reduce Motion off, an island SHALL apply its start frame only while its plate is still short of its play threshold, and SHALL stay at its end frame with Replay available when the plate already meets the threshold. Live controls SHALL render only after hydration. Turning Reduce Motion on mid-session SHALL finish every demo.
 
 #### Scenario: Reduce Motion turned on mid-session
 - **WHEN** a demo is playing and the visitor turns on Reduce Motion
 - **THEN** the demo jumps to its end frame and its live controls stay visible
 
-#### Scenario: Script fails
-- **WHEN** `site.js` fails to load
-- **THEN** within 3 seconds every demo shows its authored end frame
+#### Scenario: Landing mid-page
+- **WHEN** the page is opened scrolled to the Ask section, so its plate is visible when the island hydrates
+- **THEN** the plate keeps its end frame without flashing to a start frame, and its corner control reads "Replay"
+
+### Requirement: JavaScript only for demonstrations
+React, Motion and Astro's island runtime SHALL load only on the features page, as same-origin files, with at most 110 KB of gzip-compressed JavaScript in total; the privacy, terms and 404 pages SHALL load no JavaScript. Halo's own website code SHALL call no `requestAnimationFrame` and add no scroll listener.
+
+#### Scenario: Legal page without script
+- **WHEN** the built privacy, terms and 404 pages are read
+- **THEN** none contains a `script` element
+
+#### Scenario: Budget printed
+- **WHEN** `make site-check` runs
+- **THEN** it prints the features page's gzip-compressed JavaScript total, which is at most 110 KB
 
 ### Requirement: Push-to-talk shown truthfully
 In every dictation demo the target field SHALL stay empty while the key is held, spoken words SHALL appear only in a "Said" lane outside the window mock, and the text SHALL land in one piece after release.
@@ -275,12 +293,23 @@ The site SHALL describe only features recorded in the synthesis or research repo
 The features page SHALL NOT promise more than the design: dictation works "in the apps you already type in", notes have "version history", notes and meetings export "as plain Markdown", answers cite "the passages" they come from, the recording indicator is in the bar or the menu bar, and the page SHALL disclose automatic update checks.
 
 #### Scenario: Overclaim phrases
-- **WHEN** `index.html` is searched for "any app", "full version history", "every claim", "take everything out" and "the whole time"
+- **WHEN** the built features page (`website/dist/index.html`) is searched for "any app", "full version history", "every claim", "take everything out" and "the whole time"
 - **THEN** there is no match, and the On this Mac body mentions update checks
 
 ### Requirement: Metadata, icons and 404
-Every page SHALL have a title, a description, an absolute canonical URL under `https://camkeith.github.io/halo/` (except the 404 page, which is `noindex`), Open Graph and Twitter card tags with an image made from Halo's banner, two `theme-color` values for light and dark, a favicon and an apple-touch-icon made from Halo's icon. `404.html` SHALL use the same nav and footer and a base of `/halo/` so its assets load at any missing path.
+Every page SHALL have a title, a description, an absolute canonical URL built from `SITE_URL` (except the 404 page, which is `noindex` with no canonical), Open Graph and Twitter card tags with an image made from Halo's banner, two `theme-color` values for light and dark, a favicon and an apple-touch-icon made from Halo's icon.
+
+#### Scenario: Canonical origin
+- **WHEN** the built pages are read after `make site-build`
+- **THEN** each canonical, `og:url` and `og:image` URL starts with `SITE_URL`
+
+### Requirement: Directory URLs and the 404 page
+Pages SHALL be served at directory URLs (`/`, `/privacy/`, `/terms/`) with root-relative links and assets, so `404.html` renders with the same nav and footer at any missing path without a `<base>` element.
 
 #### Scenario: Missing page
-- **WHEN** a missing path under `/halo/` is requested from GitHub Pages
-- **THEN** the 404 page renders with its styles, fonts and a link back to `index.html`
+- **WHEN** a missing path such as `/a/b/missing` is requested from the CloudFront distribution
+- **THEN** the response status is 404 and the 404 page renders with its styles, fonts and a link back to `/`
+
+#### Scenario: Directory URL
+- **WHEN** `/privacy/` or `/privacy` is requested from the CloudFront distribution
+- **THEN** the privacy page is returned from `privacy/index.html`

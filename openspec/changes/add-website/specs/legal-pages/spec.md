@@ -2,34 +2,45 @@
 
 ## Purpose
 
-Adds the Privacy Policy and Terms of Service: canonical plain Markdown in `docs/legal/`, generated pages on the site, the content each must cover, and how they are linked and laid out.
+Adds the Privacy Policy and Terms of Service: canonical plain Markdown in `docs/legal/`, rendered on the site through Astro's Markdown pipeline, the content each must cover, and how they are linked and laid out. (Replanned 2026-12-04, design.md D28 and D32: the Python renderer is superseded.)
 
 ## ADDED Requirements
 
 ### Requirement: Canonical plain Markdown
-`docs/legal/privacy.md` and `docs/legal/terms.md` SHALL be the only sources of the two documents. Each SHALL start with one `# ` title and a line `Effective date: YYYY-MM-DD`, and SHALL use only `## ` and `### ` headings, paragraphs, flat lists, bold, inline code and links to the other legal document (`privacy.md` or `terms.md`) or to repository URLs, so the app can bundle the same files. The generator SHALL fail with the file and line on any other construct.
+`docs/legal/privacy.md` and `docs/legal/terms.md` SHALL be the only sources of the two documents. Each SHALL start with one `# ` title and a line `Effective date: YYYY-MM-DD`, and SHALL use only `## ` and `### ` headings, paragraphs, flat lists, bold, inline code and links to the other legal document (`privacy.md` or `terms.md`) or to repository URLs, so the app can bundle the same files. The website build SHALL fail with the file and line on any other construct.
 
 #### Scenario: Unsupported construct
-- **WHEN** a line starting with `|` or `<` is added to `docs/legal/terms.md` and `make design` runs
-- **THEN** `gen-site.py` prints the file and line number and exits 1 without writing `terms.html`
+- **WHEN** a line starting with `|` or `<` is added to `docs/legal/terms.md` and `make site-build` runs
+- **THEN** `astro build` prints the file, the line number and the unsupported construct and exits 1
 
 ### Requirement: Cross-document links and outside documents
-The generator SHALL rewrite links to the other legal document to its `.html` page on the site, leaving the Markdown unchanged. Outside documents (the GitHub Privacy Statement, the GitHub Terms of Service, the Hugging Face Privacy Policy) SHALL be named exactly in text, not linked.
+The website build SHALL rewrite links to the other legal document to its page on the site (`/privacy/` or `/terms/`, keeping any fragment), leaving the Markdown unchanged. Outside documents (the GitHub Privacy Statement, the GitHub Terms of Service, the Hugging Face Privacy Policy) SHALL be named exactly in text, not linked.
 
 #### Scenario: Cross-document link
-- **WHEN** `docs/legal/privacy.md` links to `terms.md` and `make design` runs
-- **THEN** `website/privacy.html` links to `terms.html`, and the Markdown still reads `terms.md`
+- **WHEN** `docs/legal/privacy.md` links to `terms.md#recording-and-consent` and `make site-build` runs
+- **THEN** the built privacy page links to `/terms/#recording-and-consent`, that fragment exists on the terms page, and the Markdown still reads `terms.md#recording-and-consent`
 
-### Requirement: Generated legal pages
-`Scripts/gen-site.py` SHALL render the two Markdown files into `website/privacy.html` and `website/terms.html` with the shared nav and footer, the title as the only `h1`, the effective date in Martian Mono, a table of contents linking every `## ` heading, and body text at most 680 px wide, in light and dark, without animation beyond the shared chrome. `make lint` and `make site-check` SHALL fail when either page is out of date.
+### Requirement: Legal pages through Astro Markdown
+The website SHALL render `docs/legal/privacy.md` and `docs/legal/terms.md` directly through Astro's Markdown pipeline into `/privacy/` and `/terms/`, with no generated copy committed. Quote and dash substitution SHALL be off, so the page text matches the Markdown.
 
-#### Scenario: Out-of-date page
-- **WHEN** a sentence in `docs/legal/privacy.md` changes and `make design` has not run
-- **THEN** `make site-check` prints a line naming `website/privacy.html` as out of date and exits 1
+#### Scenario: Edit shows up on the next build
+- **WHEN** a sentence in `docs/legal/privacy.md` changes and `make site-build` runs
+- **THEN** the built privacy page shows the new sentence, and no other file needs regenerating
+
+#### Scenario: Old generator removed
+- **WHEN** the repository is searched for `gen-site.py`, `Scripts/site/`, `website/privacy.html` and `website/terms.html`
+- **THEN** none exists
+
+### Requirement: Legal page layout
+Each legal page SHALL have the shared nav and footer, the Markdown title as the only `h1`, the effective date in Martian Mono, a table of contents linking every `## ` heading, and body text at most 680 px wide, in light and dark, with no JavaScript and no animation beyond the shared chrome.
 
 #### Scenario: Table of contents
-- **WHEN** `privacy.html` is opened and a table of contents entry is activated
+- **WHEN** the privacy page is opened and a table of contents entry is activated
 - **THEN** the page scrolls to the matching section heading
+
+#### Scenario: No script
+- **WHEN** the built privacy and terms pages are read
+- **THEN** neither contains a `script` element
 
 ### Requirement: Privacy Policy: data on the Mac
 The Privacy Policy SHALL state, consistent with synthesis sections 8 and 11, that Halo has no account, telemetry, analytics, advertising or sale of data; that audio, transcripts, dictation history, meetings, notes and their history, the knowledge graph and agent conversations are processed and stored on the Mac in an encrypted library with a recovery key; and that Apple's on-device recognizer is used only for languages already installed on the Mac.
@@ -66,12 +77,19 @@ The part on files the user writes out SHALL say that Export, Export everything a
 - **WHEN** the part on files written out is read
 - **THEN** it names Export, Export everything and Mirror, and says a synced folder such as iCloud Drive carries their plaintext copies off the Mac
 
-### Requirement: Privacy Policy: permissions, retention and the website
-The Privacy Policy SHALL explain each macOS permission Halo asks for and why, and that it never asks for Screen Recording; meeting consent; retention and deletion (30-day defaults, Trash, Delete now, snapshot and Time Machine caveats, no secure-erase promise, and that removing the app leaves the library); that diagnostics leave only when exported; children; the GitHub Pages hosting with no cookies or analytics; changes; and contact.
+### Requirement: Privacy Policy: permissions and retention
+The Privacy Policy SHALL explain each macOS permission Halo asks for and why, and that it never asks for Screen Recording; meeting consent; retention and deletion (30-day defaults, Trash, Delete now, snapshot and Time Machine caveats, no secure-erase promise, and that removing the app leaves the library); that diagnostics leave only when exported; children; changes; and contact.
 
 #### Scenario: Honesty review
 - **WHEN** a reviewer checks each statement of `docs/legal/privacy.md` against the synthesis and report 14
 - **THEN** every statement has a source and none promises more than the design (for example, no "secure erase" and no "nothing ever leaves")
+
+### Requirement: Privacy Policy: the website
+The Privacy Policy SHALL say that the website is served by Amazon Web Services (Amazon CloudFront and Amazon S3) with no access logs turned on, no cookies and no analytics, and that AWS processes visitors' IP addresses to deliver the pages under its own privacy notice.
+
+#### Scenario: Website hosting
+- **WHEN** the website section of the Privacy Policy is read
+- **THEN** it names Amazon CloudFront and Amazon S3, says no access logs are turned on, no cookies are set and no analytics run, names the AWS Privacy Notice, and does not mention GitHub Pages
 
 ### Requirement: Privacy Policy: recording indicator
 The Privacy Policy SHALL say that Halo never records on its own and shows that it is recording for as long as it records, in the bar or, while the bar is hidden (for example while presenting), with a dot in the menu bar.
@@ -102,8 +120,8 @@ Both documents SHALL name the publisher as "the Halo project", SHALL give the re
 - **THEN** there is no match
 
 ### Requirement: Linked from every page
-Every page of the site SHALL link to `privacy.html` as "Privacy" and to `terms.html` as "Terms" in its footer.
+Every page of the site SHALL link to `/privacy/` as "Privacy" and to `/terms/` as "Terms" in its footer.
 
 #### Scenario: Footer links
-- **WHEN** the footer of `index.html`, `404.html`, `privacy.html` or `terms.html` is read
+- **WHEN** the footer of the built features page, 404 page, privacy page or terms page is read
 - **THEN** it contains the links "Privacy" and "Terms" and both resolve
