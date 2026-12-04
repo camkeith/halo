@@ -556,6 +556,14 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
                 fail(path, line, f"inline event handler {key} on {tag} (CSP)")
         if tag in ("iframe", "embed", "object", "form"):
             fail(path, line, f"{tag} element")
+        # Rule 14 (D44): an off-site link opens in a new tab, a link to this site stays in the tab.
+        if tag == "a" and "href" in a:
+            href = a["href"].strip()
+            off_site = bool(re.match(r"https?://", href, re.I)) and not href.startswith(site_url)
+            if off_site and (a.get("target") != "_blank" or "noopener" not in a.get("rel", "").split()):
+                fail(path, line, f'off-site link {href} without target="_blank" and rel="noopener noreferrer" (D44)')
+            if not off_site and "target" in a:
+                fail(path, line, f"same-site link {href} with a target (D44: pages, anchors and files stay in the tab)")
         if tag == "img" and "alt" not in a:
             fail(path, line, f"img without alt ({a.get('src', '')})")
         focusable = (

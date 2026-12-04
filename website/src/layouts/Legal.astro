@@ -3,6 +3,7 @@
 // table of contents from the ## headings, and the Markdown at the reading measure. No script.
 import type { MarkdownHeading } from 'astro';
 import Base from './Base.astro';
+import Link from '../components/Link.astro';
 import type { Page } from '../site';
 
 interface Props {
@@ -25,7 +26,7 @@ const { page, title, effectiveDate, headings } = Astro.props;
         <h2 id="contents">Contents</h2>
         <ol>
           {headings.filter((heading) => heading.depth === 2).map((heading) => (
-            <li><a href={`#${heading.slug}`}>{heading.text}</a></li>
+            <li><Link href={`#${heading.slug}`}>{heading.text}</Link></li>
           ))}
         </ol>
       </nav>

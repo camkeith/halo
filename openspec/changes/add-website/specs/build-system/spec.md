@@ -78,6 +78,10 @@ The site's absolute origin SHALL be set in one place, the Makefile's `SITE_URL` 
 - **WHEN** a page links to `/missing/`
 - **THEN** `make site-check` prints a `FAIL site-check:` line for that link and exits 1
 
+#### Scenario: Off-site link without a new tab
+- **WHEN** a built link to `https://github.com/camkeith/halo` lacks `target="_blank"`, or a link to `/privacy/` has a `target`
+- **THEN** `make site-check` prints a `FAIL site-check:` line naming the file and the link and exits 1
+
 ### Requirement: Font and brand files ship intact
 The font license files in `website/public/fonts/` and the brand SVGs in `website/public/brand/` SHALL be byte-identical to their sources in `Packages/HaloUI` and `Design/Brand`; the license files SHALL be exempt from the content rules only while they are identical.
 

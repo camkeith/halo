@@ -188,8 +188,8 @@ Numbered 28 so the references to sections 26 and 27 stay valid; it is done befor
 
 ## 25c. Links: new tab or same tab (D44, owner)
 
-- [ ] 25c.1 Add `isExternal(href)` and one `Link` component (Astro and React), use it for every link, and add the rehype step for the legal Markdown, per D44 (new tab with `rel="noopener noreferrer"`, arrow glyph and hidden " (opens in a new tab)" for off-site links; same tab for site pages, anchors and the font licenses). Verify: in `dist/`, every `href` starting with `https://github.com` has `target="_blank"` and `rel="noopener noreferrer"`; `/privacy/`, `/terms/`, `#` anchors and the license links have no `target`; with the browse skill, clicking the nav "View on GitHub" opens a second tab and leaves the first on the site, and clicking Privacy stays in the same tab; screenshots of the nav, footer and a legal page in light and dark show the arrow.
-- [ ] 25c.2 `make site-check` enforces D44. Verify: temporarily removing `target` from one built GitHub link makes it fail with a message naming the file and link, and restoring it passes.
+- [x] 25c.1 Add `isExternal(href)` and one `Link` component (Astro and React), use it for every link, and add the rehype step for the legal Markdown, per D44 (new tab with `rel="noopener noreferrer"`, arrow glyph and hidden " (opens in a new tab)" for off-site links; same tab for site pages, anchors and the font licenses). Verify: in `dist/`, every `href` starting with `https://github.com` has `target="_blank"` and `rel="noopener noreferrer"`; `/privacy/`, `/terms/`, `#` anchors and the license links have no `target`; with the browse skill, clicking the nav "View on GitHub" opens a second tab and leaves the first on the site, and clicking Privacy stays in the same tab; screenshots of the nav, footer and a legal page in light and dark show the arrow.
+- [x] 25c.2 `make site-check` enforces D44. Verify: temporarily removing `target` from one built GitHub link makes it fail with a message naming the file and link, and restoring it passes.
 
 ## 26. Final checks and QA
 

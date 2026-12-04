@@ -4,6 +4,7 @@
 // in (D31), whose server render is its end frame; the bar state strip is static markup.
 import Base from '../layouts/Base.astro';
 import Plate from '../components/Plate.astro';
+import Link from '../components/Link.astro';
 import Hero from '../islands/Hero';
 import Dictation from '../islands/Dictation';
 import Meetings from '../islands/Meetings';
@@ -34,7 +35,7 @@ const steps = [
         <div class="hero-copy">
           <h1 id="hero-title">Say it. It's typed the moment you let go.</h1>
           <p class="lede">Halo is a Mac app for dictation, meetings and notes, with a local agent that remembers who decided what. Heard and written on this Mac. Nothing leaves without asking.</p>
-          <p class="actions"><a class="button" href={repository}>View on GitHub</a></p>
+          <p class="actions"><Link class="button" href={repository}>View on GitHub</Link></p>
           <p class="availability"><span data-availability>{availability}</span></p>
           <p class="requirement">Apple silicon · macOS 26 or later</p>
         </div>

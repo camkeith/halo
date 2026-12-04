@@ -81,6 +81,23 @@ code { font: var(--type-mono-code-wght) var(--type-mono-code-size) / var(--type-
   white-space: nowrap;
 }
 
+/* The off-site arrow (D44): after the text of a link that opens in a new tab; ink-2 in text, the
+   button's own ink in a button, never gold. */
+.ext-arrow {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-left: 0.2em;
+  vertical-align: -0.02em;
+  color: var(--ink-2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.button .ext-arrow { color: inherit; margin-left: 6px; }
+
 /* Frame and grid (D9): 12 columns, max 1200, 24 px gutters, left-weighted, never centered inside. */
 .frame { width: min(1200px, 100% - 2 * var(--margin)); margin-inline: auto; }
 .grid {

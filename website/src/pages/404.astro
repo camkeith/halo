@@ -2,13 +2,14 @@
 // The 404 page (add-website D4, D34): noindex, no canonical, the shared chrome, root-relative URLs
 // so it renders at any missing path.
 import Base from '../layouts/Base.astro';
+import Link from '../components/Link.astro';
 ---
 <Base title="Nothing here · Halo" page="notFound">
   <main class="notfound">
     <div class="frame">
       <h1>Nothing here.</h1>
       <p>This page doesn't exist.</p>
-      <p><a href="/">Back to Halo</a></p>
+      <p><Link href="/">Back to Halo</Link></p>
     </div>
   </main>
 </Base>

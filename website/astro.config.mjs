@@ -4,6 +4,7 @@ import { defineConfig, passthroughImageService } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import react from '@astrojs/react';
 import { legalMarkdown } from './src/lib/legal-markdown.ts';
+import { rehypeExternalLinks } from './src/lib/links.ts';
 
 // The site origin with a trailing slash, set in one place (the Makefile, or the deploy script).
 const site = process.env.SITE_URL;
@@ -28,8 +29,13 @@ export default defineConfig({
   },
   integrations: [react()],
   markdown: {
-    // SmartyPants off so the page text matches the Markdown; the legal subset guard (D32).
-    processor: unified({ remarkPlugins: [legalMarkdown], smartypants: false }),
+    // SmartyPants off so the page text matches the Markdown; the legal subset guard (D32); off-site
+    // links open in a new tab (D44).
+    processor: unified({
+      remarkPlugins: [legalMarkdown],
+      rehypePlugins: [[rehypeExternalLinks, { site }]],
+      smartypants: false,
+    }),
   },
   image: { service: passthroughImageService() },
   devToolbar: { enabled: false },

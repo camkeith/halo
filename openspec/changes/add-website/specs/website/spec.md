@@ -32,6 +32,21 @@ The page's only call to action SHALL be a link to `https://github.com/camkeith/h
 - **WHEN** the page's buttons and links with a graphite background are listed
 - **THEN** they are exactly the three "View on GitHub" links on the features page (other graphite fills, such as the rail marker, the timeline brush and the progress fill, are not buttons or links)
 
+### Requirement: New tab or same tab
+Every link to another site SHALL open in a new tab with `target="_blank"` and `rel="noopener noreferrer"`, show a small arrow glyph after its text (never gold, hidden from assistive technology) and carry a visually hidden " (opens in a new tab)". Links to this site's pages, in-page anchors and files the site serves (the font licenses) SHALL open in the same tab without a `target`. One `isExternal(href)` helper SHALL decide this for the Astro `Link` component and for the legal Markdown.
+
+#### Scenario: View on GitHub
+- **WHEN** a visitor clicks "View on GitHub" in the nav
+- **THEN** a second tab opens on `https://github.com/camkeith/halo` and the first tab stays on the site
+
+#### Scenario: Privacy
+- **WHEN** a visitor clicks Privacy in the footer
+- **THEN** the privacy page opens in the same tab
+
+#### Scenario: Off-site link in the legal Markdown
+- **WHEN** `docs/legal/privacy.md` links to the issues page and the site is built
+- **THEN** the built link has `target="_blank"`, `rel="noopener noreferrer"`, the arrow and the hidden note
+
 ### Requirement: No third-party requests and no cookies
 Every resource a page loads SHALL come from the site's own origin, and every page SHALL work under the Content Security Policy of `infra/website/content-security-policy.txt`. The site SHALL set no cookies and use no analytics, tracker, embed, web storage or network API in its own code.
 
