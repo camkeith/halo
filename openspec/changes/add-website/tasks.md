@@ -162,7 +162,7 @@ Sections 17 to 27 are the 2026-12-04 replan (D28). Where a task below says that 
 
 ## 24. Website CI workflow (D39)
 
-- [ ] 24.1 Re-check the action pins with `gh api repos/<owner>/<repo>/releases` (newest release at least 7 days old) and `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` for `actions/checkout`, `actions/setup-node` and `hashicorp/setup-terraform`, update D30 if they changed, and write `.github/workflows/website.yml` exactly as D39. Verify: `actionlint .github/workflows/website.yml` prints nothing; the only permission is `contents: read`; every `uses:` line has a 40-character SHA and a version comment; the paths filter matches D39; no step references `secrets`, AWS or a deploy; `make site-check` and `make infra-check TERRAFORM=terraform` are the only `run` steps.
+- [x] 24.1 Re-check the action pins with `gh api repos/<owner>/<repo>/releases` (newest release at least 7 days old) and `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` for `actions/checkout`, `actions/setup-node` and `hashicorp/setup-terraform`, update D30 if they changed, and write `.github/workflows/website.yml` exactly as D39. Verify: `actionlint .github/workflows/website.yml` prints nothing; the only permission is `contents: read`; every `uses:` line has a 40-character SHA and a version comment; the paths filter matches D39; no step references `secrets`, AWS or a deploy; `make site-check` and `make infra-check TERRAFORM=terraform` are the only `run` steps.
 
 ## 25. Docs (D41)
 

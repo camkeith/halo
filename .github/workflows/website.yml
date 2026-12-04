@@ -1,0 +1,39 @@
+# Website pull-request check (add-website D39): build, types and site-check, then Terraform format and validate.
+# No secrets, no AWS credentials, no deploy; the lead deploys with make site-deploy.
+name: Website
+
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - "infra/website/**"
+      - "docs/legal/**"
+      - "Design/System/tokens.json"
+      - "Scripts/gen-design.py"
+      - "Scripts/site-check.py"
+      - "Scripts/site-deploy.sh"
+      - "Makefile"
+      - ".github/workflows/website.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: website/.nvmrc
+      - run: make site-check
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - run: make infra-check TERRAFORM=terraform
