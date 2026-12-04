@@ -23,6 +23,8 @@ final class DictationWiring {
     private let monitor: HealthMonitor
     private let chromium: ChromiumAccessibility
     private var hotkeyReady: Bool?
+    /// Halo's inactive time since the listener started, for Settings' "not noticed" row (D3, D11).
+    private var inactive = InactiveTime()
     private var microphone: MicrophoneAccess?
     private var inputs: InputEnvironment?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
@@ -84,6 +86,12 @@ final class DictationWiring {
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
             wiring.tap.recreate(reason: .session)
         }
+        observe(NotificationCenter.default, NSApplication.didResignActiveNotification) { wiring in
+            wiring.inactive.resignActive(at: Date())
+        }
+        observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) { wiring in
+            wiring.inactive.becomeActive(at: Date())
+        }
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             MainActor.assumeIsolated { self?.inputsChanged() }
         }
@@ -112,6 +120,9 @@ final class DictationWiring {
         controller.stopListening()
     }
 
+    /// Halo's inactive time in total since the listener started, in seconds.
+    var inactiveSeconds: TimeInterval { inactive.seconds(at: Date()) }
+
     /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
     static func typingAllowed(_ app: FrontmostApp) -> Bool {
         switch ControlPermission.liveScope() {
@@ -128,6 +139,7 @@ final class DictationWiring {
             hotkeyReady = report.hotkeyReady
             if report.hotkeyReady {
                 controller.startListening()
+                inactive.reset(at: Date(), active: NSApp.isActive)
             } else {
                 controller.stopListening()
                 // No tap is created without the permission, so asking for it stays onboarding's (D3).
@@ -179,5 +191,33 @@ final class DictationWiring {
             MainActor.assumeIsolated { if let self { action(self) } }
         }
         observers.append((center, token))
+    }
+}
+
+/// The time Halo was not the active app since a moment, summed from activation notifications, with no timer
+/// (add-dictation D3 "Delivery evidence", D11 Status).
+struct InactiveTime: Equatable {
+    private var total: TimeInterval = 0
+    private var inactiveSince: Date?
+
+    /// Starts counting again from zero; `active` is whether Halo is the active app now.
+    mutating func reset(at now: Date, active: Bool) {
+        total = 0
+        inactiveSince = active ? nil : now
+    }
+
+    mutating func resignActive(at now: Date) {
+        if inactiveSince == nil { inactiveSince = now }
+    }
+
+    mutating func becomeActive(at now: Date) {
+        guard let since = inactiveSince else { return }
+        total += max(0, now.timeIntervalSince(since))
+        inactiveSince = nil
+    }
+
+    /// The total so far, including a stretch still running.
+    func seconds(at now: Date) -> TimeInterval {
+        total + (inactiveSince.map { max(0, now.timeIntervalSince($0)) } ?? 0)
     }
 }

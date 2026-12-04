@@ -4,6 +4,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
+import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
+    private var settingsWindowController: SettingsWindowController?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
@@ -155,6 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishOnboarding() {
+        // Open at login is on by default: registered once, the first time onboarding completes (add-dictation D11).
+        if let dictation { LoginItem.live.offerOnce(dictation.settings) }
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
@@ -181,6 +185,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 dictation: dictation)
         diagnosticsWindowController = controller
         controller.show()
+    }
+
+    /// Halo › Settings… and the status item's Settings… (add-dictation D11): one window, brought to the front again.
+    /// A test host has no health monitor and no dictation.
+    @objc func showSettings(_ sender: Any?) {
+        guard let healthMonitor, let dictation, let speechClient else { return }
+        let controller =
+            settingsWindowController ?? makeSettings(monitor: healthMonitor, dictation: dictation, speech: speechClient)
+        settingsWindowController = controller
+        controller.show()
+    }
+
+    private func makeSettings(
+        monitor: HealthMonitor, dictation: DictationWiring, speech: SpeechServiceClient
+    ) -> SettingsWindowController {
+        let controller = dictation.controller
+        let coordinator = resourceCoordinator
+        let ultra = ModelRegistry.parakeetUltra.id
+        return SettingsWindowController(
+            sources: SettingsWindowController.Sources(
+                settings: dictation.settings,
+                report: { monitor.report },
+                refreshHealth: { monitor.refresh() },
+                listener: { controller.listener },
+                backgroundDelivery: { controller.backgroundDelivery },
+                dictationRunning: {
+                    switch controller.state {
+                    case .listening, .paused, .finalizing: true
+                    case .idle, .inserted, .failed: false
+                    }
+                },
+                inactiveSeconds: { dictation.inactiveSeconds },
+                environment: { InputEnvironment.current() },
+                fetchSpeech: { try? await speech.prepare() },
+                ultraDownloading: {
+                    switch coordinator?.readiness[ultra] {
+                    case .downloading, .verifying: true
+                    default: false
+                    }
+                },
+                makeCapture: { MicrophoneCapture() },
+                loginItem: .live,
+                recorder: { shortcut in
+                    guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
+                    return AnyView(ShortcutRecorder(action) { [weak self] in self?.updateDictationStatus() })
+                },
+                openPane: { $0.open() },
+                requestMicrophone: { _ = await PermissionRequests.microphone() },
+                showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                downloadModels: { [weak self] in
+                    guard let self else { return }
+                    progress.downloadConsent = true
+                    onboardingInstalls?.start()
+                }))
     }
 
     /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).

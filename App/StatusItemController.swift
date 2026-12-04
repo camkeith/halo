@@ -127,8 +127,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
         let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
-        /// Nil-targeted, like Halo › Settings…, so it is enabled exactly when the app answers `showSettings:`.
-        let settingsItem = NSMenuItem(title: "Settings…", action: Selector(("showSettings:")), keyEquivalent: "")
+        /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
+        let settingsItem = NSMenuItem(
+            title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
         let diagnosticsItem = NSMenuItem(
             title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
 

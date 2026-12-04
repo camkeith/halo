@@ -39,6 +39,19 @@ public enum MicrophonePhase: String, Sendable, Equatable, CaseIterable {
 /// What the Globe key does on its own; raw values match HaloPlatform's `GlobeKeyAction` (design.md D5, D10).
 public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation, systemDefault
+
+    /// The Globe key advice Try it and Settings show while the key's action is not Do Nothing; nil for Do Nothing.
+    public var advice: String? {
+        let action: String
+        switch self {
+        case .doNothing: return nil
+        case .changeInputSource: action = "Your Globe key switches input sources."
+        case .emojiAndSymbols: action = "Your Globe key opens Emoji & Symbols."
+        case .startDictation: action = "Your Globe key starts Apple Dictation."
+        case .systemDefault: action = "Your Globe key may open Emoji or switch input sources."
+        }
+        return "\(action) Set it to Do Nothing to use Fn with Halo."
+    }
 }
 
 /// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness").
@@ -511,14 +524,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .ready, .waitingForModel, .message: break
         default: return nil
         }
-        let action =
-            switch globeKey {
-            case .changeInputSource: "Your Globe key switches input sources."
-            case .emojiAndSymbols: "Your Globe key opens Emoji & Symbols."
-            case .startDictation: "Your Globe key starts Apple Dictation."
-            case .systemDefault, .doNothing: "Your Globe key may open Emoji or switch input sources."
-            }
-        return "\(action) Set it to Do Nothing to use Fn with Halo."
+        return globeKey.advice
     }
 
     // MARK: Microphone proof (design.md D10)
