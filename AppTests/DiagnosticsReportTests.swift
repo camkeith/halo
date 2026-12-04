@@ -2,6 +2,7 @@ import Foundation
 import HaloCore
 import HaloModels
 import HaloPlatform
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -59,6 +60,54 @@ import Testing
         inputs.stale = [.typing]
         let typing = DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == "typing" }
         #expect(typing?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+    }
+
+    static func row(_ id: String, _ inputs: DiagnosticsInputs) -> DiagnosticsViewState.Row? {
+        DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == id }
+    }
+
+    /// Secure Input names its holder and the configured key, and never says typing is paused (add-dictation D13).
+    @Test func secureInputNamesTheHolderAndTheKey() {
+        var inputs = Self.inputs
+        inputs.report.secureInput = true
+        inputs.report.secureInputApp = "1Password"
+        let fn = Self.row("secureInput", inputs)
+        #expect(fn?.words == "On")
+        #expect(
+            fn?.consequence
+                == "1Password has secure input on. Holding Fn still works; Halo won't type into password fields.")
+        inputs.key = .rightCommand
+        #expect(
+            Self.row("secureInput", inputs)?.consequence
+                == "1Password has secure input on. Holding Right Command still works; Halo won't type into password fields."
+        )
+    }
+
+    @Test func secureInputWithAnUnknownHolder() {
+        var inputs = Self.inputs
+        inputs.report.secureInput = true
+        inputs.report.secureInputApp = nil
+        let consequence = Self.row("secureInput", inputs)?.consequence ?? ""
+        #expect(consequence.hasPrefix("An app has secure input on."))
+        #expect(!consequence.contains("paused"))
+        inputs.report.secureInput = false
+        #expect(Self.row("secureInput", inputs)?.words == "Off")
+    }
+
+    /// The Fn key listening row adds the listener's own state (add-dictation D13).
+    @Test func hotkeyRowShowsTheListener() {
+        var inputs = Self.inputs
+        inputs.report.inputMonitoring = true
+        inputs.report.hotkeyReady = true
+        inputs.listener = .listening
+        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Listening")
+        inputs.listener = .off
+        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Off")
+        inputs.listener = .failed
+        let failed = Self.row("hotkey", inputs)
+        #expect(failed?.status == .problem)
+        #expect(failed?.consequence == "Halo couldn't start its key listener.")
+        #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
     }
 
     @Test func fixIdsRoundTrip() {

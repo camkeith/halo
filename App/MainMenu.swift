@@ -30,6 +30,9 @@ enum MainMenu {
             [
                 item("About Halo", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
                 .separator(),
+                // Opens the Settings window (add-dictation D11); AppKit enables it once a responder answers `showSettings:`.
+                item("Settings…", Selector(("showSettings:")), ","),
+                .separator(),
                 item("Hide Halo", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
                 item("Show All", #selector(NSApplication.unhideAllApplications(_:))),

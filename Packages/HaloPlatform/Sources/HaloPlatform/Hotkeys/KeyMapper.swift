@@ -6,6 +6,15 @@ public enum DictationKey: String, Sendable, Codable, CaseIterable {
     case fn
     case rightOption
     case rightCommand
+
+    /// The key as Diagnostics, Settings and onboarding name it ("<Key>" in add-dictation design.md D14).
+    public var displayName: String {
+        switch self {
+        case .fn: "Fn"
+        case .rightOption: "Right Option"
+        case .rightCommand: "Right Command"
+        }
+    }
 }
 
 /// What one `KeyEvent` means for dictation.

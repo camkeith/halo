@@ -3,6 +3,7 @@ import HaloCore
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Observation
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
@@ -11,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
+    private var dictation: DictationWiring?
+    /// The speech service's latest status, for the status item's engine line (add-dictation D11).
+    private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var onboardingWindowController: OnboardingWindowController?
@@ -33,7 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow: { [weak self] in self?.showMainWindow() },
             openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
             openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
-            menuWillShow: { [weak self] in self?.updateStatusItem() }
+            menuWillShow: { [weak self] in
+                self?.updateStatusItem()
+                self?.refreshSpeechStatusIfNotReady()
+            }
         )
 
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
@@ -57,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
+        let wiring = DictationWiring(monitor: monitor, speech: speech)
+        dictation = wiring
+        attachDictation(wiring)
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)
@@ -95,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Loads the installed speech models, including one installed just above (add-speech-service D11).
             do {
                 let status = try await speech.prepare()
+                speechStatus = status
+                updateDictationStatus()
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
@@ -106,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
             #if DEBUG
-                await SpeechDebugTrigger.runIfRequested(client: speech)
+                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
             #endif
         }
     }
@@ -164,7 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller =
             diagnosticsWindowController
             ?? DiagnosticsWindowController(
-                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient)
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient,
+                dictation: dictation)
         diagnosticsWindowController = controller
         controller.show()
     }
@@ -177,6 +191,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
+        updateDictationStatus()
+    }
+
+    /// The status item's dictation menu commands, and its button and items following the controller (add-dictation
+    /// D11).
+    private func attachDictation(_ wiring: DictationWiring) {
+        let controller = wiring.controller
+        statusItemController?.attach(
+            StatusItemController.Actions(
+                start: { controller.startFromMenu() }, stop: { controller.stop() },
+                togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
+                copyLast: { controller.copyLast() }),
+            shortcuts: DictationShortcuts.live.lookup)
+        observeDictation()
+    }
+
+    private func observeDictation() {
+        withObservationTracking {
+            updateDictationStatus()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeDictation() }
+        }
+    }
+
+    private func updateDictationStatus() {
+        guard let dictation else { return }
+        let controller = dictation.controller
+        statusItemController?.update(
+            dictation: StatusItemController.Dictation(
+                state: controller.state, lastOutcome: controller.lastOutcome,
+                lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
+                speech: speechStatus, language: dictation.settings.language))
+    }
+
+    /// When the launch status has no engine for the dictation language (a model still loading), asks the service
+    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    private func refreshSpeechStatusIfNotReady() {
+        guard let speechClient, let dictation, let speechStatus,
+            speechStatus.engine(for: dictation.settings.language) == nil
+        else { return }
+        Task {
+            guard let status = try? await speechClient.prepare() else { return }
+            self.speechStatus = status
+            updateDictationStatus()
+        }
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).

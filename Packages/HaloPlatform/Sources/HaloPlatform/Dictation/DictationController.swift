@@ -946,19 +946,29 @@ public struct InputEnvironment: Sendable, Equatable {
         if let state = session.endToInsert { HaloLog.signposter.endInterval("endOfSpeechToInserted", state) }
         session.keyToAudio = nil
         session.endToInsert = nil
-        let codes = Self.codes(outcome)
-        let endToInsert = endToInsertMilliseconds(session).map(String.init) ?? "none"
-        let line =
-            "dictation done mode=\(session.mode.rawValue) outcome=\(codes.outcome) reason=\(codes.reason)"
-            + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
-            + " verify=\(insertion?.verify.rawValue ?? "none") restore=\(insertion?.restore.rawValue ?? "none")"
-            + " receipt=\(insertion?.receipt == true ? "yes" : "no") engine=\(session.engine?.rawValue ?? "none")"
-            + " audioMs=\(session.samples / 16) endToInsertMs=\(endToInsert) pauses=\(session.pauses)"
+        let line = Self.doneLine(
+            mode: session.mode, outcome: Self.codes(outcome), insertion: insertion, engine: session.engine,
+            audioMilliseconds: session.samples / 16, endToInsertMilliseconds: endToInsertMilliseconds(session),
+            pauses: session.pauses)
         HaloLog.app.notice("\(line, privacy: .public)")
     }
 
+    /// The D15 `dictation done` line from codes and numbers only; the Debug insert-after-transcribe run
+    /// (`SpeechDebugTrigger`) logs the same line.
+    public static func doneLine(
+        mode: DictationMode, outcome: (outcome: String, reason: String), insertion: InsertionResult?,
+        engine: SpeechEngineID?, audioMilliseconds: Int, endToInsertMilliseconds: Int?, pauses: Int
+    ) -> String {
+        "dictation done mode=\(mode.rawValue) outcome=\(outcome.outcome) reason=\(outcome.reason)"
+            + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
+            + " verify=\(insertion?.verify.rawValue ?? "none") restore=\(insertion?.restore.rawValue ?? "none")"
+            + " receipt=\(insertion?.receipt == true ? "yes" : "no") engine=\(engine?.rawValue ?? "none")"
+            + " audioMs=\(audioMilliseconds) endToInsertMs=\(endToInsertMilliseconds.map(String.init) ?? "none")"
+            + " pauses=\(pauses)"
+    }
+
     /// The `outcome=` and `reason=` codes.
-    static func codes(_ outcome: DictationOutcome) -> (outcome: String, reason: String) {
+    public static func codes(_ outcome: DictationOutcome) -> (outcome: String, reason: String) {
         switch outcome {
         case .inserted: ("inserted", "none")
         case .cancelled: ("cancelled", "none")
