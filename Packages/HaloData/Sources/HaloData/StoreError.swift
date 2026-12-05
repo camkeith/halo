@@ -11,6 +11,7 @@ public enum StoreError: Error, Equatable, Sendable {
     case invalidAudio
     case invalidPath
     case notOpen
+    case invalidJournal
 
     var reason: String {
         switch self {
@@ -25,6 +26,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidAudio: "invalidAudio"
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
+        case .invalidJournal: "invalidJournal"
         }
     }
 }
