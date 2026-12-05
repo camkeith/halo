@@ -7,6 +7,24 @@ public enum ChangeAuthor: String, Sendable {
     case agent
 }
 
+/// Stored undo state of one change set. Undo of anything other than `available` writes nothing.
+public enum UndoState: String, Sendable, Equatable {
+    case available
+    case expired
+    case tombstone
+    case undone
+}
+
+/// What one undo did. `keptFields` names `title` or `body` when that field was left as it is.
+/// A kept title is not copied into the recorded change set.
+public struct UndoResult: Sendable, Equatable {
+    public var changeSetID: String
+    public var state: UndoState
+    public var keptFields: [String]
+    /// The owner `undone` row this call inserted. Nil when the original set was not available.
+    public var recordedChangeSetID: String?
+}
+
 /// Change sets, field rows, and the sentences rendered from a template key plus the live title.
 enum ChangeJournal {
     private static let pinMonths = 12
@@ -164,6 +182,76 @@ enum ChangeJournal {
         )
     }
 
+    /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
+    static func undo(_ db: Database, changeSetID: String, createdAt: String) throws -> UndoResult {
+        guard
+            let raw = try String.fetchOne(
+                db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [changeSetID])
+        else { throw StoreError.invalidJournal }
+        guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
+        guard state == .available else {
+            return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
+        }
+        let fields = try storedFields(db, changeSetID: changeSetID)
+        guard let noteID = fields.first?.objectID else { throw StoreError.invalidJournal }
+        guard fields.allSatisfy({ $0.objectKind == "note" && $0.objectID == noteID }) else {
+            throw StoreError.invalidJournal
+        }
+        guard
+            let note = try Row.fetchOne(
+                db,
+                sql: "SELECT title, body, current_version_id FROM note WHERE id = ?",
+                arguments: [noteID]
+            )
+        else { throw StoreError.invalidJournal }
+        let currentTitle: String? = note["title"]
+        let currentBody: String = note["body"]
+        let currentVersion: String? = note["current_version_id"]
+        let merged = try mergedNote(
+            db,
+            noteID: noteID,
+            fields: fields,
+            title: currentTitle,
+            body: currentBody,
+            versionID: currentVersion
+        )
+        let recorded = try recordUndo(
+            db,
+            originalID: changeSetID,
+            noteID: noteID,
+            createdAt: createdAt,
+            previousTitle: currentTitle,
+            title: merged.title,
+            previousBody: currentBody,
+            body: merged.body,
+            previousRuns: merged.previousRuns,
+            runs: merged.runs,
+            previousVersion: currentVersion,
+            hadBodyField: fields.contains { $0.name == "body" }
+        )
+        return UndoResult(
+            changeSetID: changeSetID, state: .undone, keptFields: merged.keptFields, recordedChangeSetID: recorded)
+    }
+
+    /// Available sets with this exact turn id, newest first. An unknown turn returns an empty list.
+    static func undoTurn(_ db: Database, turnID: String, createdAt: String) throws -> [UndoResult] {
+        let ids = try String.fetchAll(
+            db,
+            sql: """
+                SELECT id FROM change_set
+                WHERE turn_id = ? AND undo_state = 'available'
+                ORDER BY seq DESC
+                """,
+            arguments: [turnID]
+        )
+        var results: [UndoResult] = []
+        results.reserveCapacity(ids.count)
+        for id in ids {
+            results.append(try undo(db, changeSetID: id, createdAt: createdAt))
+        }
+        return results
+    }
+
     /// Live title when the note row is still there. Does not read `before_value` or `after_value`.
     static func message(_ db: Database, changeSetID: String) throws -> String {
         guard
@@ -187,6 +275,161 @@ enum ChangeJournal {
             }
         }
         return try ChangeMessage.text(key: key, noteExists: noteExists, title: title)
+    }
+
+    private struct StoredField {
+        var objectKind: String
+        var objectID: String
+        var name: String
+        var beforeVersionID: String?
+        var afterVersionID: String?
+        var beforeValue: String?
+        var afterValue: String?
+    }
+
+    private struct MergedNote {
+        var title: String?
+        var body: String
+        var previousRuns: [TaintRun]
+        var runs: [TaintRun]
+        var keptFields: [String]
+    }
+
+    private static func storedFields(_ db: Database, changeSetID: String) throws -> [StoredField] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT object_kind, object_id, field_name, before_version_id, after_version_id,
+                  before_value, after_value
+                FROM change_field
+                WHERE change_set_id = ?
+                ORDER BY id
+                """,
+            arguments: [changeSetID]
+        )
+        return try rows.map { row in
+            let name: String = row["field_name"]
+            guard name == "title" || name == "body" else { throw StoreError.invalidJournal }
+            let objectKind: String = row["object_kind"]
+            let objectID: String = row["object_id"]
+            let beforeVersionID: String? = row["before_version_id"]
+            let afterVersionID: String? = row["after_version_id"]
+            let beforeValue: String? = row["before_value"]
+            let afterValue: String? = row["after_value"]
+            return StoredField(
+                objectKind: objectKind,
+                objectID: objectID,
+                name: name,
+                beforeVersionID: beforeVersionID,
+                afterVersionID: afterVersionID,
+                beforeValue: beforeValue,
+                afterValue: afterValue
+            )
+        }
+    }
+
+    private static func mergedNote(
+        _ db: Database, noteID: String, fields: [StoredField], title: String?, body: String, versionID: String?
+    ) throws -> MergedNote {
+        var nextTitle = title
+        var titleKept = false
+        for field in fields where field.name == "title" {
+            if nextTitle == field.afterValue {
+                nextTitle = field.beforeValue
+            } else {
+                titleKept = true
+            }
+        }
+        var nextBody = body
+        var runs = try TaintRuns.load(db, versionID: versionID)
+        let previousRuns = runs
+        var bodyKept = false
+        for field in fields where field.name == "body" {
+            guard let beforeID = field.beforeVersionID, let afterID = field.afterVersionID else {
+                throw StoreError.invalidJournal
+            }
+            try requireVersion(db, versionID: beforeID, noteID: noteID)
+            try requireVersion(db, versionID: afterID, noteID: noteID)
+            let reverted = try LineMerge.revert(
+                beforeBody: try SectionManifest.body(db, versionID: beforeID),
+                beforeRuns: try TaintRuns.load(db, versionID: beforeID),
+                afterBody: try SectionManifest.body(db, versionID: afterID),
+                currentBody: nextBody,
+                currentRuns: runs
+            )
+            nextBody = reverted.body
+            runs = reverted.runs
+            if reverted.kept { bodyKept = true }
+        }
+        var kept: [String] = []
+        if titleKept { kept.append("title") }
+        if bodyKept { kept.append("body") }
+        return MergedNote(
+            title: nextTitle, body: nextBody, previousRuns: previousRuns, runs: runs, keptFields: kept)
+    }
+
+    private static func requireVersion(_ db: Database, versionID: String, noteID: String) throws {
+        let owner = try String.fetchOne(
+            db, sql: "SELECT note_id FROM note_version WHERE id = ?", arguments: [versionID])
+        guard owner == noteID else { throw StoreError.invalidJournal }
+    }
+
+    /// Writes the owner `undone` set and marks the original set undone. A kept title is not stored.
+    /// When the text does not change, one field row still links the note so a later delete can tombstone this set.
+    private static func recordUndo(
+        _ db: Database,
+        originalID: String,
+        noteID: String,
+        createdAt: String,
+        previousTitle: String?,
+        title: String?,
+        previousBody: String,
+        body: String,
+        previousRuns: [TaintRun],
+        runs: [TaintRun],
+        previousVersion: String?,
+        hadBodyField: Bool
+    ) throws -> String {
+        var fields: [Field] = []
+        let bodyChanged = body != previousBody || runs != previousRuns
+        if bodyChanged {
+            guard let previousVersion else { throw StoreError.invalidJournal }
+            let afterID = try SectionManifest.insertVersion(
+                db, noteID: noteID, body: body, createdAt: createdAt, taintRuns: TaintRuns.encode(runs))
+            fields.append(Field(name: "body", beforeVersionID: previousVersion, afterVersionID: afterID))
+        }
+        let titleChanged = title != previousTitle
+        if titleChanged {
+            fields.append(Field(name: "title", beforeValue: previousTitle, afterValue: title))
+        }
+        if bodyChanged || titleChanged {
+            try db.execute(
+                sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
+                arguments: [title, body, noteID]
+            )
+        }
+        if fields.isEmpty {
+            if hadBodyField, let previousVersion {
+                fields.append(
+                    Field(name: "body", beforeVersionID: previousVersion, afterVersionID: previousVersion))
+            } else {
+                fields.append(Field(name: "title"))
+            }
+        }
+        let recorded = try insertSet(
+            db,
+            noteID: noteID,
+            author: .owner,
+            turnID: nil,
+            messageKey: "undone",
+            createdAt: createdAt,
+            fields: fields
+        )
+        try db.execute(
+            sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?",
+            arguments: [originalID]
+        )
+        return recorded
     }
 
     private struct Field {

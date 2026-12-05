@@ -97,6 +97,16 @@ enum TaintRuns {
         return "[\(parts.joined(separator: ","))]"
     }
 
+    /// One label per UTF-16 unit. An empty run list is first-party for the whole body.
+    static func labels(for body: String, runs: [TaintRun]) throws -> [TaintLabel] {
+        try labelValues(count: body.utf16.count, runs: runs)
+    }
+
+    /// Joins adjacent units and drops first-party spans.
+    static func runs(from labels: [TaintLabel]) -> [TaintRun] {
+        coalesce(labels)
+    }
+
     static func checkStored(_ json: String, utf16Count: Int) throws {
         _ = try labelValues(count: utf16Count, runs: try decode(json))
     }

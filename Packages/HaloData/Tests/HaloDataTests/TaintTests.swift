@@ -175,6 +175,62 @@ import Testing
         }
     }
 
+    @Test func agentInsertionUndoLeavesTheOwnerLineFirstParty() async throws {
+        try await withStore { store in
+            let time = Date()
+            let owned = "alpha\n"
+            let note = try await store.insertNote(title: nil, body: owned, createdAt: time)
+            let agentBody = "alpha\nbeta\n"
+            let agent = try await store.commitNote(id: note, title: nil, body: agentBody, author: .agent, at: time)
+            let start = owned.utf16.count
+            #expect(
+                try await store.noteTaintRuns(id: note) == [
+                    TaintRun(start: start, end: agentBody.utf16.count, label: .thirdParty)
+                ])
+            let ownerBody = "alpha\nbeta\ngamma\n"
+            _ = try await store.commitNote(id: note, title: nil, body: ownerBody, author: .owner, at: time)
+            _ = try await store.undoChangeSet(id: agent, at: time)
+            #expect(try await store.noteBody(id: note) == "alpha\ngamma\n")
+            #expect(try await store.noteTaintRuns(id: note) == [])
+        }
+    }
+
+    @Test func restoredSpanKeepsTheEarlierLabel() async throws {
+        try await withStore { store in
+            let time = Date()
+            let head = "alpha\n"
+            let note = try await store.insertNote(title: nil, body: head, createdAt: time)
+            let agent = try await store.commitNote(
+                id: note, title: nil, body: "BETA\n", author: .agent, at: time)
+            #expect(try await store.noteBody(id: note) == "BETA\n")
+            let tainted = try await store.noteTaintRuns(id: note)
+            #expect(tainted.contains { $0.label == .thirdParty && $0.start == 0 && $0.end >= 4 })
+            _ = try await store.undoChangeSet(id: agent, at: time)
+            #expect(try await store.noteBody(id: note) == head)
+            #expect(try await store.noteTaintRuns(id: note) == [])
+
+            let pasted = "alpha\nbeta\n"
+            let marked = try await store.insertNote(title: nil, body: head, createdAt: time)
+            _ = try await store.commitNote(
+                id: marked,
+                title: nil,
+                body: pasted,
+                author: .owner,
+                runs: [TaintRun(start: head.utf16.count, end: pasted.utf16.count, label: .thirdParty)],
+                at: time
+            )
+            let replaced = "alpha\nGAMMA\n"
+            let replacement = try await store.commitNote(
+                id: marked, title: nil, body: replaced, author: .agent, at: time)
+            _ = try await store.undoChangeSet(id: replacement, at: time)
+            #expect(try await store.noteBody(id: marked) == pasted)
+            #expect(
+                try await store.noteTaintRuns(id: marked) == [
+                    TaintRun(start: head.utf16.count, end: pasted.utf16.count, label: .thirdParty)
+                ])
+        }
+    }
+
     @Test func agentClearWritesNothing() async throws {
         try await withStore { store in
             let time = Date()

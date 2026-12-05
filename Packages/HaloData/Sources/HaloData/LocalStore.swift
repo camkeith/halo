@@ -149,6 +149,21 @@ public actor LocalStore {
         }
     }
 
+    /// Reverts one available change set against the current note. Expired, tombstone, and undone write nothing.
+    @discardableResult
+    public func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
+        try await exclusive {
+            try await self.undoChangeSetNow(id: id, at: time)
+        }
+    }
+
+    /// Undoes every available change set with this turn id, newest first. An unknown turn returns an empty list.
+    public func undoTurn(id: String, at time: Date) async throws -> [UndoResult] {
+        try await exclusive {
+            try await self.undoTurnNow(id: id, at: time)
+        }
+    }
+
     /// The change set's sentence, from its template key and the note's live title.
     public func changeMessage(id: String) async throws -> String {
         try await exclusive {
@@ -384,6 +399,20 @@ public actor LocalStore {
         let stamp = StoreTime.string(from: time)
         return try await write { db in
             try ChangeJournal.markOwn(db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+        }
+    }
+
+    private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp)
+        }
+    }
+
+    private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp)
         }
     }
 
