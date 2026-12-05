@@ -9,7 +9,6 @@ enum SectionManifest {
     private static let cutSearchStart = 2_048
     private static let cutLimit = 8_192
     private static let cutModulus: UInt16 = 4_096
-    private static let emptyTaint = "[]"
 
     /// One version at `note.created_at` for every note that has none. Does not change `note.body`.
     static func backfill(_ db: Database) throws {
@@ -33,13 +32,17 @@ enum SectionManifest {
 
     /// Inserts a version, its section rows, and any new blobs. The caller's transaction owns the result.
     /// `versionID` lets a caller order two versions that share a timestamp.
+    /// `taintRuns` is the stored JSON. `[]` means the whole body is first-party.
     static func insertVersion(
-        _ db: Database, noteID: String, body: String, createdAt: String, versionID explicitID: String? = nil
+        _ db: Database, noteID: String, body: String, createdAt: String, versionID explicitID: String? = nil,
+        taintRuns: String = "[]"
     ) throws -> String {
+        try TaintRuns.checkStored(taintRuns, utf16Count: body.utf16.count)
         let stored = try encodedPieces(of: body)
         let versionID = explicitID ?? UUID().uuidString.lowercased()
         try db.inSavepoint {
-            try writeVersion(db, versionID: versionID, noteID: noteID, createdAt: createdAt, pieces: stored)
+            try writeVersion(
+                db, versionID: versionID, noteID: noteID, createdAt: createdAt, pieces: stored, taintRuns: taintRuns)
             return .commit
         }
         return versionID
@@ -97,7 +100,7 @@ enum SectionManifest {
     }
 
     private static func writeVersion(
-        _ db: Database, versionID: String, noteID: String, createdAt: String, pieces: [Piece]
+        _ db: Database, versionID: String, noteID: String, createdAt: String, pieces: [Piece], taintRuns: String
     ) throws {
         var counts: [String: Int] = [:]
         var payload: [String: Data] = [:]
@@ -113,7 +116,7 @@ enum SectionManifest {
         }
         try db.execute(
             sql: "INSERT INTO note_version (id, note_id, created_at, taint_runs) VALUES (?, ?, ?, ?)",
-            arguments: [versionID, noteID, createdAt, emptyTaint]
+            arguments: [versionID, noteID, createdAt, taintRuns]
         )
         for hash in order {
             guard let compressed = payload[hash], let count = counts[hash] else { throw StoreError.invalidJournal }

@@ -127,12 +127,25 @@ public actor LocalStore {
     }
 
     /// Writes one change set for a title change, a body change, or both. Body text stays on the versions.
+    /// `runs` nil keeps unchanged taint and labels new units by author. An empty list claims first-party.
     @discardableResult
     public func commitNote(
-        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil, at time: Date
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil,
+        runs: [TaintRun]? = nil, at time: Date
     ) async throws -> String {
         try await exclusive {
-            try await self.commitNoteNow(id: id, title: title, body: body, author: author, turnID: turnID, at: time)
+            try await self.commitNoteNow(
+                id: id, title: title, body: body, author: author, turnID: turnID, runs: runs, at: time)
+        }
+    }
+
+    /// Clears one UTF-16 span to first-party and writes a `marked-own` version. An agent author writes nothing.
+    @discardableResult
+    public func markNoteAsOwn(id: String, start: Int, end: Int, author: ChangeAuthor = .owner, at time: Date)
+        async throws -> String
+    {
+        try await exclusive {
+            try await self.markNoteAsOwnNow(id: id, start: start, end: end, author: author, at: time)
         }
     }
 
@@ -205,6 +218,20 @@ public actor LocalStore {
         try await exclusive {
             try await self.read { db in
                 try String.fetchOne(db, sql: "SELECT body FROM note WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    /// Taint runs on the current version. An empty list means the whole body is first-party.
+    public func noteTaintRuns(id: String) async throws -> [TaintRun] {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidJournal }
+                let versionID: String? = row["current_version_id"]
+                return try TaintRuns.load(db, versionID: versionID)
             }
         }
     }
@@ -340,12 +367,23 @@ public actor LocalStore {
     }
 
     private func commitNoteNow(
-        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, at time: Date
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, runs: [TaintRun]?,
+        at time: Date
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await write { db in
             try ChangeJournal.commit(
-                db, noteID: id, title: title, body: body, author: author, turnID: turnID, createdAt: stamp)
+                db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
+                createdAt: stamp)
+        }
+    }
+
+    private func markNoteAsOwnNow(id: String, start: Int, end: Int, author: ChangeAuthor, at time: Date) async throws
+        -> String
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.markOwn(db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
         }
     }
 

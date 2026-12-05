@@ -1,0 +1,215 @@
+import Foundation
+import GRDB
+
+/// Provenance of a span of note text. An empty run list means the whole body is first-party.
+public enum TaintLabel: String, Sendable, Equatable {
+    case firstParty = "first-party"
+    case mixed
+    case thirdParty = "third-party"
+}
+
+/// A half-open span in UTF-16 code units of `String.utf16`. Stored lists omit `first-party`.
+public struct TaintRun: Sendable, Equatable {
+    public var start: Int
+    public var end: Int
+    public var label: TaintLabel
+
+    public init(start: Int, end: Int, label: TaintLabel) {
+        self.start = start
+        self.end = end
+        self.label = label
+    }
+}
+
+/// UTF-16 taint runs stored on a note version. First-party units are left out, so `[]` covers the whole body.
+enum TaintRuns {
+    static func load(_ db: Database, versionID: String?) throws -> [TaintRun] {
+        guard let versionID else { return [] }
+        guard
+            let json = try String.fetchOne(
+                db, sql: "SELECT taint_runs FROM note_version WHERE id = ?", arguments: [versionID])
+        else { throw StoreError.invalidJournal }
+        return try decode(json)
+    }
+
+    /// `claimed == nil` keeps each unchanged unit's label and labels inserted or replaced units by author.
+    /// An empty claimed list is not that default: it claims every unit is first-party.
+    static func stored(
+        previousBody: String,
+        previousRuns: [TaintRun],
+        nextBody: String,
+        claimed: [TaintRun]?,
+        author: ChangeAuthor
+    ) throws -> [TaintRun] {
+        let previousUnits = Array(previousBody.utf16)
+        let nextUnits = Array(nextBody.utf16)
+        if let claimed {
+            try validate(claimed, count: nextUnits.count, allowFirstParty: true)
+        }
+        let previousLabels = try labelValues(count: previousUnits.count, runs: previousRuns)
+        let oldIndex = try matchedOldIndex(previous: previousUnits, next: nextUnits)
+        var nextLabels = Array(repeating: TaintLabel.firstParty, count: nextUnits.count)
+        if claimed?.isEmpty != true {
+            let inserted: TaintLabel = author == .owner ? .firstParty : .thirdParty
+            for index in nextLabels.indices {
+                if let old = oldIndex[index] {
+                    nextLabels[index] = previousLabels[old]
+                } else {
+                    nextLabels[index] = inserted
+                }
+            }
+            if let claimed {
+                for run in claimed {
+                    for index in run.start..<run.end {
+                        nextLabels[index] = run.label
+                    }
+                }
+            }
+        }
+        for index in nextLabels.indices {
+            if let old = oldIndex[index] {
+                if rank(nextLabels[index]) < rank(previousLabels[old]) {
+                    throw StoreError.invalidJournal
+                }
+            } else if author == .agent && nextLabels[index] == .firstParty {
+                throw StoreError.invalidJournal
+            }
+        }
+        return coalesce(nextLabels)
+    }
+
+    /// Sets one span to first-party without a text diff. The caller has already rejected an agent author.
+    static func cleared(body: String, runs: [TaintRun], start: Int, end: Int) throws -> [TaintRun] {
+        let count = body.utf16.count
+        guard start >= 0, start < end, end <= count else { throw StoreError.invalidJournal }
+        var labels = try labelValues(count: count, runs: runs)
+        for index in start..<end {
+            labels[index] = .firstParty
+        }
+        return coalesce(labels)
+    }
+
+    static func encode(_ runs: [TaintRun]) -> String {
+        if runs.isEmpty { return "[]" }
+        let parts = runs.map { run in
+            "{\"start\":\(run.start),\"end\":\(run.end),\"label\":\"\(run.label.rawValue)\"}"
+        }
+        return "[\(parts.joined(separator: ","))]"
+    }
+
+    static func checkStored(_ json: String, utf16Count: Int) throws {
+        _ = try labelValues(count: utf16Count, runs: try decode(json))
+    }
+
+    private static func rank(_ label: TaintLabel) -> Int {
+        switch label {
+        case .firstParty: 0
+        case .mixed: 1
+        case .thirdParty: 2
+        }
+    }
+
+    private static func decode(_ json: String) throws -> [TaintRun] {
+        guard let data = json.data(using: .utf8) else { throw StoreError.invalidJournal }
+        let stored: [StoredRun]
+        do {
+            stored = try JSONDecoder().decode([StoredRun].self, from: data)
+        } catch {
+            throw StoreError.invalidJournal
+        }
+        return try stored.map { item in
+            guard let label = TaintLabel(rawValue: item.label) else { throw StoreError.invalidJournal }
+            return TaintRun(start: item.start, end: item.end, label: label)
+        }
+    }
+
+    private struct StoredRun: Decodable {
+        var start: Int
+        var end: Int
+        var label: String
+    }
+
+    private static func validate(_ runs: [TaintRun], count: Int, allowFirstParty: Bool) throws {
+        var coveredThrough = 0
+        let ordered = runs.sorted { left, right in
+            if left.start != right.start { return left.start < right.start }
+            return left.end < right.end
+        }
+        for run in ordered {
+            guard run.start >= coveredThrough, run.start < run.end, run.end <= count else {
+                throw StoreError.invalidJournal
+            }
+            if run.label == .firstParty, !allowFirstParty {
+                throw StoreError.invalidJournal
+            }
+            coveredThrough = run.end
+        }
+    }
+
+    private static func labelValues(count: Int, runs: [TaintRun]) throws -> [TaintLabel] {
+        try validate(runs, count: count, allowFirstParty: false)
+        var labels = Array(repeating: TaintLabel.firstParty, count: count)
+        for run in runs {
+            for index in run.start..<run.end {
+                labels[index] = run.label
+            }
+        }
+        return labels
+    }
+
+    private static func coalesce(_ labels: [TaintLabel]) -> [TaintRun] {
+        var runs: [TaintRun] = []
+        var index = 0
+        while index < labels.count {
+            let label = labels[index]
+            var end = index + 1
+            while end < labels.count, labels[end] == label {
+                end += 1
+            }
+            if label != .firstParty {
+                runs.append(TaintRun(start: index, end: end, label: label))
+            }
+            index = end
+        }
+        return runs
+    }
+
+    /// New-unit index to the previous unit it copies. Nil means the diff inserted or replaced that unit.
+    private static func matchedOldIndex(previous: [UInt16], next: [UInt16]) throws -> [Int?] {
+        if previous == next {
+            return previous.indices.map { $0 }
+        }
+        if previous.isEmpty {
+            return Array(repeating: nil, count: next.count)
+        }
+        let difference = next.difference(from: previous)
+        var removed = Set<Int>()
+        var inserted = Set<Int>()
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _):
+                guard removed.insert(offset).inserted, offset >= 0, offset < previous.count else {
+                    throw StoreError.invalidJournal
+                }
+            case .insert(let offset, _, _):
+                guard inserted.insert(offset).inserted, offset >= 0, offset < next.count else {
+                    throw StoreError.invalidJournal
+                }
+            }
+        }
+        var oldCursor = 0
+        var result = [Int?](repeating: nil, count: next.count)
+        for newIndex in next.indices {
+            if inserted.contains(newIndex) { continue }
+            while removed.contains(oldCursor) {
+                oldCursor += 1
+            }
+            guard oldCursor < previous.count, previous[oldCursor] == next[newIndex] else {
+                throw StoreError.invalidJournal
+            }
+            result[newIndex] = oldCursor
+            oldCursor += 1
+        }
+        return result
+    }
+}

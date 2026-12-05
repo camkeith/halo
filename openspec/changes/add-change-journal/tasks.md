@@ -35,7 +35,7 @@ Conventions for every task:
 
 ## 5. Taint
 
-- [ ] 5.1 Store UTF-16 run lists and enforce the commit rules (D5, K5). `TaintTests` covers `A😀B` offsets 1 and 3, a run past the end that writes nothing, an agent empty list on tainted text that writes nothing, an owner edit that splits a third-party run, an owner insertion labeled third-party, an owner clear of a middle span, and an agent clear that writes nothing. Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter TaintTests 2>&1 | tee build/TaintTests.log; grep -E 'Suite "?TaintTests"? passed' build/TaintTests.log && ! grep -E '(Test|Suite) .* failed' build/TaintTests.log`
+- [x] 5.1 Store UTF-16 run lists and enforce the commit rules (D5, K5). `TaintTests` covers `A😀B` offsets 1 and 3, a run past the end that writes nothing, an agent empty list on tainted text that writes nothing, an owner edit that splits a third-party run, an owner insertion labeled third-party, an owner clear of a middle span, and an agent clear that writes nothing. Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter TaintTests 2>&1 | tee build/TaintTests.log; grep -E 'Suite "?TaintTests"? passed' build/TaintTests.log && ! grep -E '(Test|Suite) .* failed' build/TaintTests.log`
 
 ## 6. Undo
 

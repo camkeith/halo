@@ -51,7 +51,9 @@ enum ChangeJournal {
         return noteID
     }
 
-    /// One change set. A title-only edit does not insert a version. A failed commit throws and writes nothing.
+    /// One change set. The same body and the same taint do not insert a version. A failed commit writes nothing.
+    /// `runs == nil` keeps unchanged labels and uses the author default for new units. An empty list claims
+    /// every unit is first-party.
     static func commit(
         _ db: Database,
         noteID: String,
@@ -59,6 +61,7 @@ enum ChangeJournal {
         body: String,
         author: ChangeAuthor,
         turnID: String?,
+        runs: [TaintRun]?,
         createdAt: String
     ) throws -> String {
         guard
@@ -73,19 +76,38 @@ enum ChangeJournal {
         let currentVersion: String? = row["current_version_id"]
         let titleChanged = currentTitle != title
         let bodyChanged = currentBody != body
-        guard titleChanged || bodyChanged else { throw StoreError.invalidJournal }
+        let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
+        let nextRuns = try TaintRuns.stored(
+            previousBody: currentBody,
+            previousRuns: previousRuns,
+            nextBody: body,
+            claimed: runs,
+            author: author
+        )
+        let taintChanged = nextRuns != previousRuns
+        guard titleChanged || bodyChanged || taintChanged else { throw StoreError.invalidJournal }
 
         var fields: [Field] = []
-        if bodyChanged {
+        if bodyChanged || taintChanged {
             let beforeID: String
             if let currentVersion {
                 beforeID = currentVersion
             } else {
                 beforeID = try SectionManifest.insertVersion(
-                    db, noteID: noteID, body: currentBody, createdAt: createdAt)
+                    db,
+                    noteID: noteID,
+                    body: currentBody,
+                    createdAt: createdAt,
+                    taintRuns: TaintRuns.encode(previousRuns)
+                )
             }
             let afterID = try SectionManifest.insertVersion(
-                db, noteID: noteID, body: body, createdAt: createdAt)
+                db,
+                noteID: noteID,
+                body: body,
+                createdAt: createdAt,
+                taintRuns: TaintRuns.encode(nextRuns)
+            )
             fields.append(
                 Field(name: "body", beforeVersionID: beforeID, afterVersionID: afterID)
             )
@@ -93,10 +115,12 @@ enum ChangeJournal {
         if titleChanged {
             fields.append(Field(name: "title", beforeValue: currentTitle, afterValue: title))
         }
-        try db.execute(
-            sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
-            arguments: [title, body, noteID]
-        )
+        if titleChanged || bodyChanged {
+            try db.execute(
+                sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
+                arguments: [title, body, noteID]
+            )
+        }
         return try insertSet(
             db,
             noteID: noteID,
@@ -105,6 +129,38 @@ enum ChangeJournal {
             messageKey: "edited-note",
             createdAt: createdAt,
             fields: fields
+        )
+    }
+
+    /// Owner clear of one span, including characters the text diff did not change. An agent writes nothing.
+    static func markOwn(
+        _ db: Database, noteID: String, start: Int, end: Int, author: ChangeAuthor, createdAt: String
+    ) throws -> String {
+        guard author == .owner else { throw StoreError.invalidJournal }
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT body, current_version_id FROM note WHERE id = ?", arguments: [noteID])
+        else { throw StoreError.invalidJournal }
+        let body: String = row["body"]
+        let currentVersion: String? = row["current_version_id"]
+        guard let currentVersion else { throw StoreError.invalidJournal }
+        let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
+        let nextRuns = try TaintRuns.cleared(body: body, runs: previousRuns, start: start, end: end)
+        let afterID = try SectionManifest.insertVersion(
+            db,
+            noteID: noteID,
+            body: body,
+            createdAt: createdAt,
+            taintRuns: TaintRuns.encode(nextRuns)
+        )
+        return try insertSet(
+            db,
+            noteID: noteID,
+            author: .owner,
+            turnID: nil,
+            messageKey: "marked-own",
+            createdAt: createdAt,
+            fields: [Field(name: "body", beforeVersionID: currentVersion, afterVersionID: afterID)]
         )
     }
 
