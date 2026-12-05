@@ -210,6 +210,44 @@ public actor LocalStore {
         }
     }
 
+    /// Writes one note version for `body` at `createdAt` and points `current_version_id` at it.
+    @discardableResult
+    func writeNoteVersion(noteID: String, body: String, createdAt: Date) async throws -> String {
+        let stamp = StoreTime.string(from: createdAt)
+        return try await exclusive {
+            try await self.write { db in
+                try SectionManifest.insertVersion(db, noteID: noteID, body: body, createdAt: stamp)
+            }
+        }
+    }
+
+    /// The body stored by `versionID`, rebuilt from its sections.
+    func noteVersionBody(id versionID: String) async throws -> String {
+        try await exclusive {
+            try await self.read { db in
+                try SectionManifest.body(db, versionID: versionID)
+            }
+        }
+    }
+
+    /// Drops every version of the note. The note row stays. Unreferenced blobs go with the cascade.
+    func purgeNoteVersions(noteID: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
+            }
+        }
+    }
+
+    /// One baseline version for each note that has none. A second call inserts nothing.
+    func backfillBaselineVersions() async throws {
+        try await exclusive {
+            try await self.write { db in
+                try SectionManifest.backfill(db)
+            }
+        }
+    }
+
     func withDatabase<T: Sendable>(_ body: @Sendable (Database) throws -> T) async throws -> T {
         try await exclusive {
             try await self.read(body)
@@ -609,6 +647,7 @@ public actor LocalStore {
         }
         migrator.registerMigration("v2") { db in
             try db.execute(sql: v2)
+            try SectionManifest.backfill(db)
         }
         try migrator.migrate(pool)
     }
