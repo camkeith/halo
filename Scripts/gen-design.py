@@ -1,9 +1,10 @@
-"""Generate the Swift design tokens and the accent color asset from Design/System/tokens.json.
+"""Generate the Swift design tokens, the accent color asset and the web tokens from Design/System/tokens.json.
 
 usage: python3 -I Scripts/gen-design.py [--check]      (stdlib only, Python 3.9+)
 
-Writes Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift and
-App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json (design.md D7).
+Writes Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift,
+App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json (design.md D7) and
+website/src/styles/tokens.css (add-website D6, D33).
 --check regenerates in memory, prints each out-of-date path and exits 1 if any differ.
 """
 import json
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TOKENS = ROOT / "Design/System/tokens.json"
 SWIFT_OUT = ROOT / "Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift"
 ACCENT_OUT = ROOT / "App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json"
+CSS_OUT = ROOT / "website/src/styles/tokens.css"
 
 WEIGHTS = {
     w.lower(): w
@@ -194,12 +196,108 @@ def accent_source(tokens):
     return json.dumps(asset, indent=2, sort_keys=True, separators=(",", " : ")) + "\n"
 
 
+def kebab(key):
+    """lowerCamelCase to kebab-case (drawOn -> draw-on)."""
+    return re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), key)
+
+
+def css_color(name, value):
+    hex_literal(name, value)
+    return value.lower()
+
+
+def css_rgb(name, value, opacity):
+    hex_literal(name, value)
+    r, g, b = (int(value[i:i + 2], 16) for i in (1, 3, 5))
+    return "rgb(%d %d %d / %s)" % (r, g, b, number(opacity))
+
+
+def css_shadow(name, spec, color="#000000"):
+    color = spec.get("color", color)
+    layer = "%s0 %spx %spx %s" % (
+        "inset " if spec.get("inset") else "", number(spec["y"]), number(spec["blur"]),
+        css_rgb(name, color, spec["opacity"]))
+    if "plus" in spec:
+        layer += ", " + css_shadow(name, spec["plus"], color)
+    return layer
+
+
+def css_block(selector, declarations, indent=""):
+    lines = [indent + selector + " {"]
+    lines += ["%s  %s: %s;" % (indent, name, value) for name, value in declarations]
+    lines.append(indent + "}")
+    return lines
+
+
+def css_source(tokens):
+    colors = sorted(tokens["color"].items())
+
+    def slot(name):
+        return [("--" + key, css_color(key, token[name])) for key, token in colors if name in token]
+
+    light, dark, light_hc, dark_hc = slot("light"), slot("dark"), slot("lightHC"), slot("darkHC")
+    if len(light) != len(colors) or len(dark) != len(colors):
+        fail("every color needs light and dark")
+
+    icon = tokens["appIcon"]
+    motion = tokens["motion"]
+    sizes = [("--icon-ground-top", css_color("groundTop", icon["groundTop"])),
+             ("--icon-ground-bottom", css_color("groundBottom", icon["groundBottom"])),
+             ("--icon-ground-deep", css_color("darkVariantGround", icon["darkVariantGround"]))]
+    sizes += [("--dur-" + kebab(k), number(v) + "ms") for k, v in sorted(motion["durations"].items())]
+    sizes += [("--" + kebab(k), "cubic-bezier(%s)" % ", ".join(number(x) for x in v))
+              for k, v in sorted(motion["curves"]["cubic"].items())]
+    sizes += [("--live-attack", number(motion["live"]["attackMs"]) + "ms"),
+              ("--live-release", number(motion["live"]["releaseMs"]) + "ms")]
+    sizes += [("--space-" + k, number(v) + "px") for k, v in sorted(tokens["spacing"].items()) if is_number(v)]
+    sizes += [("--radius-" + k, number(v) + "px") for k, v in sorted(tokens["radius"].items()) if is_number(v)]
+    for name, style in sorted(tokens["typography"]["styles"].items()):
+        prefix = "--type-" + name
+        sizes += [(prefix + "-size", number(style["size"]) + "px"),
+                  (prefix + "-line", number(style["lineHeight"]) + "px")]
+        if "wght" in style:
+            sizes.append((prefix + "-wght", number(style["wght"])))
+        if "wdth" in style:
+            sizes.append((prefix + "-wdth", number(style["wdth"]) + "%"))
+        if "tracking" in style:
+            sizes.append((prefix + "-tracking", number(style["tracking"]) + "em"))
+    elevation = tokens["elevation"]
+    sizes += [("--shadow-bar", css_shadow("bar", elevation["bar"])),
+              ("--shadow-popover", css_shadow("popover", elevation["popover"])),
+              ("--deboss", css_shadow("hallmarkDeboss", elevation["hallmarkDeboss"]))]
+    layout, bar, hallmark = tokens["layout"], tokens["floatingBar"], tokens["hallmark"]
+    for key in ("readingMeasure", "transcriptTimestampGutter", "transcriptSpeakerGutter", "transcriptCollapseBelow"):
+        sizes.append(("--" + kebab(key), number(layout[key]) + "px"))
+    for name, key in (("height", "height"), ("radius", "radius"), ("well", "wellSize"),
+                      ("well-radius", "wellRadius"), ("mark", "markSize"), ("card-width", "cardWidth"),
+                      ("card-height", "cardHeight")):
+        sizes.append(("--bar-" + name, number(bar[key]) + "px"))
+    for key in ("height", "glyphSize", "glyphGap"):
+        sizes.append(("--hallmark-" + kebab(key), number(hallmark[key]) + "px"))
+    sizes.append(("--graph-dim", number(tokens["graph"]["dimOthers"])))
+
+    out = ["/* GENERATED by Scripts/gen-design.py from Design/System/tokens.json. Do not edit. */", ""]
+    out += css_block(":root", [("color-scheme", "light dark")] + light)
+    out += ["", "@media (prefers-color-scheme: dark) {"] + css_block(":root", dark, "  ") + ["}"]
+    out += [""] + css_block(".lydite", [("color-scheme", "dark")] + dark)
+    out += ["", "@media (prefers-contrast: more) {"] + css_block(":root", light_hc, "  ") + ["}"]
+    out += ["", "@media (prefers-contrast: more) and (prefers-color-scheme: dark) {"]
+    out += css_block(":root", dark_hc, "  ") + ["}"]
+    out += ["", "@media (prefers-contrast: more) {"] + css_block(".lydite", dark_hc, "  ") + ["}"]
+    out += [""] + css_block(":root", sizes) + [""]
+    return "\n".join(out)
+
+
 def main(argv):
     check = argv[1:] == ["--check"]
     if argv[1:] and not check:
         fail("usage: gen-design.py [--check]")
     tokens = json.loads(TOKENS.read_text(encoding="utf-8"))
-    outputs = [(SWIFT_OUT, swift_source(tokens)), (ACCENT_OUT, accent_source(tokens))]
+    outputs = [
+        (SWIFT_OUT, swift_source(tokens)),
+        (ACCENT_OUT, accent_source(tokens)),
+        (CSS_OUT, css_source(tokens)),
+    ]
     stale = []
     for path, text in outputs:
         data = text.encode("utf-8")

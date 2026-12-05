@@ -761,7 +761,6 @@ public actor LocalStore {
         try setMode(0o600, at: databaseURL)
         try emptyDirectory(exportsURL)
         try await repairRecordingPaths()
-        try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         if sealRecovery {
             var secret = try RecoverySecret.random()
             defer { secret.resetBytes(in: 0..<secret.count) }
@@ -774,6 +773,9 @@ public actor LocalStore {
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
+        // Unlink only after the truncate. A committed delete whose checkpoint did not finish
+        // can still hold a wrapped file key in a freed page or the WAL.
+        try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
