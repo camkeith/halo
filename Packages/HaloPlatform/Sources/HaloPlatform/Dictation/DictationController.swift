@@ -822,12 +822,18 @@ public struct InputEnvironment: Sendable, Equatable {
             } else {
                 keep(transcript, cancelled: false)
                 let start = await session.targetRead?.value
-                if let holding {
+                if session.cancelled {
+                    keep(transcript, cancelled: true)
+                    outcome = .cancelled
+                } else if let holding {
                     outcome = .failed(.notInserted(holding, appName: start?.app.name))
                 } else if let app = frontmost() ?? start?.app {
                     let now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-                    if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                    if session.cancelled {
+                        keep(transcript, cancelled: true)
+                        outcome = .cancelled
+                    } else if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
                         outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
                     } else {
                         session.appName = now.app.name
@@ -843,7 +849,15 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         if insertion == nil { session.snapshot?.cancel() }
-        if session.cancelled { outcome = .cancelled }
+        // A late Esc must not relabel an insertion that already landed as cancelled.
+        // A cancel that skipped insertion still flags the kept transcript.
+        if session.cancelled, insertion == nil {
+            if let current = lastTranscript, !current.cancelled {
+                lastTranscript = LastTranscript(
+                    text: current.text, language: current.language, time: current.time, cancelled: true)
+            }
+            outcome = .cancelled
+        }
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
     }
