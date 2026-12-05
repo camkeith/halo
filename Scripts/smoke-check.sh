@@ -192,4 +192,16 @@ grep -qF 'com.apple.security.device.audio-input' <<< "$ents" || p+="entitlement 
 [ -n "$(plist "$APP" NSMicrophoneUsageDescription)" ] || p+="NSMicrophoneUsageDescription empty; "
 report 14 microphone "$p"
 
+# 15. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
+p=""
+for name in privacy terms; do
+    found=$(find "$APP/Contents/Resources" -name "${name}.md" -print -quit)
+    if [ -z "$found" ]; then
+        p+="missing ${name}.md; "
+    elif ! cmp -s "$found" "$ROOT/docs/legal/${name}.md"; then
+        p+="${name}.md differs from docs/legal; "
+    fi
+done
+report 15 legal "$p"
+
 exit "$failed"

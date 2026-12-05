@@ -92,7 +92,9 @@ Halo will pick models for your Mac's memory. Planned defaults:
 | 32 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
 | 48 GB or more | Parakeet Ultra | s1-mini | Qwen3.6-35B-A3B |
 
-Models download on first run and are never bundled with the app. Model credits and licenses will be listed in the app's About window; for example, the cleanup model is "S1-mini by Superwhisper" (Apache-2.0).
+Models download on first run and are never bundled with the app. About lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
+
+Halo › Settings… has General, Dictation, Models, Privacy, Advanced and About. Models lists the speech and cleanup models on this Mac, with size, revision and a SHA-256 hallmark once the files check out. Privacy Policy and Terms open inside Halo. A button that leaves the Mac, such as View source on GitHub, opens in your browser and says so. Welcome says that continuing agrees to the Terms.
 
 ## Build from source
 
@@ -180,7 +182,7 @@ TEST_RUNNER_HALO_MODEL_TESTS=1 make test
 TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
 ```
 
-Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (the main window, every onboarding step and state, the Settings guide panel and Diagnostics: 90 PNGs), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state (`key=panel` for the guide panel, which never becomes key by design), and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
+Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (the main window, onboarding, the Settings panes, the Privacy Policy and Terms, the Settings guide and Diagnostics: two PNGs per registered window), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state (`key=panel` for the guide panel, which never becomes key by design), and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
 
 Other targets:
 

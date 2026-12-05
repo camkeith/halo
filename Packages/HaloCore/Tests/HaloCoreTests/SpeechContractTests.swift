@@ -103,6 +103,24 @@ import Testing
         return SpeechServiceStatus(engines: engines, appleLanguages: apple)
     }
 
+    @Test func aPinIsUsedOnlyWhenThatEngineCanServe() {
+        let pinned = SpeechServiceStatus.engine(
+            for: .en, preferred: .parakeetV2, ultra: .ready, v2: .ready, appleLanguages: [.en])
+        #expect(pinned == .parakeetV2)
+        let fallback = SpeechServiceStatus.engine(
+            for: .de, preferred: .parakeetV2, ultra: .ready, v2: .ready, appleLanguages: [.de])
+        #expect(fallback == .ultra)
+        let missing = SpeechServiceStatus.engine(
+            for: .en, preferred: .parakeetV2, ultra: .ready, v2: .notInstalled, appleLanguages: [.en])
+        #expect(missing == .ultra)
+        let apple = SpeechServiceStatus.engine(
+            for: .ja, preferred: .appleSpeech, ultra: .ready, v2: .ready, appleLanguages: [.ja])
+        #expect(apple == .appleSpeech)
+        #expect(
+            SpeechServiceStatus.canServe(
+                .ultra, language: .ja, ultra: .ready, v2: .ready, appleLanguages: [.ja]) == false)
+    }
+
     @Test func englishFallsUltraThenV2ThenAppleThenNothing() {
         #expect(route(.en, ultra: .ready, v2: .ready, apple: [.en]) == .ultra)
         #expect(route(.en, ultra: .loading, v2: .ready, apple: [.en]) == .parakeetV2)

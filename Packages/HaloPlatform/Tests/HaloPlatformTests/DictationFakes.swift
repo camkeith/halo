@@ -232,7 +232,7 @@ final class FakeSpeech: Sendable {
 
     var transcriber: DictationTranscriber {
         DictationTranscriber(
-            prewarm: { language in self.record("prewarm \(language.rawValue)") },
+            prewarm: { language, _ in self.record("prewarm \(language.rawValue)") },
             begin: { request in
                 try self.state.withLock { state in
                     if let error = state.beginError { throw error }

@@ -29,7 +29,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         reply((try? Self.status.jsonData()) ?? Data())
     }
 
-    func prewarm(language: String) {
+    func prewarm(language: String, preferredEngine: String) {
         record.withLock { $0.prewarms.append(language) }
     }
 

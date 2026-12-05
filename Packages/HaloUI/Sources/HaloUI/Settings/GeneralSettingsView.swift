@@ -17,6 +17,14 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let openAtLoginTitle = "Open Halo at login"
     public static let footer = "Your dictation keys work only while Halo is running."
     public static let openLoginItemsTitle = "Open Login Items Settings"
+    public static let appearanceTitle = "Appearance"
+    public static let appearanceLine = "Halo follows the system appearance."
+    public static let menuBarTitle = "Menu bar"
+    public static let menuBarLine = "Halo keeps an item in the menu bar while it is running."
+    public static let setupTitle = "Setup"
+    public static let rerunTitle = "Run Setup Again"
+    public static let rerunConfirm =
+        "Halo opens the setup window. Your models and dictation settings stay."
 
     /// The toggle reads on while Halo is registered, approved or waiting for approval.
     public var openAtLogin: Bool { loginItem == .enabled || loginItem == .requiresApproval }
@@ -31,13 +39,16 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
 public struct GeneralSettingsActions: Sendable {
     public var setOpenAtLogin: @MainActor @Sendable (Bool) -> Void
     public var openLoginItems: @MainActor @Sendable () -> Void
+    public var rerunSetup: @MainActor @Sendable () -> Void
 
     public init(
         setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
-        openLoginItems: @escaping @MainActor @Sendable () -> Void = {}
+        openLoginItems: @escaping @MainActor @Sendable () -> Void = {},
+        rerunSetup: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setOpenAtLogin = setOpenAtLogin
         self.openLoginItems = openLoginItems
+        self.rerunSetup = rerunSetup
     }
 }
 
@@ -48,6 +59,7 @@ public struct GeneralSettingsView: View {
 
     private let state: GeneralSettingsViewState
     private let actions: GeneralSettingsActions
+    @State private var confirmSetup = false
 
     public init(state: GeneralSettingsViewState, actions: GeneralSettingsActions) {
         self.state = state
@@ -64,6 +76,27 @@ public struct GeneralSettingsView: View {
             } footer: {
                 SettingsLine(text: S.footer)
             }
+            Section {
+                SettingsLine(text: S.appearanceLine)
+            } header: {
+                Text(S.appearanceTitle)
+            }
+            Section {
+                SettingsLine(text: S.menuBarLine)
+            } header: {
+                Text(S.menuBarTitle)
+            }
+            Section {
+                Button(S.rerunTitle) { confirmSetup = true }
+            } header: {
+                Text(S.setupTitle)
+            }
+        }
+        .confirmationDialog(S.rerunTitle, isPresented: $confirmSetup, titleVisibility: .visible) {
+            Button(S.rerunTitle) { actions.rerunSetup() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(S.rerunConfirm)
         }
     }
 }
