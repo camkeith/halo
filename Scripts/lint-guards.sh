@@ -93,4 +93,24 @@ report shortcutsConfinement "$(
     grep -HnF 'KeyboardShortcuts' project.yml Packages/*/Package.swift | grep -v '^Packages/HaloPlatform/Package.swift:'
 )"
 
+# 11. Only Halo.app links the store (add-local-store D11). The vendored GRDB fork and the static SQLCipher
+#     package are the other manifests allowed to name GRDB or SQLCipher. The import patterns match guards 1, 5 and 6.
+GRDB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?GRDB([.[:space:]]|$)'
+HALO_DATA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloData([.[:space:]]|$)'
+report storeConfinement "$(
+    find Packages -name Package.swift \
+        ! -path '*/.build/*' \
+        ! -path 'Packages/HaloData/Package.swift' \
+        ! -path 'Packages/HaloData/Vendor/GRDB/Package.swift' \
+        ! -path 'Packages/HaloData/Vendor/SQLCipher/Package.swift' \
+        -exec grep -HniE 'GRDB|SQLCipher' {} +
+    grep -rnE --include='*.swift' --exclude-dir=.build "$GRDB_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloData/'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$HALO_DATA_IMPORTS" Services
+    find App Services AppTests Packages \( -name '*.modulemap' -o -name '*.swift' -o -name 'Package.swift' \) \
+        ! -path '*/.build/*' \
+        ! -path '*/sqlite3.c' \
+        -exec grep -HnE 'link "sqlite3"|-lsqlite3' {} +
+    grep -rn --include='*.swift' 'usePassphrase' Packages/HaloData/Sources
+)"
+
 exit $failed
