@@ -15,6 +15,15 @@ enum StoreTime {
         string(from: date.addingTimeInterval(retentionSeconds))
     }
 
+    /// UTC calendar months, same clock time. `2026-01-15T12:00:00Z` plus 12 months is `2027-01-15T12:00:00Z`.
+    static func addingMonths(_ months: Int, to date: Date) -> Date? {
+        guard let timeZone = TimeZone(secondsFromGMT: 0) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        return calendar.date(byAdding: .month, value: months, to: date)
+    }
+
     /// A new formatter each call. `DateFormatter` is not safe to share across the parallel test processes' stores.
     private static func formatter() -> DateFormatter {
         let formatter = DateFormatter()
