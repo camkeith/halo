@@ -225,18 +225,63 @@ enum ChangeJournal {
         )
     }
 
-    /// Purges the note immediately. Does not set `trashed_at`.
-    static func deleteNow(_ db: Database, noteID: String) throws {
+    /// Purges the note immediately. Does not set `trashed_at`. Handlers run before the note row is deleted.
+    static func deleteNow(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
         guard try Row.fetchOne(db, sql: "SELECT id FROM note WHERE id = ?", arguments: [noteID]) != nil else {
             throw StoreError.invalidJournal
         }
-        try purge(db, noteID: noteID)
+        try purge(db, noteID: noteID, handlers: handlers)
     }
 
-    /// Drops every version, then the note. `pin_until` does not keep a version. The note delete tombstones change sets.
-    static func purge(_ db: Database, noteID: String) throws {
-        try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
+    /// Calls every handler with `purge`, then deletes the note. The journal handler drops the versions.
+    /// `pin_until` does not keep a version. The note delete tombstones change sets and clears stored titles.
+    static func purge(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
+        try walk(db, event: .purge, noteID: noteID, handlers: handlers)
         try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+    }
+
+    /// Drops non-current versions through the handlers, then tombstones change sets whose body fields pointed at one.
+    /// The note row and its current full-text entry stay.
+    static func removeHistory(_ db: Database, noteID: String, handlers: [any DerivedDataHandler]) throws {
+        guard try Row.fetchOne(db, sql: "SELECT id FROM note WHERE id = ?", arguments: [noteID]) != nil else {
+            throw StoreError.invalidJournal
+        }
+        let before = try String.fetchAll(
+            db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [noteID])
+        try walk(db, event: .removeHistory, noteID: noteID, handlers: handlers)
+        let remaining = Set(
+            try String.fetchAll(db, sql: "SELECT id FROM note_version WHERE note_id = ?", arguments: [noteID]))
+        let removed = before.filter { !remaining.contains($0) }
+        try tombstoneRemovedVersions(db, versionIDs: removed)
+    }
+
+    private static func walk(
+        _ db: Database, event: DerivedDataEvent, noteID: String, handlers: [any DerivedDataHandler]
+    ) throws {
+        for handler in handlers {
+            try handler.apply(event: event, noteID: noteID, db: db)
+        }
+    }
+
+    /// Undo of a tombstoned set skips. Version ids are not the body text.
+    private static func tombstoneRemovedVersions(_ db: Database, versionIDs: [String]) throws {
+        guard !versionIDs.isEmpty else { return }
+        let marks = Array(repeating: "?", count: versionIDs.count).joined(separator: ", ")
+        try db.execute(
+            sql: """
+                UPDATE change_set
+                SET undo_state = 'tombstone'
+                WHERE id IN (
+                  SELECT change_set_id FROM change_field
+                  WHERE field_name = 'body'
+                    AND (
+                      before_version_id IN (\(marks))
+                      OR after_version_id IN (\(marks))
+                    )
+                )
+                """,
+            arguments: StatementArguments(versionIDs + versionIDs)
+        )
     }
 
     /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.

@@ -64,6 +64,8 @@ public actor LocalStore {
     private var pool: DatabasePool?
     private var databaseKey: Data?
     private var audioKey: Data?
+    private var derivedHandlers: [any DerivedDataHandler] = []
+    private var journalHandlerReady = false
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
@@ -183,6 +185,19 @@ public actor LocalStore {
         try await exclusive {
             try await self.purgeNoteNow(id: id)
         }
+    }
+
+    /// Drops every non-current version. The current body stays. A change set that pointed at a removed version
+    /// becomes a tombstone, so Undo skips it.
+    public func removeNoteHistory(id: String) async throws {
+        try await exclusive {
+            try await self.removeNoteHistoryNow(id: id)
+        }
+    }
+
+    /// Appends a handler. Open registers the journal handler. Later calls run after that handler.
+    public func registerDerivedData(_ handler: any DerivedDataHandler) {
+        derivedHandlers.append(handler)
     }
 
     /// The change set's sentence, from its template key and the note's live title.
@@ -452,8 +467,17 @@ public actor LocalStore {
     }
 
     private func purgeNoteNow(id: String) async throws {
+        let handlers = derivedHandlers
         try await write { db in
-            try ChangeJournal.deleteNow(db, noteID: id)
+            try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+        }
+        try await requireFullTruncate()
+    }
+
+    private func removeNoteHistoryNow(id: String) async throws {
+        let handlers = derivedHandlers
+        try await write { db in
+            try ChangeJournal.removeHistory(db, noteID: id, handlers: handlers)
         }
         try await requireFullTruncate()
     }
@@ -607,6 +631,7 @@ public actor LocalStore {
     private func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        let handlers = derivedHandlers
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let paths = try await write { db -> [String] in
@@ -651,7 +676,7 @@ public actor LocalStore {
                 arguments: [trashCutoff]
             )
             for noteID in trashedNotes {
-                try ChangeJournal.purge(db, noteID: noteID)
+                try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
             return paths
         }
@@ -707,6 +732,7 @@ public actor LocalStore {
             try await keys.saveRecoverySecret(secret)
             HaloLog.store.notice("recovery sealed")
         }
+        registerJournalHandler()
         try await retainNow(at: Date())
         try await requireFullTruncate()
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
@@ -818,18 +844,36 @@ public actor LocalStore {
         }
     }
 
-    private func requireFullTruncate() async throws {
+    /// The journal handler has to be registered before retention, so a due trash purge drops versions.
+    private func registerJournalHandler() {
+        if journalHandlerReady { return }
+        derivedHandlers.append(JournalDerivedData())
+        journalHandlerReady = true
+    }
+
+    private func truncateCheckpoint() async throws -> (walFrameCount: Int, checkpointedFrameCount: Int) {
         guard let pool else { throw StoreError.notOpen }
-        let counts: (Int, Int)
         do {
-            counts = try await pool.barrierWriteWithoutTransaction { db -> (Int, Int) in
-                let result = try db.checkpoint(.truncate)
-                return (result.walFrameCount, result.checkpointedFrameCount)
+            return try await pool.barrierWriteWithoutTransaction { db in
+                try db.checkpoint(.truncate)
             }
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             throw StoreError.checkpointIncomplete
         }
-        guard counts.0 == 0, counts.1 == 0 else { throw StoreError.checkpointIncomplete }
+    }
+
+    private func requireFullTruncate() async throws {
+        let counts = try await truncateCheckpoint()
+        guard counts.walFrameCount == 0, counts.checkpointedFrameCount == 0 else {
+            throw StoreError.checkpointIncomplete
+        }
+    }
+
+    /// Runs `wal_checkpoint(TRUNCATE)` and returns both frame counts. Tests read them after a purge.
+    func walTruncateCounts() async throws -> (walFrameCount: Int, checkpointedFrameCount: Int) {
+        try await exclusive {
+            try await self.truncateCheckpoint()
+        }
     }
 
     private func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
