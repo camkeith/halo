@@ -249,6 +249,33 @@ public actor LocalStore {
         }
     }
 
+    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes.
+    @discardableResult
+    public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
+        try await exclusive {
+            try await self.thinNow(at: instant, capBytes: capBytes)
+        }
+    }
+
+    /// The storage report at the production cap. Does not delete versions.
+    public func storageReport() async throws -> StorageReport {
+        try await exclusive {
+            try await self.read { db in
+                try HistoryThinning.report(
+                    db, at: StoreTime.string(from: Date()), capBytes: HistoryThinning.defaultCap)
+            }
+        }
+    }
+
+    /// The note body as of `instant`, from versions only. A trashed note still reads. A purged note does not.
+    public func noteText(id: String, asOf instant: Date) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try HistoryThinning.noteText(db, noteID: id, asOf: StoreTime.string(from: instant))
+            }
+        }
+    }
+
     public func dictationRawText(id: String) async throws -> String? {
         try await exclusive {
             try await self.read { db in
@@ -628,6 +655,17 @@ public actor LocalStore {
         return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
     }
 
+    private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
+        let cap = capBytes ?? HistoryThinning.defaultCap
+        let outcome = try await write { db in
+            try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+        }
+        let overCap = outcome.report.overCap ? "1" : "0"
+        let line = "thin dropped=\(outcome.dropped) pinned=\(outcome.pinnedVersions) overCap=\(overCap)"
+        HaloLog.store.notice("\(line, privacy: .public)")
+        return outcome.report
+    }
+
     private func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
@@ -734,6 +772,7 @@ public actor LocalStore {
         }
         registerJournalHandler()
         try await retainNow(at: Date())
+        _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
         let version = try await read { db in
