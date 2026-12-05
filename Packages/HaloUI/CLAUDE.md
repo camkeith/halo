@@ -5,7 +5,7 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 ## Manifest
 
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloUI`, targets `HaloUI` and `HaloUITests`. Warnings are errors.
-- No package dependencies. Resources: `Resources/Fonts` and `Resources/Brand` copied as is (`.copy`, `Bundle.module`).
+- No package dependencies. Resources: `Resources/Fonts`, `Resources/Brand` and `Resources/Glyphs` copied as is (`.copy`, `Bundle.module`). `Resources/Glyphs` holds the Reduce Motion stills.
 - Linked by `Halo.app` only; the XPC services do not link it.
 
 ## Public types that exist today
@@ -29,10 +29,11 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 | `OnboardingViewState`, `OnboardingActions` | `Sources/HaloUI/Onboarding/OnboardingViewState.swift` | the value state every onboarding view reads, and the action closures. With `OnboardingStep` (`welcome`, `microphone`, `typing`, `hotkey`, `tryIt`, `complete`), `PermissionPhase` (`valueText`: "Not allowed yet", "Waiting for macOS", "Allowed", "Chosen apps only", "Not allowed", "Not detected yet"), `MicrophonePhase`, `GlobeKey`, `WaitReason` (the D10 waiting lines), `TryPhase` (`hallmark(engine:seconds:)`, `fallbackCaption(engine:)`, `timerText`), `LedgerRow`, `CompletionRow`, `LanguageOption` and `OnboardingButton` (the D13 titles) |
 | `SettingsGuideView` | `Sources/HaloUI/Onboarding/SettingsGuideView.swift` | the Settings guide content: title, the numbered written path, the closing "If Settings shows another page, close any open sheet." line, "Waiting for macOS" or "Allowed" with Back to Halo, and Close; the App's `NSPanel` draws the shadow |
 | `DiagnosticsView`, `DiagnosticsViewState`, `DiagnosticsActions` | `Sources/HaloUI/Diagnostics/` | sections of rows (name, glyph and words, a ready model's `hallmark`, consequence, at most one `Fix`), one scroll view painting `ground` under the safe areas, and a pinned footer with "Checked at" in Martian Mono and Copy Report |
+| `FloatingBarView`, `FloatingBarModel`, `FloatingBarReducer`, `FloatingBarFrame`, `FloatingBarKind`, `FloatingBarNotice`, `FloatingBarMotion`, `HourglassPath`, `FloatingBarGlyph` | `Sources/HaloUI/FloatingBar/` | the dictation bar's value state and the thick-ribbon hourglass. Listening fill is `fillFraction` from -60 to 0 dBFS, drawn as the matte two-stop (`markLight` at the top, `markShadow` at the bottom). Writing waits `writingDelay` (150 ms) and holds that fill, then `showStreak`. Ready uses `lowerLobeFraction` and `readyTurn` (240 ms) with the fill mask left upright. Paused freezes `fill` and settles in `pausedSettle` (180 ms). Reduce Motion crossfades glyph stills from `Resources/Glyphs/` (copies of `Design/Brand/Glyphs`) over `reduceMotion` (120 ms) for listening, writing, ready and paused. `stoppedLevelDBFS` (-100) is capture's stopped floor and is not a sample. The view does not import `HaloPlatform` |
 
 Fonts: `Archivo[wdth,wght].ttf` and `MartianMono[wdth,wght].ttf` with `OFL-Archivo.txt` and `OFL-MartianMono.txt` (SIL OFL 1.1). Smoke check 8 verifies their SHA-256 in the built app. SF Pro and New York come from the system and are never bundled.
 
-Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`, `HaloBrandTests` (the three marks load as SVG image reps) and `OnboardingViewStateTests` with `DiagnosticsViewStateTests` (every D13 headline and primary title, the accessibility strings, and a sweep of states for TODO text, forbidden trust copy and em dashes). The main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, with `HaloUI` a build-only `link: false` dependency of the test target); its capture test needs an awake, unlocked GUI session and is skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`.
+Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTests`, `HaloBrandTests` (the three marks load as SVG image reps), `FloatingBarTests` (ribbon shape, loudness fill, the 150 ms writing hold, the ready turn with an upright fill mask, the matte two-stop, the frozen pause, hide, placement and the glyph stills) and `OnboardingViewStateTests` with `DiagnosticsViewStateTests` (every D13 headline and primary title, the accessibility strings, and a sweep of states for TODO text, forbidden trust copy and em dashes). The main-window chrome tests live in `AppTests/MainWindowChromeTests.swift` (hosted by `Halo.app`, with `HaloUI` a build-only `link: false` dependency of the test target); its capture test needs an awake, unlocked GUI session and is skipped on CI and locally with `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1`.
 
 ## Rules
 
@@ -61,5 +62,5 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTest
 
 ## Planned
 
-- (planned) The floating bar renderer and live ribbon meter (`add-floating-bar`), which also adds the ribbon draw-on to the onboarding plate, and the notch island (`add-notch-island`, proposed).
+- (planned) The onboarding plate's ribbon draw-on, which reuses this hourglass, and the notch island (`add-notch-island`, proposed). The floating bar itself exists.
 - (planned) `ReadingStyle`, transcript, meeting detail, library view modes and Ask, as specified in DESIGN.md. The onboarding views exist.

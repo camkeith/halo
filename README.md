@@ -7,7 +7,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background services, the design system and the build tooling), a model store that downloads and checks the speech and cleanup models, an on-device speech recognition service, and first-run onboarding with permission checks, a microphone test and a local transcription test. There is no system-wide hotkey or text insertion yet, so you cannot dictate into other apps with Halo today; system-wide dictation arrives with `add-dictation`. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
+> **Status: early development.** Today the repository holds the app scaffold (a native app shell, two background services, the design system and the build tooling), a model store that downloads and checks the speech and cleanup models, an on-device speech recognition service, first-run onboarding with permission checks, a microphone test and a local transcription test, system-wide dictation, and a floating bar that shows listening, writing, ready and paused. The notch island is still planned. Every feature listed below is **planned** unless it is marked as available. The full plan, with sources, is in [docs/research/00-synthesis.md](docs/research/00-synthesis.md).
 
 ## What exists today
 
@@ -18,7 +18,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
   - English falls back to Parakeet v2 when it is installed, then to Apple's on-device speech recognizer. Japanese and Mandarin go to Apple's recognizer when its language is already installed on the Mac. The service never downloads anything.
   - Batch transcription for up to 15 seconds of speech and a sliding window for longer dictation, a key-down prewarm, and a scheduler that puts dictation ahead of background work on the Neural Engine.
   - An explicit language for every dictation (25 European languages, Japanese and Mandarin); there is no automatic language detection.
-  - Onboarding's Try it step feeds it a few seconds from the microphone, and a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). System-wide hotkeys and the saved language setting arrive with `add-dictation`.
+  - Onboarding's Try it step feeds it a few seconds from the microphone, and a Debug launch argument feeds it audio from a file (see [Build from source](#build-from-source)). System-wide hotkeys and the saved language setting are in the app.
 - [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.4, pinned and linked into `HaloLLM` but not yet used.
 - A model store: a registry that pins Parakeet Ultra (Core ML) and s1-mini (Q4_K_M GGUF) to a Hugging Face commit, a size and a SHA-256 for every file; downloads through [swift-huggingface](https://github.com/huggingface/swift-huggingface) 1.0.1 that resume after an interruption; a SHA-256 check of every file at download and again at each launch; and readiness tracking per model (missing, downloading, verifying, ready, failed). The registry also pins Parakeet v2 (Core ML, English) as an optional fallback that is not part of onboarding. The speech service uses Parakeet Ultra (and v2 when installed); s1-mini is not used yet. Onboarding starts the download of Ultra and s1-mini with your consent; Debug builds also have launch arguments for it (see [Build from source](#build-from-source)).
 - First-run onboarding in its own window, with no account and no sign-in:
@@ -28,6 +28,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
   - **Try it**: hold Fn (or Control and Option, or the on-screen button) in the onboarding window, say something, and Halo writes it on your Mac with the engine's name and the measured time from the end of speech to text. It needs only the Microphone permission. Holding Fn in other apps arrives with `add-dictation`.
   - Closing the window keeps your place; the menu bar item's "Finish Setting Up Halo…" or a Dock click resumes it.
 - Health checks at launch, on wake and when Halo becomes active. **Help › Halo Diagnostics** (also in the menu bar item) lists each permission with its regime and scope, the Fn and Globe key settings, secure input, clipboard access, the code signature, the models and the speech engine, each with what it means and one fix. Copy Report copies a plain-text report of codes and states, with no transcript, audio, file paths or names. When something Halo needs stops working after setup, the menu bar item leads with "Halo Needs Attention".
+- A floating bar while you dictate. It does not take focus. Listening fills an hourglass from the bottom as you speak. Writing shows a dark hourglass with one gold streak. When the text lands, the lower half fills and the mark turns once. Paused freezes and shows a pause badge. Pause is on the bar; Hide for an hour, until next launch, or while you present is still planned.
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
 ## Planned features
@@ -36,7 +37,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 
 - Push-to-talk (hold Fn), hands-free lock (double-tap Fn), toggle mode, and an always-on mode that only writes into Halo notes.
 - **Pause and resume** in the middle of a dictation, without breaking the sentence.
-- A small floating bar (and, on Macs with a notch, a notch island) that shows listening, processing, inserted and error states, with Pause and Hide. Hide for an hour, until next launch, or while you present.
+- On Macs with a notch, a notch island in place of the floating bar for some states. Hide for an hour, until next launch, or while you present. Dragging the bar is still planned.
 - Text inserted into the app you were typing in, with your clipboard restored afterwards. If Halo cannot type somewhere, the text is copied and kept in History, and "paste last" puts it back.
 - Cleanup that removes filler words, handles "scratch that" and "actually", formats spoken punctuation and lists, and matches casing and spacing to the text around the cursor. Terminals and code editors skip the cleanup model and get rule-based cleanup only.
 - A personal dictionary, corrections Halo learns from, and snippets.
