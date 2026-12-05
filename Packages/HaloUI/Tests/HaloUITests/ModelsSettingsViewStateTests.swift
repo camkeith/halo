@@ -1,0 +1,85 @@
+import HaloUI
+import Testing
+
+@Suite struct ModelsSettingsViewStateTests {
+    private func model(
+        id: String = "speech", name: String = "Parakeet Ultra", kind: ModelsSettingsInput.Kind = .speech,
+        role: String = "Dictation", bytes: Int64 = 632_000_000, required: String? = "Halo needs it.",
+        inUse: Bool = true, phase: ModelsSettingsInput.Phase = .ready
+    ) -> ModelsSettingsInput.Model {
+        ModelsSettingsInput.Model(
+            id: id, name: name, kind: kind, role: role, bytes: bytes,
+            revision: "95eaa59a39d4394f047a4dc5cce480388a60d1b6", hallmark: "on this Mac · SHA-256 315ba01f",
+            requiredReason: required, inUse: inUse, phase: phase)
+    }
+
+    private func input(
+        free: Int64 = 120_000_000_000, choice: ModelsSettingsViewState.SpeechChoice = .automatic,
+        pinApplied: Bool = false, english: Bool = true, routed: String? = "Parakeet Ultra",
+        models: [ModelsSettingsInput.Model]
+    ) -> ModelsSettingsInput {
+        ModelsSettingsInput(
+            chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: free, choice: choice,
+            pinApplied: pinApplied, languageName: english ? "English" : "German", languageIsEnglish: english,
+            routedName: routed, appleLanguageNames: ["English", "German"], models: models)
+    }
+
+    @Test func memoryIsMarketedAndModelSizesAreDecimal() {
+        #expect(ModelsSettingsViewState.ByteWords.memory(51_539_607_552) == "48 GB")
+        #expect(ModelsSettingsViewState.ByteWords.gigabytes(632_000_000) == "0.6 GB")
+        #expect(ModelsSettingsViewState.ByteWords.gigabytes(12_400_000_000) == "12 GB")
+    }
+
+    @Test func aReadyRequiredModelKeepsItsHallmarkAndCannotBeRemoved() {
+        let state = ModelsSettingsViewState.make(input(models: [model()]))
+        let row = state.speechRows[0]
+        #expect(row.hallmark == "on this Mac · SHA-256 315ba01f")
+        #expect(row.inUse)
+        #expect(row.removeTitle == "Remove")
+        #expect(!row.removeEnabled)
+        #expect(row.removeReason == "Halo needs it.")
+        #expect(row.downloadTitle == "Re-download")
+        #expect(row.confirmDownload?.contains("huggingface.co") == true)
+        #expect(row.fit == "Fits this Mac. It runs on this Mac's processors.")
+        #expect(state.macLine == "Apple M4 Max · 48 GB memory · 120 GB free")
+        #expect(state.speechLine == "Automatic. English uses Parakeet Ultra.")
+    }
+
+    @Test func cleanupNamesTheStepThatHasNotShipped() {
+        let cleanup = model(
+            id: "cleanup", name: "S1-mini", kind: .cleanup, role: "Cleanup", required: "Halo keeps S1-mini.")
+        let state = ModelsSettingsViewState.make(input(models: [cleanup]))
+        #expect(state.cleanupRows[0].fit == "Fits this Mac. Cleans up dictation once that step ships.")
+        #expect(state.speechRows.isEmpty)
+    }
+
+    @Test func aMissingModelNeedsDiskSpaceInWords() {
+        let missing = model(required: nil, inUse: false, phase: .missing)
+        let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [missing]))
+        #expect(state.speechRows[0].fit.contains("Needs"))
+        #expect(state.speechRows[0].downloadTitle == "Download")
+        #expect(state.speechRows[0].hallmark == nil)
+        #expect(state.speechRows[0].confirmDownload == nil)
+    }
+
+    @Test func v2PinOnGermanSaysEnglishOnly() {
+        let state = ModelsSettingsViewState.make(
+            input(choice: .parakeetV2, english: false, routed: "Parakeet Ultra", models: []))
+        #expect(state.speechLine == "Parakeet TDT v2 covers English only. German uses Parakeet Ultra.")
+    }
+
+    @Test func anAppliedPinNamesTheEngineInUse() {
+        let state = ModelsSettingsViewState.make(
+            input(choice: .ultra, pinApplied: true, routed: "Parakeet Ultra", models: []))
+        #expect(state.speechLine == "Parakeet Ultra is in use for English.")
+    }
+
+    @Test func thePaneDoesNotOfferSearchOrALeaderboard() {
+        let state = ModelsSettingsViewState.make(input(models: [model()]))
+        let text = state.speechLine + state.appleLine + state.storageLine + state.speechRows[0].fit
+        #expect(!text.localizedStandardContains("search"))
+        #expect(!text.localizedStandardContains("leaderboard"))
+        #expect(!text.localizedStandardContains("Get Models"))
+        #expect(ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co.")
+    }
+}

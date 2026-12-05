@@ -162,6 +162,11 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func copyReportToPasteboard() {
+        monitor.refresh()
+        copyReport()
+    }
+
     private func copyReport() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

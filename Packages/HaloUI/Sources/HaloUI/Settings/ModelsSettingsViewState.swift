@@ -1,0 +1,356 @@
+import Foundation
+
+/// What the Settings Models pane shows for the speech and cleanup models installed today. Language models, search
+/// and the leaderboard are later panes' rows and are not represented here.
+public struct ModelsSettingsViewState: Sendable, Equatable {
+    public enum SpeechChoice: String, Sendable, Equatable, CaseIterable, Identifiable {
+        case automatic, ultra, parakeetV2, appleSpeech
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .ultra: "Parakeet Ultra"
+            case .parakeetV2: "Parakeet TDT v2"
+            case .appleSpeech: "Apple Speech"
+            }
+        }
+    }
+
+    public struct Row: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var role: String
+        public var fit: String
+        public var status: String
+        public var size: String
+        public var revision: String
+        /// The full revision, for accessibility. `revision` is the short form on the row.
+        public var revisionFull: String
+        /// Present only after the file's SHA-256 has been checked.
+        public var hallmark: String?
+        public var inUse: Bool
+        /// Download, Resume or Re-download. Nil while a download or check is running.
+        public var downloadTitle: String?
+        public var verifyTitle: String?
+        public var showInFinder: Bool
+        public var removeTitle: String?
+        public var removeEnabled: Bool
+        public var removeReason: String?
+        public var confirmRemove: String
+        /// Set when Download replaces a copy already on this Mac.
+        public var confirmDownload: String?
+
+        public var inUseText: String { "In use" }
+    }
+
+    public struct StorageItem: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var size: String
+    }
+
+    public var macLine: String
+    public var speechChoice: SpeechChoice
+    public var speechLine: String
+    public var appleLine: String
+    public var speechRows: [Row]
+    public var cleanupRows: [Row]
+    public var storageLine: String
+    public var storageItems: [StorageItem]
+
+    public static let speechTitle = "Speech"
+    public static let cleanupTitle = "Cleanup"
+    public static let storageTitle = "Storage"
+    public static let leavesMac = "Downloads leave this Mac: huggingface.co."
+    public static let choiceTitle = "Dictation engine"
+
+    public init(
+        macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
+        cleanupRows: [Row], storageLine: String, storageItems: [StorageItem]
+    ) {
+        self.macLine = macLine
+        self.speechChoice = speechChoice
+        self.speechLine = speechLine
+        self.appleLine = appleLine
+        self.speechRows = speechRows
+        self.cleanupRows = cleanupRows
+        self.storageLine = storageLine
+        self.storageItems = storageItems
+    }
+}
+
+/// The facts the Models pane is built from. The App fills them from the registry, the store and the speech status.
+public struct ModelsSettingsInput: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable { case speech, cleanup }
+
+    public enum Phase: Sendable, Equatable {
+        case missing
+        case partial(stagedBytes: Int64)
+        case downloading(completed: Int64, total: Int64)
+        case verifying
+        case ready
+        case failed(String)
+    }
+
+    public struct Model: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var kind: Kind
+        public var role: String
+        public var bytes: Int64
+        public var revision: String
+        public var hallmark: String
+        /// When set, Remove stays off and this sentence says why.
+        public var requiredReason: String?
+        public var inUse: Bool
+        public var phase: Phase
+
+        public init(
+            id: String, name: String, kind: Kind, role: String, bytes: Int64, revision: String, hallmark: String,
+            requiredReason: String?, inUse: Bool, phase: Phase
+        ) {
+            self.id = id
+            self.name = name
+            self.kind = kind
+            self.role = role
+            self.bytes = bytes
+            self.revision = revision
+            self.hallmark = hallmark
+            self.requiredReason = requiredReason
+            self.inUse = inUse
+            self.phase = phase
+        }
+    }
+
+    public var chip: String
+    public var memoryBytes: UInt64
+    public var freeBytes: Int64
+    public var choice: ModelsSettingsViewState.SpeechChoice
+    /// True when the pinned engine is the one that will run. Ignored for Automatic.
+    public var pinApplied: Bool
+    public var languageName: String
+    public var languageIsEnglish: Bool
+    /// The engine name the routing table chose, or nil when nothing can serve the language.
+    public var routedName: String?
+    public var appleLanguageNames: [String]
+    public var models: [Model]
+
+    public init(
+        chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
+        pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
+        appleLanguageNames: [String], models: [Model]
+    ) {
+        self.chip = chip
+        self.memoryBytes = memoryBytes
+        self.freeBytes = freeBytes
+        self.choice = choice
+        self.pinApplied = pinApplied
+        self.languageName = languageName
+        self.languageIsEnglish = languageIsEnglish
+        self.routedName = routedName
+        self.appleLanguageNames = appleLanguageNames
+        self.models = models
+    }
+}
+
+extension ModelsSettingsViewState {
+    public static func make(_ input: ModelsSettingsInput) -> ModelsSettingsViewState {
+        let rows = input.models.map { row($0, freeBytes: input.freeBytes) }
+        let stored = rows.reduce(Int64(0)) { $0 + storedBytes($1, in: input) }
+        return ModelsSettingsViewState(
+            macLine: "\(input.chip) · \(ByteWords.memory(input.memoryBytes)) memory · "
+                + "\(ByteWords.gigabytes(input.freeBytes)) free",
+            speechChoice: input.choice,
+            speechLine: speechLine(input),
+            appleLine: appleLine(input.appleLanguageNames),
+            speechRows: rows.filter { kind($0.id, in: input) == .speech },
+            cleanupRows: rows.filter { kind($0.id, in: input) == .cleanup },
+            storageLine: "Models on this Mac: \(ByteWords.gigabytes(stored)). "
+                + "\(ByteWords.gigabytes(input.freeBytes)) free.",
+            storageItems: input.models.map { item($0) }
+        )
+    }
+
+    /// Decimal gigabytes for model and disk figures (1 GB = 1,000,000,000 bytes), and marketed memory.
+    public enum ByteWords {
+        public static func gigabytes(_ bytes: Int64) -> String {
+            let value = Double(bytes) / 1_000_000_000
+            if abs(value) >= 10 { return String(format: "%.0f GB", value) }
+            return String(format: "%.1f GB", value)
+        }
+
+        /// About This Mac's memory figure: physical bytes rounded to the nearest gibibyte, labelled GB.
+        public static func memory(_ bytes: UInt64) -> String {
+            let gibibytes = Double(bytes) / 1_073_741_824
+            return "\(Int(gibibytes.rounded())) GB"
+        }
+    }
+
+    private static func speechLine(_ input: ModelsSettingsInput) -> String {
+        let language = input.languageName
+        guard let routed = input.routedName else {
+            if input.choice == .automatic {
+                return "Nothing on this Mac can transcribe \(language) yet."
+            }
+            return "\(input.choice.title) isn't available for \(language), and nothing else can transcribe it yet."
+        }
+        if input.choice == .automatic {
+            return "Automatic. \(language) uses \(routed)."
+        }
+        if input.choice == .parakeetV2, !input.languageIsEnglish {
+            return "Parakeet TDT v2 covers English only. \(language) uses \(routed)."
+        }
+        if input.pinApplied {
+            return "\(routed) is in use for \(language)."
+        }
+        return "\(input.choice.title) isn't available for \(language). \(language) uses \(routed)."
+    }
+
+    private static func appleLine(_ names: [String]) -> String {
+        guard !names.isEmpty else { return "Apple Speech has no language installed on this Mac." }
+        return "Apple Speech on this Mac: \(names.joined(separator: ", "))."
+    }
+
+    private static func row(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> Row {
+        let ready = model.phase == .ready
+        let running = isRunning(model.phase)
+        let downloadTitle = downloadTitle(model.phase)
+        let removeTitle: String? =
+            switch model.phase {
+            case .partial: "Discard"
+            case .ready, .failed: "Remove"
+            case .missing, .downloading, .verifying: nil
+            }
+        return Row(
+            id: model.id,
+            name: model.name,
+            role: model.role,
+            fit: fit(model, freeBytes: freeBytes),
+            status: status(model),
+            size: ByteWords.gigabytes(model.bytes),
+            revision: String(model.revision.prefix(12)),
+            revisionFull: model.revision,
+            hallmark: ready ? model.hallmark : nil,
+            inUse: model.inUse && ready,
+            downloadTitle: running ? nil : downloadTitle,
+            verifyTitle: ready || isFailed(model.phase) ? "Verify Now" : nil,
+            showInFinder: ready,
+            removeTitle: removeTitle,
+            removeEnabled: model.requiredReason == nil,
+            removeReason: model.requiredReason,
+            confirmRemove: confirmRemove(model),
+            confirmDownload: downloadTitle == "Re-download" ? confirmDownload(model) : nil
+        )
+    }
+
+    private static func fit(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> String {
+        switch model.phase {
+        case .missing where freeBytes < model.bytes:
+            return "Needs \(ByteWords.gigabytes(model.bytes)) of disk; \(ByteWords.gigabytes(freeBytes)) free."
+        case .partial(let staged) where freeBytes < model.bytes - staged:
+            let rest = model.bytes - staged
+            return "Needs \(ByteWords.gigabytes(rest)) more disk; \(ByteWords.gigabytes(freeBytes)) free."
+        default:
+            break
+        }
+        switch model.kind {
+        case .speech: return "Fits this Mac. It runs on this Mac's processors."
+        case .cleanup: return "Fits this Mac. Cleans up dictation once that step ships."
+        }
+    }
+
+    private static func status(_ model: ModelsSettingsInput.Model) -> String {
+        switch model.phase {
+        case .missing: "Not downloaded"
+        case .partial(let staged):
+            "Paused. \(ByteWords.gigabytes(staged)) of \(ByteWords.gigabytes(model.bytes)) kept."
+        case .downloading(let completed, let total):
+            "Downloading \(ByteWords.gigabytes(completed)) of \(ByteWords.gigabytes(total))"
+        case .verifying: "Checking the SHA-256"
+        case .ready: "Ready"
+        case .failed(let text): text
+        }
+    }
+
+    private static func downloadTitle(_ phase: ModelsSettingsInput.Phase) -> String? {
+        switch phase {
+        case .missing: "Download"
+        case .partial: "Resume"
+        case .ready, .failed: "Re-download"
+        case .downloading, .verifying: nil
+        }
+    }
+
+    private static func isRunning(_ phase: ModelsSettingsInput.Phase) -> Bool {
+        switch phase {
+        case .downloading, .verifying: true
+        case .missing, .partial, .ready, .failed: false
+        }
+    }
+
+    private static func isFailed(_ phase: ModelsSettingsInput.Phase) -> Bool {
+        if case .failed = phase { return true }
+        return false
+    }
+
+    private static func confirmRemove(_ model: ModelsSettingsInput.Model) -> String {
+        if case .partial = model.phase {
+            return "Discard the partial download of \(model.name)?"
+        }
+        return "Remove \(model.name)? \(model.role) stops using this copy."
+    }
+
+    private static func confirmDownload(_ model: ModelsSettingsInput.Model) -> String {
+        "Re-download replaces the copy of \(model.name) on this Mac. The download leaves this Mac: huggingface.co."
+    }
+
+    private static func item(_ model: ModelsSettingsInput.Model) -> StorageItem {
+        let size =
+            switch model.phase {
+            case .ready: ByteWords.gigabytes(model.bytes)
+            case .partial(let staged): "\(ByteWords.gigabytes(staged)) kept"
+            case .downloading(let completed, _): "\(ByteWords.gigabytes(completed)) downloading"
+            case .missing, .verifying, .failed: "Not on disk"
+            }
+        return StorageItem(id: model.id, name: model.name, size: size)
+    }
+
+    private static func storedBytes(_ row: Row, in input: ModelsSettingsInput) -> Int64 {
+        guard let model = input.models.first(where: { $0.id == row.id }) else { return 0 }
+        switch model.phase {
+        case .ready: return model.bytes
+        case .partial(let staged): return staged
+        case .downloading(let completed, _): return completed
+        case .missing, .verifying, .failed: return 0
+        }
+    }
+
+    private static func kind(_ id: String, in input: ModelsSettingsInput) -> ModelsSettingsInput.Kind? {
+        input.models.first { $0.id == id }?.kind
+    }
+}
+
+/// The Models pane's actions. Defaults do nothing, for fixtures.
+public struct ModelsSettingsActions: Sendable {
+    public var setChoice: @MainActor @Sendable (ModelsSettingsViewState.SpeechChoice) -> Void
+    public var download: @MainActor @Sendable (String) -> Void
+    public var verify: @MainActor @Sendable (String) -> Void
+    public var showInFinder: @MainActor @Sendable (String) -> Void
+    public var remove: @MainActor @Sendable (String) -> Void
+
+    public init(
+        setChoice: @escaping @MainActor @Sendable (ModelsSettingsViewState.SpeechChoice) -> Void = { _ in },
+        download: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        verify: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        showInFinder: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        remove: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+    ) {
+        self.setChoice = setChoice
+        self.download = download
+        self.verify = verify
+        self.showInFinder = showInFinder
+        self.remove = remove
+    }
+}

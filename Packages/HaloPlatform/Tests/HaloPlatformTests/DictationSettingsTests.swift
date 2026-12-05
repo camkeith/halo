@@ -31,6 +31,24 @@ struct DictationSettingsTests {
         #expect(settings.microphone == .automatic)
         #expect(settings.microphoneName == nil)
         #expect(!settings.loginItemOffered)
+        #expect(settings.speechPin == nil)
+    }
+
+    @Test func speechPinRoundTripsAndResetClearsDictation() {
+        let settings = settings()
+        settings.speechPin = .parakeetV2
+        settings.language = .de
+        settings.key = .rightCommand
+        let again = DictationSettings(defaults: suite.defaults, globe: { .doNothing })
+        #expect(again.speechPin == .parakeetV2)
+        #expect(again.language == .de)
+        again.resetDictation()
+        #expect(again.speechPin == nil)
+        #expect(again.language == .en)
+        #expect(again.key == .fn)
+        let stored = DictationSettings(defaults: suite.defaults, globe: { .doNothing })
+        #expect(stored.speechPin == nil)
+        #expect(stored.language == .en)
     }
 
     @Test(arguments: [GlobeKeyAction.changeInputSource, .emojiAndSymbols, .startDictation, .systemDefault])

@@ -17,6 +17,8 @@ import Observation
         /// The chosen microphone's name as last seen, for the missing-device line (D6, D14).
         public static let microphoneName = "dictation.microphoneName"
         public static let loginItemOffered = "general.loginItemOffered"
+        /// A `SpeechEngineID` raw value, or absent for Automatic.
+        public static let speechPin = "dictation.speechPin"
     }
 
     /// The stored value of `dictation.microphone` for Automatic; any other value is a device UID.
@@ -86,6 +88,17 @@ import Observation
         didSet { defaults.set(loginItemOffered, forKey: Key.loginItemOffered) }
     }
 
+    /// The speech engine to prefer, or nil for the automatic table. A pin the service cannot serve falls back.
+    public var speechPin: SpeechEngineID? {
+        didSet {
+            if let speechPin {
+                defaults.set(speechPin.rawValue, forKey: Key.speechPin)
+            } else {
+                defaults.removeObject(forKey: Key.speechPin)
+            }
+        }
+    }
+
     /// - Parameter globe: what the Globe key does now, read each time `controlOption` has no stored choice.
     public init(defaults: UserDefaults, globe: @escaping @MainActor () -> GlobeKeyAction) {
         self.defaults = defaults
@@ -102,5 +115,19 @@ import Observation
             }
         microphoneName = defaults.string(forKey: Key.microphoneName)
         loginItemOffered = defaults.object(forKey: Key.loginItemOffered) as? Bool ?? false
+        speechPin = defaults.string(forKey: Key.speechPin).flatMap(SpeechEngineID.init(rawValue:))
+    }
+
+    /// Puts the dictation choices back to their defaults. The login item registration is left as it is.
+    public func resetDictation() {
+        language = .en
+        key = .fn
+        keyBehavior = .hold
+        controlOptionChoice = nil
+        defaults.removeObject(forKey: Key.controlOption)
+        keySpaceChoice = true
+        microphone = .automatic
+        microphoneName = nil
+        speechPin = nil
     }
 }

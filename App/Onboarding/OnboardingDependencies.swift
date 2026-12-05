@@ -49,17 +49,21 @@ struct OnboardingEffects {
     var quitAndReopen: @MainActor () -> Void
     /// Whether Halo is the active app (the Any app step's panel and inactive time, add-dictation D12).
     var isActive: @MainActor () -> Bool
+    /// Opens the bundled Terms or Privacy Policy inside Halo. `id` is `terms` or `privacy`.
+    var openLegal: @MainActor (String) -> Void
 
-    static let live = OnboardingEffects(
-        openPane: { $0.open() },
-        requestMicrophone: { await PermissionRequests.microphone() },
-        promptTyping: { PermissionRequests.promptTyping() },
-        requestPostEvent: { PermissionRequests.requestPostEvent() },
-        requestListen: { PermissionRequests.requestListen() },
-        activate: { if !NSApp.isActive { NSApp.activate() } },
-        quitAndReopen: { Relaunch.quitAndReopen() },
-        isActive: { NSApp.isActive }
-    )
+    static func live(openLegal: @escaping @MainActor (String) -> Void) -> OnboardingEffects {
+        OnboardingEffects(
+            openPane: { $0.open() },
+            requestMicrophone: { await PermissionRequests.microphone() },
+            promptTyping: { PermissionRequests.promptTyping() },
+            requestPostEvent: { PermissionRequests.requestPostEvent() },
+            requestListen: { PermissionRequests.requestListen() },
+            activate: { if !NSApp.isActive { NSApp.activate() } },
+            quitAndReopen: { Relaunch.quitAndReopen() },
+            isActive: { NSApp.isActive },
+            openLegal: openLegal)
+    }
 }
 
 /// The Settings guide as onboarding drives it (design.md D7).

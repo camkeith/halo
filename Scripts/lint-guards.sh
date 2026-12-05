@@ -113,4 +113,15 @@ report shortcutsConfinement "$(
     grep -HnF 'KeyboardShortcuts' project.yml Packages/*/Package.swift | grep -v '^Packages/HaloPlatform/Package.swift:'
 )"
 
+# 12. The Privacy Policy and Terms bundled in the app are byte copies of docs/legal (add-app-settings).
+report legalCopies "$(
+    for name in privacy terms; do
+        copy="App/Resources/Legal/${name}.md"
+        source="docs/legal/${name}.md"
+        if [ ! -f "$copy" ] || [ ! -f "$source" ] || ! cmp -s "$copy" "$source"; then
+            echo "${copy}:1:"
+        fi
+    done
+)"
+
 exit $failed

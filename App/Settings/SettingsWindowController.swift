@@ -1,19 +1,21 @@
 import AppKit
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
 import SwiftUI
 
-/// The Settings window (add-dictation design.md D11): one instance, an `NSTabViewController` with the toolbar tab
-/// style and the General and Dictation tabs, opening on Dictation; titled, closable, not resizable, full-size content,
-/// 600 by 620. Each pane is a grouped form that owns its scroll view and paints `ground` under the toolbar. Changes
-/// write `DictationSettings` at once, so the controller applies them at the next key event. The Microphone meter runs
-/// its own capture only while the window is key, Microphone is allowed and no dictation runs.
+/// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
+/// data today (General, Dictation, Always-on, Models, Privacy, Advanced, About), opening on Dictation. Titled,
+/// closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and
+/// paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs its own capture only
+/// while the window is key, Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
         var settings: DictationSettings
+        var alwaysOn: AlwaysOnSettings
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -34,20 +36,33 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
         var downloadModels: @MainActor () -> Void
+        var coordinator: ResourceCoordinator?
+        var resetOnboarding: @MainActor () -> Void
+        var resetSettings: @MainActor () -> Void
+        var copyReport: @MainActor () -> Void
+        var openLegal: @MainActor (String) -> Void
+        var openBrowser: @MainActor (URL) -> Void
+    }
+
+    struct Tab {
+        var label: String
+        var symbol: String
+        var view: AnyView
     }
 
     static var contentSize: NSSize {
         NSSize(width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight)
     }
 
-    /// A window over the two panes; the live window, the snapshot fixtures and tests use it.
-    static func makeWindow(general: some View, dictation: some View) -> NSWindow {
+    /// A window over the panes; the live window, the snapshot fixtures and tests use it. `selectedIndex` 1 is Dictation.
+    static func makeWindow(tabs panes: [Tab], selectedIndex: Int = 1) -> NSWindow {
         let size = contentSize
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
-        tabs.addTabViewItem(item(general, label: "General", symbol: "gearshape", size: size))
-        tabs.addTabViewItem(item(dictation, label: "Dictation", symbol: "mic", size: size))
-        tabs.selectedTabViewItemIndex = 1
+        for pane in panes {
+            tabs.addTabViewItem(item(pane.view, label: pane.label, symbol: pane.symbol, size: size))
+        }
+        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -104,7 +119,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var meterRunning: Bool { capture != nil }
 
     func show() {
+        show(tab: nil)
+    }
+
+    /// Brings the window forward and, when `tab` names a pane, selects it.
+    func show(tab label: String?) {
         let window = window ?? makeLiveWindow()
+        if let label, let tabs = window.contentViewController as? NSTabViewController,
+            let index = tabs.tabViewItems.firstIndex(where: { $0.label == label })
+        {
+            tabs.selectedTabViewItemIndex = index
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -133,9 +158,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let general = GeneralHost(live: live, actions: generalActions)
-        let dictation = DictationHost(live: live, sources: sources, actions: dictationActions)
-        let window = Self.makeWindow(general: general, dictation: dictation)
+        let panes = [
+            Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
+            Tab(
+                label: "Dictation", symbol: "mic",
+                view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
+            Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
+            Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
+            Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
+            Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
+            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
+        ]
+        let window = Self.makeWindow(tabs: panes)
         window.delegate = self
         window.center()
         self.window = window
@@ -153,7 +187,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 sources.loginItem.set(on)
                 live.loginItem = sources.loginItem.status()
             },
-            openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() })
+            openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
+            rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
     }
 
     private var dictationActions: DictationSettingsActions {
@@ -341,4 +376,110 @@ private struct DictationHost: View {
             level: live.level)
         DictationSettingsView(state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder)
     }
+}
+
+private struct AlwaysOnHost: View {
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        AlwaysOnSettingsView(
+            state: AlwaysOnSettingsViewState(audioRetention: sources.alwaysOn.audioRetention.rawValue),
+            actions: AlwaysOnSettingsActions(
+                setAudioRetention: { id in
+                    if let value = AlwaysOnAudioRetention(rawValue: id) {
+                        sources.alwaysOn.audioRetention = value
+                    }
+                }))
+    }
+}
+
+private struct ModelsHost: View {
+    let live: SettingsLive
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        ModelsSettingsView(
+            state: ModelsPaneBuilder.state(
+                settings: sources.settings, speech: live.speech, coordinator: sources.coordinator),
+            actions: ModelsSettingsActions(
+                setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
+                download: { id in
+                    // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
+                    switch sources.coordinator?.readiness[id] {
+                    case .ready, .failed:
+                        _ = sources.coordinator?.redownload(id)
+                    case .missing, .downloading, .verifying, .none:
+                        _ = sources.coordinator?.install(id)
+                    }
+                },
+                verify: { id in
+                    let coordinator = sources.coordinator
+                    Task { await coordinator?.verify(id) }
+                },
+                showInFinder: { id in
+                    if case .ready(let url) = sources.coordinator?.readiness[id] {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                },
+                remove: { id in
+                    guard id != ModelRegistry.parakeetUltra.id, id != ModelRegistry.s1MiniQ4KM.id else { return }
+                    let coordinator = sources.coordinator
+                    Task { await coordinator?.remove(id) }
+                }))
+    }
+}
+
+private struct PrivacyHost: View {
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        PrivacySettingsView(
+            state: PrivacyPaneBuilder.state(sources.report()),
+            actions: PrivacySettingsActions(
+                openPermission: { id in
+                    switch id {
+                    case "microphone": sources.openPane(.microphone)
+                    case "typing": sources.openPane(.typing)
+                    default: sources.openPane(.inputMonitoring)
+                    }
+                },
+                openPolicy: { sources.openLegal("privacy") },
+                openTerms: { sources.openLegal("terms") },
+                deleteModels: {
+                    let coordinator = sources.coordinator
+                    Task {
+                        for spec in ModelRegistry.all { await coordinator?.remove(spec.id) }
+                    }
+                },
+                resetSettings: { sources.resetSettings() }))
+    }
+}
+
+private struct AdvancedHost: View {
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        AdvancedSettingsView(
+            actions: AdvancedSettingsActions(
+                showDiagnostics: { sources.showDiagnostics() },
+                copyReport: { sources.copyReport() },
+                resetSettings: { sources.resetSettings() }))
+    }
+}
+
+private struct AboutHost: View {
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        AboutSettingsView(
+            state: AboutPaneBuilder.current(),
+            actions: AboutSettingsActions(
+                openPolicy: { sources.openLegal("privacy") },
+                openTerms: { sources.openLegal("terms") },
+                openSource: { sources.openBrowser(Self.source) },
+                openIssues: { sources.openBrowser(Self.issues) }))
+    }
+
+    private static let source = URL(string: "https://github.com/camkeith/halo")!
+    private static let issues = URL(string: "https://github.com/camkeith/halo/issues")!
 }

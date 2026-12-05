@@ -26,9 +26,9 @@ public actor SpeechServiceClient {
         try await request { service, reply in service.prepare(withReply: reply) }
     }
 
-    /// One way: warms the engine that would serve `language` (key-down).
-    public func prewarm(_ language: DictationLanguage) {
-        proxy()?.prewarm(language: language.rawValue)
+    /// One way: warms the engine that would serve `language` (key-down), honoring `preferred` when it can serve.
+    public func prewarm(_ language: DictationLanguage, preferred: SpeechEngineID? = nil) {
+        proxy()?.prewarm(language: language.rawValue, preferredEngine: preferred?.rawValue ?? "")
     }
 
     /// Opens a session; returns the engine chosen for its language.

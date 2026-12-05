@@ -78,7 +78,24 @@
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
             ("settings-dictation-lower", { S.window(S.dictationLower, startsAtBottom: true) }),
             ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
+            ("settings-always-on", { S.alwaysOnWindow() }),
+            ("settings-models", { S.modelsWindow() }),
+            ("settings-privacy", { S.privacyWindow() }),
+            ("settings-advanced", { S.advancedWindow() }),
+            ("settings-about", { S.aboutWindow() }),
+            (
+                "legal-privacy",
+                { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }
+            ),
+            (
+                "legal-terms",
+                { LegalWindowController.makeWindow(markdown: legal("terms"), title: "Terms of Service") }
+            ),
         ]
+
+        private static func legal(_ name: String) -> String {
+            LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."
+        }
 
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures

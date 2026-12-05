@@ -216,11 +216,22 @@ import Observation
             setLanguage: { [weak self] code in
                 if let language = DictationLanguage(rawValue: code) { self?.tryIt.language = language }
             },
-            setMicrophone: { [weak self] uid in self?.setMicrophone(uid) }
+            setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
+            openTerms: { [weak self] in self?.effects.openLegal("terms") },
+            openPrivacy: { [weak self] in self?.effects.openLegal("privacy") }
         )
     }
 
     // MARK: Window
+
+    /// Settings › General, Run Setup Again. Models and dictation settings are left as they are.
+    func restartAtWelcome() {
+        progress.completed = false
+        progress.skipped = []
+        skipped = []
+        step = .welcome
+        progress.step = .welcome
+    }
 
     /// The window is showing: the first time, the saved step is entered and logged; later, its live checks and
     /// the microphone resume.

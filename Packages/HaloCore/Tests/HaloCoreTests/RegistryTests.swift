@@ -44,6 +44,7 @@ import Testing
         #expect(paths.contains("NOTICE"))
         #expect(s1.attribution.contains("S1-mini"))
         #expect(s1.attribution.contains("Superwhisper"))
+        #expect(s1.attribution.contains("always identified by that name"))
     }
 
     @Test func parakeetV2TotalsAndPins() {

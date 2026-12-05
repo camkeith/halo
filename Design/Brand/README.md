@@ -35,10 +35,10 @@ The thick hourglass is the master for large and lockup use: the app icon's ribbo
 
 | File | Use |
 | --- | --- |
-| `halo-mark-thick.svg` | The thick master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall): the icon's layers in the `glass` skin. Website hero, banner, the lockups. |
-| `halo-mark-thick-on-light.svg` | The thick master for light grounds: the same layers in the `glass-onlight` skin (the `onlight` colours), so the faces keep their contrast on Limestone. |
+| `halo-mark-thick.svg` | The thick master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall): the icon's layers in the `glass` skin. Website hero, banner and the lockups. In the app, the dark mark at 24 pt or larger, including the onboarding plate and About. |
+| `halo-mark-thick-on-light.svg` | The thick master for light grounds: the same layers in the `glass-onlight` skin (the `onlight` colours), so the faces keep their contrast on Limestone. In the app, the light mark at 24 pt or larger. |
 | `halo-mark-thick-small.svg`, `halo-mark-thick-small-on-light.svg` | The thick optical small master for 14 to 32 px, in matte gold for dark and light grounds: the master silhouette (ribbon plus faces) with the over/under gap opened (`THICK_SMALL`, gap 36) so the break stays open by at least 1 px at 18 px. The website's hallmarks, meters and bar wells, and the `Glyphs/`. |
-| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback and the app's onboarding plate (until `add-app-settings` moves it to the thick master). |
+| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback. |
 | `halo-mark-on-light.svg` | Glossy master for light grounds: deeper gold, faces about 15% darker, softer waist light. |
 | `halo-mark-1024.png`, `halo-mark-on-light-1024.png` | 1024 px renders of the two above, transparent. |
 | `halo-mark-mono.svg` | The master silhouette in one colour (black on transparent): the ribbon alone, no faces. In the app it is drawn with the matte fill from 33 to 63 pt; recolour the one `fill` for engraving, emboss or one-colour print. |
