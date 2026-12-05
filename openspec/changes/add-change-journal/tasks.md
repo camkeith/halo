@@ -13,7 +13,7 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Confirm the branch and the frozen v1 file. Verify: `test "$(git branch --show-current)" = feature/add-change-journal && test "$(shasum -a 256 Packages/HaloData/Sources/HaloData/Migrations/v1.sql | awk '{print $1}')" = f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7 && test -z "$(git diff -- Packages/HaloData/Sources/HaloData/Migrations/v1.sql)"`
+- [x] 1.1 Confirm the branch and the frozen v1 file. Verify: `test "$(git branch --show-current)" = feature/add-change-journal && test "$(shasum -a 256 Packages/HaloData/Sources/HaloData/Migrations/v1.sql | awk '{print $1}')" = f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7 && test -z "$(git diff -- Packages/HaloData/Sources/HaloData/Migrations/v1.sql)"`
 
 ## 2. Migration v2
 
