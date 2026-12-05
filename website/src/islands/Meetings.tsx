@@ -106,6 +106,7 @@ export default function Meetings() {
   const [washed, setWashed] = useState<Cite>('00:19');
   const demo = useDemo({
     name: 'meetings',
+    loop: true,
     build: (t) => build(t, setClock),
     onStep: (k) => {
       setClock(k === 0 ? '00:00' : '02:40');
