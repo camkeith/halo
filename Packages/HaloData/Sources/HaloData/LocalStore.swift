@@ -53,7 +53,8 @@ public enum SubjectKind: String, Sendable {
 /// The encrypted library. Only `Halo.app` constructs this. The database key stays in this actor.
 public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
-    private static let migrationDigest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
+    private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
+    private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -595,20 +596,27 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
-        let sql = try migrationSQL()
-        let digest = SHA256.hash(data: Data(sql.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard digest == Self.migrationDigest else { throw StoreError.cipherMismatch }
+        let v1 = try migrationSQL(name: "v1")
+        let v2 = try migrationSQL(name: "v2")
+        let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest else {
+            throw StoreError.cipherMismatch
+        }
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
-            try db.execute(sql: sql)
+            try db.execute(sql: v1)
+        }
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: v2)
         }
         try migrator.migrate(pool)
     }
 
-    private func migrationSQL() throws -> String {
+    private func migrationSQL(name: String) throws -> String {
         guard
-            let url = Bundle.module.url(forResource: "v1", withExtension: "sql", subdirectory: "Migrations")
-                ?? Bundle.module.url(forResource: "v1", withExtension: "sql")
+            let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
+                ?? Bundle.module.url(forResource: name, withExtension: "sql")
         else { throw StoreError.fileSystem }
         return try String(contentsOf: url, encoding: .utf8)
     }

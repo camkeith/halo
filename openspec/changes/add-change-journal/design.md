@@ -411,7 +411,7 @@ No new Swift package. Checked against the tree this change starts from:
 |---|---|
 | SQLCipher, GRDB, v1 SQL | Unchanged from add-local-store. v1 SHA-256 `f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7` |
 | Compression | System LZFSE. Not a package |
-| v2 SQL | Record the SHA-256 here when `v2.sql` is final, and assert it in `MigrationTests` |
+| v2 SQL | SHA-256 `9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90`, asserted in `MigrationTests` |
 
 ## Review notes
 
