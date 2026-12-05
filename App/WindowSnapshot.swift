@@ -200,7 +200,7 @@
                     // Close without NSWindowTransformAnimation. AppKit can still be deallocating that
                     // animation when close() runs, and the snapshot run crashes.
                     window.animationBehavior = .none
-                    NSAnimationContext.runAnimationGroup { context in
+                    await NSAnimationContext.runAnimationGroup { context in
                         context.duration = 0
                         window.orderOut(nil)
                     }
