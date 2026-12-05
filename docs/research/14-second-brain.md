@@ -6,6 +6,8 @@ The request (verbatim, 2026-12-02): "all of my notes and meetings should use som
 
 Two addenda (verbatim, same day): "and the agent should full tools for write permissions for everything" and "maybe we should use git histories as well like obsidian". The earlier bar still applies: better than Wispr Flow in every way, production ready.
 
+Later proposals extend the shared time range to Calendar, Timeline and Ask, preserve provenance for heard material, and distinguish a conversation's model from its scope. See [time views](15-always-on-timeline.md) and [model selection](16-model-selection.md).
+
 Confidence tags: **[H]** a primary source (paper, Apple or Obsidian documentation, upstream source code), a repo file, or a measurement on this Mac; **[M]** one source, or a design judgment backed by data; **[L]** an estimate, an extrapolation or untested. Decisions carry the confidence of the evidence behind them, not of the choice.
 
 This report condenses a multi-stage workflow (section 1). The exact edits to [00-synthesis.md](00-synthesis.md) live in a companion file prepared for the lead (`synthesis-amendments.md`, 67 items with verbatim old and new text, revised after the independent audit of 2026-12-03, section 15.1). Working files are in the session scratchpad and are referenced by path only; they may be deleted at any time and nothing depends on them.

@@ -263,11 +263,11 @@ After 10 s of a meeting, at a state boundary (the pointer away from the island a
 - **THEN** the timer slides into the housing and only the gold dot remains, in one 24 pt wing
 
 ### Requirement: Always-on presentation
-While always-on listening is enabled, the island SHALL show only a 40 pt leading wing with the live meter, with no trailing wing and no Strike for segments saved to notes.
+While always-on recording is on, the island SHALL show only a 40 pt leading wing with a static gold dot and no all-day meter (the meter shows on hover), with no trailing wing and no Strike; while it is paused, the wing SHALL show the paused glyph without gold. The wing SHALL NOT be the only surface carrying the word Recording.
 
 #### Scenario: Always-on enabled
-- **WHEN** the user enables always-on listening
-- **THEN** one 40 pt wing with the meter appears on one side of the notch and nothing appears on the other side
+- **WHEN** the user enables always-on recording
+- **THEN** one 40 pt wing with a static gold dot appears on one side of the notch, nothing appears on the other side, and the compact labelled floating bar stays on screen
 
 ### Requirement: Free space beside the notch
 Halo SHALL determine the free space on each side of the notch from the frontmost app's menus (including menus right of the notch) and the status items on the island's screen, when the frontmost app changes, capture starts, screen parameters change, and every 5 s while a long-running wing shows. A side not determined SHALL count as having no free space.
