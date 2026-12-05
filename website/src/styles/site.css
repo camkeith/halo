@@ -864,20 +864,109 @@ h2 {
 .popover li { padding: 4px 8px; border-radius: var(--radius-md); }
 .popover .is-current { background: var(--selection); }
 .strata { position: relative; min-width: 0; padding-top: 24px; }
-.graph-wrap { position: relative; }
-.graph { width: 100%; height: 360px; border: 1px solid var(--rule); border-radius: var(--radius-lg); overflow: hidden; }
+.graph-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--ground);
+}
+.hud-rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 36px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.hud-title-group { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.hud-title {
+  font: var(--f-meta);
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.hud-readout {
+  font: var(--f-meta);
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-frame { position: relative; }
+.scan-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, color-mix(in oklab, var(--ink-3) 35%, transparent) 1px, transparent 1px),
+    linear-gradient(to right, var(--rule) 1px, transparent 1px);
+  background-size: 28px 28px, 140px 140px;
+  background-position: 14px 14px, 0 0;
+  opacity: 0.85;
+}
+.reg-mark {
+  position: absolute;
+  z-index: 3;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.reg-mark::before,
+.reg-mark::after {
+  content: "";
+  position: absolute;
+  background: var(--ink-3);
+}
+.reg-tl { top: 10px; left: 10px; }
+.reg-tl::before { top: 0; left: 0; width: 10px; height: 1px; }
+.reg-tl::after { top: 0; left: 0; width: 1px; height: 10px; }
+.reg-tr { top: 10px; right: 10px; }
+.reg-tr::before { top: 0; right: 0; width: 10px; height: 1px; }
+.reg-tr::after { top: 0; right: 0; width: 1px; height: 10px; }
+.reg-bl { bottom: 10px; left: 10px; }
+.reg-bl::before { bottom: 0; left: 0; width: 10px; height: 1px; }
+.reg-bl::after { bottom: 0; left: 0; width: 1px; height: 10px; }
+.reg-br { bottom: 10px; right: 10px; }
+.reg-br::before { bottom: 0; right: 0; width: 10px; height: 1px; }
+.reg-br::after { bottom: 0; right: 0; width: 1px; height: 10px; }
+.graph {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 360px;
+  overflow: hidden;
+  background: transparent;
+}
+.edge-layer { overflow: visible; pointer-events: none; }
 .band-a { fill: var(--ground); }
 .band-b { fill: var(--strata-band-b); }
 .band-edge { stroke: var(--rule); stroke-width: 1; }
-.month { fill: var(--ink-3); font: 400 var(--type-caption-size) var(--font-ui); }
+.month {
+  fill: var(--ink-3);
+  font: var(--f-meta);
+  letter-spacing: 0.08em;
+}
+.depth {
+  fill: var(--ink-3);
+  font: var(--f-meta);
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
 .edge {
   stroke: var(--rule);
   stroke-width: 1;
+  stroke-linecap: round;
   stroke-dasharray: 1;
   stroke-dashoffset: 0;
-  transition: stroke-dashoffset var(--dur-draw-on) var(--ease-out), opacity var(--dur-quick) var(--ease-out);
+  vector-effect: non-scaling-stroke;
+  transition: stroke-dashoffset var(--dur-draw-on) var(--ease-out), opacity var(--dur-quick) var(--ease-out), stroke var(--dur-quick) var(--ease-out);
 }
-.edge.is-hood { stroke: var(--ink); stroke-width: 1.5; }
+.edge.is-mid { stroke: color-mix(in oklab, var(--ink-3) 55%, var(--rule)); opacity: 0.85; }
+.edge.is-hood { stroke: var(--ink); stroke-width: 1.5; opacity: 0.92; }
 .edge.is-dim { opacity: var(--graph-dim); }
 .edge.is-out { stroke-dashoffset: 1; opacity: 0; }
 .node-g {
@@ -889,13 +978,30 @@ h2 {
 .node.is-out .node-g { opacity: 0; transform: scale(0.96); transition-duration: var(--dur-quick); }
 .shape { fill: var(--surface); stroke: var(--ink-3); stroke-width: 1; }
 .node.is-selected .shape { stroke: var(--ink); stroke-width: 2; }
+.focus-ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
 /* Labels sit on a halo of their band's fill, so edges pass behind them. */
 .label { fill: var(--ink-2); font: 400 var(--type-caption-size) var(--font-ui); text-anchor: middle; paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
 .on-b .label { stroke: var(--strata-band-b); }
 .label-left { text-anchor: end; }
 .label-right { text-anchor: start; }
 .node.is-hood .label, .node.is-selected .label { fill: var(--ink); }
-.strata-caption { position: absolute; top: 8px; right: 10px; font: var(--f-meta); color: var(--ink-2); opacity: 0; transition: opacity var(--dur-reduce-motion-fade) linear; }
+.strata-caption {
+  position: absolute;
+  bottom: 10px;
+  right: 18px;
+  z-index: 3;
+  font: var(--f-meta);
+  color: var(--ink-2);
+  opacity: 0;
+  transition: opacity var(--dur-reduce-motion-fade) linear;
+  pointer-events: none;
+}
 .strata-caption.on { opacity: 1; }
 .timeline { position: relative; height: 64px; margin-top: var(--space-md); padding: 12px 10px; border-radius: var(--radius-lg); background: var(--sunken); }
 .histogram { width: 100%; height: 40px; overflow: visible; }
@@ -1012,7 +1118,44 @@ h2 {
 .stage-caption { margin-top: var(--space-sm); font: var(--f-meta); color: var(--ink-2); opacity: 0; }
 .strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-xl) var(--space-2xl); margin-top: var(--space-2xl); }
 .specimen { display: grid; gap: 6px; justify-items: start; max-width: 100%; }
+.specimen-btn {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: inherit;
+}
+.specimen-btn:focus-visible { outline: 2px solid var(--graphite); outline-offset: 2px; }
+.specimen.is-selected .specimen-btn { box-shadow: inset 0 0 0 1px var(--border); }
 .spec-caption { font: var(--f-meta); color: var(--ink-2); }
+.stage-demo.is-preview .stage-inner { opacity: 0; pointer-events: none; }
+.stage-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  background: var(--sunken);
+}
+.preview-stage { display: flex; justify-content: center; }
+.preview-replay {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: var(--f-meta);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.preview-replay:hover { color: var(--ink); text-decoration: underline; }
+.preview-replay:focus-visible { outline: 2px solid var(--graphite); outline-offset: 2px; }
 .island-spec {
   display: flex;
   align-items: center;

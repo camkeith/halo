@@ -23,7 +23,7 @@ function build(t: Timeline) {
 }
 
 export default function OnThisMac() {
-  const demo = useDemo({ name: 'On this Mac', build });
+  const demo = useDemo({ name: 'On this Mac', loop: true, build });
   return (
     <div ref={demo.scope} className="demo mac-demo" data-demo="mac" data-step="1">
       {demo.control}

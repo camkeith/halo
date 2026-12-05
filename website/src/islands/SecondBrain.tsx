@@ -32,6 +32,19 @@ const HIST = [14, 22, 10, 16, 8, 20, 12, 18, 10, 24, 16, 28, 20, 32]; // bar hei
 
 const neighbors = new Set(edges.filter((e) => e.a === SELECTED || e.b === SELECTED).flatMap((e) => [e.a, e.b]));
 
+/** Quiet curve between two percent points (precision instrument, not a force layout). */
+function edgePath(ax: number, ay: number, bx: number, by: number): string {
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  const bend = Math.min(6, len * 0.12);
+  const cx = mx - (dy / len) * bend;
+  const cy = my + (dx / len) * bend;
+  return `M${ax} ${ay} Q${cx} ${cy} ${bx} ${by}`;
+}
+
 function Shape({ n }: { n: GraphNode }): ReactElement {
   switch (n.type) {
     case 'note':
@@ -133,10 +146,21 @@ export default function SecondBrain() {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const pressed = (days: number) => mode === 'during' && end === TODAY && start === presetWindow(days)[0];
   const act = (v: Partial<View>) => demo.act(() => set(v));
+  const visibleEdges = edges.filter((e) => {
+    const isNew = e === NEW_EDGE;
+    return shown.has(e.a) && shown.has(e.b) && inWindow(e, start, end, mode) && (!isNew || linked);
+  });
   const readout =
     mode === 'during'
       ? `${dayLabel(start)} to ${dayLabel(end)} · ${shown.size} items`
       : `As of ${dayLabel(end)} · ${shown.size} items`;
+  const hudReadout = `${mode.toUpperCase()} · ${dayLabel(start)}–${dayLabel(end)} · ${shown.size} NODES · ${visibleEdges.length} EDGES`;
+  const strata = [
+    ['Dec', 'DEPTH 01 · CURRENT'],
+    ['Nov', 'DEPTH 02 · −30D'],
+    ['Oct', 'DEPTH 03 · −60D'],
+    ['Sep', 'DEPTH 04 · −90D'],
+  ] as const;
 
   return (
     <div ref={demo.scope} className="demo brain-demo" data-demo="brain" data-step="1">
@@ -170,63 +194,81 @@ export default function SecondBrain() {
         </div>
         <div className="strata">
           <div className="graph-wrap">
-            <svg className="graph" aria-hidden="true">
-              <g>
-                <rect className="band-a" x="0" y="0" width="100%" height="25%" />
-                <rect className="band-b" x="0" y="25%" width="100%" height="25%" />
-                <rect className="band-a" x="0" y="50%" width="100%" height="25%" />
-                <rect className="band-b" x="0" y="75%" width="100%" height="25%" />
-                <line className="band-edge" x1="0" y1="25%" x2="100%" y2="25%" />
-                <line className="band-edge" x1="0" y1="50%" x2="100%" y2="50%" />
-                <line className="band-edge" x1="0" y1="75%" x2="100%" y2="75%" />
-                {['Dec', 'Nov', 'Oct', 'Sep'].map((month, i) => (
-                  <text key={month} className="month" x="8" y={`${i * 25}%`} dy="15">
-                    {month}
-                  </text>
-                ))}
-              </g>
-              <g>
-                {edges.map((e) => {
-                  const a = byId.get(e.a);
-                  const b = byId.get(e.b);
-                  if (!a || !b) return null;
-                  const isNew = e === NEW_EDGE;
-                  const visible = shown.has(e.a) && shown.has(e.b) && inWindow(e, start, end, mode) && (!isNew || linked);
-                  const hood = linked && (e.a === SELECTED || e.b === SELECTED);
-                  const cls = ['edge', visible ? (hood ? 'is-hood' : linked ? 'is-dim' : '') : 'is-out'];
-                  return (
-                    <line
-                      key={`${e.a}-${e.b}`}
-                      className={cls.join(' ').trim()}
-                      pathLength="1"
-                      x1={`${a.x}%`}
-                      y1={`${a.y}%`}
-                      x2={`${b.x}%`}
-                      y2={`${b.y}%`}
-                    />
-                  );
-                })}
-              </g>
-              <g>
-                {nodes.map((n) => (
-                  <svg key={n.id} className={nodeClass(n)} x={`${n.x}%`} y={`${n.y}%`} overflow="visible">
-                    <g className="node-g">
-                      <Shape n={n} />
-                      <text
-                        className={`label${n.side ? ` label-${n.side}` : ''}`}
-                        x={n.side === 'left' ? -12 : n.side === 'right' ? 12 : 0}
-                        y={n.side ? 4 : 22}
-                      >
-                        {n.label}
+            <div className="hud-rail" aria-hidden="true">
+              <div className="hud-title-group">
+                <span className="hud-title">STRATA · CONTEXT GRAPH</span>
+                <span className="hud-readout">{hudReadout}</span>
+              </div>
+            </div>
+            <div className="canvas-frame">
+              <div className="scan-grid" aria-hidden="true" />
+              <span className="reg-mark reg-tl" aria-hidden="true" />
+              <span className="reg-mark reg-tr" aria-hidden="true" />
+              <span className="reg-mark reg-bl" aria-hidden="true" />
+              <span className="reg-mark reg-br" aria-hidden="true" />
+              <svg className="graph" aria-hidden="true">
+                <g>
+                  <rect className="band-a" x="0" y="0" width="100%" height="25%" />
+                  <rect className="band-b" x="0" y="25%" width="100%" height="25%" />
+                  <rect className="band-a" x="0" y="50%" width="100%" height="25%" />
+                  <rect className="band-b" x="0" y="75%" width="100%" height="25%" />
+                  <line className="band-edge" x1="0" y1="25%" x2="100%" y2="25%" />
+                  <line className="band-edge" x1="0" y1="50%" x2="100%" y2="50%" />
+                  <line className="band-edge" x1="0" y1="75%" x2="100%" y2="75%" />
+                  {strata.map(([month, depth], i) => (
+                    <g key={month}>
+                      <text className="month" x="10" y={`${i * 25}%`} dy="16">
+                        {month}
+                      </text>
+                      <text className="depth" x="99%" y={`${i * 25}%`} dy="16" textAnchor="end">
+                        {depth}
                       </text>
                     </g>
-                  </svg>
-                ))}
-              </g>
-            </svg>
-            <p className={`strata-caption${mode === 'asof' ? ' on' : ''}`} aria-hidden="true">
-              As of {dayLabel(end)}
-            </p>
+                  ))}
+                </g>
+                {/* Percent space for edges: path data cannot use % units, so a nested 0–100 viewBox. */}
+                <svg className="edge-layer" viewBox="0 0 100 100" preserveAspectRatio="none" width="100%" height="100%">
+                  {edges.map((e) => {
+                    const a = byId.get(e.a);
+                    const b = byId.get(e.b);
+                    if (!a || !b) return null;
+                    const isNew = e === NEW_EDGE;
+                    const visible = shown.has(e.a) && shown.has(e.b) && inWindow(e, start, end, mode) && (!isNew || linked);
+                    const hood = linked && (e.a === SELECTED || e.b === SELECTED);
+                    const cls = ['edge', visible ? (hood ? 'is-hood' : linked ? 'is-dim' : 'is-mid') : 'is-out'];
+                    return (
+                      <path
+                        key={`${e.a}-${e.b}`}
+                        className={cls.join(' ').trim()}
+                        pathLength="1"
+                        d={edgePath(a.x, a.y, b.x, b.y)}
+                        fill="none"
+                      />
+                    );
+                  })}
+                </svg>
+                <g>
+                  {nodes.map((n) => (
+                    <svg key={n.id} className={nodeClass(n)} x={`${n.x}%`} y={`${n.y}%`} overflow="visible">
+                      <g className="node-g">
+                        {linked && n.id === SELECTED ? <circle className="focus-ring" r="16" /> : null}
+                        <Shape n={n} />
+                        <text
+                          className={`label${n.side ? ` label-${n.side}` : ''}`}
+                          x={n.side === 'left' ? -12 : n.side === 'right' ? 12 : 0}
+                          y={n.side ? 4 : 22}
+                        >
+                          {n.label}
+                        </text>
+                      </g>
+                    </svg>
+                  ))}
+                </g>
+              </svg>
+              <p className={`strata-caption${mode === 'asof' ? ' on' : ''}`} aria-hidden="true">
+                As of {dayLabel(end)}
+              </p>
+            </div>
           </div>
           <div className="timeline">
             <svg className="histogram" viewBox={`0 0 ${DAYS} 40`} preserveAspectRatio="none" aria-hidden="true">
