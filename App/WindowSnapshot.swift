@@ -91,6 +91,11 @@
                 "legal-terms",
                 { LegalWindowController.makeWindow(markdown: legal("terms"), title: "Terms of Service") }
             ),
+            ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
+            ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
+            ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
+            ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
         ]
 
         private static func legal(_ name: String) -> String {

@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
+    /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
+    private var floatingBar: FloatingBarController?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
     private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
@@ -358,6 +360,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
                 copyLast: { controller.copyLast() }),
             shortcuts: DictationShortcuts.live.lookup)
+        let bar = FloatingBarController(dictation: controller)
+        floatingBar = bar
+        bar.start()
         observeDictation()
     }
 
