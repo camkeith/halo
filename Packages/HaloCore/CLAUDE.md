@@ -11,7 +11,7 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 
 | Type | File | Role |
 |---|---|---|
-| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models` |
+| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models`, `store` |
 | `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service) and `endOfSpeechToText` (app) |
 | `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`): a Release app gives `io.github.camkeith.halo.speech` and `.llm`, a Debug app (`io.github.camkeith.halo.dev`) gives `io.github.camkeith.halo.dev.speech` and `.dev.llm` |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
@@ -50,7 +50,7 @@ Further rules from the root CLAUDE.md:
 
 - Never log transcript text, clipboard contents or keys.
 - Registry pins come from design.md of the change that adds a model (for the onboarding pair, `add-model-store` D4; for v2, `add-speech-service` D10); always a full 40-hex commit with per-file size and SHA-256, never a branch name. Copy the values, never retype them.
-- XPC contracts are typed and live here. PCM and results may cross XPC; the database key (planned, `add-local-store`) never does.
+- XPC contracts are typed and live here. PCM and results may cross XPC; the database key never does, and it is never logged.
 - `HaloAppTests` imports HaloCore without linking it (`link: false` in `project.yml`); its symbols come from the Halo test host. Do not add a `HaloCore.framework` (smoke check 11 fails on one).
 
 ## Build and test

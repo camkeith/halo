@@ -51,6 +51,22 @@
             ("onboarding-ledger-failed", { F.window(F.ledger(F.failed)) }),
             ("onboarding-complete", { F.window(F.complete) }),
             ("onboarding-complete-clipboard-only", { F.window(F.completeClipboardOnly) }),
+            ("onboarding-complete-copied", { F.window(F.completeCopied) }),
+            ("onboarding-microphone-device-missing", { F.window(F.microphoneDeviceMissing) }),
+            ("onboarding-anywhere-ready", { F.window(F.anywhereReady) }),
+            ("onboarding-anywhere-chord", { F.window(F.anywhereChord) }),
+            ("onboarding-anywhere-listening", { F.window(F.anywhereListening) }),
+            ("onboarding-anywhere-writing", { F.window(F.anywhereWriting) }),
+            ("onboarding-anywhere-typed", { F.window(F.anywhereTyped) }),
+            ("onboarding-anywhere-unverified", { F.window(F.anywhereUnverified) }),
+            ("onboarding-anywhere-copied", { F.window(F.anywhereCopied) }),
+            ("onboarding-anywhere-message", { F.window(F.anywhereMessage) }),
+            ("onboarding-anywhere-hotkey-off", { F.window(F.anywhereHotkeyOff) }),
+            ("onboarding-anywhere-not-noticed", { F.window(F.anywhereNotNoticed) }),
+            ("onboarding-anywhere-microphone-needed", { F.window(F.anywhereMicrophoneNeeded) }),
+            ("onboarding-anywhere-waiting-for-model", { F.window(F.anywhereWaitingForModel) }),
+            ("onboarding-anywhere-panel-ready", { F.anywherePanel(F.anywhereReady) }),
+            ("onboarding-anywhere-panel-typed", { F.anywherePanel(F.anywhereTyped) }),
             ("settings-guide-accessibility", { F.guide(.typing, regime: .accessibility) }),
             ("settings-guide-protection-override", { F.guide(.typing, regime: .protectionOverride) }),
             ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
@@ -164,6 +180,9 @@
                     let window = entry.make()
                     // The window's own appearance; the system appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
+                    // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
+                    // places the window on a Space that is not showing and the capture fails.
+                    window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
                     window.center()
                     window.makeKeyAndOrderFront(nil)
                     NSApp.activate()
@@ -183,6 +202,13 @@
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
+                    // Close without NSWindowTransformAnimation. AppKit can still be deallocating that
+                    // animation when close() runs, and the snapshot run crashes.
+                    window.animationBehavior = .none
+                    await NSAnimationContext.runAnimationGroup { context in
+                        context.duration = 0
+                        window.orderOut(nil)
+                    }
                     window.close()
                 }
             }

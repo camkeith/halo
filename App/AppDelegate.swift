@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
+    private var localStore: LocalStore?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -126,7 +128,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
             #endif
         }
+
+        // The store opens off the main actor. A test host returned above and does not create one (add-local-store D10).
+        Task {
+            await self.openStore()
+        }
     }
+
+    private func openStore() async {
+        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+        let store = LocalStore(
+            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
+        localStore = store
+        do {
+            try await store.open()
+            #if DEBUG
+                try await seedStoreIfRequested(store)
+            #endif
+        } catch {
+            // LocalStore.open logs the case name.
+        }
+    }
+
+    #if DEBUG
+        private func seedStoreIfRequested(_ store: LocalStore) async throws {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-HaloSeedStore"), arguments.indices.contains(index + 1),
+                arguments[index + 1] == "YES"
+            else { return }
+            let id = try await store.insertDictation(
+                rawText: "halo-seed-marker", cleanedText: nil, bundleID: nil, createdAt: Date())
+            _ = try await store.writeRecording(
+                subject: .dictation, subjectID: id, samples: Array(repeating: 0, count: 16_000), createdAt: Date())
+            HaloLog.store.notice("store seeded")
+        }
+    #endif
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

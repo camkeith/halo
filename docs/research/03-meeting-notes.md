@@ -309,7 +309,7 @@ P0 = needed for a credible v1. P1 = needed to compete with Granola and anarlog. 
 
 ### Explicit non-goals
 - Do not build a bot that joins calls, do not upload audio, and do not require an account.
-- Do not capture continuously (the Limitless/Rewind lesson; also a privacy risk).
+- Do not capture continuously (the Limitless/Rewind lesson; also a privacy risk). **Superseded 2026-12-04** by the owner addendum (synthesis D32): always-on records everything, made safe by honesty and control.
 
 ---
 

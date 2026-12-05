@@ -234,13 +234,107 @@
         /// The ledger's states, shown on the Microphone step.
         static func ledger(_ rows: [LedgerRow]) -> OnboardingInputs { inputs(.microphone, report(), ledger: rows) }
 
+        // MARK: Any app (add-dictation D12, D17)
+
+        /// The fixture end of speech to insertion time in seconds.
+        static let anywhereLatency = 0.28
+        static var anywhereHallmark: String {
+            TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: anywhereLatency)
+        }
+
+        static func anywhere(
+            _ phase: AnywherePhase, report: HealthReport = granted, ledger: [LedgerRow] = ready
+        ) -> OnboardingInputs {
+            inputs(.anywhere, report, ledger: ledger) { $0.anywherePhase = phase }
+        }
+
+        static var anywhereReady: OnboardingInputs { anywhere(.ready) }
+        /// The Globe key keeps its system default, so the key is Control and Option.
+        static var anywhereChord: OnboardingInputs {
+            anywhere(.ready, report: report(microphone: .granted, trusted: true, fnUsage: nil))
+        }
+        static var anywhereListening: OnboardingInputs { anywhere(.listening(app: "Notes", elapsed: 2.4)) }
+        static var anywhereWriting: OnboardingInputs { anywhere(.writing) }
+        static var anywhereTyped: OnboardingInputs {
+            var inputs = anywhere(.typed(app: "Notes", verified: true, hallmark: anywhereHallmark))
+            inputs.anywhereResult = .tested(seconds: anywhereLatency)
+            return inputs
+        }
+        /// A web editor that cannot be read back: landed, not verified.
+        static var anywhereUnverified: OnboardingInputs {
+            var inputs = anywhere(.typed(app: "Google Chrome", verified: false, hallmark: anywhereHallmark))
+            inputs.anywhereResult = .tested(seconds: anywhereLatency)
+            return inputs
+        }
+        /// Typing skipped, Fn through Input Monitoring: the words went to the clipboard.
+        static var anywhereCopied: OnboardingInputs {
+            var inputs = anywhere(.copied(app: "Notes"), report: report(microphone: .granted, inputMonitoring: true))
+            inputs.skipped = [.typing]
+            inputs.anywhereResult = .copied
+            return inputs
+        }
+        /// The longest message: macOS 27.3 with chosen apps only, dictating into an app not on the list.
+        static var anywhereMessage: OnboardingInputs {
+            anywhere(
+                .message(.appNotAllowed(app: "Microsoft Outlook")),
+                report: report(
+                    major: 27, minor: 3, microphone: .granted, trusted: true, allApps: false, inputMonitoring: true))
+        }
+        /// Typing and Fn skipped, so nothing hears the key in other apps.
+        static var anywhereHotkeyOff: OnboardingInputs {
+            var inputs = anywhere(.ready, report: report(microphone: .granted))
+            inputs.skipped = [.typing, .hotkey]
+            return inputs
+        }
+        static var anywhereNotNoticed: OnboardingInputs { anywhere(.notNoticed) }
+        static var anywhereMicrophoneNeeded: OnboardingInputs {
+            var inputs = anywhere(.ready, report: report(trusted: true))
+            inputs.skipped = [.microphone]
+            return inputs
+        }
+        static var anywhereWaitingForModel: OnboardingInputs {
+            var inputs = anywhere(.ready, ledger: downloading)
+            inputs.anywhereWait = .downloading
+            return inputs
+        }
+
+        /// The real guide panel in its Any app mode, showing what the step's state gives it.
+        static func anywherePanel(_ inputs: OnboardingInputs) -> NSWindow {
+            let panel = SettingsGuidePanel(anchorWindow: nil)
+            if let content = OnboardingModel.makeState(inputs).anywherePanel {
+                panel.showAnywhere(content, backToHalo: {})
+            }
+            return panel
+        }
+
+        /// The chosen microphone is not connected, so Automatic's device captures and the line names the missing one.
+        static var microphoneDeviceMissing: OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted)) {
+                $0.microphoneCheck = .heard
+                $0.environment = builtInOnly
+                $0.microphone = .device(uid: "USBMicrophone:input")
+                $0.microphoneName = "USB Microphone"
+            }
+        }
+
         static var complete: OnboardingInputs {
-            inputs(.complete, granted, ledger: ready) { $0.fastestTest = latency }
+            inputs(.complete, granted, ledger: ready) {
+                $0.fastestTest = latency
+                $0.anywhereResult = .tested(seconds: anywhereLatency)
+            }
         }
         static var completeClipboardOnly: OnboardingInputs {
             inputs(.complete, report(microphone: .granted), ledger: ready) {
                 $0.skipped = [.typing, .hotkey]
                 $0.fastestTest = latency
+            }
+        }
+        /// Typing skipped and the Any app step copied instead of typing.
+        static var completeCopied: OnboardingInputs {
+            inputs(.complete, report(microphone: .granted, inputMonitoring: true), ledger: ready) {
+                $0.skipped = [.typing]
+                $0.fastestTest = latency
+                $0.anywhereResult = .copied
             }
         }
 

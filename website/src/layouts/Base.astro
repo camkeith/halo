@@ -1,0 +1,54 @@
+---
+// Every page's document and head (add-website D34): metadata from SITE_URL and site.ts, the two
+// theme colors from tokens.json, the icons, the Archivo preload and the shared nav and footer.
+// No script: pages without an island load no JavaScript (D31).
+import '../styles/site.css';
+import archivo from '../assets/fonts/archivo.woff2?url';
+import tokens from '../../../Design/System/tokens.json';
+import Nav from '../components/Nav.astro';
+import Footer from '../components/Footer.astro';
+import { description, type Page } from '../site';
+
+interface Props {
+  title: string;
+  page: Page;
+}
+
+const { title, page } = Astro.props;
+const site = Astro.site;
+if (!site) throw new Error('site is not set (SITE_URL)');
+const notFound = page === 'notFound';
+const canonical = notFound ? undefined : new URL(Astro.url.pathname, site).href;
+const text = description(page);
+const ogImage = new URL('og.png', site).href;
+const ground = tokens.color.ground;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={text} />
+    {notFound && <meta name="robots" content="noindex" />}
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={text} />
+    <meta property="og:type" content="website" />
+    {canonical && <meta property="og:url" content={canonical} />}
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:alt" content="Halo: the gold mark and wordmark on stone" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:description" content={text} />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content={ground.light} />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content={ground.dark} />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" href={archivo} as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <Nav />
+    <slot />
+    <Footer />
+  </body>
+</html>

@@ -292,7 +292,10 @@ public final class TextInserter {
             if wait { await clock.sleep(for: Self.readBackInterval) }
             wait = true
             last = await accessibility.readBack(token: token)
-            if let last, landed(last) { return .verified }
+            // A field that already ended with the text, and did not change, is not proof the
+            // write or paste landed. Calling it verified restores the clipboard at once, under
+            // a Command-V the app has not handled, and it skips the paste fallback.
+            if let last, landed(last), last != before { return .verified }
         } while clock.now - start < window
         guard let last, let before else { return .unverified }
         return last == before ? .failed : .unverified
