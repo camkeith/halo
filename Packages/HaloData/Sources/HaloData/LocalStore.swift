@@ -53,7 +53,8 @@ public enum SubjectKind: String, Sendable {
 /// The encrypted library. Only `Halo.app` constructs this. The database key stays in this actor.
 public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
-    private static let migrationDigest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
+    private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
+    private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -63,6 +64,8 @@ public actor LocalStore {
     private var pool: DatabasePool?
     private var databaseKey: Data?
     private var audioKey: Data?
+    private var derivedHandlers: [any DerivedDataHandler] = []
+    private var journalHandlerReady = false
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
@@ -125,6 +128,87 @@ public actor LocalStore {
         }
     }
 
+    /// Writes one change set for a title change, a body change, or both. Body text stays on the versions.
+    /// `runs` nil keeps unchanged taint and labels new units by author. An empty list claims first-party.
+    @discardableResult
+    public func commitNote(
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil,
+        runs: [TaintRun]? = nil, at time: Date
+    ) async throws -> String {
+        try await exclusive {
+            try await self.commitNoteNow(
+                id: id, title: title, body: body, author: author, turnID: turnID, runs: runs, at: time)
+        }
+    }
+
+    /// Clears one UTF-16 span to first-party and writes a `marked-own` version. An agent author writes nothing.
+    @discardableResult
+    public func markNoteAsOwn(id: String, start: Int, end: Int, author: ChangeAuthor = .owner, at time: Date)
+        async throws -> String
+    {
+        try await exclusive {
+            try await self.markNoteAsOwnNow(id: id, start: start, end: end, author: author, at: time)
+        }
+    }
+
+    /// Reverts one available change set against the current note. Expired, tombstone, and undone write nothing.
+    @discardableResult
+    public func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
+        try await exclusive {
+            try await self.undoChangeSetNow(id: id, at: time)
+        }
+    }
+
+    /// Undoes every available change set with this turn id, newest first. An unknown turn returns an empty list.
+    public func undoTurn(id: String, at time: Date) async throws -> [UndoResult] {
+        try await exclusive {
+            try await self.undoTurnNow(id: id, at: time)
+        }
+    }
+
+    /// Moves a note to Trash. Search hides it. The body stays readable until purge.
+    public func trashNote(id: String, at time: Date) async throws {
+        try await exclusive {
+            try await self.trashNoteNow(id: id, at: time)
+        }
+    }
+
+    /// Returns a trashed note to search. A missing note is not recreated.
+    public func restoreNote(id: String, at time: Date) async throws {
+        try await exclusive {
+            try await self.restoreNoteNow(id: id, at: time)
+        }
+    }
+
+    /// Purges the note and its versions now. An agent pin does not keep them.
+    public func deleteNoteNow(id: String) async throws {
+        try await exclusive {
+            try await self.purgeNoteNow(id: id)
+        }
+    }
+
+    /// Drops every non-current version. The current body stays. A change set that pointed at a removed version
+    /// becomes a tombstone, so Undo skips it.
+    public func removeNoteHistory(id: String) async throws {
+        try await exclusive {
+            try await self.removeNoteHistoryNow(id: id)
+        }
+    }
+
+    /// Appends a handler. Open registers the journal handler. Later calls run after that handler.
+    public func registerDerivedData(_ handler: any DerivedDataHandler) {
+        derivedHandlers.append(handler)
+    }
+
+    /// The change set's sentence, from its template key and the note's live title.
+    public func changeMessage(id: String) async throws -> String {
+        try await exclusive {
+            try await self.read { db in
+                try ChangeJournal.message(db, changeSetID: id)
+            }
+        }
+    }
+
     public func deleteDictation(id: String) async throws {
         try await exclusive {
             try await self.deleteDictationNow(id: id)
@@ -165,6 +249,33 @@ public actor LocalStore {
         }
     }
 
+    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes.
+    @discardableResult
+    public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
+        try await exclusive {
+            try await self.thinNow(at: instant, capBytes: capBytes)
+        }
+    }
+
+    /// The storage report at the production cap. Does not delete versions.
+    public func storageReport() async throws -> StorageReport {
+        try await exclusive {
+            try await self.read { db in
+                try HistoryThinning.report(
+                    db, at: StoreTime.string(from: Date()), capBytes: HistoryThinning.defaultCap)
+            }
+        }
+    }
+
+    /// The note body as of `instant`, from versions only. A trashed note still reads. A purged note does not.
+    public func noteText(id: String, asOf instant: Date) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try HistoryThinning.noteText(db, noteID: id, asOf: StoreTime.string(from: instant))
+            }
+        }
+    }
+
     public func dictationRawText(id: String) async throws -> String? {
         try await exclusive {
             try await self.read { db in
@@ -189,6 +300,20 @@ public actor LocalStore {
         }
     }
 
+    /// Taint runs on the current version. An empty list means the whole body is first-party.
+    public func noteTaintRuns(id: String) async throws -> [TaintRun] {
+        try await exclusive {
+            try await self.read { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidJournal }
+                let versionID: String? = row["current_version_id"]
+                return try TaintRuns.load(db, versionID: versionID)
+            }
+        }
+    }
+
     public func recordingCount(subject: SubjectKind, subjectID: String) async throws -> Int {
         try await exclusive {
             try await self.read { db in
@@ -205,6 +330,44 @@ public actor LocalStore {
         try await exclusive {
             try await self.read { db in
                 try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+            }
+        }
+    }
+
+    /// Writes one note version for `body` at `createdAt` and points `current_version_id` at it.
+    @discardableResult
+    func writeNoteVersion(noteID: String, body: String, createdAt: Date) async throws -> String {
+        let stamp = StoreTime.string(from: createdAt)
+        return try await exclusive {
+            try await self.write { db in
+                try SectionManifest.insertVersion(db, noteID: noteID, body: body, createdAt: stamp)
+            }
+        }
+    }
+
+    /// The body stored by `versionID`, rebuilt from its sections.
+    func noteVersionBody(id versionID: String) async throws -> String {
+        try await exclusive {
+            try await self.read { db in
+                try SectionManifest.body(db, versionID: versionID)
+            }
+        }
+    }
+
+    /// Drops every version of the note. The note row stays. Unreferenced blobs go with the cascade.
+    func purgeNoteVersions(noteID: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
+            }
+        }
+    }
+
+    /// One baseline version for each note that has none. A second call inserts nothing.
+    func backfillBaselineVersions() async throws {
+        try await exclusive {
+            try await self.write { db in
+                try SectionManifest.backfill(db)
             }
         }
     }
@@ -275,14 +438,75 @@ public actor LocalStore {
     }
 
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
-        let id = Self.newID()
-        try await write { db in
-            try db.execute(
-                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
-                arguments: [id, StoreTime.string(from: createdAt), title, body]
-            )
+        let stamp = StoreTime.string(from: createdAt)
+        return try await write { db in
+            try ChangeJournal.createNote(db, title: title, body: body, createdAt: stamp)
         }
-        return id
+    }
+
+    private func commitNoteNow(
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, runs: [TaintRun]?,
+        at time: Date
+    ) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.commit(
+                db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
+                createdAt: stamp)
+        }
+    }
+
+    private func markNoteAsOwnNow(id: String, start: Int, end: Int, author: ChangeAuthor, at time: Date) async throws
+        -> String
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.markOwn(db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+        }
+    }
+
+    private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp)
+        }
+    }
+
+    private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp)
+        }
+    }
+
+    private func trashNoteNow(id: String, at time: Date) async throws {
+        let stamp = StoreTime.string(from: time)
+        try await write { db in
+            try ChangeJournal.trash(db, noteID: id, createdAt: stamp)
+        }
+    }
+
+    private func restoreNoteNow(id: String, at time: Date) async throws {
+        let stamp = StoreTime.string(from: time)
+        try await write { db in
+            try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
+        }
+    }
+
+    private func purgeNoteNow(id: String) async throws {
+        let handlers = derivedHandlers
+        try await write { db in
+            try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+        }
+        try await requireFullTruncate()
+    }
+
+    private func removeNoteHistoryNow(id: String) async throws {
+        let handlers = derivedHandlers
+        try await write { db in
+            try ChangeJournal.removeHistory(db, noteID: id, handlers: handlers)
+        }
+        try await requireFullTruncate()
     }
 
     private func deleteDictationNow(id: String) async throws {
@@ -323,7 +547,7 @@ public actor LocalStore {
             sql = """
                 SELECT note.id FROM note
                 JOIN note_fts ON note.rowid = note_fts.rowid
-                WHERE note_fts MATCH ?
+                WHERE note_fts MATCH ? AND note.trashed_at IS NULL
                 """
         }
         do {
@@ -431,9 +655,23 @@ public actor LocalStore {
         return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
     }
 
+    private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
+        let cap = capBytes ?? HistoryThinning.defaultCap
+        let outcome = try await write { db in
+            try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+        }
+        let overCap = outcome.report.overCap ? "1" : "0"
+        let line = "thin dropped=\(outcome.dropped) pinned=\(outcome.pinnedVersions) overCap=\(overCap)"
+        HaloLog.store.notice("\(line, privacy: .public)")
+        return outcome.report
+    }
+
     private func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        let handlers = derivedHandlers
+        // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
+        let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let paths = try await write { db -> [String] in
             let dictationIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM dictation WHERE expires_at <= ?", arguments: [stamp])
@@ -470,6 +708,14 @@ public actor LocalStore {
                     """,
                 arguments: [stamp]
             )
+            let trashedNotes = try String.fetchAll(
+                db,
+                sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                arguments: [trashCutoff]
+            )
+            for noteID in trashedNotes {
+                try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
+            }
             return paths
         }
         try await requireFullTruncate()
@@ -523,7 +769,9 @@ public actor LocalStore {
             try await keys.saveRecoverySecret(secret)
             HaloLog.store.notice("recovery sealed")
         }
+        registerJournalHandler()
         try await retainNow(at: Date())
+        _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
         // Unlink only after the truncate. A committed delete whose checkpoint did not finish
         // can still hold a wrapped file key in a freed page or the WAL.
@@ -597,20 +845,28 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
-        let sql = try migrationSQL()
-        let digest = SHA256.hash(data: Data(sql.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard digest == Self.migrationDigest else { throw StoreError.cipherMismatch }
+        let v1 = try migrationSQL(name: "v1")
+        let v2 = try migrationSQL(name: "v2")
+        let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest else {
+            throw StoreError.cipherMismatch
+        }
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
-            try db.execute(sql: sql)
+            try db.execute(sql: v1)
+        }
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: v2)
+            try SectionManifest.backfill(db)
         }
         try migrator.migrate(pool)
     }
 
-    private func migrationSQL() throws -> String {
+    private func migrationSQL(name: String) throws -> String {
         guard
-            let url = Bundle.module.url(forResource: "v1", withExtension: "sql", subdirectory: "Migrations")
-                ?? Bundle.module.url(forResource: "v1", withExtension: "sql")
+            let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
+                ?? Bundle.module.url(forResource: name, withExtension: "sql")
         else { throw StoreError.fileSystem }
         return try String(contentsOf: url, encoding: .utf8)
     }
@@ -629,18 +885,36 @@ public actor LocalStore {
         }
     }
 
-    private func requireFullTruncate() async throws {
+    /// The journal handler has to be registered before retention, so a due trash purge drops versions.
+    private func registerJournalHandler() {
+        if journalHandlerReady { return }
+        derivedHandlers.append(JournalDerivedData())
+        journalHandlerReady = true
+    }
+
+    private func truncateCheckpoint() async throws -> (walFrameCount: Int, checkpointedFrameCount: Int) {
         guard let pool else { throw StoreError.notOpen }
-        let counts: (Int, Int)
         do {
-            counts = try await pool.barrierWriteWithoutTransaction { db -> (Int, Int) in
-                let result = try db.checkpoint(.truncate)
-                return (result.walFrameCount, result.checkpointedFrameCount)
+            return try await pool.barrierWriteWithoutTransaction { db in
+                try db.checkpoint(.truncate)
             }
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             throw StoreError.checkpointIncomplete
         }
-        guard counts.0 == 0, counts.1 == 0 else { throw StoreError.checkpointIncomplete }
+    }
+
+    private func requireFullTruncate() async throws {
+        let counts = try await truncateCheckpoint()
+        guard counts.walFrameCount == 0, counts.checkpointedFrameCount == 0 else {
+            throw StoreError.checkpointIncomplete
+        }
+    }
+
+    /// Runs `wal_checkpoint(TRUNCATE)` and returns both frame counts. Tests read them after a purge.
+    func walTruncateCounts() async throws -> (walFrameCount: Int, checkpointedFrameCount: Int) {
+        try await exclusive {
+            try await self.truncateCheckpoint()
+        }
     }
 
     private func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {

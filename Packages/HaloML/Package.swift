@@ -39,5 +39,10 @@ let package = Package(
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
+        .testTarget(
+            name: "HaloLLMEngineTests",
+            dependencies: ["HaloLLMEngine"],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
     ]
 )

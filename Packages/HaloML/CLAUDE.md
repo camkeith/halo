@@ -1,6 +1,6 @@
 # HaloML
 
-The only package with machine-learning dependencies. It confines MLX to `HaloLLM.xpc` and FluidAudio to `HaloSpeech.xpc`, so neither ever reaches the app process. `HaloSpeechEngine` is the speech engine behind `HaloSpeech.xpc` (add-speech-service): Parakeet Ultra through FluidAudio on the CPU and Neural Engine, Parakeet TDT v2 as the English fallback, and Apple `SpeechTranscriber` as the zero-download fallback. `HaloLLMEngine` is still a link stub. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md) and `openspec/changes/add-speech-service/design.md`.
+The only package with machine-learning dependencies. It confines MLX to `HaloLLM.xpc` and FluidAudio to `HaloSpeech.xpc`, so neither ever reaches the app process. `HaloSpeechEngine` is the speech engine behind `HaloSpeech.xpc` (add-speech-service): Parakeet Ultra through FluidAudio on the CPU and Neural Engine, Parakeet TDT v2 as the English fallback, and Apple `SpeechTranscriber` as the zero-download fallback. `HaloLLMEngine` still only links MLX, plus a `ModelManager` admission queue for the planned one-resident LLM. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md) and `openspec/changes/add-speech-service/design.md`.
 
 ## Manifest
 
@@ -9,7 +9,7 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 - Products and targets:
   - `HaloLLMEngine` depends on product `MLX`.
   - `HaloSpeechEngine` depends on products `HaloCore` and `FluidAudio`.
-  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore` and `FluidAudio`. `HaloLLMEngine` has no tests.
+  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore` and `FluidAudio`. `HaloLLMEngineTests` depends on `HaloLLMEngine` only (no MLX load in those tests).
 - Resolved pins are committed in `Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. `Packages/*/Package.resolved` is gitignored.
 - FluidAudio 0.18.5 also exports a top-level `ModelRegistry`: a file that imports both modules writes `HaloCore.ModelRegistry`.
 
@@ -18,10 +18,11 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 | Target | File | Content |
 |---|---|---|
 | `HaloLLMEngine` | `Sources/HaloLLMEngine/MLXLink.swift` | `import MLX` only, so MLX and its Metal library link into `HaloLLM.xpc` |
-| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechEngine.swift` | `SpeechEngine` (actor): engine states, `prepare()`, `startLoadsIfNeeded()`, `prewarm(language:)`, `beginSession(language:)`. Loads nothing in `init`; the first speech-interface message starts the loads, Ultra then v2, one at a time; after the first ready model it begins one XPC transaction so the model stays resident. Signposts `modelLoad` and `prewarm` |
-| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechServiceResponder.swift` | `SpeechServiceResponder`, the `@objc` object `HaloSpeech.xpc` exports for `HaloSpeechServiceXPC`: one open session, appends in order, `finishSession` in the `finalPass` signpost. `ping` never starts a load |
+| `HaloLLMEngine` | `Sources/HaloLLMEngine/ModelManager.swift` | `ModelManager` (actor) and `LLMRequestKind` (`interactive`, `background`): one job at a time on the planned resident LLM; queued interactive work preempts queued background |
+| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechEngine.swift` | `SpeechEngine` (actor): engine states, `prepare()`, `startLoadsIfNeeded()`, `prewarm(language:)`, `beginSession(language:kind:)`. Loads nothing in `init`; the first speech-interface message starts the loads, Ultra then v2, one at a time; after the first ready model it begins one XPC transaction so the model stays resident. Signposts `modelLoad` and `prewarm` |
+| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechServiceResponder.swift` | `SpeechServiceResponder`, the `@objc` object `HaloSpeech.xpc` exports for `HaloSpeechServiceXPC`: concurrent sessions by id (dictation and Always-on), appends in order per session, `finishSession` in the `finalPass` signpost. `ping` never starts a load |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/SpeechRouting.swift` | `SpeechRouting`: only the Apple locale per language and the FluidAudio language hint (none for fr, ja, zh). The engine table lives in `HaloCore` (`SpeechServiceStatus.engine(for:ultra:v2:appleLanguages:)`, add-permissions-onboarding D3), and `SpeechEngine` calls it |
-| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/AneScheduler.swift` | `AneScheduler` (actor) and `AneJobKind` (`dictationFinal`, `background`): one Core ML job at a time, finals before background jobs, background dropped when busy or inside the 2 s `residencyWindow` |
+| `HaloSpeechEngine` | `Sources/HaloSpeechEngine/AneScheduler.swift` | `AneScheduler` (actor) and `AneJobKind` (`dictationFinal`, `alwaysOnLive`, `alwaysOnPost`, `background`): one Core ML job at a time; dictation finals before Always-on live before Always-on post before background; background dropped when busy or inside the 2 s `residencyWindow` |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/DictationSession.swift` | internal Parakeet session: batch up to 15 s (240,000 samples), promoted to a sliding window beyond; while in batch mode each append asks for a re-warm (at `.userInitiated`, none once `finishSession` has arrived), which the scheduler runs at most once per 2 s window (D6) |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/ParakeetBackend.swift` | `ParakeetBackend`: `configuration()` (`.cpuAndNeuralEngine`), `asrVersion(for:)` (`.ultra` or `.v2`, never `.v3`), `liveLoader`; re-verifies the install directory with `ModelVerifier` before every load and rejects an unlisted `CtcHead.mlmodelc`; the only file that calls FluidAudio's ASR API |
 | `HaloSpeechEngine` | `Sources/HaloSpeechEngine/AppleSpeechBackend.swift` | `AppleSpeechBackend`: `SpeechTranscriber` for locales whose asset is already installed; never downloads or reserves an asset |
@@ -32,7 +33,7 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 
 ## Tests
 
-`Tests/HaloSpeechEngineTests/` (Swift Testing, fakes in `Fakes.swift`): `RoutingTests`, `AneSchedulerTests`, `DictationSessionTests`, `SpeechEngineTests`, `SpeechServiceResponderTests`, `SpeechLibraryLoggingTests`, `LinkTests`. They need no model, no network and no Apple speech asset, and run only through `make test` (the scheme lists `HaloML/HaloSpeechEngineTests`), never `swift test`.
+`Tests/HaloSpeechEngineTests/` (Swift Testing, fakes in `Fakes.swift`): `RoutingTests`, `AneSchedulerTests`, `DictationSessionTests`, `SpeechEngineTests`, `SpeechServiceResponderTests`, `SpeechLibraryLoggingTests`, `LinkTests`. They need no model, no network and no Apple speech asset, and run only through `make test` (the scheme lists `HaloML/HaloSpeechEngineTests`), never `swift test`. `Tests/HaloLLMEngineTests/ModelManagerTests.swift` covers the admission queue (also through `make test`).
 
 The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` (xcodebuild passes `TEST_RUNNER_`-prefixed variables to the test process without the prefix). It reads the installed store, never writes or downloads, and synthesizes its audio with `/usr/bin/say` into a temporary directory. CI never sets the variable.
 
@@ -64,5 +65,5 @@ Build HaloML only through Xcode: `make build` (then `make smoke` on that product
 - (planned) CTC keyword boosting (`add-personalization`).
 - (planned) The s1-mini cleanup model on a source-built llama.cpp CPU library (`add-dictation-cleanup`).
 - (planned) Warm-child Core ML compile and cache watching (add-speech-service design.md open question 3).
-- (planned) `HaloLLMEngine`: `ModelManager` on mlx-swift-lm, tier detection, admission control and shedding (`add-llm-service`).
+- (planned) `HaloLLMEngine` on mlx-swift-lm: tier detection, model load/swap, shedding (`add-llm-service`). `ModelManager` admission already exists.
 - (planned) Toolchain upgrade to Xcode 27.2 with mlx-swift 0.33.x and FluidAudio traits declared in a local manifest (`upgrade-toolchain-xcode-27`).

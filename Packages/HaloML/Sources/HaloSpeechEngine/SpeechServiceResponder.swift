@@ -5,12 +5,13 @@ import os
 /// The object `HaloSpeech.xpc` exports (add-speech-service D2). NSXPC delivers one connection's messages in order,
 /// one at a time, so session bookkeeping happens synchronously in each callback under a lock and only model work is
 /// asynchronous: appends reach the session in the order sent, and a finish sees every append sent before it.
+/// Dictation and always-on may be open together; each `SpeechSessionKind` holds at most one session.
 public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Sendable {
     private typealias Opened = Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError>
 
-    /// The one open session.
     private struct OpenSession: Sendable {
         let id: String
+        let kind: SpeechSessionKind
         let language: DictationLanguage
         let audio: AsyncStream<[Float]>.Continuation
         /// Opens the engine's session, feeds it every chunk in order, and returns it once the stream ends.
@@ -29,9 +30,15 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
+    private struct Table: Sendable {
+        var byID: [String: OpenSession] = [:]
+        /// The open session id for each kind (at most one per kind).
+        var byKind: [SpeechSessionKind: String] = [:]
+    }
+
     private let ping: PingResponder
     private let engine: SpeechEngine
-    private let open = OSAllocatedUnfairLock<OpenSession?>(initialState: nil)
+    private let open = OSAllocatedUnfairLock<Table>(initialState: Table())
 
     public init(ping: PingResponder, engine: SpeechEngine) {
         self.ping = ping
@@ -68,13 +75,18 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let (audio, input) = AsyncStream<[Float]>.makeStream()
         let finishing = OSAllocatedUnfairLock(initialState: false)
         // Registered before the consumer can reply, so anything the client sends after the reply finds the session.
-        let replaced = open.withLock { open in
-            let replaced = open
+        let replaced = open.withLock { table -> OpenSession? in
+            var replaced: OpenSession?
+            if let oldID = table.byKind[request.kind], let old = table.byID[oldID] {
+                table.byID[oldID] = nil
+                table.byKind[request.kind] = nil
+                replaced = old
+            }
             let consumer = Task<Opened, Never>(priority: .userInitiated) {
                 await engine.startLoadsIfNeeded()
                 let opened = await engine.beginSession(
-                    language: request.language, finishing: { finishing.withLock { $0 } },
-                    preferred: request.preferredEngine)
+                    language: request.language, kind: request.kind,
+                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine)
                 switch opened {
                 case .success((let id, let session)):
                     Self.send(SessionStartOutcome.started(id), to: reply)
@@ -84,9 +96,11 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                 }
                 return opened
             }
-            open = OpenSession(
-                id: request.sessionID.uuidString, language: request.language, audio: input, consumer: consumer,
-                finishing: finishing)
+            let session = OpenSession(
+                id: request.sessionID.uuidString, kind: request.kind, language: request.language, audio: input,
+                consumer: consumer, finishing: finishing)
+            table.byID[session.id] = session
+            table.byKind[request.kind] = session.id
             return replaced
         }
         replaced?.cancel()
@@ -94,22 +108,27 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
 
     public func appendAudio(sessionID: String, samples: Data) {
         let chunk = try? SpeechAudioFormat.samples(from: samples)
-        open.withLock { open in
-            guard open?.id == sessionID else { return }
+        open.withLock { table in
+            guard var session = table.byID[sessionID] else { return }
             guard let chunk else {
-                open?.invalid = true
+                session.invalid = true
+                table.byID[sessionID] = session
                 return
             }
-            open?.samples += chunk.count
-            open?.audio.yield(chunk)
+            session.samples += chunk.count
+            session.audio.yield(chunk)
+            table.byID[sessionID] = session
         }
     }
 
     public func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
         let received = ContinuousClock.now
-        let finished = open.withLock { open in
-            guard let session = open, session.id == sessionID else { return nil as OpenSession? }
-            open = nil
+        let finished = open.withLock { table -> OpenSession? in
+            guard let session = table.byID[sessionID] else { return nil }
+            table.byID[sessionID] = nil
+            if table.byKind[session.kind] == sessionID {
+                table.byKind[session.kind] = nil
+            }
             return session
         }
         guard let finished else {
@@ -167,9 +186,12 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
     }
 
     public func cancelSession(sessionID: String) {
-        let cancelled = open.withLock { open in
-            guard let session = open, session.id == sessionID else { return nil as OpenSession? }
-            open = nil
+        let cancelled = open.withLock { table -> OpenSession? in
+            guard let session = table.byID[sessionID] else { return nil }
+            table.byID[sessionID] = nil
+            if table.byKind[session.kind] == sessionID {
+                table.byKind[session.kind] = nil
+            }
             return session
         }
         cancelled?.cancel()
