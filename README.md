@@ -28,13 +28,14 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
   - **Try it**: hold Fn (or Control and Option, or the on-screen button) in the onboarding window, say something, and Halo writes it on your Mac with the engine's name and the measured time from the end of speech to text. It needs only the Microphone permission. Holding Fn in other apps arrives with `add-dictation`.
   - Closing the window keeps your place; the menu bar item's "Finish Setting Up Halo…" or a Dock click resumes it.
 - Health checks at launch, on wake and when Halo becomes active. **Help › Halo Diagnostics** (also in the menu bar item) lists each permission with its regime and scope, the Fn and Globe key settings, secure input, clipboard access, the code signature, the models and the speech engine, each with what it means and one fix. Copy Report copies a plain-text report of codes and states, with no transcript, audio, file paths or names. When something Halo needs stops working after setup, the menu bar item leads with "Halo Needs Attention".
+- An encrypted library on this Mac. Halo keeps dictations, meetings, notes and audio in one SQLCipher database under `~/Library/Application Support/<bundle id>/HaloData.noindex`. The key stays in the login keychain and never leaves the app. Audio is sealed in one-second frames, and deleting a recording destroys the key that opens it. A Debug launch with `-HaloSeedStore YES` writes one known row and one silent second so the file can be checked without a history screen. History, library views and the recovery screen are not built. Losing the login keychain before that screen exists loses the library, because the secret has not been shown.
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
 ## Planned features
 
 ### Dictation (planned)
 
-- Push-to-talk (hold Fn), hands-free lock (double-tap Fn), toggle mode, and an always-on mode that only writes into Halo notes.
+- Push-to-talk (hold Fn), hands-free lock (double-tap Fn) and toggle mode. The separate, opt-in background recording source is proposed for the local library.
 - **Pause and resume** in the middle of a dictation, without breaking the sentence.
 - A small floating bar (and, on Macs with a notch, a notch island) that shows listening, processing, inserted and error states, with Pause and Hide. Hide for an hour, until next launch, or while you present.
 - Text inserted into the app you were typing in, with your clipboard restored afterwards. If Halo cannot type somewhere, the text is copied and kept in History, and "paste last" puts it back.
@@ -65,7 +66,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 Halo is designed so your voice and your words never leave your Mac.
 
 - Speech recognition runs on your Mac today, in the `HaloSpeech` service, which never downloads anything and never writes what you said to a log. Cleanup, summaries, the assistant and search are planned to run on your Mac too. There is no account, no cloud processing and no telemetry.
-- The library is planned to be encrypted on disk (SQLCipher, with the key in the macOS keychain), and deleting a recording destroys its key.
+- The library is encrypted on disk (SQLCipher, with the key in the macOS login keychain), and deleting a recording destroys its key. The recovery screen is not built yet. Until it is, the recovery secret stays in the login keychain and is not shown, so losing that keychain loses the library.
 - The only planned network traffic is downloading models you choose, update checks you can turn off, tools you connect yourself, a separate model server you enable (Halo cannot verify where it runs), and remote images or links in notes that load only when you click them. An Offline switch blocks all of it, including those clicks.
 - Today the only network traffic is the model download you start in onboarding (Get Started, or Download in the model list later), or that a developer starts with a launch argument (below), sent to `huggingface.co` without any token. Halo makes no other request. The microphone runs only while the onboarding Microphone or Try it step is on screen, and the test audio and its text stay in memory and are never written to disk or a log.
 - Halo reads the text around your cursor once per dictation, only when you allow it, and does not keep it. It never takes screenshots and never records the screen.
@@ -136,6 +137,15 @@ log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "
 ```
 
 Models go to `~/Library/Application Support/io.github.camkeith.halo/Models` (interim; they move to the app group container in a later change), excluded from Time Machine. An interrupted download resumes when you run the command again, and every launch re-checks the installed files. Release builds have no such argument. To remove the models, quit Halo and delete that folder.
+
+To write one encrypted library row and one silent second of audio (Debug builds only; Release builds have no such argument):
+
+```sh
+open build/DerivedData/Build/Products/Debug/Halo.app --args -HaloSeedStore YES
+log stream --predicate 'subsystem == "io.github.camkeith.halo" AND category == "store"'
+```
+
+The log line `store opened` names the cipher and the cache cap. It does not name the marker text. The database is under `~/Library/Application Support/io.github.camkeith.halo.dev/HaloData.noindex`. Quit without granting a permission if onboarding appears.
 
 To download Parakeet v2, the optional English fallback (464 MB), in a Debug build:
 
@@ -242,6 +252,8 @@ It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `w
 | [12](docs/research/12-rust-asr-audio.md) | Rust ASR and audio stacks |
 | [13](docs/research/13-notch-island.md) | Notch island |
 | [14](docs/research/14-second-brain.md) | Second brain: notes, history, temporal graph and the writing agent |
+| [15](docs/research/15-always-on-timeline.md) | Proposed always-on source, timeline, forgetting and future connected devices |
+| [16](docs/research/16-model-selection.md) | Proposed Settings and Ask model selection, qualification and discovery |
 
 Follow-up studies (`docs/research/gap-*.md`) cover macOS 27.3 permissions, the cleanup model, agent and summary quality, process layout, real meeting audio, data protection, model qualification, MCP hosting, memory budgets, dependency integration, the context graph, personalization, text insertion, long dictation, Command Mode, languages and external access. The synthesis indexes all of them.
 

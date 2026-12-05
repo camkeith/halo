@@ -1,0 +1,30 @@
+/// Failures of the local store. The case name is the only text that may be logged.
+public enum StoreError: Error, Equatable, Sendable {
+    case fileSystem
+    case cipherMismatch
+    case wrongKey
+    case plaintextDatabase
+    case recoveryRequired
+    case wrongRecoverySecret
+    case invalidQuery
+    case checkpointIncomplete
+    case invalidAudio
+    case invalidPath
+    case notOpen
+
+    var reason: String {
+        switch self {
+        case .fileSystem: "fileSystem"
+        case .cipherMismatch: "cipherMismatch"
+        case .wrongKey: "wrongKey"
+        case .plaintextDatabase: "plaintextDatabase"
+        case .recoveryRequired: "recoveryRequired"
+        case .wrongRecoverySecret: "wrongRecoverySecret"
+        case .invalidQuery: "invalidQuery"
+        case .checkpointIncomplete: "checkpointIncomplete"
+        case .invalidAudio: "invalidAudio"
+        case .invalidPath: "invalidPath"
+        case .notOpen: "notOpen"
+        }
+    }
+}
