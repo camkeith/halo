@@ -1,7 +1,7 @@
 # Terms of Service
 Effective date: 2026-12-04
 
-Halo is not yet available. These terms describe the Halo app as it is designed to work when it is released, and this website as it works today.
+These terms cover this build of Halo and this website. This build stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch.
 
 ## Agreement and scope
 
@@ -11,7 +11,7 @@ How Halo handles your data is described in the [Privacy Policy](privacy.md), whi
 
 ## What Halo is
 
-Halo is a Mac app for system-wide dictation, meeting notes, Markdown notes, a knowledge graph of the people, projects and decisions in them, and Ask, an agent that answers questions about your library and can make changes for you. Halo runs on your Mac, with models that run on your Mac unless you choose an external engine. Halo is not yet available; until it is, this website describes it.
+This build of Halo is a Mac app for system-wide dictation. It runs on your Mac. It stores dictation settings in UserDefaults and keeps the last transcript in memory. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
 
 ## Eligibility
 
@@ -31,21 +31,21 @@ Halo runs machine learning models made by others, each under its own license, an
 - **Parakeet TDT 0.6B v2** by NVIDIA, with the Core ML conversion by FluidInference, under the Creative Commons Attribution 4.0 license (CC BY 4.0).
 - **"S1-mini" by "Superwhisper"**, a derivative of Qwen3-0.6B by Alibaba Cloud, under the Apache License 2.0 with an additional term that "S1-mini" by "Superwhisper" is always identified by that name.
 
-Other models Halo downloads, including the models it uses for custom vocabulary, voice detection, meeting speakers, notes, Ask and search, and any model you find in Halo's model browser, are under the licenses shown on their model pages. You are responsible for following those licenses.
+A model browser is not in this build. Models for custom vocabulary, voice detection, meeting speakers, notes, Ask and search are not in this build.
 
 Halo also includes software components from other projects, each under its own license; their notices are included with the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
 
 ## AI output can be wrong
 
-Transcripts, cleaned-up dictations, summaries, decisions, next steps, citations, suggestions in the knowledge graph and answers from Ask are produced by models and can be wrong or incomplete. A citation shows where an answer came from; it does not prove the answer is right. Check anything that matters before you rely on it.
+A transcript can be wrong or incomplete. Cleanup, summaries, citations and answers from Ask are not in this build. Check a transcript before you rely on it.
 
 ## Recording and consent
 
-Halo can record your microphone and the audio of a call. Before you record a meeting or a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
+This build uses the microphone for dictation and does not record the audio of a call. It does not keep the dictation audio. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
 
 ## Agent actions
 
-You decide what Ask may do. Changes Ask makes inside Halo are recorded, and you can undo them while their history is kept, as the Privacy Policy describes; deleting something for good also removes the ability to undo changes to it. Actions that reach outside Halo, such as changes to your calendars and contacts or actions sent through tools you connect, may not be fully reversible; for example, undoing a calendar change cannot recall an invitation already sent. You are responsible for the actions you allow, including their effects outside your Mac. Review what Ask proposes before you allow it.
+Ask is not in this build. This build does not change your calendars, contacts or notes, and it keeps no record of such changes.
 
 ## Acceptable use
 
@@ -62,11 +62,11 @@ What you record, dictate and write in Halo stays yours. We claim no rights in it
 
 ## Updates and changes to the app
 
-We may update Halo to fix problems, improve it, or add, change or remove features. Halo can check for updates as described in the [Privacy Policy](privacy.md#what-leaves-your-mac), and you can turn update checks off.
+We may update Halo to fix problems, improve it, or add, change or remove features. This build does not check for updates. There is no update check to turn off, and no Offline switch. See [What leaves your Mac](privacy.md#what-leaves-your-mac) in the Privacy Policy.
 
 ## No warranty
 
-To the extent the law allows, Halo and this website are provided "as is" and "as available", without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep backups and keep your recovery key safe.
+To the extent the law allows, Halo and this website are provided "as is" and "as available", without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep copies of anything you cannot lose. This build writes a recovery file beside the encrypted library, and it has no recovery-key screen.
 
 ## Limitation of liability
 

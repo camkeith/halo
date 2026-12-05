@@ -7,7 +7,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Development preview.** Halo now includes local system-wide dictation, model downloads, guided setup and diagnostics. Real-app insertion and latency checks are still in progress. See [the implementation checklist](openspec/changes/add-dictation/tasks.md) and [the product roadmap](docs/research/00-synthesis.md).
+> **Development preview.** Halo now includes local system-wide dictation, a floating bar that shows listening, writing, ready and paused, model downloads, guided setup and diagnostics. The notch island is still planned. Real-app insertion and latency checks are still in progress. See [the implementation checklist](openspec/changes/add-dictation/tasks.md) and [the product roadmap](docs/research/00-synthesis.md).
 
 ## What exists today
 
@@ -31,6 +31,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 - Halo writes directly to supported native fields and pastes in other apps. It checks the result when the focused field permits read-back. Clipboard restoration depends on clipboard access, size and whether another app changed the clipboard. A focus change can leave the transcript waiting for Paste Last.
 - **Settings › Dictation** lets you choose the key, shortcuts, language and microphone, with a live level meter. **Settings › General** controls opening Halo at login.
 - Health checks at launch, on wake and when Halo becomes active. **Help › Halo Diagnostics** (also in the menu bar item) lists each permission with its regime and scope, the Fn and Globe key settings, secure input, clipboard access, the code signature, the models and the speech engine, each with what it means and one fix. Copy Report copies a plain-text report of codes and states, with no transcript, audio, file paths or names. When something Halo needs stops working after setup, the menu bar item leads with "Halo Needs Attention".
+- A floating bar while you dictate. It does not take focus. Listening fills an hourglass from the bottom as you speak. Writing shows a dark hourglass with one gold streak. When the text lands, the lower half fills and the mark turns once. Paused freezes and shows a pause badge. Pause is on the bar; Hide for an hour, until next launch, or while you present is still planned.
 - An encrypted library on this Mac. Halo keeps dictations, meetings, notes and audio in one SQLCipher database under `~/Library/Application Support/<bundle id>/HaloData.noindex`. The key stays in the login keychain and never leaves the app. Audio is sealed in one-second frames, and deleting a recording destroys the key that opens it. Halo stores note history and Undo with each note, including Trash retention and Delete now. The notes UI, the Trash view, and the recovery screen are not built. A Debug launch with `-HaloSeedStore YES` writes one known row and one silent second so the file can be checked without a history screen. Losing the login keychain before the recovery screen exists loses the library, because the secret has not been shown.
 - Build, lint, test and docs checks through `make`, and GitHub Actions CI.
 
@@ -38,8 +39,8 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 
 ### Dictation (planned)
 
-- Always-on capture is proposed as a separate Recording, Paused and Off source for the local library, not a dictation mode.
-- A small floating bar (and, on Macs with a notch, a notch island) that shows listening, processing, inserted and error states, with Pause and Hide. Hide for an hour, until next launch, or while you present.
+- Always-on capture: the separate, opt-in background recording source proposed for the local library. It is not a dictation mode. See [always-on capture and time views](docs/research/15-always-on-timeline.md).
+- On Macs with a notch, a notch island in place of the floating bar for some states. Hide for an hour, until next launch, or while you present. Dragging the bar is still planned.
 - Cleanup that removes filler words, handles "scratch that" and "actually", formats spoken punctuation and lists, and matches casing and spacing to the text around the cursor. Terminals and code editors skip the cleanup model and get rule-based cleanup only.
 - A personal dictionary, corrections Halo learns from, and snippets.
 - History of every dictation, with the raw transcript, the cleaned text, audio replay and retry.
@@ -93,7 +94,9 @@ Halo will pick models for your Mac's memory. Planned defaults:
 | 32 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
 | 48 GB or more | Parakeet Ultra | s1-mini | Qwen3.6-35B-A3B |
 
-Models download on first run and are never bundled with the app. Model credits and licenses will be listed in the app's About window; for example, the cleanup model is "S1-mini by Superwhisper" (Apache-2.0).
+Models download on first run and are never bundled with the app. About lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
+
+Halo › Settings… has General, Dictation, Models, Privacy, Advanced and About. Models lists the speech and cleanup models on this Mac, with size, revision and a SHA-256 hallmark once the files check out. Privacy Policy and Terms open inside Halo. A button that leaves the Mac, such as View source on GitHub, opens in your browser and says so. Welcome says that continuing agrees to the Terms.
 
 ## Build from source
 
@@ -192,7 +195,7 @@ TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
 
 The Debug file-transcription harness accepts `-HaloTranscribeInsert YES` with `-HaloTranscribeInsertBundle <expected bundle id>` to exercise insertion into a dedicated test document. The package harness runs as `swift run --package-path Packages/HaloPlatform insbench <command>`. Use `layouts` to inspect paste-key mappings or `fixture` to create a disposable target for insertion tests.
 
-Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (the main window, every onboarding step and state, the guide panels, Settings and Diagnostics: 134 PNGs), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state (`key=panel` for the guide panel, which never becomes key by design), and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
+Window snapshots (Debug): `make snapshots` builds Debug and writes `build/snapshots/<window>-light.png` and `build/snapshots/<window>-dark.png` for every registered window (the main window, every onboarding step and state, the guide panels, Settings, Diagnostics, the Privacy Policy, the Terms and the floating bar: 158 PNGs), rendered as macOS composites them, glass included. It captures only Halo's own windows and needs no Screen Recording permission. Each appearance is set on the window, not the system. A snapshot shows one key state and none of the system accessibility settings, hover states or the desktop behind the window. The underlying argument is `-HaloSnapshotWindows <absolute folder>`. The target launches the app through LaunchServices so its windows are key (active glass, colored traffic lights, graphite selection), prints each file's `key=` state (`key=panel` for a non-activating panel (the Settings guide and the floating bar), which never becomes key by design), and fails if any window was not key or the run did not finish; run it again without switching apps. Snapshots have no window shadow; outside the rounded corners is transparent. Pixels are sRGB, so they compare directly with the design tokens. Capture needs an awake, unlocked GUI session. Release builds have none of it.
 
 Other targets:
 

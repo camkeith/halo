@@ -27,7 +27,22 @@
                 })
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
-            let window = SettingsWindowController.makeWindow(general: general, dictation: dictation)
+            let alwaysOn = AlwaysOnSettingsView(
+                state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
+                actions: AlwaysOnSettingsActions())
+            let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
+            let privacy = PrivacySettingsView(state: privacyState, actions: PrivacySettingsActions())
+            let advanced = AdvancedSettingsView(actions: AdvancedSettingsActions())
+            let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
+            let window = SettingsWindowController.makeWindow(tabs: [
+                .init(label: "General", symbol: "gearshape", view: AnyView(general)),
+                .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
+                .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
+                .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
+                .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
+                .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
+                .init(label: "About", symbol: "info.circle", view: AnyView(about)),
+            ])
             if startsAtBottom { scrollToEnd(window) }
             return window
         }
@@ -53,10 +68,54 @@
         }
 
         /// The window on its General tab.
-        static func generalWindow() -> NSWindow {
+        static func generalWindow() -> NSWindow { paneWindow(0) }
+
+        static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
+        static func modelsWindow() -> NSWindow { paneWindow(3) }
+        static func privacyWindow() -> NSWindow { paneWindow(4) }
+        static func advancedWindow() -> NSWindow { paneWindow(5) }
+        static func aboutWindow() -> NSWindow { paneWindow(6) }
+
+        private static func paneWindow(_ index: Int) -> NSWindow {
             let window = SettingsFixtures.window(dictation)
-            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
+        }
+
+        static var modelsState: ModelsSettingsViewState {
+            func model(
+                _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
+                phase: ModelsSettingsInput.Phase
+            ) -> ModelsSettingsInput.Model {
+                ModelsSettingsInput.Model(
+                    id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
+                    revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
+                    inUse: inUse, phase: phase)
+            }
+            return ModelsSettingsViewState.make(
+                ModelsSettingsInput(
+                    chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
+                    choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
+                    routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                    models: [
+                        model(
+                            ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
+                            required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                        model(
+                            ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
+                            inUse: false, phase: .missing),
+                        model(
+                            ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
+                            required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                    ]))
+        }
+
+        static var privacyState: PrivacySettingsViewState {
+            PrivacyPaneBuilder.state(OnboardingFixtures.granted)
+        }
+
+        static var aboutState: AboutSettingsViewState {
+            AboutPaneBuilder.state(version: "0.1.0", build: "1")
         }
 
         // MARK: Shortcuts

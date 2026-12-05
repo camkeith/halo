@@ -60,6 +60,7 @@ function build(t: Timeline, _step: number, { replay }: { replay: boolean }) {
 export default function Hero() {
   const demo = useDemo({
     name: 'hero',
+    loop: true,
     build,
     // The hero is in view at load: it arms there, unless hydration came after the CSS fallback
     // revealed the end frame (D31 amendment, recorded in design.md).

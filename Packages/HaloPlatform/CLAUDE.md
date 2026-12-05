@@ -7,6 +7,8 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloPlatform`, targets `HaloPlatform` and `HaloPlatformTests`, plus the `insbench` executable target. Warnings are errors in all three targets.
 - Dependencies are local `HaloCore` and KeyboardShortcuts 3.1.0.
 
+`DictationSettings.speechPin` (`dictation.speechPin`) is nil for Automatic or a `SpeechEngineID`. `resetDictation()` restores the dictation defaults and leaves the login item registration alone (`add-app-settings`).
+
 ## Public types that exist today
 
 | Type | File | Role |
@@ -36,6 +38,7 @@ The controller exposes mode, session state, level and outcomes. Band levels, gat
 | `ClamshellState` | `ClamshellState.swift` |
 | `BackgroundDelivery`, `ListenerState`, `Announcer`, `MachTimebase`, `InputEnvironment`, `DictationController` | `Dictation/DictationController.swift` |
 | `DictationSettings` | `Dictation/DictationSettings.swift` |
+| `AlwaysOnAudioRetention`, `AlwaysOnSettings` | `AlwaysOn/AlwaysOnSettings.swift` |
 | `DictationMode`, `InsertionVerification`, `CopyReason`, `HoldReason`, `DictationFailure`, `DictationState`, `DictationOutcome`, `DictationSignal` | `Dictation/DictationState.swift` |
 | `DictationTranscriber` | `Dictation/DictationTranscriber.swift` |
 | `LastTranscript` | `Dictation/LastTranscript.swift` |
@@ -66,7 +69,7 @@ Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshott
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
 
-Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`. They use fake probes, synthetic buffers and fixed instants; none requests a permission, opens System Settings or starts the microphone.
+Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
 
 ## Rules
 

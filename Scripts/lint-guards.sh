@@ -74,27 +74,8 @@ report platformConfinement "$(
     grep -rnE --include='*.swift' --exclude-dir=.build "$PLATFORM_IMPORTS" Services
 )"
 
-# 9. Input safety (add-dictation D3, D8, D18): no active event tap, no Chromium accessibility switch, no TCC reset
-#    in shipping code, and no HID or session-level event posting outside the insbench harness (Halo posts to a
-#    pid with CGEventPostToPid only).
-report inputSafety "$(
-    grep -rnE --include='*.swift' --exclude-dir=.build '\.defaultTap|AXManualAccessibility|AXEnhancedUserInterface|tccutil' \
-        App Services Packages/*/Sources
-    grep -rnE --include='*.swift' --exclude-dir=.build '\.post\(tap:|CGEventPost\(' App Services Packages/*/Sources \
-        | grep -v '^Packages/HaloPlatform/Sources/insbench/'
-)"
-
-# 10. Only HaloPlatform reaches KeyboardShortcuts (add-dictation D2, D18): no Swift file outside
-#     Packages/HaloPlatform/Sources/HaloPlatform imports it, and neither project.yml nor another manifest names it.
-SHORTCUTS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?KeyboardShortcuts([.[:space:]]|$)'
-report shortcutsConfinement "$(
-    grep -rnE --include='*.swift' --exclude-dir=.build "$SHORTCUTS_IMPORTS" App AppTests Services Packages \
-        | grep -v '^Packages/HaloPlatform/Sources/HaloPlatform/'
-    grep -HnF 'KeyboardShortcuts' project.yml Packages/*/Package.swift | grep -v '^Packages/HaloPlatform/Package.swift:'
-)"
-
-# 11. Only Halo.app links the store (add-local-store D11). The vendored GRDB fork and the static SQLCipher
-#     package are the other manifests allowed to name GRDB or SQLCipher. The import patterns match guards 1, 5 and 6.
+# 9. Only Halo.app links the store (add-local-store D11). The vendored GRDB fork and the static SQLCipher
+#    package are the other manifests allowed to name GRDB or SQLCipher. The import patterns match guards 1, 5 and 6.
 GRDB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?GRDB([.[:space:]]|$)'
 HALO_DATA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloData([.[:space:]]|$)'
 report storeConfinement "$(
@@ -111,6 +92,36 @@ report storeConfinement "$(
         ! -path '*/sqlite3.c' \
         -exec grep -HnE 'link "sqlite3"|-lsqlite3' {} +
     grep -rn --include='*.swift' 'usePassphrase' Packages/HaloData/Sources
+)"
+
+# 10. Input safety (add-dictation D3, D8, D18): no active event tap, no Chromium accessibility switch, no TCC reset
+#     in shipping code, and no HID or session-level event posting outside the insbench harness (Halo posts to a
+#     pid with CGEventPostToPid only).
+report inputSafety "$(
+    grep -rnE --include='*.swift' --exclude-dir=.build '\.defaultTap|AXManualAccessibility|AXEnhancedUserInterface|tccutil' \
+        App Services Packages/*/Sources
+    grep -rnE --include='*.swift' --exclude-dir=.build '\.post\(tap:|CGEventPost\(' App Services Packages/*/Sources \
+        | grep -v '^Packages/HaloPlatform/Sources/insbench/'
+)"
+
+# 11. Only HaloPlatform reaches KeyboardShortcuts (add-dictation D2, D18): no Swift file outside
+#     Packages/HaloPlatform/Sources/HaloPlatform imports it, and neither project.yml nor another manifest names it.
+SHORTCUTS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?KeyboardShortcuts([.[:space:]]|$)'
+report shortcutsConfinement "$(
+    grep -rnE --include='*.swift' --exclude-dir=.build "$SHORTCUTS_IMPORTS" App AppTests Services Packages \
+        | grep -v '^Packages/HaloPlatform/Sources/HaloPlatform/'
+    grep -HnF 'KeyboardShortcuts' project.yml Packages/*/Package.swift | grep -v '^Packages/HaloPlatform/Package.swift:'
+)"
+
+# 12. The Privacy Policy and Terms bundled in the app are byte copies of docs/legal (add-app-settings).
+report legalCopies "$(
+    for name in privacy terms; do
+        copy="App/Resources/Legal/${name}.md"
+        source="docs/legal/${name}.md"
+        if [ ! -f "$copy" ] || [ ! -f "$source" ] || ! cmp -s "$copy" "$source"; then
+            echo "${copy}:1:"
+        fi
+    done
 )"
 
 exit $failed

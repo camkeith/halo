@@ -77,6 +77,10 @@ private struct OnboardingColumn: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, HaloTokens.Spacing.lg)
             }
+            if state.currentStep == .welcome {
+                WelcomeLegalLine(openTerms: actions.openTerms, openPrivacy: actions.openPrivacy)
+                    .padding(.top, HaloTokens.Spacing.md)
+            }
             if let doesLine = state.doesLine {
                 Text(doesLine)
                     .haloTextStyle(HaloTokens.Typography.callout)
@@ -141,6 +145,35 @@ private struct ActionsRow: View {
         .padding(.top, HaloTokens.Spacing.md)
         .padding(.bottom, HaloTokens.Spacing.xl2)
         .background(HaloTokens.Color.ground.color)
+    }
+}
+
+/// Welcome's quiet agreement line. Both links open inside Halo, so neither carries a browser arrow.
+private struct WelcomeLegalLine: View {
+    let openTerms: @MainActor () -> Void
+    let openPrivacy: @MainActor () -> Void
+
+    static let lead = "By continuing you agree to the "
+
+    /// An in-app document link: ink and an underline, never gold and never the accent.
+    private func link(_ title: String, action: @escaping @MainActor () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.borderless)
+            .underline()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(Self.lead)
+            link("Terms", action: openTerms)
+            Text(". ")
+            link("Privacy Policy", action: openPrivacy)
+            Text(".")
+        }
+        .haloTextStyle(HaloTokens.Typography.caption)
+        .foregroundStyle(HaloTokens.Color.ink2.color)
+        .tint(HaloTokens.Color.ink.color)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

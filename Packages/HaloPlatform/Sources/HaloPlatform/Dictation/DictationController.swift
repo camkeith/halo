@@ -515,7 +515,8 @@ public struct InputEnvironment: Sendable, Equatable {
         case .startCapture: startCapture()
         case .prewarm:
             let language = settings.language
-            Task { [transcriber] in await transcriber.prewarm(language) }
+            let preferred = settings.speechPin
+            Task { [transcriber] in await transcriber.prewarm(language, preferred) }
         case .beginSession(let number, let mode): beginSession(number, mode: mode)
         case .pauseCapture(let number):
             guard let session = sessions[number] else { return }
@@ -676,7 +677,8 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Begins the speech session after the previous one's reply and streams the chunks in order (D7).
     private func forward(_ session: Session, chunks: AsyncStream<[Float]>) -> Task<Bool, Never> {
         let predecessor = serviceTail
-        let request = SpeechSessionRequest(sessionID: session.id, language: session.language)
+        let request = SpeechSessionRequest(
+            sessionID: session.id, language: session.language, preferredEngine: settings.speechPin)
         return Task { [weak self, transcriber] in
             await predecessor?.value
             guard !Task.isCancelled else { return false }

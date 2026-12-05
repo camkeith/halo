@@ -6,6 +6,8 @@
 // over, Paused freezes the level in ink-3 and slides the badge on. The labels stay, secondary. The
 // island follows report 13: the shape leads, its content follows by 60 ms, no bounce; its strike
 // figure is ink-2, not gold. The rest frame is the bar Paused with the island hull at rest.
+// The strip below is interactive: each specimen is a button that parks the looping demo and shows
+// that state on the stage; Replay clears the park and loops again.
 import { useState } from 'react';
 import { useDemo } from './lib/useDemo';
 import { Glyph, latencyOf } from './lib/marks';
@@ -19,6 +21,8 @@ const WINGS_IN = 'inset(0px 56px 0px 56px round 0px 0px 14px 14px)'; // the 187 
 const WINGS_OUT = 'inset(0px 0px 0px 0px round 0px 0px 14px 14px)'; // 299 by 32
 const WARM = 600; // the model loading, shown determinately (illustrative)
 const LAPS = 2; // the demo's Writing runs two loops, so the loop is seen to close
+
+type Preview = 'warm' | 'listening' | 'paused' | 'writing' | 'meeting' | 'notice' | 'island' | null;
 
 /** The tracks of one live mark: listening stretches, writing spans and the ready turn. */
 interface Run {
@@ -176,21 +180,49 @@ function build(t: Timeline, setClock: (s: string) => void, setIsland: (s: string
   }
 }
 
+const STRIP: Array<{ id: Preview & string; label: string; caption?: string }> = [
+  { id: 'warm', label: 'Warming up' },
+  { id: 'listening', label: 'Listening', caption: 'Live while you speak' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'writing', label: 'Writing' },
+  { id: 'meeting', label: 'Recording', caption: 'Meetings stay in the bar.' },
+  { id: 'notice', label: 'Copied instead' },
+  { id: 'island', label: 'Around the notch', caption: 'Around the notch' },
+];
+
 export default function BarNotch() {
   const [clock, setClock] = useState('00:41');
   const [island, setIsland] = useState('00:01');
+  const [preview, setPreview] = useState<Preview>(null);
   const demo = useDemo({
     name: 'bar and notch',
+    loop: true,
     build: (t) => build(t, setClock, setIsland),
     onStep: (k) => {
       setClock(k === 0 ? '00:00' : '00:41');
       setIsland(k === 0 ? '00:00' : '00:01');
     },
   });
+
+  const showPreview = (id: NonNullable<Preview>) => {
+    demo.act(() => setPreview(id));
+  };
+
+  const replay = () => {
+    setPreview(null);
+    demo.playStep(1);
+  };
+
   return (
-    <div ref={demo.scope} className="demo stage-demo" data-demo="bar" data-step="1">
+    <div
+      ref={demo.scope}
+      className={`demo stage-demo${preview ? ' is-preview' : ''}`}
+      data-demo="bar"
+      data-step="1"
+      data-preview={preview ?? undefined}
+    >
       {demo.control}
-      <div className="stage" aria-hidden="true">
+      <div className="stage" aria-hidden={preview ? true : undefined}>
         <div className="stage-inner">
           <div className="island lydite">
             <span className="hull" />
@@ -232,6 +264,126 @@ export default function BarNotch() {
       <p className="stage-caption" aria-hidden="true">
         Around the notch
       </p>
+      {preview && (
+        <div className="stage-preview" aria-live="polite">
+          <div className="preview-stage">
+            <SpecimenMark id={preview} markId={`lv-p-${preview}`} />
+          </div>
+          <button type="button" className="preview-replay" onClick={replay}>
+            Replay the demonstration
+          </button>
+        </div>
+      )}
+      {demo.hydrated && (
+        <ul className="strip">
+          {STRIP.map((item) => (
+            <li key={item.id} className={`specimen${preview === item.id ? ' is-selected' : ''}`}>
+              <button
+                type="button"
+                className="specimen-btn"
+                aria-pressed={preview === item.id}
+                aria-label={`Show ${item.label} state`}
+                onClick={() => showPreview(item.id)}
+              >
+                <SpecimenMark id={item.id} markId={`lv-s-${item.id}`} />
+              </button>
+              {item.caption && <span className="spec-caption">{item.caption}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
+}
+
+function SpecimenMark({ id, markId }: { id: NonNullable<Preview>; markId: string }) {
+  switch (id) {
+    case 'warm':
+      return (
+        <span className="bar spec-warm">
+          <span className="well" aria-hidden="true">
+            <LiveMark id={markId} state="warm" />
+          </span>
+          <span className="bar-label">Warming up</span>
+        </span>
+      );
+    case 'listening':
+      return (
+        <span className="bar bar-toggle">
+          <span className="well" aria-hidden="true">
+            <LiveMark id={markId} state="listening" />
+          </span>
+          <span className="bar-label">Listening</span> <span className="bar-timer">00:07</span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="pause" />
+          </span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="hide" />
+          </span>
+        </span>
+      );
+    case 'paused':
+      return (
+        <span className="bar bar-toggle">
+          <span className="well" aria-hidden="true">
+            <LiveMark id={markId} state="paused" badge />
+          </span>
+          <span className="bar-label">Paused</span> <span className="bar-timer">00:41</span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="resume" />
+          </span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="hide" />
+          </span>
+        </span>
+      );
+    case 'writing':
+      return (
+        <span className="bar bar-toggle">
+          <span className="well" aria-hidden="true">
+            <LiveMark id={markId} state="writing" streak />
+            <i className="glyph-writing"></i>
+          </span>
+          <span className="bar-label">Writing</span>
+        </span>
+      );
+    case 'meeting':
+      return (
+        <span className="bar bar-meeting">
+          <span className="rec-dot" aria-hidden="true"></span>
+          <span className="bar-label">Recording</span> <span className="bar-timer">18:42</span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="pause" />
+          </span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="stop" />
+          </span>
+          <span className="bar-btn" aria-hidden="true">
+            <Glyph name="open" />
+          </span>
+        </span>
+      );
+    case 'notice':
+      return (
+        <span className="notice">
+          <Glyph name="warn" />
+          <span>
+            <span className="notice-title">Couldn't type here. Copied instead.</span>{' '}
+            <span className="notice-line">Cmd-V to paste</span>
+          </span>
+        </span>
+      );
+    case 'island':
+      return (
+        <span className="island-spec lydite">
+          <span className="wing-l" aria-hidden="true">
+            <LiveMark id={markId} state="listening" />
+          </span>
+          <span className="wing-r">
+            <span className="vh">Listening</span>
+            <span className="bar-timer">00:07</span>
+          </span>
+        </span>
+      );
+  }
 }

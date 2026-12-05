@@ -983,6 +983,9 @@ public struct OnboardingActions: Sendable {
     public var setLanguage: @MainActor @Sendable (String) -> Void
     /// The Microphone step's picker: a device UID, or nil for Automatic (add-dictation D12).
     public var setMicrophone: @MainActor @Sendable (String?) -> Void
+    /// Welcome's Terms and Privacy Policy, both opened inside Halo.
+    public var openTerms: @MainActor @Sendable () -> Void
+    public var openPrivacy: @MainActor @Sendable () -> Void
 
     public init(
         primary: @escaping @MainActor @Sendable () -> Void = {},
@@ -1000,7 +1003,9 @@ public struct OnboardingActions: Sendable {
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
-        setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in }
+        setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        openTerms: @escaping @MainActor @Sendable () -> Void = {},
+        openPrivacy: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -1018,6 +1023,8 @@ public struct OnboardingActions: Sendable {
         self.downloadModels = downloadModels
         self.setLanguage = setLanguage
         self.setMicrophone = setMicrophone
+        self.openTerms = openTerms
+        self.openPrivacy = openPrivacy
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.

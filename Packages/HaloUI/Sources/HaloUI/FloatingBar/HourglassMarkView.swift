@@ -1,0 +1,478 @@
+import AppKit
+import QuartzCore
+
+/// The live hourglass. Listening fills it from the bottom. Writing strokes one gold streak around the
+/// centerline. Ready fills the lower lobe and turns the ribbon halfway, once, while the fill mask stays
+/// upright. Paused freezes the mask and fades to ink-3. No shadow and no filter: gold is the ribbon, not a glow.
+final class HourglassMarkView: NSView {
+    var level: (@MainActor () -> Double)?
+    private var kind: FloatingBarKind?
+    /// True while finalizing is still showing the listening ribbon, before the streak.
+    private var holdingFill = false
+    /// The ribbon height to keep during that hold.
+    private var heldFill: CGFloat = 0
+    /// The last loudness sample the link drew. The stopped floor is never stored here.
+    private var sampledFill: CGFloat?
+    private let host = CALayer()
+    /// Ribbon geometry that turns. The fill mask is not in this layer.
+    private let turn = CALayer()
+    private let ghost = CAGradientLayer()
+    private let ghostMask = CAShapeLayer()
+    private let ink = CAShapeLayer()
+    /// Stays axis-aligned. Its mask is the lower-lobe window.
+    private let goldWindow = CALayer()
+    private let levelMask = CALayer()
+    /// The gold ribbon, turned with `turn` and clipped by `levelMask`.
+    private let goldTurn = CALayer()
+    private let gold = CAGradientLayer()
+    private let goldMask = CAShapeLayer()
+    private let streakHost = CALayer()
+    private let streakMask = CAShapeLayer()
+    private let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
+    nonisolated(unsafe) private var link: CADisplayLink?
+    private var colorsAreGold = true
+    /// Kept when the view leaves its window, so the streak can resume without another model update.
+    private var streakWanted = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        build()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit { link?.invalidate() }
+
+    override func layout() {
+        super.layout()
+        layoutLayers()
+        if holdingFill {
+            setFill(heldFill)
+        } else if case .listening = kind {
+            setFillFromLevel()
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? 2
+        for layer in allLayers {
+            layer.contentsScale = scale
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopLink()
+            stopStreak()
+        } else {
+            restoreMotion()
+        }
+        viewDidChangeBackingProperties()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors(gold: colorsAreGold)
+    }
+
+    func apply(_ model: FloatingBarModel) {
+        if host.bounds.isEmpty { layoutLayers() }
+        let previous = kind
+        let wasHolding = holdingFill
+        let hold = Self.holdsListeningFill(model)
+        if hold, !wasHolding {
+            // The link has the ribbon on screen. model.fill is the reducer's freeze, used when
+            // this view has not sampled (built during the wait).
+            heldFill = sampledFill ?? model.fill
+        }
+        holdingFill = hold
+        kind = model.kind
+        guard previous != model.kind else {
+            if case .listening = model.kind, hold != wasHolding {
+                if hold {
+                    stopLink()
+                    setFill(heldFill)
+                } else {
+                    setFillFromLevel()
+                    startLink()
+                }
+            } else if case .writing = model.kind, streakWanted != model.showStreak {
+                streakWanted = model.showStreak
+                if model.showStreak { startStreak() } else { stopStreak() }
+            }
+            return
+        }
+        switch model.kind {
+        case .listening:
+            showListening()
+        case .writing where model.showStreak:
+            showWriting()
+        case .writing:
+            showWriting(streak: false)
+        case .ready:
+            showReady()
+        case .paused:
+            showPaused()
+        case .notice, .hidden:
+            stopLink()
+            streakWanted = false
+            stopStreak()
+        }
+    }
+
+    // MARK: States
+
+    private func showListening() {
+        streakWanted = false
+        stopStreak()
+        resetTurn()
+        removeColorFades()
+        colorsAreGold = true
+        applyColors(gold: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        gold.opacity = 1
+        ink.opacity = 0
+        goldWindow.isHidden = false
+        CATransaction.commit()
+        if holdingFill {
+            stopLink()
+            setFill(heldFill)
+        } else {
+            setFillFromLevel()
+            startLink()
+        }
+    }
+
+    private func showWriting(streak: Bool = true) {
+        stopLink()
+        resetTurn()
+        removeColorFades()
+        colorsAreGold = false
+        applyColors(gold: false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = 0
+        gold.opacity = 0
+        ink.opacity = 1
+        CATransaction.commit()
+        streakWanted = streak
+        if streak { startStreak() } else { stopStreak() }
+    }
+
+    private func showReady() {
+        stopLink()
+        streakWanted = false
+        stopStreak()
+        removeColorFades()
+        colorsAreGold = true
+        applyColors(gold: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        gold.opacity = 1
+        ink.opacity = 0
+        goldWindow.isHidden = false
+        CATransaction.commit()
+        setFill(FloatingBarMotion.lowerLobeFraction)
+        playTurn()
+    }
+
+    private func showPaused() {
+        stopLink()
+        streakWanted = false
+        stopStreak()
+        fadeFillsToInk()
+    }
+
+    // MARK: Layers
+
+    private var allLayers: [CALayer] {
+        [host, turn, ghost, ghostMask, ink, goldWindow, levelMask, goldTurn, gold, goldMask, streakHost, streakMask]
+            + streaks
+    }
+
+    private func build() {
+        host.masksToBounds = false
+        turn.masksToBounds = false
+        goldWindow.masksToBounds = false
+        layer?.addSublayer(host)
+        host.addSublayer(turn)
+        let ribbon = HourglassPath.ribbon()
+        ghostMask.path = ribbon
+        ghostMask.fillRule = .nonZero
+        ghostMask.fillColor = NSColor.black.cgColor
+        ghostMask.shadowOpacity = 0
+        ghost.mask = ghostMask
+        ghost.shadowOpacity = 0
+        configureGradient(ghost)
+        turn.addSublayer(ghost)
+        ink.path = ribbon
+        ink.fillRule = .nonZero
+        ink.shadowOpacity = 0
+        turn.addSublayer(ink)
+        goldMask.path = ribbon
+        goldMask.fillRule = .nonZero
+        goldMask.fillColor = NSColor.black.cgColor
+        goldMask.shadowOpacity = 0
+        gold.mask = goldMask
+        gold.shadowOpacity = 0
+        configureGradient(gold)
+        goldWindow.mask = levelMask
+        levelMask.backgroundColor = NSColor.black.cgColor
+        goldWindow.addSublayer(goldTurn)
+        goldTurn.addSublayer(gold)
+        host.addSublayer(goldWindow)
+        streakMask.path = ribbon
+        streakMask.fillColor = NSColor.black.cgColor
+        streakMask.shadowOpacity = 0
+        streakHost.mask = streakMask
+        streakHost.isHidden = true
+        turn.addSublayer(streakHost)
+        let line = HourglassPath.centerline()
+        for shape in streaks {
+            shape.path = line
+            shape.fillColor = nil
+            shape.lineCap = .round
+            shape.lineJoin = .round
+            shape.shadowOpacity = 0
+            shape.shadowRadius = 0
+            shape.opacity = 0
+            streakHost.addSublayer(shape)
+        }
+        applyColors(gold: true)
+    }
+
+    private func layoutLayers() {
+        guard let root = layer else { return }
+        let side = HourglassSamples.canvas
+        let box = CGRect(
+            x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        let local = CGRect(x: 0, y: 0, width: side, height: side)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        place(host, in: box)
+        for sub in [turn, ghost, ghostMask, ink, goldWindow, goldTurn, gold, goldMask, streakHost, streakMask]
+            + streaks
+        {
+            place(sub, in: local)
+        }
+        root.masksToBounds = false
+        CATransaction.commit()
+    }
+
+    /// Bounds and position, not frame: frame fights a transform that is already turning.
+    private func place(_ layer: CALayer, in box: CGRect) {
+        layer.bounds = CGRect(origin: .zero, size: box.size)
+        layer.position = CGPoint(x: box.midX, y: box.midY)
+    }
+
+    private func configureGradient(_ gradient: CAGradientLayer) {
+        // Unit space is bottom-left. The first stop is the top of the ribbon (mark-light).
+        gradient.startPoint = CGPoint(x: 0.5, y: 1)
+        gradient.endPoint = CGPoint(x: 0.5, y: 0)
+    }
+
+    private func applyColors(gold useGold: Bool) {
+        let inkColor = resolve(HaloTokens.Color.ink3)
+        let colors = useGold ? markColors() : [inkColor, inkColor]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.colors = colors
+        gold.colors = colors
+        ink.fillColor = inkColor
+        let mark = resolve(HaloTokens.Color.markLight)
+        for shape in streaks {
+            shape.strokeColor = mark
+        }
+        CATransaction.commit()
+    }
+
+    private func markColors() -> [CGColor] {
+        [resolve(HaloTokens.Color.markLight), resolve(HaloTokens.Color.markShadow)]
+    }
+
+    private func resolve(_ token: ColorToken) -> CGColor {
+        var color = token.nsColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = token.nsColor
+        }
+        return color.cgColor
+    }
+
+    private func setFill(_ fill: CGFloat) {
+        let height = HourglassSamples.canvas * min(1, max(0, fill))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        levelMask.bounds = CGRect(x: 0, y: 0, width: HourglassSamples.canvas, height: height)
+        levelMask.position = CGPoint(x: HourglassSamples.canvas / 2, y: height / 2)
+        CATransaction.commit()
+    }
+
+    private func setFillFromLevel() {
+        let reading = level?() ?? FloatingBarMotion.stoppedLevelDBFS
+        // stop() and pauseInput() assign the floor at once. A live meter reaches empty through -60 first.
+        guard reading.isFinite, reading > FloatingBarMotion.stoppedLevelDBFS else { return }
+        let fill = FloatingBarReducer.fillFraction(reading)
+        sampledFill = fill
+        setFill(fill)
+    }
+
+    private func fadeFillsToInk() {
+        let inkColor = resolve(HaloTokens.Color.ink3)
+        colorsAreGold = false
+        fade(ghost, color: inkColor, opacity: Float(FloatingBarMotion.ghostOpacity))
+        fade(gold, color: inkColor, opacity: 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ink.opacity = 0
+        CATransaction.commit()
+    }
+
+    private func fade(_ gradient: CAGradientLayer, color: CGColor, opacity: Float) {
+        let colors = [color, color]
+        let colorAnim = CABasicAnimation(keyPath: "colors")
+        colorAnim.fromValue = gradient.presentation()?.colors ?? gradient.colors
+        colorAnim.toValue = colors
+        colorAnim.duration = FloatingBarMotion.pausedSettle
+        colorAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = gradient.presentation()?.opacity ?? gradient.opacity
+        fade.toValue = opacity
+        fade.duration = FloatingBarMotion.pausedSettle
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.colors = colors
+        gradient.opacity = opacity
+        CATransaction.commit()
+        gradient.add(colorAnim, forKey: "colors")
+        gradient.add(fade, forKey: "opacity")
+    }
+
+    private func removeColorFades() {
+        for gradient in [ghost, gold] {
+            gradient.removeAnimation(forKey: "colors")
+            gradient.removeAnimation(forKey: "opacity")
+        }
+    }
+
+    private func playTurn() {
+        guard turn.animation(forKey: "turn") == nil else { return }
+        let end = CATransform3DMakeRotation(FloatingBarMotion.readyTurnRadians, 0, 0, 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [turn, goldTurn] {
+            layer.add(turnAnimation(to: end), forKey: "turn")
+            layer.transform = end
+        }
+        CATransaction.commit()
+    }
+
+    private func turnAnimation(to end: CATransform3D) -> CABasicAnimation {
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = CATransform3DIdentity
+        anim.toValue = end
+        anim.duration = FloatingBarMotion.readyTurn
+        anim.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+        anim.fillMode = .forwards
+        anim.isRemovedOnCompletion = false
+        return anim
+    }
+
+    private func resetTurn() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [turn, goldTurn] {
+            layer.removeAnimation(forKey: "turn")
+            layer.transform = CATransform3DIdentity
+        }
+        CATransaction.commit()
+    }
+
+    private func startStreak() {
+        let length = max(HourglassPath.metrics().centerlineLength, 1)
+        let widths = FloatingBarMotion.streakWidths
+        let head = length * 0.16
+        let specs: [(CGFloat, CGFloat, CGFloat)] = [
+            (widths.0, head, 0),
+            (widths.1, head * 0.62, head * 0.28),
+            (widths.2, head * 0.34, head * 0.55),
+        ]
+        let mark = resolve(HaloTokens.Color.markLight)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        streakHost.isHidden = false
+        for (shape, spec) in zip(streaks, specs) {
+            shape.lineWidth = spec.0
+            let gap = max(length - spec.1, 1)
+            shape.lineDashPattern = [NSNumber(value: Double(spec.1)), NSNumber(value: Double(gap))]
+            shape.lineDashPhase = spec.2
+            shape.opacity = 1
+            shape.strokeColor = mark
+        }
+        CATransaction.commit()
+        for (shape, spec) in zip(streaks, specs) {
+            guard shape.animation(forKey: "dash") == nil else { continue }
+            let anim = CABasicAnimation(keyPath: "lineDashPhase")
+            anim.fromValue = spec.2
+            anim.toValue = spec.2 - length
+            anim.duration = FloatingBarMotion.streakLoop
+            anim.timingFunction = CAMediaTimingFunction(name: .linear)
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            shape.add(anim, forKey: "dash")
+        }
+    }
+
+    private func stopStreak() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        streakHost.isHidden = true
+        for shape in streaks {
+            shape.removeAnimation(forKey: "dash")
+            shape.opacity = 0
+        }
+        CATransaction.commit()
+    }
+
+    private func startLink() {
+        guard link == nil, !holdingFill else { return }
+        // The view's display link does not fire while the view is hidden or off any display.
+        let link = displayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    private func stopLink() {
+        link?.invalidate()
+        link = nil
+    }
+
+    /// The link keeps the view alive until `invalidate`. A link created before the view has a window
+    /// is replaced once the view is on a display, so the callback follows that display.
+    private func restoreMotion() {
+        if case .listening = kind, !holdingFill {
+            stopLink()
+            startLink()
+        }
+        if streakWanted { startStreak() }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard case .listening = kind, !holdingFill else {
+            stopLink()
+            return
+        }
+        setFillFromLevel()
+    }
+
+    private static func holdsListeningFill(_ model: FloatingBarModel) -> Bool {
+        if case .listening = model.kind, model.finalizingSince != nil { return true }
+        return false
+    }
+}
