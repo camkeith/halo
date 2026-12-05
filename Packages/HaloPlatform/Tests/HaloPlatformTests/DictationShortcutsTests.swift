@@ -1,0 +1,64 @@
+import AppKit
+import Carbon.HIToolbox
+import HaloPlatform
+import Testing
+
+/// Plain values only: no test touches a `KeyboardShortcuts.Name`, a recorder bound to one or
+/// `UserDefaults.standard` (D4).
+@MainActor
+struct DictationShortcutsTests {
+    private static let controlCommandV = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_V), carbonModifiers: UInt32(controlKey | cmdKey))
+    private static let controlCommandC = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(controlKey | cmdKey))
+    private static let controlOptionD = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(controlKey | optionKey))
+
+    private let others: [ShortcutAction: SessionHotkey] = [
+        .pasteLastTranscript: controlCommandV, .copyLastTranscript: controlCommandC,
+    ]
+
+    @Test func duplicateIsRefusedWithTheExactCopy() {
+        #expect(
+            DictationShortcuts.refusal(for: Self.controlCommandV, action: .toggleDictation, others: others)
+                == "Halo already uses this shortcut for Paste last transcript.")
+        #expect(
+            DictationShortcuts.refusal(for: Self.controlCommandC, action: .pauseDictation, others: others)
+                == "Halo already uses this shortcut for Copy last transcript.")
+    }
+
+    @Test func freeChordIsAccepted() {
+        #expect(DictationShortcuts.refusal(for: Self.controlOptionD, action: .toggleDictation, others: others) == nil)
+    }
+
+    @Test func theActionsOwnChordIsNotADuplicate() {
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.controlCommandV, action: .pasteLastTranscript,
+                others: [.pasteLastTranscript: Self.controlCommandV]) == nil)
+    }
+
+    @Test func applySetsTheMenuItemKeyEquivalent() {
+        let item = NSMenuItem(title: "Paste Last Transcript", action: nil, keyEquivalent: "")
+        DictationShortcuts.apply(MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]), to: item)
+        #expect(item.keyEquivalent == "v")
+        #expect(item.keyEquivalentModifierMask == [.control, .command])
+        DictationShortcuts.apply(nil, to: item)
+        #expect(item.keyEquivalent.isEmpty)
+        #expect(item.keyEquivalentModifierMask.isEmpty)
+    }
+
+    @Test func fixedLookupReturnsItsValues() {
+        let key = MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command])
+        let lookup = ShortcutLookup.fixed(
+            menuKeys: [.copyLastTranscript: key], chords: [.copyLastTranscript: Self.controlCommandC])
+        #expect(lookup.menuKey(.copyLastTranscript) == key)
+        #expect(lookup.chord(.copyLastTranscript) == Self.controlCommandC)
+        #expect(lookup.menuKey(.toggleDictation) == nil)
+    }
+
+    @Test func actionTitles() {
+        let titles = ["Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript"]
+        #expect(ShortcutAction.allCases.map(\.title) == titles)
+    }
+}

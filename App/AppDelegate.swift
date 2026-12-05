@@ -4,6 +4,8 @@ import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Observation
+import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindowController: MainWindowController?
@@ -12,8 +14,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
+    private var dictation: DictationWiring?
+    /// The speech service's latest status, for the status item's engine line (add-dictation D11).
+    private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
+    private var settingsWindowController: SettingsWindowController?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
@@ -35,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow: { [weak self] in self?.showMainWindow() },
             openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
             openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
-            menuWillShow: { [weak self] in self?.updateStatusItem() }
+            menuWillShow: { [weak self] in
+                self?.updateStatusItem()
+                self?.refreshSpeechStatusIfNotReady()
+            }
         )
 
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
@@ -59,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
+        let wiring = DictationWiring(monitor: monitor, speech: speech)
+        dictation = wiring
+        attachDictation(wiring)
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)
@@ -66,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mainWindow:
             showMainWindow()
         case .onboarding:
-            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech)
+            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
             onboarding.show()
         }
         updateStatusItem()
@@ -97,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Loads the installed speech models, including one installed just above (add-speech-service D11).
             do {
                 let status = try await speech.prepare()
+                speechStatus = status
+                updateDictationStatus()
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
@@ -108,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
             #if DEBUG
-                await SpeechDebugTrigger.runIfRequested(client: speech)
+                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
             #endif
         }
 
@@ -162,13 +177,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
     private func makeOnboarding(
-        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let model = OnboardingModel(
             progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
             makeCapture: { MicrophoneCapture() }, installs: installs,
-            prepare: { try await speech.prepare() }, transcriber: .live(speech))
+            prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
+            practiceNote: PracticeNote())
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
@@ -178,6 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishOnboarding() {
+        // Open at login is on by default: registered once, the first time onboarding completes (add-dictation D11).
+        if let dictation { LoginItem.live.offerOnce(dictation.settings) }
         onboardingWindowController?.close()
         onboardingWindowController = nil
         onboardingModel = nil
@@ -200,9 +218,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller =
             diagnosticsWindowController
             ?? DiagnosticsWindowController(
-                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient)
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient,
+                dictation: dictation)
         diagnosticsWindowController = controller
         controller.show()
+    }
+
+    /// Halo › Settings… and the status item's Settings… (add-dictation D11): one window, brought to the front again.
+    /// A test host has no health monitor and no dictation.
+    @objc func showSettings(_ sender: Any?) {
+        guard let healthMonitor, let dictation, let speechClient else { return }
+        let controller =
+            settingsWindowController ?? makeSettings(monitor: healthMonitor, dictation: dictation, speech: speechClient)
+        settingsWindowController = controller
+        controller.show()
+    }
+
+    private func makeSettings(
+        monitor: HealthMonitor, dictation: DictationWiring, speech: SpeechServiceClient
+    ) -> SettingsWindowController {
+        let controller = dictation.controller
+        let coordinator = resourceCoordinator
+        let ultra = ModelRegistry.parakeetUltra.id
+        return SettingsWindowController(
+            sources: SettingsWindowController.Sources(
+                settings: dictation.settings,
+                report: { monitor.report },
+                refreshHealth: { monitor.refresh() },
+                listener: { controller.listener },
+                backgroundDelivery: { controller.backgroundDelivery },
+                dictationRunning: {
+                    switch controller.state {
+                    case .listening, .paused, .finalizing: true
+                    case .idle, .inserted, .failed: false
+                    }
+                },
+                inactiveSeconds: { dictation.inactiveSeconds },
+                environment: { InputEnvironment.current() },
+                fetchSpeech: { try? await speech.prepare() },
+                ultraDownloading: {
+                    switch coordinator?.readiness[ultra] {
+                    case .downloading, .verifying: true
+                    default: false
+                    }
+                },
+                makeCapture: { MicrophoneCapture() },
+                loginItem: .live,
+                recorder: { shortcut in
+                    guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
+                    return AnyView(ShortcutRecorder(action) { [weak self] in self?.updateDictationStatus() })
+                },
+                openPane: { $0.open() },
+                requestMicrophone: { _ = await PermissionRequests.microphone() },
+                showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                downloadModels: { [weak self] in
+                    guard let self else { return }
+                    progress.downloadConsent = true
+                    onboardingInstalls?.start()
+                }))
     }
 
     /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).
@@ -213,6 +286,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
+        updateDictationStatus()
+    }
+
+    /// The status item's dictation menu commands, and its button and items following the controller (add-dictation
+    /// D11).
+    private func attachDictation(_ wiring: DictationWiring) {
+        let controller = wiring.controller
+        statusItemController?.attach(
+            StatusItemController.Actions(
+                start: { controller.startFromMenu() }, stop: { controller.stop() },
+                togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
+                copyLast: { controller.copyLast() }),
+            shortcuts: DictationShortcuts.live.lookup)
+        observeDictation()
+    }
+
+    private func observeDictation() {
+        withObservationTracking {
+            updateDictationStatus()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeDictation() }
+        }
+    }
+
+    private func updateDictationStatus() {
+        guard let dictation else { return }
+        let controller = dictation.controller
+        statusItemController?.update(
+            dictation: StatusItemController.Dictation(
+                state: controller.state, lastOutcome: controller.lastOutcome,
+                lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
+                speech: speechStatus, language: dictation.settings.language))
+    }
+
+    /// When the launch status has no engine for the dictation language (a model still loading), asks the service
+    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    private func refreshSpeechStatusIfNotReady() {
+        guard let speechClient, let dictation, let speechStatus,
+            speechStatus.engine(for: dictation.settings.language) == nil
+        else { return }
+        Task {
+            guard let status = try? await speechClient.prepare() else { return }
+            self.speechStatus = status
+            updateDictationStatus()
+        }
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).

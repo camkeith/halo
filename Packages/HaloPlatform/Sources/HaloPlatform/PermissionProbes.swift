@@ -25,6 +25,8 @@ public struct PermissionProbes: Sendable {
     /// `IsSecureEventInputEnabled()`.
     public var secureInput: @MainActor () -> Bool
     public var pasteboard: @MainActor () -> PasteboardAccess
+    /// The localized name of the app holding Secure Input, nil when unknown (add-dictation D13).
+    public var secureInputHolder: @MainActor () -> String?
 
     public init(
         microphone: @escaping @MainActor () -> MicrophoneAccess,
@@ -36,7 +38,8 @@ public struct PermissionProbes: Sendable {
         postPreflight: @escaping @MainActor () -> Bool,
         fnUsage: @escaping @MainActor () -> Int?,
         secureInput: @escaping @MainActor () -> Bool,
-        pasteboard: @escaping @MainActor () -> PasteboardAccess
+        pasteboard: @escaping @MainActor () -> PasteboardAccess,
+        secureInputHolder: @escaping @MainActor () -> String? = { nil }
     ) {
         self.microphone = microphone
         self.inputDevice = inputDevice
@@ -48,6 +51,7 @@ public struct PermissionProbes: Sendable {
         self.fnUsage = fnUsage
         self.secureInput = secureInput
         self.pasteboard = pasteboard
+        self.secureInputHolder = secureInputHolder
     }
 
     /// The system calls.
@@ -66,6 +70,7 @@ public struct PermissionProbes: Sendable {
             return CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int
         },
         secureInput: { IsSecureEventInputEnabled() },
-        pasteboard: { PasteboardAccess(NSPasteboard.general.accessBehavior) }
+        pasteboard: { PasteboardAccess(NSPasteboard.general.accessBehavior) },
+        secureInputHolder: { SecureInputHolder.currentAppName() }
     )
 }

@@ -120,9 +120,10 @@ got=$(plist "$APP" CFBundleIconName)
 [ "$got" = Halo ] || p+="CFBundleIconName '$got'; "
 report 9 app-icon "$p"
 
-# 10. Menu bar images copied byte for byte from Design/Brand, not merged into a TIFF.
+# 10. Menu bar images (plain and listening, add-dictation D18) copied byte for byte from Design/Brand, not merged
+#     into a TIFF.
 p=""
-for i in halo-menubar-18.png halo-menubar-18@2x.png; do
+for i in halo-menubar-18.png halo-menubar-18@2x.png halo-menubar-listening-18.png halo-menubar-listening-18@2x.png; do
     cmp -s "$APP/Contents/Resources/$i" "$ROOT/Design/Brand/MenuBar/$i" || p+="$i differs or is missing; "
 done
 [ ! -e "$APP/Contents/Resources/halo-menubar-18.tiff" ] || p+="halo-menubar-18.tiff exists; "

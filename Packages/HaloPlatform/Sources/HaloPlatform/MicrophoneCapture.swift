@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import Synchronization
 
 public enum MicrophoneCaptureError: Error, Sendable, Equatable {
@@ -7,18 +8,45 @@ public enum MicrophoneCaptureError: Error, Sendable, Equatable {
 }
 
 public enum MicrophoneCaptureEvent: Sendable, Equatable {
-    /// The default input changed and the tap now runs on the new device.
+    /// The input changed and the engine was rebuilt on the new format (started again when it was running).
     case deviceChanged
     /// The default input went away; capture stopped.
     case noInputDevice
 }
 
-/// The default input's level and, while recording, its audio as 16 kHz mono Float32 (design.md D10).
+/// The capture the onboarding model and the dictation controller drive (add-permissions-onboarding D10, add-dictation
+/// D6). `MicrophoneCapture` is the real one; tests pass a fake, so no test opens the microphone. Main actor, like
+/// both of its callers.
+@MainActor public protocol MicrophoneCapturing: AnyObject {
+    /// The smoothed input level in dBFS.
+    var level: Double { get }
+    /// Device changes and the loss of the input device.
+    var events: AsyncStream<MicrophoneCaptureEvent> { get }
+    /// The host time (mach ticks) of the first buffer since the last `start()`, nil until it arrives.
+    var firstBufferHostTime: UInt64? { get }
+    /// Pins the next `prepare()` or `start()` to the input with this UID; nil follows the system default input.
+    func select(deviceUID: String?)
+    /// Builds the engine and its tap without starting the input, so the microphone indicator stays off.
+    func prepare() throws
+    func start() throws
+    /// Stops the input and ends any recording.
+    func stop()
+    /// Stops the input but keeps the recording open; `start()` continues it.
+    func pauseInput()
+    /// Starts collecting 16 kHz mono chunks from the running capture, in order.
+    func beginRecording() -> AsyncStream<[Float]>
+    /// Flushes the last chunk and ends the stream.
+    func endRecording()
+}
+
+/// An input device's level and, while recording, its audio as 16 kHz mono Float32 (add-permissions-onboarding D10,
+/// add-dictation D6).
 ///
-/// The engine, converter, level and recording state live in one `Mutex` (D3 "Swift 6 shapes"). A new engine is
-/// built and started under the lock (it has no tap until then). Teardown (`removeTap`, `stop`) takes the engine
-/// out of the state first and runs without the lock, because the tap block takes the lock and `removeTap` can
-/// wait for a running tap block. The tap holds this object, so call `stop()` to release it.
+/// The engine, converter, level and recording state live in one `Mutex` (D3 "Swift 6 shapes"). An engine is built,
+/// prepared and started under the lock (it has no tap until then, and a started tap only waits for the lock).
+/// Teardown (`removeTap`, `stop`) takes the engine out of the state first and runs without the lock, because the tap
+/// block takes the lock and `removeTap` can wait for a running tap block. The tap holds this object, so call `stop()`
+/// to release it.
 public final class MicrophoneCapture: Sendable {
     /// Samples per chunk yielded while recording: 100 ms at 16 kHz.
     public static let chunkSize = 1_600
@@ -32,14 +60,20 @@ public final class MicrophoneCapture: Sendable {
         var engine: AVAudioEngine
         var converter: AVAudioConverter
         var observer: (any NSObjectProtocol)?
+        /// The device the engine was built on: the pinned device, or the default input when nothing is pinned.
+        var device: AudioObjectID?
     }
 
     private struct State {
+        /// Built and prepared; running when `running` is true.
         var parts: EngineParts?
         var running = false
+        /// The device to pin (`kAudioDevicePropertyDeviceUID`); nil follows the system default input.
+        var deviceUID: String?
         var level = MicrophoneCapture.floor
         var recording: AsyncStream<[Float]>.Continuation?
         var pending: [Float] = []
+        var firstBufferHostTime: UInt64?
     }
 
     private let state = Mutex(State())
@@ -58,12 +92,45 @@ public final class MicrophoneCapture: Sendable {
     /// The smoothed input level in dBFS, `floor` when stopped.
     public var level: Double { state.withLock { $0.level } }
 
-    /// Starts the input tap on the default device. Throws `noInputDevice` before any tap is installed when there
-    /// is no usable input. Calling it while running does nothing.
+    /// The host time (mach ticks) of the first buffer since the last `start()`, nil until it arrives (D6
+    /// `keyToAudioMs`).
+    public var firstBufferHostTime: UInt64? { state.withLock { $0.firstBufferHostTime } }
+
+    /// Pins the next `prepare()` or `start()` to the input with this UID; nil follows the system default input. A UID
+    /// that is not connected then follows the system default too. The system default input never changes (D6).
+    public func select(deviceUID: String?) {
+        state.withLock { $0.deviceUID = deviceUID }
+    }
+
+    /// Builds a new engine on the selected device, installs the tap and prepares the engine without starting it, so
+    /// the input stays off (D6). Replaces an earlier prepared engine; does nothing while running. Throws
+    /// `noInputDevice` before any tap is installed when there is no usable input.
+    public func prepare() throws {
+        if let old = state.withLock({ state -> sending EngineParts? in state.running ? nil : state.parts.take() }) {
+            Self.tearDown(old)
+        }
+        try state.withLock { state in
+            guard !state.running, state.parts == nil else { return }
+            state.parts = try makeParts(deviceUID: state.deviceUID)
+        }
+    }
+
+    /// Starts the prepared engine, preparing it first when needed. Throws `noInputDevice` before any tap is installed
+    /// when there is no usable input. Calling it while running does nothing.
     public func start() throws {
         try state.withLock { state in
             guard !state.running else { return }
-            state.parts = try makeParts()
+            if state.parts == nil { state.parts = try makeParts(deviceUID: state.deviceUID) }
+            guard let parts = state.parts else { return }
+            state.firstBufferHostTime = nil
+            do {
+                try parts.engine.start()
+            } catch {
+                // Never started, so no tap block runs and teardown cannot wait for one.
+                state.parts = nil
+                Self.tearDown(parts)
+                throw error
+            }
             state.running = true
         }
     }
@@ -73,6 +140,21 @@ public final class MicrophoneCapture: Sendable {
         endRecording()
         guard let parts = takeParts(stopping: true) else { return }
         Self.tearDown(parts)
+    }
+
+    /// Stops and tears down the engine but keeps the recording stream and its pending samples; `start()` continues
+    /// the same stream (D6 "Pause"). The converter's remaining samples join the pending ones.
+    public func pauseInput() {
+        let parts = state.withLock { state -> sending EngineParts? in
+            let parts = state.parts.take()
+            state.running = false
+            state.level = Self.floor
+            if state.recording != nil, let converter = parts?.converter {
+                state.pending += Self.flush(converter)
+            }
+            return parts
+        }
+        if let parts { Self.tearDown(parts) }
     }
 
     /// Starts collecting audio; chunks of `chunkSize` samples arrive in order. Ends any earlier recording.
@@ -102,6 +184,20 @@ public final class MicrophoneCapture: Sendable {
         }
     }
 
+    /// Adds converted samples to the recording and yields every full chunk. Testable without a microphone.
+    func append(converted samples: [Float]) {
+        state.withLock { state in Self.append(samples, to: &state) }
+    }
+
+    private static func append(_ samples: [Float], to state: inout State) {
+        guard let continuation = state.recording else { return }
+        state.pending += samples
+        while state.pending.count >= chunkSize {
+            continuation.yield(Array(state.pending.prefix(chunkSize)))
+            state.pending.removeFirst(chunkSize)
+        }
+    }
+
     // MARK: Engine
 
     /// Takes the engine parts out of the state, so `removeTap` and `stop` run without the lock.
@@ -115,52 +211,85 @@ public final class MicrophoneCapture: Sendable {
         }
     }
 
-    /// A new engine with the tap installed and running. Called with the lock held: the new engine has no tap
-    /// until here, so nothing can be waiting on the lock inside an engine call.
-    private func makeParts() throws -> sending EngineParts {
+    /// A new engine pinned to the device, with the tap installed, prepared and not started. Called with the lock
+    /// held: the new engine has no tap until here, so nothing can be waiting on the lock inside an engine call.
+    private func makeParts(deviceUID: String?) throws -> sending EngineParts {
         let engine = AVAudioEngine()
-        let converter = try installTap(on: engine)
-        do {
-            try engine.start()
-        } catch {
-            engine.inputNode.removeTap(onBus: 0)
-            throw error
-        }
+        let pinned = deviceUID.flatMap(InputDevice.objectID(uid:))
+        let converter = try installTap(on: engine, deviceID: pinned)
+        engine.prepare()
         let observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
             self?.configurationChanged()
         }
-        return EngineParts(engine: engine, converter: converter, observer: observer)
+        return EngineParts(
+            engine: engine, converter: converter, observer: observer, device: pinned ?? InputDevice.defaultInputID())
     }
 
-    /// Validates the input format and installs the level and recording tap; returns the 16 kHz converter.
-    private func installTap(on engine: AVAudioEngine) throws -> AVAudioConverter {
-        // `installTap` with a format of 0 Hz or 0 channels raises an Objective-C exception (K18).
-        guard InputDevice.current() != nil else { throw MicrophoneCaptureError.noInputDevice }
+    /// Pins the input unit, validates the format and installs the level and recording tap; returns the 16 kHz
+    /// converter.
+    private func installTap(on engine: AVAudioEngine, deviceID: AudioObjectID?) throws -> AVAudioConverter {
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        try Self.validate(sampleRate: format.sampleRate, channelCount: format.channelCount)
+        let format = try Self.pinnedFormat(
+            deviceID: deviceID,
+            hasDefaultInput: { InputDevice.defaultInputID() != nil },
+            pin: { deviceID in
+                guard let unit = input.audioUnit else { return kAudioUnitErr_Uninitialized }
+                var deviceID = deviceID
+                return AudioUnitSetProperty(
+                    unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &deviceID,
+                    UInt32(MemoryLayout<AudioObjectID>.size))
+            },
+            readFormat: { input.outputFormat(forBus: 0) })
         guard let converter = Self.makeConverter(from: format) else { throw MicrophoneCaptureError.noInputDevice }
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [self] buffer, _ in
-            process(buffer)
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [self] buffer, when in
+            process(buffer, hostTime: when.isHostTimeValid ? when.hostTime : mach_absolute_time())
         }
         return converter
     }
 
-    /// The default input changed: replace the engine with one on the new format, or report that there is no
-    /// device.
+    /// Pins `deviceID` (when given) before the format is read, then validates the format (D6, K19): pinning can
+    /// change the format, and `installTap` with a format of 0 Hz or 0 channels raises an Objective-C exception
+    /// (add-permissions-onboarding K18). Without a device to pin, the system default input must exist.
+    static func pinnedFormat(
+        deviceID: AudioObjectID?, hasDefaultInput: () -> Bool, pin: (AudioObjectID) -> OSStatus,
+        readFormat: () -> AVAudioFormat
+    ) throws -> AVAudioFormat {
+        if let deviceID {
+            guard pin(deviceID) == noErr else { throw MicrophoneCaptureError.noInputDevice }
+        } else {
+            guard hasDefaultInput() else { throw MicrophoneCaptureError.noInputDevice }
+        }
+        let format = readFormat()
+        try validate(sampleRate: format.sampleRate, channelCount: format.channelCount)
+        return format
+    }
+
+    /// The input changed: replace the engine with one on the new device and format (started again when it ran), or
+    /// report that there is no device.
     private func configurationChanged() {
+        // Pinning the input unit itself posts one configuration change (checked on macOS 26.1 in task 5.4); rebuilding
+        // for it would pin again and loop. Keep an engine that is still on its device and still in the right state.
+        let unchanged = state.withLock { state -> Bool in
+            guard let parts = state.parts else { return false }
+            let target = state.deviceUID.flatMap(InputDevice.objectID(uid:)) ?? InputDevice.defaultInputID()
+            return target == parts.device && (!state.running || parts.engine.isRunning)
+        }
+        if unchanged { return }
         guard let old = takeParts(stopping: false) else { return }
         Self.tearDown(old)
         do {
-            let restarted = try state.withLock { state -> Bool in
-                guard state.running, state.parts == nil else { return false }
-                state.parts = try makeParts()
-                state.pending = []
+            let rebuilt = try state.withLock { state -> Bool in
+                guard state.parts == nil else { return false }
+                state.parts = try makeParts(deviceUID: state.deviceUID)
+                if state.running {
+                    try state.parts?.engine.start()
+                    state.pending = []
+                }
                 return true
             }
-            if restarted { eventContinuation.yield(.deviceChanged) }
+            if rebuilt { eventContinuation.yield(.deviceChanged) }
         } catch {
             stop()
             eventContinuation.yield(.noInputDevice)
@@ -174,18 +303,17 @@ public final class MicrophoneCapture: Sendable {
     }
 
     /// The tap block (audio tap thread): update the level and, while recording, convert and yield.
-    private func process(_ buffer: AVAudioPCMBuffer) {
+    private func process(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) {
         let frames = Int(buffer.frameLength)
         let rms = buffer.floatChannelData.map { Self.rms(UnsafeBufferPointer(start: $0[0], count: frames)) } ?? 0
         let seconds = Double(frames) / buffer.format.sampleRate
         state.withLock { state in
+            // A block still in flight after `stop()` or `pauseInput()` took the engine away.
+            guard state.running, let converter = state.parts?.converter else { return }
+            if state.firstBufferHostTime == nil { state.firstBufferHostTime = hostTime }
             state.level = Self.smooth(previous: state.level, target: Self.dBFS(rms: rms), dt: seconds)
-            guard let continuation = state.recording, let converter = state.parts?.converter else { return }
-            state.pending += Self.convert(buffer, using: converter)
-            while state.pending.count >= Self.chunkSize {
-                continuation.yield(Array(state.pending.prefix(Self.chunkSize)))
-                state.pending.removeFirst(Self.chunkSize)
-            }
+            guard state.recording != nil else { return }
+            Self.append(Self.convert(buffer, using: converter), to: &state)
         }
     }
 
@@ -292,3 +420,5 @@ public final class MicrophoneCapture: Sendable {
         return buffer
     }
 }
+
+extension MicrophoneCapture: MicrophoneCapturing {}

@@ -100,9 +100,10 @@ private struct OnboardingColumn: View {
     @ViewBuilder private var stepBody: some View {
         switch state.currentStep {
         case .welcome: EmptyView()
-        case .microphone: MicrophoneStepBody(state: state)
+        case .microphone: MicrophoneStepBody(state: state, actions: actions)
         case .typing, .hotkey: PermissionStepBody(state: state, actions: actions)
         case .tryIt: TryItStepBody(state: state, actions: actions)
+        case .anywhere: AnywhereStepBody(state: state, actions: actions)
         case .complete: CompleteStepBody(rows: state.completion)
         }
     }

@@ -1,0 +1,325 @@
+import Foundation
+import HaloUI
+import Testing
+
+/// The Dictation pane's strings per state, word for word from add-dictation design.md D14.
+@Suite struct DictationSettingsViewStateTests {
+    private typealias S = DictationSettingsViewState
+
+    private static let languages = [
+        S.Language(id: "en", name: "English", beta: false), S.Language(id: "de", name: "German", beta: false),
+        S.Language(id: "pl", name: "Polish", beta: true), S.Language(id: "ja", name: "Japanese", beta: true),
+    ]
+
+    private func state(_ change: (inout S) -> Void = { _ in }) -> S {
+        var state = S(languages: Self.languages)
+        change(&state)
+        return state
+    }
+
+    @Test func statusHiddenWhenNothingNeedsAttention() {
+        #expect(state().statusRows.isEmpty)
+        #expect(
+            state {
+                $0.inactiveSeconds = 3_600
+                $0.backgroundSeen = true
+            }.statusRows.isEmpty)
+        // Something that needs the user puts Status first, with its row.
+        #expect(state { $0.microphone = .denied }.statusRows.map(\.id) == ["microphone"])
+    }
+
+    @Test func listeningOff() {
+        let rows = state {
+            $0.hotkeyReady = false
+            $0.listener = .off
+        }.statusRows
+        #expect(rows.map(\.text) == ["Holding Fn in other apps won't start dictation."])
+        #expect(rows.first?.action == .openInputMonitoring)
+        #expect(rows.first?.action?.title == "Open System Settings")
+    }
+
+    @Test func listenerFailedWhileThePermissionReadsGranted() {
+        let rows = state { $0.listener = .failed }.statusRows
+        #expect(
+            rows.map(\.text) == [
+                "Halo couldn't start its key listener, so holding Fn in other apps won't start dictation."
+            ])
+        #expect(rows.first?.action == .showDiagnostics)
+        #expect(rows.first?.action?.title == "Diagnostics…")
+        #expect(rows.first?.status == .problem)
+    }
+
+    @Test func notNoticedAfterTenMinutesInactiveWithNoDelivery() {
+        let line = "Halo hasn't noticed any keys from other apps. Input Monitoring may be off."
+        let at10 = state { $0.inactiveSeconds = 600 }.statusRows
+        #expect(at10.map(\.text) == [line])
+        #expect(at10.first?.action == .openInputMonitoring)
+        #expect(state { $0.inactiveSeconds = 540 }.statusRows.isEmpty)
+        #expect(
+            state {
+                $0.inactiveSeconds = 900
+                $0.backgroundSeen = true
+            }.statusRows.isEmpty)
+        #expect(
+            state {
+                $0.inactiveSeconds = 900
+                $0.listener = .off
+            }.statusRows.isEmpty)
+    }
+
+    @Test func microphoneNotAllowed() {
+        let denied = state { $0.microphone = .denied }.statusRows
+        #expect(denied.map(\.text) == ["Halo can't use the microphone, so dictation can't start."])
+        #expect(denied.first?.action == .openMicrophone)
+        #expect(denied.first?.action?.title == "Open System Settings")
+        #expect(state { $0.microphone = .notDetermined }.statusRows.first?.action?.title == "Allow Microphone")
+        #expect(!state { $0.microphone = .denied }.showsMeter)
+    }
+
+    @Test func typingScopes() {
+        let chosen = state { $0.typing = .chosenApps }.statusRows
+        #expect(chosen.map(\.text) == ["Halo types only into the apps you chose. In other apps it copies your words."])
+        #expect(chosen.first?.action == .openTyping)
+        let clipboard = state { $0.typing = .clipboardOnly }.statusRows
+        #expect(clipboard.map(\.text) == ["Typing into apps is off, so Halo copies your words instead."])
+        #expect(clipboard.first?.action?.title == "Open System Settings")
+    }
+
+    @Test func clipboardPolicySkip() {
+        let rows = state { $0.clipboardPolicySkip = true }.statusRows
+        #expect(
+            rows.map(\.text) == [
+                "macOS asks before apps read the clipboard, so Halo leaves your words on it after pasting."
+            ])
+        #expect(rows.first?.action == nil)
+    }
+
+    @Test func secureInputNamesTheHolderAndTheKey() {
+        let fn = state {
+            $0.secureInput = true
+            $0.secureInputApp = "1Password"
+        }.statusRows
+        #expect(
+            fn.map(\.text) == [
+                "1Password has secure input on. Holding Fn still works; Halo won't type into password fields."
+            ])
+        let command = state {
+            $0.secureInput = true
+            $0.secureInputApp = "1Password"
+            $0.key = .rightCommand
+        }.statusRows
+        #expect(
+            command.map(\.text) == [
+                "1Password has secure input on. Holding Right Command still works; Halo won't type into password fields."
+            ])
+        let unknown = state { $0.secureInput = true }.statusRows
+        #expect(unknown.first?.text.hasPrefix("An app has secure input on.") == true)
+    }
+
+    @Test func statusOrder() {
+        let rows = state {
+            $0.hotkeyReady = false
+            $0.listener = .off
+            $0.microphone = .denied
+            $0.typing = .chosenApps
+            $0.clipboardPolicySkip = true
+            $0.secureInput = true
+        }.statusRows
+        #expect(rows.map(\.id) == ["hotkey", "microphone", "typing", "clipboard", "secureInput"])
+    }
+
+    @Test func shortcutStrings() {
+        let fn = state()
+        #expect(S.keyTitle == "Hold to dictate")
+        #expect(S.Key.allCases.map(\.pickerTitle) == ["Fn (Globe)", "Right Option", "Right Command"])
+        #expect(fn.keyBehaviorTitle == "Fn key")
+        #expect(
+            S.KeyBehavior.allCases.map(\.title) == [
+                "Hold to talk, double-tap to lock", "Tap to start, tap again to stop",
+            ])
+        #expect(S.controlOptionTitle == "Control and Option also start dictation")
+        #expect(
+            S.controlOptionFootnote
+                == "For keyboards without Fn. Off while VoiceOver runs, because VoiceOver uses these keys.")
+        #expect(S.keySpaceTitle == "Fn + Space locks hands-free")
+        #expect(
+            S.Shortcut.allCases.map(\.title) == [
+                "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
+            ])
+        #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
+        #expect(S.cancelTitle == "Cancel")
+        #expect(S.cancelValue == "Esc, while dictating")
+        #expect(state { $0.key = .rightCommand }.keyBehaviorTitle == "Right Command key")
+    }
+
+    @Test func fnSpaceRowOnlyForFn() {
+        #expect(state().showsKeySpace)
+        #expect(!state { $0.key = .rightOption }.showsKeySpace)
+        #expect(!state { $0.key = .rightCommand }.showsKeySpace)
+    }
+
+    @Test func globeLine() {
+        #expect(state().globeLine == nil)
+        let emoji = state { $0.globeKey = .emojiAndSymbols }
+        #expect(emoji.globeLine == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo.")
+        #expect(S.openKeyboardSettingsTitle == "Open Keyboard Settings")
+        #expect(
+            state {
+                $0.globeKey = .emojiAndSymbols
+                $0.key = .rightOption
+            }.globeLine == nil)
+    }
+
+    @Test func languageStrings() {
+        #expect(S.languageTitle == "Language")
+        #expect(S.betaTitle == "Beta")
+        #expect(S.languageFooter == "Halo writes in the language you choose. It doesn't guess.")
+        #expect(state().fullLanguages.map(\.id) == ["en", "de"])
+        #expect(state().betaLanguages.map(\.id) == ["pl", "ja"])
+        #expect(state().languageLine == nil)
+    }
+
+    @Test func betaLanguage() {
+        #expect(state { $0.language = "pl" }.languageLine == "Beta: Halo hasn't measured its accuracy in Polish yet.")
+    }
+
+    @Test func japaneseWithItsAppleLocaleMissing() {
+        let japanese = state {
+            $0.language = "ja"
+            $0.languageAvailability = .appleLocaleMissing
+        }
+        #expect(
+            japanese.languageLine
+                == "Japanese needs Apple's on-device speech model for Japanese, which isn't on this Mac yet.")
+        #expect(!japanese.showsDownloadModels)
+    }
+
+    @Test func notDownloadedAndLoading() {
+        let missing = state {
+            $0.language = "de"
+            $0.languageAvailability = .notDownloaded(downloading: false)
+        }
+        #expect(missing.languageLine == "German needs Parakeet Ultra, which isn't downloaded yet.")
+        #expect(missing.showsDownloadModels)
+        #expect(S.downloadModelsTitle == "Download Models")
+        let downloading = state {
+            $0.language = "de"
+            $0.languageAvailability = .notDownloaded(downloading: true)
+        }
+        #expect(downloading.languageLine == missing.languageLine)
+        #expect(!downloading.showsDownloadModels)
+        let loading = state {
+            $0.language = "pl"
+            $0.languageAvailability = .loading
+        }
+        #expect(loading.languageLine == "Parakeet Ultra is starting on this Mac. Polish works when it's ready.")
+    }
+
+    @Test func microphoneStrings() {
+        let devices = [
+            S.Device(id: "usb", name: "Shure MV7"), S.Device(id: "built-in", name: "MacBook Pro Microphone"),
+            S.Device(id: "krisp", name: "Krisp Microphone", other: true),
+        ]
+        let automatic = state {
+            $0.devices = devices
+            $0.automaticDevice = "MacBook Pro Microphone"
+        }
+        #expect(S.microphoneTitle == "Microphone")
+        #expect(S.otherDevicesTitle == "Other Devices")
+        #expect(automatic.automaticTitle == "Automatic (MacBook Pro Microphone)")
+        #expect(automatic.selectedTitle == "Automatic (MacBook Pro Microphone)")
+        #expect(automatic.mainDevices.map(\.id) == ["usb", "built-in"])
+        #expect(automatic.otherDevices.map(\.id) == ["krisp"])
+        #expect(automatic.microphoneLine == nil)
+        #expect(automatic.showsMeter)
+        #expect(
+            state {
+                $0.devices = devices
+                $0.selectedDevice = "usb"
+            }.selectedTitle == "Shure MV7")
+        #expect(state().automaticTitle == "Automatic")
+        #expect(
+            S.microphoneFooter
+                == "Automatic uses your Mac's input, but switches to the built-in mic when a Bluetooth headset is the "
+                + "input, so the headset keeps full audio quality.")
+    }
+
+    @Test func missingDevice() {
+        let missing = state {
+            $0.selectedDevice = "usb"
+            $0.deviceNote = .missing(device: "Shure MV7")
+        }
+        #expect(missing.microphoneLine == "Shure MV7 isn't connected. Halo uses Automatic until it's back.")
+        #expect(missing.selectedTitle == "Shure MV7")
+    }
+
+    @Test func bluetoothAvoided() {
+        let line = state { $0.deviceNote = .avoidedBluetooth(device: "AirPods Pro") }.microphoneLine
+        #expect(
+            line == "Halo uses the built-in mic while AirPods Pro is connected, so your audio stays at full quality.")
+    }
+
+    @Test func lidClosed() {
+        let line = state { $0.deviceNote = .lidClosed(device: "AirPods Pro") }.microphoneLine
+        #expect(line == "Your Mac's lid is closed, so Halo uses AirPods Pro.")
+    }
+
+    @Test func virtualDefaultAvoided() {
+        let line = state { $0.deviceNote = .avoidedVirtual(device: "BlackHole 2ch") }.microphoneLine
+        #expect(line == "Halo doesn't pick virtual devices like BlackHole 2ch on its own.")
+    }
+
+    @Test func noPlaceholderOrEmDash() {
+        let dash = "\u{2014}"
+        var states: [S] = [state()]
+        states.append(
+            state {
+                $0.hotkeyReady = false
+                $0.microphone = .denied
+                $0.typing = .clipboardOnly
+                $0.clipboardPolicySkip = true
+                $0.secureInput = true
+                $0.globeKey = .startDictation
+                $0.language = "pl"
+                $0.deviceNote = .lidClosed(device: "Shure MV7")
+            })
+        for value in states {
+            let strings =
+                value.statusRows.map(\.text)
+                + [value.globeLine, value.languageLine, value.microphoneLine].compactMap {
+                    $0
+                }
+            for text in strings {
+                #expect(!text.contains(dash))
+                #expect(!text.localizedCaseInsensitiveContains("todo"))
+                #expect(!text.localizedCaseInsensitiveContains("lorem"))
+            }
+        }
+    }
+}
+
+/// The General pane's login item row (D11, D14).
+@Suite struct GeneralSettingsViewStateTests {
+    private typealias S = GeneralSettingsViewState
+
+    @Test func on() {
+        let state = S(loginItem: .enabled)
+        #expect(state.openAtLogin)
+        #expect(state.approvalLine == nil)
+        #expect(S.openAtLoginTitle == "Open Halo at login")
+        #expect(S.footer == "Your dictation keys work only while Halo is running.")
+    }
+
+    @Test func off() {
+        #expect(!S(loginItem: .notRegistered).openAtLogin)
+        #expect(!S(loginItem: .notFound).openAtLogin)
+        #expect(S(loginItem: .notRegistered).approvalLine == nil)
+    }
+
+    @Test func requiresApproval() {
+        let state = S(loginItem: .requiresApproval)
+        #expect(state.openAtLogin)
+        #expect(state.approvalLine == "macOS needs your approval in Login Items.")
+        #expect(S.openLoginItemsTitle == "Open Login Items Settings")
+    }
+}

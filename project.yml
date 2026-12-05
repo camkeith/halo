@@ -55,6 +55,10 @@ targets:
         buildPhase: resources
       - path: Design/Brand/MenuBar/halo-menubar-18@2x.png
         buildPhase: resources
+      - path: Design/Brand/MenuBar/halo-menubar-listening-18.png
+        buildPhase: resources
+      - path: Design/Brand/MenuBar/halo-menubar-listening-18@2x.png
+        buildPhase: resources
     dependencies:
       - package: HaloCore
       - package: HaloUI
@@ -158,6 +162,7 @@ schemes:
         - package: HaloPlatform/HaloPlatformTests
         - package: HaloData/HaloDataTests
         - package: HaloML/HaloSpeechEngineTests
+        - package: HaloML/HaloLLMEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
       environmentVariables:
         HF_TOKEN: halo-test-token

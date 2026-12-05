@@ -118,6 +118,24 @@ import Testing
         await client.cancelSession(sessionID: second)
     }
 
+    @Test func dictationAndAlwaysOnCanRunTogether() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let dictation = UUID()
+        let alwaysOn = UUID()
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: dictation, language: .en, kind: .dictation))
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: alwaysOn, language: .en, kind: .alwaysOn))
+        let chunk = [Float](repeating: 0.25, count: 160)
+        await client.appendAudio(sessionID: dictation, samples: chunk)
+        await client.appendAudio(sessionID: alwaysOn, samples: chunk)
+        let dictationText = try await client.finishSession(sessionID: dictation)
+        let alwaysOnText = try await client.finishSession(sessionID: alwaysOn)
+        #expect(dictationText.text == Self.fakeText(chunk))
+        #expect(alwaysOnText.text == Self.fakeText(chunk))
+    }
+
     @Test func emptyAppleSessionReturnsEmptyTextWithoutFinishing() async throws {
         defer { tearDown() }
         let (id, engine) = try await begin(.ja)

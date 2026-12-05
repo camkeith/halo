@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// The Microphone step's body (design.md D10): the permission row; after the grant the input device, the
-/// Bluetooth notice, the live meter and "Heard you" or the no-sound line; before it, the written path when the
+/// microphone picker (add-dictation D12), the device or Bluetooth notice, the live meter and "Heard you" or the no-sound line; before it, the written path when the
 /// step opens Settings.
 struct MicrophoneStepBody: View {
     let state: OnboardingViewState
+    let actions: OnboardingActions
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -23,6 +24,10 @@ struct MicrophoneStepBody: View {
                                 .foregroundStyle(HaloTokens.Color.ink.color)
                                 .lineLimit(1)
                         }
+                    }
+                    if state.showsMicrophonePicker {
+                        MicrophonePicker(choice: state.microphoneChoice, select: actions.setMicrophone)
+                            .haloTextStyle(HaloTokens.Typography.callout)
                     }
                     if let bluetooth = state.bluetoothLine {
                         Text(bluetooth)

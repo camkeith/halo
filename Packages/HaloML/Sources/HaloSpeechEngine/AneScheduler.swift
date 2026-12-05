@@ -1,24 +1,28 @@
 import HaloCore
 
-/// The classes of Core ML work on the Parakeet models (add-speech-service D7). Meeting classes arrive with
-/// `add-meeting-capture`.
+/// The classes of Core ML work on the Parakeet models (add-speech-service D7; always-on kinds from D32).
 public enum AneJobKind: Sendable {
     /// Batch finals, a promoted session's `finish()`, load-time warm-up.
     case dictationFinal
+    /// Sliding-window hops while an always-on stretch is open (9 s hop keeps Ultra resident).
+    case alwaysOnLive
+    /// Diarization and SoundAnalysis after an always-on stretch closes.
+    case alwaysOnPost
     /// Prewarm and re-warm.
     case background
 
     var priority: TaskPriority {
         switch self {
         case .dictationFinal: .userInitiated
-        case .background: .utility
+        case .alwaysOnLive, .background: .utility
+        case .alwaysOnPost: .background
         }
     }
 }
 
 /// The one place Halo submits Core ML work for the Parakeet models (D7). One job runs at a time; queued finals run
-/// before queued background jobs, in arrival order; a background job is dropped, never queued, when any job is running
-/// or queued or when its engine was used inside the residency window (D6).
+/// before always-on live, then post and background, in arrival order within a class; a background job is dropped,
+/// never queued, when any job is running or queued or when its engine was used inside the residency window (D6).
 public actor AneScheduler {
     /// A use under 2 s ago counts as warm (D6). Not the ANE's 9 to 11 s memory release: in `HaloSpeech.xpc` the
     /// encoder took 37 ms 2 to 2.8 s after its last call and 60 ms 6.5 s after (task 9.3).
@@ -38,7 +42,7 @@ public actor AneScheduler {
         lastUses[engine]
     }
 
-    /// Runs `job` after the job in flight and any finals queued before it, at the priority of `kind`.
+    /// Runs `job` after the job in flight and any higher-priority jobs queued before it, at the priority of `kind`.
     public func run<T: Sendable>(
         _ kind: AneJobKind, engine: SpeechEngineID, _ job: @escaping @Sendable () async throws -> T
     ) async throws -> T {
@@ -76,14 +80,18 @@ public actor AneScheduler {
         return true
     }
 
-    /// Records the engine's use and hands the slot to the first queued final, else the first queued job.
+    /// Records the engine's use and hands the slot to the first queued final, else always-on live, else the first
+    /// queued job.
     private func jobEnded(engine: SpeechEngineID) {
         lastUses[engine] = now()
         guard !waiting.isEmpty else {
             running = false
             return
         }
-        let index = waiting.firstIndex { $0.kind == .dictationFinal } ?? 0
+        let index =
+            waiting.firstIndex { $0.kind == .dictationFinal }
+            ?? waiting.firstIndex { $0.kind == .alwaysOnLive }
+            ?? 0
         waiting.remove(at: index).resume.resume()
     }
 }

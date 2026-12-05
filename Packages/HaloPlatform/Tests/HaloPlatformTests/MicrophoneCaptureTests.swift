@@ -60,4 +60,50 @@ struct MicrophoneCaptureTests {
             try MicrophoneCapture.validate(sampleRate: 48_000, channelCount: 1)
         }
     }
+
+    @Test func pauseKeepsPendingSamplesAndTheNextChunkContinuesThem() async {
+        let capture = MicrophoneCapture()
+        let stream = capture.beginRecording()
+        let first = (0..<1_000).map(Float.init)
+        let second = (1_000..<2_000).map(Float.init)
+        capture.append(converted: first)
+        capture.pauseInput()
+        capture.append(converted: second)
+        capture.endRecording()
+        var chunks: [[Float]] = []
+        for await chunk in stream { chunks.append(chunk) }
+        #expect(chunks.count == 2)
+        #expect(chunks.first == Array((first + second).prefix(MicrophoneCapture.chunkSize)))
+        #expect(chunks.last == Array((first + second).dropFirst(MicrophoneCapture.chunkSize)))
+    }
+
+    @Test func validateRunsAfterPinning() throws {
+        var calls: [String] = []
+        let pinned = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let format = try MicrophoneCapture.pinnedFormat(
+            deviceID: 42, hasDefaultInput: { false },
+            pin: { id in
+                calls.append("pin \(id)")
+                return noErr
+            },
+            readFormat: {
+                calls.append("read")
+                return pinned
+            })
+        #expect(calls == ["pin 42", "read"])
+        #expect(format.sampleRate == 48_000)
+    }
+
+    @Test func aFailedPinOrNoDefaultInputThrows() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        #expect(throws: MicrophoneCaptureError.noInputDevice) {
+            try MicrophoneCapture.pinnedFormat(
+                deviceID: 7, hasDefaultInput: { true }, pin: { _ in kAudioHardwareBadDeviceError },
+                readFormat: { format })
+        }
+        #expect(throws: MicrophoneCaptureError.noInputDevice) {
+            try MicrophoneCapture.pinnedFormat(
+                deviceID: nil, hasDefaultInput: { false }, pin: { _ in noErr }, readFormat: { format })
+        }
+    }
 }

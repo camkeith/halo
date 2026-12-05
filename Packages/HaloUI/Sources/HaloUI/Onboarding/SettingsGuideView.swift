@@ -67,6 +67,50 @@ public struct SettingsGuideView: View {
     }
 }
 
+/// The guide panel in its Any app mode (add-dictation design.md D12, D14): the Any app step's phase line, the
+/// hallmark after a typed dictation, and Back to Halo, which brings Halo forward from the user's own click. The
+/// App's `NSPanel` draws the shadow.
+public struct AnywhereGuideView: View {
+    private let content: AnywherePanelContent
+    private let backToHalo: @MainActor () -> Void
+
+    public init(content: AnywherePanelContent, backToHalo: @escaping @MainActor () -> Void) {
+        self.content = content
+        self.backToHalo = backToHalo
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+            Group {
+                if content.listening {
+                    ListeningLine(line: content.line, style: HaloTokens.Typography.headline)
+                } else {
+                    Text(content.line)
+                        .haloTextStyle(HaloTokens.Typography.headline)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
+            if let hallmark = content.hallmark {
+                // A full hallmark (about 300 pt) is wider than the guide's 280 pt column, so it is set compact.
+                HallmarkView(text: hallmark, compact: true)
+            }
+            HStack {
+                Spacer(minLength: 0)
+                Button(AnywherePanelContent.backToHaloTitle) { backToHalo() }
+                    .buttonStyle(HaloButtonStyle(.primary))
+            }
+        }
+        .padding(HaloTokens.Spacing.xl)
+        .frame(width: HaloTokens.Layout.settingsGuideWidth, alignment: .leading)
+        .background(
+            HaloTokens.Color.surface.color,
+            in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+        )
+    }
+}
+
 /// Numbered lines (Martian Mono numerals, SF Pro text). The closing "If Settings shows another page" note is
 /// not a step, so it is set apart without a number.
 struct GuideLinesView: View {

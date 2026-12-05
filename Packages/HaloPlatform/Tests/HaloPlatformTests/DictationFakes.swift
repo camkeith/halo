@@ -1,0 +1,485 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+import HaloCore
+import HaloPlatform
+import Synchronization
+
+/// A clock that moves only when a test advances it. A cancelled sleep returns at once and is no longer counted, so
+/// `sleepers` is the scheduled work.
+final class ManualClock: InsertionClock {
+    private struct Sleeper {
+        var deadline: Duration
+        var continuation: CheckedContinuation<Void, Never>
+    }
+
+    private struct State {
+        var now = Duration.zero
+        var sleepers: [UUID: Sleeper] = [:]
+        var cancelled: Set<UUID> = []
+    }
+
+    private let state = Mutex(State())
+
+    var now: Duration { state.withLock { $0.now } }
+    /// Sleeps waiting for the clock to move.
+    var sleepers: Int { state.withLock { $0.sleepers.count } }
+
+    func sleep(for duration: Duration) async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let immediate = state.withLock { state -> Bool in
+                    if state.cancelled.remove(id) != nil || duration <= .zero { return true }
+                    state.sleepers[id] = Sleeper(deadline: state.now + duration, continuation: continuation)
+                    return false
+                }
+                if immediate { continuation.resume() }
+            }
+        } onCancel: {
+            let sleeper = state.withLock { state -> Sleeper? in
+                if let sleeper = state.sleepers.removeValue(forKey: id) { return sleeper }
+                state.cancelled.insert(id)
+                return nil
+            }
+            sleeper?.continuation.resume()
+        }
+    }
+
+    /// Moves the clock and wakes every sleep that is due.
+    func advance(by duration: Duration) {
+        let due = state.withLock { state -> [Sleeper] in
+            state.now += duration
+            let now = state.now
+            let due = state.sleepers.filter { $0.value.deadline <= now }
+            for id in due.keys { state.sleepers[id] = nil }
+            return Array(due.values)
+        }
+        for sleeper in due { sleeper.continuation.resume() }
+    }
+}
+
+/// The key listener with a settable physical keyboard: `flags` is what `currentFlags()` reports.
+final class FakeKeySource: KeyEventSource {
+    struct Counts: Sendable, Equatable {
+        var starts = 0
+        var stops = 0
+        var keyTapStarts = 0
+        var keyTapStops = 0
+    }
+
+    let events: AsyncStream<KeyEvent>
+    private let continuation: AsyncStream<KeyEvent>.Continuation
+    private let physical = Mutex(CGEventFlags())
+    private let counter = Mutex(Counts())
+    private let refuse = Mutex(false)
+
+    init() {
+        (events, continuation) = AsyncStream.makeStream(of: KeyEvent.self)
+    }
+
+    var flags: CGEventFlags {
+        get { physical.withLock { $0 } }
+        set { physical.withLock { $0 = newValue } }
+    }
+
+    var counts: Counts { counter.withLock { $0 } }
+
+    /// The next `start()` throws, like a refused tap.
+    func refuseStart() { refuse.withLock { $0 = true } }
+
+    func send(_ event: KeyEvent) { continuation.yield(event) }
+
+    func start() throws {
+        if refuse.withLock({ $0 }) { throw KeyEventTapError.tapUnavailable }
+        counter.withLock { $0.starts += 1 }
+    }
+
+    func stop() { counter.withLock { $0.stops += 1 } }
+    func startKeyTap() { counter.withLock { $0.keyTapStarts += 1 } }
+    func stopKeyTap() { counter.withLock { $0.keyTapStops += 1 } }
+    func currentFlags() -> CGEventFlags { flags }
+}
+
+/// The session-key registration seam: what is registered, every call, and a press that fires only while registered,
+/// like Carbon.
+@MainActor
+final class FakeHotkeys: HotkeyRegistering {
+    private(set) var registered: Set<SessionHotkey> = []
+    private(set) var calls: [String] = []
+    var onPress: (@MainActor (SessionHotkey) -> Void)?
+
+    func register(_ key: SessionHotkey) -> Bool {
+        calls.append("register")
+        registered.insert(key)
+        return true
+    }
+
+    func unregister(_ key: SessionHotkey) {
+        calls.append("unregister")
+        registered.remove(key)
+    }
+
+    func press(_ key: SessionHotkey) {
+        if registered.contains(key) { onPress?(key) }
+    }
+}
+
+/// A capture whose recording yields `chunks` chunks of silence at once and stays open until it ends. It counts every
+/// method so a test can check that none ran.
+@MainActor
+final class FakeMicrophone: MicrophoneCapturing {
+    var level = -30.0
+    let events: AsyncStream<MicrophoneCaptureEvent>
+    private let eventContinuation: AsyncStream<MicrophoneCaptureEvent>.Continuation
+    var firstBufferHostTime: UInt64?
+    var chunks = 3
+    var startError: (any Error)?
+    private(set) var selected: [String?] = []
+    private(set) var prepares = 0
+    private(set) var starts = 0
+    private(set) var stops = 0
+    private(set) var pauses = 0
+    private(set) var recordings = 0
+    private(set) var running = false
+    private var recording: AsyncStream<[Float]>.Continuation?
+
+    init() {
+        (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
+    }
+
+    /// Every method call; zero means the capture was never touched.
+    var calls: Int { selected.count + prepares + starts + stops + pauses + recordings }
+
+    func select(deviceUID: String?) { selected.append(deviceUID) }
+    func prepare() throws { prepares += 1 }
+
+    func start() throws {
+        if let startError { throw startError }
+        starts += 1
+        running = true
+        if recording != nil { yieldChunks() }
+    }
+
+    func stop() {
+        stops += 1
+        running = false
+        endRecording()
+    }
+
+    func pauseInput() {
+        pauses += 1
+        running = false
+    }
+
+    func beginRecording() -> AsyncStream<[Float]> {
+        recordings += 1
+        recording?.finish()
+        let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
+        recording = continuation
+        yieldChunks()
+        return stream
+    }
+
+    func endRecording() {
+        recording?.finish()
+        recording = nil
+    }
+
+    func emit(_ event: MicrophoneCaptureEvent) {
+        running = false
+        eventContinuation.yield(event)
+    }
+
+    private func yieldChunks() {
+        for _ in 0..<chunks { recording?.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
+    }
+}
+
+/// The speech service: records calls in order, answers `text(for:)` per session (in begin order, from 1), and can
+/// hold every `finish` until `releaseFinish()`.
+final class FakeSpeech: Sendable {
+    private struct State {
+        var log: [String] = []
+        var requests: [SpeechSessionRequest] = []
+        var texts: [Int: String] = [:]
+        var defaultText = "hello there"
+        var beginError: SpeechServiceError?
+        var holdFinish = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    var log: [String] { state.withLock { $0.log } }
+    var requests: [SpeechSessionRequest] { state.withLock { $0.requests } }
+
+    func setText(_ text: String, forSession number: Int) { state.withLock { $0.texts[number] = text } }
+    func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
+    func failBegin(_ error: SpeechServiceError?) { state.withLock { $0.beginError = error } }
+    func holdFinish() { state.withLock { $0.holdFinish = true } }
+
+    func releaseFinish() {
+        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.holdFinish = false
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func count(_ prefix: String) -> Int { log.filter { $0.hasPrefix(prefix) }.count }
+
+    var transcriber: DictationTranscriber {
+        DictationTranscriber(
+            prewarm: { language in self.record("prewarm \(language.rawValue)") },
+            begin: { request in
+                try self.state.withLock { state in
+                    if let error = state.beginError { throw error }
+                    state.requests.append(request)
+                    state.log.append("begin \(state.requests.count)")
+                }
+                return .ultra
+            },
+            append: { _, _ in },
+            finish: { id in
+                let number = self.number(of: id)
+                self.record("finishStart \(number)")
+                await withCheckedContinuation { continuation in
+                    let held = self.state.withLock { state -> Bool in
+                        guard state.holdFinish else { return false }
+                        state.waiting.append(continuation)
+                        return true
+                    }
+                    if !held { continuation.resume() }
+                }
+                let text = self.state.withLock { state in
+                    state.log.append("finish \(number)")
+                    return state.texts[number] ?? state.defaultText
+                }
+                return Transcript(
+                    text: text, engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 300,
+                    decodeMilliseconds: 40)
+            },
+            cancel: { id in self.record("cancel \(self.number(of: id))") })
+    }
+
+    private func record(_ entry: String) { state.withLock { $0.log.append(entry) } }
+
+    private func number(of id: UUID) -> Int {
+        state.withLock { state in (state.requests.firstIndex { $0.sessionID == id } ?? -1) + 1 }
+    }
+}
+
+/// The AX client for target reads (a focused element per pid) that inserts into the insertion `World`. With `hold()`
+/// every read waits until `release()`.
+final class FakeTargetAX: AccessibilityClient {
+    private struct State {
+        var reads: [pid_t: FocusRead] = [:]
+        var held = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+        var targetReads = 0
+    }
+
+    let world: World
+    private let state = Mutex(State())
+
+    init(world: World) { self.world = world }
+
+    func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
+    func hold() { state.withLock { $0.held = true } }
+    var targetReads: Int { state.withLock { $0.targetReads } }
+
+    func release() {
+        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.held = false
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func focusedTarget(pid: pid_t) async -> FocusRead {
+        await withCheckedContinuation { continuation in
+            let held = state.withLock { state -> Bool in
+                state.targetReads += 1
+                guard state.held else { return false }
+                state.waiting.append(continuation)
+                return true
+            }
+            if !held { continuation.resume() }
+        }
+        return state.withLock { $0.reads[pid] ?? .noFocusedElement }
+    }
+
+    func write(_ text: String, to token: ElementToken) async -> Bool { await world.write(text, to: token) }
+    func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
+    func readRole(pid: pid_t) async {}
+}
+
+/// A focused element: a native text area, a web text field, a password field or a button.
+func focus(_ kind: AppClass, token: UInt64 = 1, window: UInt64 = 100, secure: Bool = false, text: Bool = true)
+    -> FocusRead
+{
+    .focused(
+        FocusedElement(
+            token: ElementToken(rawValue: token), window: ElementToken(rawValue: window),
+            role: text ? (kind == .native ? "AXTextArea" : "AXTextField") : "AXButton",
+            subrole: secure ? "AXSecureTextField" : nil,
+            selectedTextSettable: kind == .native, hasWebAreaAncestor: kind == .web))
+}
+
+/// Collects one subscriber's signals.
+@MainActor
+final class SignalLog {
+    private(set) var signals: [DictationSignal] = []
+    private var task: Task<Void, Never>?
+
+    init(_ stream: AsyncStream<DictationSignal>) {
+        task = Task { [weak self] in
+            for await signal in stream { self?.signals.append(signal) }
+        }
+    }
+
+    var keyDowns: [UUID] {
+        signals.compactMap { if case .keyDown(let id, _) = $0 { id } else { nil } }
+    }
+
+    var settled: [(id: UUID, outcome: DictationOutcome)] {
+        signals.compactMap { if case .settled(let id, let outcome, _, _) = $0 { (id, outcome) } else { nil } }
+    }
+}
+
+/// Polls `condition` every 2 ms until it holds or 5 s pass; the clocks the controller and inserter use are fakes.
+@MainActor func eventually(_ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+    return condition()
+}
+
+/// One controller over fakes for every seam (add-dictation design.md D17).
+@MainActor
+final class DictationRig {
+    static let notes = FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
+    static let mail = FrontmostApp(pid: 502, bundleID: "com.apple.mail", name: "Mail", bundleURL: nil)
+    static let pauseChord = SessionHotkey(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
+    static let builtIn = InputDevice(name: "MacBook Pro Microphone", uid: "BuiltIn", transport: .builtIn)
+    static let usb = InputDevice(name: "Desk Mic", uid: "USB-1", transport: .wired)
+
+    let suiteName = "io.github.camkeith.halo.tests.controller.\(UUID().uuidString)"
+    let settings: DictationSettings
+    let clock = ManualClock()
+    let source = FakeKeySource()
+    let hotkeys = FakeHotkeys()
+    let microphone = FakeMicrophone()
+    let speech = FakeSpeech()
+    let world = World()
+    let ax: FakeTargetAX
+    let snapshotter: FakeSnapshotter
+    var announcements: [String] = []
+    var scope = ControlScope.full
+    var microphoneAccess = MicrophoneAccess.granted
+    var frontmost: FrontmostApp? = DictationRig.notes
+    var active = false
+    /// Key events the controller has handled (it asks whether Halo is active once per event).
+    private(set) var handledEvents = 0
+    var inputs = InputEnvironment(defaultInput: DictationRig.builtIn, devices: [builtIn, usb], lidClosed: false)
+    private var tick: UInt64 = 1_000_000
+    private(set) var controller: DictationController!
+
+    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1)) {
+        settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        ax = FakeTargetAX(world: world)
+        snapshotter = FakeSnapshotter(world: world)
+        ax.setFocus(focus(.native), pid: Self.notes.pid)
+        ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
+        let inserter = TextInserter(
+            accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
+            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
+            trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
+            osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
+        controller = DictationController(
+            .init(
+                source: source,
+                hotkeys: { [hotkeys] onPress in
+                    hotkeys.onPress = onPress
+                    return hotkeys
+                },
+                shortcuts: .fixed(chords: [.pauseDictation: Self.pauseChord]),
+                settings: settings,
+                capture: microphone,
+                microphoneAccess: { [unowned self] in microphoneAccess },
+                inputs: { [unowned self] in inputs },
+                transcriber: speech.transcriber,
+                inserter: inserter,
+                accessibility: ax,
+                scope: { [unowned self] in scope },
+                trusted: { _ in true },
+                frontmost: { [unowned self] in frontmost },
+                isActive: { [unowned self] in
+                    handledEvents += 1
+                    return active
+                },
+                voiceOverRunning: { false },
+                announcer: Announcer { [weak self] in self?.announcements.append($0) },
+                clock: clock,
+                timebase: timebase,
+                captureTail: .zero))
+    }
+
+    isolated deinit {
+        UserDefaults.standard.removePersistentDomain(forName: suiteName)
+    }
+
+    var state: DictationState { controller.state }
+
+    /// The machine ticks of the next key event.
+    var nextTick: UInt64 { tick + 1_000 }
+
+    func advance(_ duration: Duration) { clock.advance(by: duration) }
+
+    // MARK: Keys
+
+    func fnDown() { key(down: true, code: 63, bits: .maskSecondaryFn) }
+    func fnUp() { key(down: false, code: 63, bits: .maskSecondaryFn) }
+    func rightCommandDown() {
+        key(down: true, code: 54, bits: CGEventFlags(rawValue: 0x10 | CGEventFlags.maskCommand.rawValue))
+    }
+
+    func otherKey(_ code: CGKeyCode = CGKeyCode(kVK_LeftArrow)) {
+        tick += 1_000
+        source.send(.keyDown(keyCode: code, flags: source.flags, isRepeat: false, machTime: tick))
+    }
+
+    func escape() { hotkeys.press(.escape) }
+    func pause() { hotkeys.press(Self.pauseChord) }
+
+    private func key(down: Bool, code: CGKeyCode, bits: CGEventFlags) {
+        tick += 1_000
+        source.flags =
+            down ? source.flags.union(bits) : CGEventFlags(rawValue: source.flags.rawValue & ~bits.rawValue)
+        source.send(.flags(keyCode: code, flags: source.flags, machTime: tick))
+    }
+
+    // MARK: Waits
+
+    func waitFor(_ condition: (DictationState) -> Bool) async -> Bool {
+        await eventually { condition(controller.state) }
+    }
+
+    func waitForListening() async -> Bool {
+        await waitFor { if case .listening = $0 { true } else { false } }
+    }
+
+    func waitForPaused() async -> Bool {
+        await waitFor { if case .paused = $0 { true } else { false } }
+    }
+
+    func waitForIdle() async -> Bool { await waitFor { $0 == .idle } }
+
+    /// Waits until the controller has handled `count` key events in all.
+    func waitForHandled(_ count: Int) async -> Bool { await eventually { handledEvents >= count } }
+}
