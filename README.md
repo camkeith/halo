@@ -34,7 +34,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 
 ### Dictation (planned)
 
-- Push-to-talk (hold Fn), hands-free lock (double-tap Fn), toggle mode, and an always-on mode that only writes into Halo notes.
+- Push-to-talk (hold Fn), hands-free lock (double-tap Fn) and toggle mode. The separate, opt-in background recording source is proposed for the local library.
 - **Pause and resume** in the middle of a dictation, without breaking the sentence.
 - A small floating bar (and, on Macs with a notch, a notch island) that shows listening, processing, inserted and error states, with Pause and Hide. Hide for an hour, until next launch, or while you present.
 - Text inserted into the app you were typing in, with your clipboard restored afterwards. If Halo cannot type somewhere, the text is copied and kept in History, and "paste last" puts it back.
@@ -227,6 +227,8 @@ Release builds, signing, notarization and the DMG are planned (`add-release-pipe
 | [12](docs/research/12-rust-asr-audio.md) | Rust ASR and audio stacks |
 | [13](docs/research/13-notch-island.md) | Notch island |
 | [14](docs/research/14-second-brain.md) | Second brain: notes, history, temporal graph and the writing agent |
+| [15](docs/research/15-always-on-timeline.md) | Proposed always-on source, timeline, forgetting and future connected devices |
+| [16](docs/research/16-model-selection.md) | Proposed Settings and Ask model selection, qualification and discovery |
 
 Follow-up studies (`docs/research/gap-*.md`) cover macOS 27.3 permissions, the cleanup model, agent and summary quality, process layout, real meeting audio, data protection, model qualification, MCP hosting, memory budgets, dependency integration, the context graph, personalization, text insertion, long dictation, Command Mode, languages and external access. The synthesis indexes all of them.
 
