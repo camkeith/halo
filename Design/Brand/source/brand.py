@@ -6,7 +6,7 @@ filters or text, so CoreSVG, Icon Composer and every browser render it the same.
 import numpy as np
 import pathops
 
-from geom import KN, PI, Xf, band, build, op, path_d, run, to_path, union_all
+from geom import KN, PI, Xf, build, op, path_d, run, to_path
 from template import tight_bounds
 
 # ------------------------------------------------------------------ geometry
@@ -20,6 +20,10 @@ MASTER = dict(**REF, flat=0.03, hc=20, hm=28, ha=11, gap=14, taper=0.36, taper_w
 
 # optical small size: ~1.8x heavier monoline, flatter ends, gap >= 1 px at 32 px
 SMALL = dict(REF, W=REF["W"] * 1.05, flat=0.085, hc=52, hm=54, ha=50, gap=50)
+
+# the thick hourglass at 14 to 32 px: the app icon's ribbon (the master silhouette, ribbon plus
+# inner faces) with the over/under gap opened so the break stays >= 1 px at 18 px (k = 0.028)
+THICK_SMALL = dict(MASTER, gap=36)
 
 
 def place(P, cx, cy, height, key="sil"):
@@ -77,6 +81,16 @@ SKINS = {
         under=[(0, "#e7d19e"), (1, "#c4a269")],
         shade=[(0, "#6a4314", 0.5), (1, "#855d27", 0)],
         hl=[(0, "#f0e7ca", 0.7), (1, "#f0e7ca", 0)],
+    ),
+    # the icon's layers on light grounds (thick master, light lockup): the "glass" stops moved to
+    # the "onlight" colours, so the champagne faces keep their contrast on Limestone
+    "glass-onlight": dict(
+        base=[(0, "#c3a067"), (0.45, "#9d753d"), (1, "#6d4617")],
+        edge=None,
+        face=[(0.55, "#e3c88b"), (1, "#c6a56c")],
+        under=[(0, "#d5b77d"), (1, "#ad874e")],
+        shade=[(0, "#6a4314", 0.55), (1, "#855d27", 0)],
+        hl=[(0, "#f0e7ca", 0.45), (1, "#f0e7ca", 0)],
     ),
 }
 
@@ -184,28 +198,18 @@ def simple_mark(g, pal, pfx="s", key="band", prec=2):
 
 
 # ------------------------------------------------------------------ the ribbon as the meter
-def _strand_span(g, strand, s0, s1, grow=1.15):
-    """The part of one strand (g['O'] or g['U']) between centreline parameters s0 < s1, cut
-    square to the centreline like a butt-capped stroke (the CAShapeLayer strokeEnd mask)."""
-    if s1 - s0 < 1e-3:
-        return None
-    C, h, xf = g["curve"], g["h"], g["xf"]
-    w = lambda s: h(s) * grow
-    m = to_path([band(lambda s: C.p(s) + w(s) * C.nl(s), lambda s: C.p(s) - w(s) * C.nl(s), s0, s1, KN)], xf)
-    return op(g[strand], m, "and")
-
-
-def meter(g, upper, lower):
-    """Still frame of the live mark: each lobe drawn from the waist to `upper` / `lower` (0..1).
-    Upper lobe: under strand up-right to the top apex, then the over strand back down to the waist.
-    Lower lobe: over strand down-right to the bottom apex, then the under strand back up."""
-    parts = [
-        _strand_span(g, "U", 0.0, min(upper, 0.5) * PI),
-        _strand_span(g, "O", PI / 2, upper * PI) if upper > 0.5 else None,
-        _strand_span(g, "O", PI, PI + min(lower, 0.5) * PI),
-        _strand_span(g, "U", -PI / 2, (lower - 1) * PI) if lower > 0.5 else None,
-    ]
-    return union_all([p for p in parts if p is not None])
+def lobes(g, upper, lower, key="sil"):
+    """Still frame of the live mark: each lobe of the thick ribbon revealed from the waist outward
+    to `upper` / `lower` (0..1), the way the website's meter clips it (a horizontal cut)."""
+    x0, y0, x1, y1 = tight_bounds(g[key])
+    cy = (y0 + y1) / 2
+    r = pathops.Path()
+    r.moveTo(x0 - 1, cy - upper * (cy - y0))
+    r.lineTo(x1 + 1, cy - upper * (cy - y0))
+    r.lineTo(x1 + 1, cy + lower * (y1 - cy))
+    r.lineTo(x0 - 1, cy + lower * (y1 - cy))
+    r.close()
+    return op(g[key], r, "and")
 
 
 def settle(g, level):

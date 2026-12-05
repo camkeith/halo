@@ -1,7 +1,7 @@
 # Privacy Policy
 Effective date: 2026-12-04
 
-This policy covers this build of Halo, and this website as it works today. This build stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. It has no encrypted library, no recovery key and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
+This policy covers this build of Halo, and this website as it works today. This build stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
 
 ## Summary
 
@@ -14,7 +14,7 @@ This build of Halo is a Mac app for dictation. It runs on your Mac.
 
 ## What Halo stores on your Mac
 
-This build does not keep a library. It stores dictation settings in UserDefaults and keeps the last transcript in memory. A later release is designed to keep a library on your Mac that would hold:
+This build stores dictation settings in UserDefaults and keeps the last transcript in memory. It also opens an encrypted library on your Mac. Dictation text is not written into that library. A later release is designed to keep more in that library:
 
 - audio while Halo is recording, meeting recordings, and dictation audio kept so you can replay or retry a dictation;
 - transcripts of dictations and meetings, and your dictation history;
@@ -27,9 +27,9 @@ This build does not keep a library. It stores dictation settings in UserDefaults
 
 This build does not keep a dictation history. The last transcript stays in memory until you quit Halo, and it is not written into a note.
 
-**This build.** Dictation settings are stored in UserDefaults. The last transcript is kept in memory and is not written to a file. There is no encrypted library. Setup does not create a recovery key. Downloaded speech and cleanup models are files in your user Library. You can delete those model files in Settings.
+**This build.** Dictation settings are stored in UserDefaults. The last transcript is kept in memory and is not written into the library. Halo opens an encrypted library in your user Library. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech and cleanup models are separate files in your user Library. You can delete those model files in Settings.
 
-**Backups.** This build has no library for a backup to hold. Your Mac's own backups may include preferences, which is where UserDefaults is stored. The last transcript is only in memory, so a backup does not include it.
+**Backups.** The encrypted library and its recovery file can be included in your Mac's own backups. Preferences, which is where UserDefaults is stored, can be included too. The last transcript is only in memory, so a backup does not include it.
 
 **Spotlight.** This build does not add dictated text to Spotlight.
 
@@ -64,7 +64,7 @@ This build has no Offline switch. Nothing in Settings blocks Halo's network. The
 
 ### Files you write out
 
-**Export**, **Export everything**, **Mirror to folder** and a sealed scheduled export are not in this build. This build has no library to write out and no recovery key. If you choose **Export diagnostics**, Halo writes a report to a file you pick. What you do with that file is up to you.
+**Export**, **Export everything**, **Mirror to folder** and a sealed scheduled export are not in this build. This build does not write the library out to a folder you pick, and it has no recovery-key screen. If you choose **Export diagnostics**, Halo writes a report to a file you pick. What you do with that file is up to you.
 
 ## Permissions Halo asks for
 
@@ -89,7 +89,7 @@ You are responsible for following the recording and privacy laws that apply wher
 
 ## Keeping and deleting data
 
-This build has no library to delete. Dictation settings stay in UserDefaults. Reset Settings returns the dictation choices to their defaults. The last transcript stays in memory until you quit Halo. There is no recovery key. The defaults below describe a later release, not this build:
+Dictation settings stay in UserDefaults. Reset Settings returns the dictation choices to their defaults. The last transcript stays in memory until you quit Halo. The encrypted library stays on disk, and this build has no recovery-key screen. The defaults below describe a later release, not this build:
 
 - **Dictation history** would be kept for 30 days.
 - **Dictation audio** would be kept for as long as your audio setting allows, so you can replay or retry a dictation; you could choose a short period or not to keep it at all.
@@ -99,13 +99,13 @@ This build has no library to delete. Dictation settings stay in UserDefaults. Re
 - **Calendar and Contacts changes by Ask:** not in this build. Halo does not keep a copy of calendar or contact fields.
 - **Trash** would keep deleted items for 30 days, then remove them.
 
-**Delete now**, Trash, **Forget this source**, **Redact** and **Remove from history** are not in this build. This build has no meeting audio and no keys for it.
+**Delete now**, Trash, **Forget this source**, **Redact** and **Remove from history** are not in this build. This build has no meeting audio.
 
-This build has no library, so there is no separate copy of one and no recovery key that could open a backup. Reset Settings writes the default dictation choices back into UserDefaults. Quitting Halo drops the last transcript from memory. A backup of your Mac can still hold the preferences file. Halo does not promise that a copy you made yourself is gone.
+Reset Settings writes the default dictation choices back into UserDefaults. Quitting Halo drops the last transcript from memory. The encrypted library and its recovery file stay on disk, and a backup of your Mac can still hold them and the preferences file. Halo does not promise that a copy you made yourself is gone.
 
 This build does not keep a dictionary of learned words.
 
-Moving the Halo app to the Trash does not delete downloaded models or the dictation settings in UserDefaults. Downloaded models stay in your user Library folder until you delete them. Dictation settings stay in preferences until you remove those preferences.
+Moving the Halo app to the Trash does not delete the encrypted library, downloaded models or the dictation settings in UserDefaults. The library and downloaded models stay in your user Library folder until you delete them. Dictation settings stay in preferences until you remove those preferences.
 
 ## Diagnostics
 

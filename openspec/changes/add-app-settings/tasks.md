@@ -12,7 +12,7 @@
 
 ## 3. Panes and legal text
 
-- [x] 3.1 Copy `docs/legal/privacy.md` and `terms.md` from the website text into this branch and into `App/Resources/Legal/`. Add lint guard 11 and smoke check 15. Verify: `cmp` of each pair, then `make lint` and `make smoke`.
+- [x] 3.1 Copy `docs/legal/privacy.md` and `terms.md` from the website text into this branch and into `App/Resources/Legal/`. Add lint guard 12 and smoke check 16. Verify: `cmp` of each pair, then `make lint` and `make smoke`.
 - [x] 3.2 Build General additions, Models, Privacy, Advanced, About and the in-app legal window. Welcome, Help and About open the documents inside Halo. Off-Mac controls use `BrowserButton`. Verify: `ModelsSettingsViewStateTests`, `LegalDocumentTests`, `PrivacyAndAboutTests`.
 - [x] 3.3 Switch the plate and About to the thick mark. Register the new snapshot windows. Do not run `make snapshots`. Verify: `HaloBrandTests` loads the thick mark.
 - [x] 3.4 State this build's storage in the Privacy Policy and Terms. They do not say the library is an encrypted database, that setup creates a recovery key, or that an Offline switch blocks the network. Verify: `LegalDocumentTests.bundledPolicyDescribesThisBuild`.

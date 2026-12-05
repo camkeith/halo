@@ -95,12 +95,12 @@ The app SHALL bundle the same `docs/legal/privacy.md` and `terms.md` the website
 
 ### Requirement: Legal text matches this build
 
-The Privacy Policy and Terms SHALL state that this build stores dictation settings in UserDefaults and keeps the last transcript in memory. They SHALL state that this build has no encrypted library, no recovery key and no Offline switch. They SHALL NOT say that the library is an encrypted database, that setup creates a recovery key, or that an Offline switch blocks the network.
+The Privacy Policy and Terms SHALL state that this build stores dictation settings in UserDefaults and keeps the last transcript in memory. They SHALL state that Halo opens an encrypted library, that dictation text is not written into that library, and that there is no recovery-key screen and no Offline switch. They SHALL NOT say that setup shows a recovery key, or that an Offline switch blocks the network.
 
 #### Scenario: This build's storage
 
 - **WHEN** the Privacy Policy or the Terms are opened from Settings
-- **THEN** each states that dictation settings are in UserDefaults and the last transcript is in memory, and neither says that an Offline switch blocks the network
+- **THEN** each states that dictation settings are in UserDefaults and the last transcript is in memory, that Halo opens an encrypted library, and that there is no recovery-key screen and no Offline switch
 
 ### Requirement: Thick mark
 

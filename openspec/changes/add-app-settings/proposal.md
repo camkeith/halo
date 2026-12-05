@@ -14,7 +14,7 @@ This change is row 7a of the synthesis change list. It follows `add-dictation`, 
 - Privacy states that everything stays on this Mac, lists Microphone, typing and Input Monitoring from the health report, lists model downloads as the thing that leaves this Mac, and can delete downloaded models or reset dictation settings. Meeting audio, updates and MCP are not rows.
 - Advanced opens Diagnostics, copies the report and resets dictation settings. The logs line says they stay on the Mac and contain no user text.
 - About shows the version, the thick mark, model attribution (including the S1-mini naming clause) and the licenses Halo ships with. Privacy Policy and Terms open inside Halo. GitHub and issues open in the browser, and those controls say so.
-- `docs/legal/privacy.md` and `terms.md` are bundled. Lint guard 11 and smoke check 15 keep the bundle identical to `docs/legal`. Help and Welcome open them inside Halo.
+- `docs/legal/privacy.md` and `terms.md` are bundled. Lint guard 12 and smoke check 16 keep the bundle identical to `docs/legal`. Help and Welcome open them inside Halo.
 - Marks drawn at 24 pt or larger use the thick hourglass (`halo-mark-thick.svg` and `halo-mark-thick-on-light.svg`). The 14 pt hallmark and the menu bar templates stay on their small masters.
 - A change that ships a feature adds that feature's Settings rows in the same change. Panes for features that are not built yet are not shown.
 

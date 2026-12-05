@@ -1,0 +1,159 @@
+---
+// The features page (add-website D3, D4): the hero, six sections and the footer, with every
+// string of D4. Each demonstration is a React island hydrated about one viewport before it scrolls
+// in (D31), whose server render is its end frame; the bar state strip is static markup.
+import Base from '../layouts/Base.astro';
+import Plate from '../components/Plate.astro';
+import Link from '../components/Link.astro';
+import Hero from '../islands/Hero';
+import Dictation from '../islands/Dictation';
+import Meetings from '../islands/Meetings';
+import SecondBrain from '../islands/SecondBrain';
+import Ask from '../islands/Ask';
+import BarNotch from '../islands/BarNotch';
+import OnThisMac from '../islands/OnThisMac';
+import { Glyph } from '../islands/lib/marks';
+import { LiveMark } from '../islands/lib/live';
+import { availability, repository } from '../site';
+
+// Hydrate about one viewport early, so arming happens out of view (D31, K20).
+const early = { rootMargin: '100% 0px' };
+
+const steps = [
+  ['Hold', 'Hold Fn and talk. The gold mark moves only while Halo is listening, and nothing is typed until you let go.'],
+  ['Let go', 'Clean text is typed the moment you release. Fillers and false starts come out, the rest stays your words, and Undo AI edit in Dictations brings back exactly what you said.'],
+  ['Lands', 'Lists come out as lists. In a terminal the text is pasted and Return is never pressed. With no text field, it is saved to Dictations and your Today note, so nothing is lost.'],
+];
+---
+<Base title="Halo · Dictation, meetings and notes on your Mac" page="index">
+  <main>
+    <section class="band band-ground hero" aria-labelledby="hero-title">
+      <div class="frame grid">
+        <Plate class="hero-plate lydite" caption="Holding Fn draws the gold mark while Halo listens; on release the sentence is typed and a hallmark shows it was made on this Mac.">
+          <Hero client:visible={early} />
+        </Plate>
+        <div class="hero-copy">
+          <h1 id="hero-title">Say it. It's typed the moment you let go.</h1>
+          <p class="lede">Halo is a Mac app for dictation, meetings and notes, with a local agent that remembers who decided what. Heard and written on this Mac. Nothing leaves without asking.</p>
+          <p class="actions"><Link class="button" href={repository}>View on GitHub</Link></p>
+          <p class="availability"><span data-availability>{availability}</span></p>
+          <p class="requirement">Apple silicon · macOS 26 or later</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-sunken dictation dict-scene" aria-labelledby="dictation-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="dictation-title">Hold Fn. Speak. Let go.</h2>
+          <p>Dictation works in the apps you already type in. Halo hears you on this Mac and types clean text where your cursor is.</p>
+          <div class="steps-wrap">
+            <ol class="steps">
+              {steps.map(([title, text], i) => (
+                <li class="step">
+                  <span class="step-num">{i + 1}</span>
+                  <div class="step-text">
+                    <div class="step-ink"><h3>{title}</h3><p>{text}</p></div>
+                    <div class="step-dim" aria-hidden="true"><p class="step-title">{title}</p><p>{text}</p></div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <span class="rail" aria-hidden="true"><span class="rail-marker"></span></span>
+          </div>
+        </div>
+        <div class="dict-sticky">
+          <Plate class="dict-plate" caption="A spoken sentence with fillers and a false start becomes a clean sentence typed into a message after the key is released; the same text can land in a document, a terminal or Dictations.">
+            <Dictation client:visible={early} />
+          </Plate>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-ground meetings" aria-labelledby="meetings-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="meetings-title">Notes from every call, with no bot in it.</h2>
+          <p>Halo records your microphone and the call's audio as two tracks on this Mac. It never joins the call and never records on its own, and for as long as it records Halo says so, in the bar or, while the bar is hidden, with a dot in the menu bar. When the call ends you get a summary, decisions and next steps, each cited to the moment it was said.</p>
+        </div>
+        <Plate class="meet-plate" caption="A two-track call transcript forms, then a summary with decisions and next steps, each cited to a moment in the call; a user edit changes a next step's due date.">
+          <Meetings client:visible={early} />
+        </Plate>
+      </div>
+    </section>
+
+    <section class="band band-sunken brain" aria-labelledby="brain-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="brain-title">A second brain that knows when.</h2>
+          <p>Write Markdown notes with links, backlinks and version history, stored encrypted on this Mac. Halo connects the people, projects and decisions in your meetings and notes, and the timeline shows what was true at any moment. Bring a folder of Markdown notes in, and export your notes and meetings as plain Markdown whenever you like.</p>
+        </div>
+        <Plate class="brain-plate" caption="Typing a link in a note connects it in the graph; moving the timeline shows which people, projects and decisions existed at each time.">
+          <SecondBrain client:visible={early} />
+        </Plate>
+      </div>
+    </section>
+
+    <section class="band band-ground ask" aria-labelledby="ask-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="ask-title">Ask, and see where the answer came from.</h2>
+          <p>Ask about your meetings and notes. Halo shows what it looked at before it answers and cites the passages its answer comes from. When it changes a note for you, the change is recorded, and Undo puts it back.</p>
+        </div>
+        <Plate class="ask-plate" caption="A question is answered with citations to a meeting and a note, then a note change is recorded with an Undo button.">
+          <Ask client:visible={early} />
+        </Plate>
+      </div>
+    </section>
+
+    <section class="band band-sunken bar-section" aria-labelledby="bar-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="bar-title">Always within reach, never in your way.</h2>
+          <p>A small bar shows what Halo is doing: listening, paused, writing or recording. It never takes focus and stays clear of the field you're typing into. On a Mac with a notch, dictation can live around the notch instead. Halo asks screen-capture apps to leave the bar out, and hides it while you present.</p>
+        </div>
+        <Plate class="stage-plate" caption="The floating bar shows listening, writing and typed, then the same kind of dictation plays around the notch instead, and the bar ends paused; a strip below shows each state at true size.">
+          <BarNotch client:visible={early} />
+          <ul class="strip" slot="after">
+            <li class="specimen">
+              <span class="bar spec-warm"><span class="well" aria-hidden="true"><LiveMark id="lv-s-warm" state="warm" /></span><span class="bar-label">Warming up</span></span>
+            </li>
+            <li class="specimen">
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-listen" state="listening" /></span><span class="bar-label">Listening</span> <span class="bar-timer">00:07</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
+              <span class="spec-caption">Live while you speak</span>
+            </li>
+            <li class="specimen">
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-pause" state="paused" badge /></span><span class="bar-label">Paused</span> <span class="bar-timer">00:41</span><span class="bar-btn" aria-hidden="true"><Glyph name="resume" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="hide" /></span></span>
+            </li>
+            <li class="specimen">
+              <span class="bar bar-toggle"><span class="well" aria-hidden="true"><LiveMark id="lv-s-write" state="writing" streak /><i class="glyph-writing"></i></span><span class="bar-label">Writing</span></span>
+            </li>
+            <li class="specimen">
+              <span class="bar bar-meeting"><span class="rec-dot" aria-hidden="true"></span><span class="bar-label">Recording</span> <span class="bar-timer">18:42</span><span class="bar-btn" aria-hidden="true"><Glyph name="pause" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="stop" /></span><span class="bar-btn" aria-hidden="true"><Glyph name="open" /></span></span>
+              <span class="spec-caption">Meetings stay in the bar.</span>
+            </li>
+            <li class="specimen">
+              <span class="notice"><Glyph name="warn" /><span><span class="notice-title">Couldn't type here. Copied instead.</span> <span class="notice-line">Cmd-V to paste</span></span></span>
+            </li>
+            <li class="specimen">
+              <span class="island-spec lydite"><span class="wing-l" aria-hidden="true"><LiveMark id="lv-s-island" state="listening" /></span><span class="wing-r"><span class="vh">Listening</span><span class="bar-timer">00:07</span></span></span>
+              <span class="spec-caption">Around the notch</span>
+            </li>
+          </ul>
+        </Plate>
+      </div>
+    </section>
+
+    <section class="band band-ground mac" aria-labelledby="mac-title">
+      <div class="frame grid">
+        <div class="copy">
+          <h2 id="mac-title">Heard and written on this Mac. Nothing leaves without asking.</h2>
+          <p>Speech, cleanup, summaries, search and the agent run on your Mac. Notes, meetings and audio are stored encrypted. There is no account and no telemetry. Models download once from Hugging Face, pinned and checked, and Halo tests any model you swap in before it uses it. Halo checks GitHub for updates unless you turn that off. A tool that would send something off your Mac shows where it would go, and asks first by default.</p>
+        </div>
+        <Plate class="mac-plate" caption="Each model runs on this Mac; a new model is checked before use; a tool that would send data elsewhere asks first.">
+          <OnThisMac client:visible={early} />
+        </Plate>
+      </div>
+    </section>
+  </main>
+</Base>

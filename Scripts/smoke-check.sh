@@ -192,7 +192,45 @@ grep -qF 'com.apple.security.device.audio-input' <<< "$ents" || p+="entitlement 
 [ -n "$(plist "$APP" NSMicrophoneUsageDescription)" ] || p+="NSMicrophoneUsageDescription empty; "
 report 14 microphone "$p"
 
-# 15. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
+# 15. SQLCipher is linked statically into the app (add-local-store D11). Debug symbols live in
+#     Halo.debug.dylib, so that image is the one nm reads when it exists.
+p=""
+app_macho=$(executable "$APP")
+if [ -f "$APP/Contents/MacOS/Halo.debug.dylib" ]; then
+    app_macho="$APP/Contents/MacOS/Halo.debug.dylib"
+fi
+if [ ! -f "$app_macho" ]; then
+    p+="missing app binary; "
+else
+    defined=$(nm -m "$app_macho" 2>/dev/null | grep '_sqlite3_open_v2' | grep -v 'undefined' | grep -v 'libsqlite3' || true)
+    [ -n "$defined" ] || p+="no defined _sqlite3_open_v2 in $(basename "$app_macho"); "
+fi
+for s in HaloSpeech HaloLLM; do
+    bin="$XPC/$s.xpc/Contents/MacOS/$s"
+    if [ ! -f "$bin" ]; then
+        p+="missing $s; "
+    elif nm "$bin" 2>/dev/null | grep -q '_sqlite3_open_v2'; then
+        p+="$s defines sqlite3_open_v2; "
+    fi
+done
+otool_bins=("$app_macho" "$(executable "$APP")" "$(executable "$SPEECH")" "$(executable "$LLM")")
+seen=""
+for b in "${otool_bins[@]}"; do
+    [ -f "$b" ] || continue
+    case " $seen " in
+        *" $b "*) continue ;;
+    esac
+    seen+=" $b"
+    if otool -L "$b" 2>/dev/null | grep -E 'libsqlite3|SQLCipher\.framework' >/dev/null; then
+        p+="$(basename "$b") links libsqlite3 or SQLCipher.framework; "
+    fi
+done
+if [ -n "$(find "$APP" -name 'SQLCipher.framework' -print 2>/dev/null)" ]; then
+    p+="SQLCipher.framework in the bundle; "
+fi
+report 15 sqlcipher-binding "$p"
+
+# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
 p=""
 for name in privacy terms; do
     found=$(find "$APP/Contents/Resources" -name "${name}.md" -print -quit)
@@ -202,6 +240,6 @@ for name in privacy terms; do
         p+="${name}.md differs from docs/legal; "
     fi
 done
-report 15 legal "$p"
+report 16 legal "$p"
 
 exit "$failed"

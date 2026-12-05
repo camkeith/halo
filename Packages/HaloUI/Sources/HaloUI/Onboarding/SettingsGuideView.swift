@@ -93,7 +93,8 @@ public struct AnywhereGuideView: View {
             }
             .accessibilityAddTraits(.isHeader)
             if let hallmark = content.hallmark {
-                HallmarkView(text: hallmark)
+                // A full hallmark (about 300 pt) is wider than the guide's 280 pt column, so it is set compact.
+                HallmarkView(text: hallmark, compact: true)
             }
             HStack {
                 Spacer(minLength: 0)

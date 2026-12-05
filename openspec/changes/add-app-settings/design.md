@@ -26,9 +26,9 @@ Search, the leaderboard, Get Models and language models are not in the state, so
 
 ### D4. Legal text
 
-`docs/legal/privacy.md` and `terms.md` started as the website's text, copied because this branch did not have `docs/legal`. They are corrected for this build. The app bundles `App/Resources/Legal/` as byte copies. Lint guard 11 compares the two trees. Smoke check 15 finds the Markdown in the built app and compares it to `docs/legal`. The in-app view parses headings, paragraphs, lists, bold and links. A link to `privacy.md` or `terms.md` stays in Halo. An `http` or `https` link is drawn with an arrow and an accessibility hint "Opens in your browser", and `NSWorkspace` opens it. The same rule covers About's GitHub and issues buttons (`BrowserButton`).
+`docs/legal/privacy.md` and `terms.md` started as the website's text, copied because this branch did not have `docs/legal`. They are corrected for this build. The app bundles `App/Resources/Legal/` as byte copies. Lint guard 12 compares the two trees. Smoke check 16 finds the Markdown in the built app and compares it to `docs/legal`. Smoke check 15 stays the SQLCipher binding check. The in-app view parses headings, paragraphs, lists, bold and links. A link to `privacy.md` or `terms.md` stays in Halo. An `http` or `https` link is drawn with an arrow and an accessibility hint "Opens in your browser", and `NSWorkspace` opens it. The same rule covers About's GitHub and issues buttons (`BrowserButton`).
 
-Settings, Help and Welcome open that text inside this build, so it states what this build stores: dictation settings in UserDefaults and the last transcript in memory. It says this build has no encrypted library, no recovery key and no Offline switch. It does not say that the library is an encrypted database, that setup creates a recovery key, or that an Offline switch blocks the network. Those belong to later changes.
+Settings, Help and Welcome open that text inside this build, so it states what this build stores: dictation settings in UserDefaults and the last transcript in memory. It also states that Halo opens an encrypted library, that dictation text is not written into that library, and that there is no recovery-key screen and no Offline switch. It does not say that setup shows a recovery key, or that an Offline switch blocks the network.
 
 ### D5. Thick mark
 

@@ -60,6 +60,28 @@ struct TextInserterTests {
         #expect(result.restore == .restored)
     }
 
+    @Test func unchangedFieldThatAlreadyEndsWithTheTextIsNotVerified() async {
+        world.update {
+            $0.value = TextState(value: "Hi " + Self.text, caret: nil)
+            $0.writeLanding = .ignores
+        }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.native))
+        #expect(world.snapshot.axWrites == 1)
+        #expect(result.route == .paste(keyCode: 9))
+    }
+
+    @Test func unchangedPasteDoesNotRestoreThePreviousClipboard() async {
+        world.update {
+            $0.value = TextState(value: Self.text, caret: nil)
+            $0.keyLanding = .ignores
+        }
+        let result = await inserter().insert(Self.text, into: fakeTarget(.web))
+        #expect(result.verify == .failed)
+        #expect(result.restore == .kept)
+        #expect(world.snapshot.restores == 0)
+        #expect(world.snapshot.clip != .restored)
+    }
+
     @Test func axChangedButWrongIsUnverifiedWithoutPaste() async {
         world.update { $0.writeLanding = .wrong }
         let result = await inserter().insert(Self.text, into: fakeTarget(.native))

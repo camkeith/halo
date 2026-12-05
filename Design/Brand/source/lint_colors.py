@@ -32,7 +32,8 @@ DARK_FLOORS = [
     ("logo/halo-mark.svg", "#5f390d"),
     ("logo/halo-mark-thick.svg", "#5f390d"),
     ("logo/halo-mark-small.svg", "#9e763e"),
-    ("logo/halo-lockup-dark.svg", "#9e763e"),
+    ("logo/halo-mark-thick-small.svg", "#9e763e"),
+    ("logo/halo-lockup-dark.svg", "#5f390d"),   # the thick mark: the icon's glossy layers
     ("AppIcon/Halo.icon/Assets/*.svg", "#5f390d"),
     ("Glyphs/halo-*.svg", "#9e763e"),
 ]
