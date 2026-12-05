@@ -3,11 +3,12 @@ import HaloUI
 import Testing
 
 @Suite struct HaloBrandTests {
-    @Test(arguments: ["glossy", "small dark", "small light"])
+    @Test(arguments: ["glossy", "large light", "small dark", "small light"])
     func loadsAsVector(_ name: String) throws {
         let image: NSImage? =
             switch name {
             case "glossy": HaloBrand.glossyMark
+            case "large light": HaloBrand.largeMark(dark: false)
             case "small dark": HaloBrand.smallMark(dark: true)
             default: HaloBrand.smallMark(dark: false)
             }

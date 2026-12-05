@@ -22,15 +22,23 @@ import Testing
             status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
         /// False when the model found no usable input device, so it holds no capture.
         var captureRunning = true
+        let suiteName = "TryItSessionTests.\(UUID().uuidString)"
+        let settings: DictationSettings
         private(set) var session: TryItSession!
 
         init(language: DictationLanguage = .en) {
             speech = FakeSpeech(clock: clock)
+            settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+            settings.language = language
             let capture = capture
             session = TryItSession(
                 capture: { [unowned self] in captureRunning ? capture : nil }, transcriber: speech.transcriber,
                 conditions: { [unowned self] in conditions },
-                language: language, clock: clock)
+                settings: settings, clock: clock)
+        }
+
+        deinit {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         }
     }
 
@@ -195,14 +203,24 @@ import Testing
         harness.session.cancel()
     }
 
-    @Test func choosingALanguageStoresNothing() {
+    /// Try it's picker writes the dictation language (add-dictation D12, task 11.3).
+    @Test func pickingFrenchStoresFr() {
         let harness = OnboardingModelTests.Harness(step: .tryIt)
         defer { harness.cleanUp() }
-        let before = harness.progress.defaults.persistentDomain(forName: harness.suiteName) ?? [:]
         harness.model.actions.setLanguage("fr")
         #expect(harness.model.state.language == "fr")
-        let after = harness.progress.defaults.persistentDomain(forName: harness.suiteName) ?? [:]
-        #expect(NSDictionary(dictionary: before).isEqual(to: after))
+        #expect(harness.settings.language == .fr)
+        #expect(harness.progress.defaults.string(forKey: DictationSettings.Key.language) == "fr")
+    }
+
+    /// The session's language is the stored setting, read at each recording.
+    @Test func recordingUsesTheStoredLanguage() async {
+        let harness = Harness()
+        harness.settings.language = .it
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.language == .it)
+        harness.session.cancel()
     }
 
     @Test func globeLineMatchesTheCopy() {

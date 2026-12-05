@@ -70,6 +70,18 @@ final class SettingsGuidePanel: NSPanel {
         orderFrontRegardless()
     }
 
+    /// The Any app mode (add-dictation D12): the step's phase line and Back to Halo, in the same place. The step
+    /// shows and hides it, so it does not close when another app comes forward, which is where the user dictates.
+    func showAnywhere(_ content: AnywherePanelContent, backToHalo: @escaping @MainActor () -> Void) {
+        for observer in observers { observer.center.removeObserver(observer.token) }
+        observers = []
+        pane = nil
+        hosting.rootView = GuideContent(
+            anywhere: content, backToHalo: backToHalo, close: { [weak self] in self?.close() })
+        place()
+        orderFrontRegardless()
+    }
+
     /// Shows "Allowed" and Back to Halo, which brings Halo forward from the user's own click (D5, K17).
     func markAllowed() {
         render(title: hosting.rootView.title, lines: hosting.rootView.lines, phase: .granted)
@@ -147,13 +159,21 @@ private struct GuideContent: View {
     var title = ""
     var lines: [String] = []
     var phase = PermissionPhase.waiting
+    /// The Any app mode's content; nil for a pane's written path.
+    var anywhere: AnywherePanelContent?
     var backToHalo: @MainActor () -> Void = {}
     var close: @MainActor () -> Void = {}
 
     var body: some View {
-        SettingsGuideView(title: title, lines: lines, phase: phase, backToHalo: backToHalo, close: close)
-            .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
-            .padding(HaloTokens.Spacing.xl2)
+        Group {
+            if let anywhere {
+                AnywhereGuideView(content: anywhere, backToHalo: backToHalo)
+            } else {
+                SettingsGuideView(title: title, lines: lines, phase: phase, backToHalo: backToHalo, close: close)
+            }
+        }
+        .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
+        .padding(HaloTokens.Spacing.xl2)
     }
 }
 

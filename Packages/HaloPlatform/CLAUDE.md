@@ -7,6 +7,8 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloPlatform`, targets `HaloPlatform` and `HaloPlatformTests`. Warnings are errors in both targets.
 - Dependencies: `HaloCore` (local path) only. Apple frameworks only otherwise; no third-party package.
 
+`DictationSettings.speechPin` (`dictation.speechPin`) is nil for Automatic or a `SpeechEngineID`. `resetDictation()` restores the dictation defaults and leaves the login item registration alone (`add-app-settings`).
+
 ## Public types that exist today
 
 | Type | File | Role |

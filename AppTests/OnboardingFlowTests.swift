@@ -10,30 +10,55 @@ import Testing
     @Test func accessibilityWithFullScope() {
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .full, skipped: [])
-                == [.welcome, .microphone, .typing, .tryIt, .complete])
+                == [.welcome, .microphone, .typing, .tryIt, .anywhere, .complete])
     }
 
     @Test func accessibilityWithTypingSkippedAddsHotkeyBeforeTryIt() {
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .notGranted, skipped: [.typing])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .full, skipped: [.typing])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
     }
 
     @Test func deviceControlNotGrantedKeepsHotkey() {
         #expect(
             OnboardingFlow.steps(regime: .deviceControl, scope: .notGranted, skipped: [])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
     }
 
     @Test func protectionOverrideAlwaysAsksInputMonitoringFirst() {
-        let expected: [OnboardingStep] = [.welcome, .microphone, .hotkey, .typing, .tryIt, .complete]
+        let expected: [OnboardingStep] = [.welcome, .microphone, .hotkey, .typing, .tryIt, .anywhere, .complete]
         for scope in ControlScope.allCases {
             for skipped: Set<OnboardingStep> in [[], [.typing], [.hotkey], [.microphone, .typing, .hotkey]] {
                 #expect(OnboardingFlow.steps(regime: .protectionOverride, scope: scope, skipped: skipped) == expected)
             }
+        }
+    }
+
+    /// Any app follows Try it and precedes Complete on every regime and skip combination (add-dictation D12).
+    @Test func anywhereSitsBetweenTryItAndCompleteEverywhere() {
+        let skips: [Set<OnboardingStep>] = [
+            [], [.typing], [.hotkey], [.microphone], [.tryIt], [.anywhere], [.typing, .hotkey],
+            [.microphone, .typing, .hotkey, .tryIt, .anywhere],
+        ]
+        for regime in [PermissionRegime.accessibility, .deviceControl, .protectionOverride] {
+            for scope in ControlScope.allCases {
+                for skipped in skips {
+                    let steps = OnboardingFlow.steps(regime: regime, scope: scope, skipped: skipped)
+                    #expect(steps.suffix(3) == [.tryIt, .anywhere, .complete], "\(regime) \(scope) \(skipped)")
+                    #expect(steps.filter { $0 == .anywhere }.count == 1)
+                }
+            }
+        }
+    }
+
+    @Test func savedAnywhereRoutesToIt() {
+        withSuite { progress in
+            progress.step = .anywhere
+            #expect(LaunchRoute.decide(progress: progress).route == .onboarding(.anywhere))
+            #expect(progress.defaults.string(forKey: "onboarding.step") == "anywhere")
         }
     }
 

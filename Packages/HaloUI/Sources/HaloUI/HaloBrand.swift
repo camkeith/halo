@@ -2,10 +2,16 @@ import AppKit
 
 /// The brand marks, loaded as vector images from byte copies of `Design/Brand/logo/` (lint guard 7).
 public enum HaloBrand {
-    /// The glossy mark, for the always-dark onboarding plate only (DESIGN.md "Renditions").
-    public static var glossyMark: NSImage? { image(named: "halo-mark") }
+    /// The thick hourglass for a dark ground at 24 pt or larger (the app icon ribbon). The onboarding plate is
+    /// always dark and draws this at 96 pt.
+    public static var glossyMark: NSImage? { image(named: "halo-mark-thick") }
 
-    /// The matte small master for 14 to 32 pt marks: `dark` picks the rendition for a dark ground.
+    /// The thick hourglass at 24 pt or larger. `dark` picks the rendition for a dark ground.
+    public static func largeMark(dark: Bool) -> NSImage? {
+        image(named: dark ? "halo-mark-thick" : "halo-mark-thick-on-light")
+    }
+
+    /// The matte small master for marks under 24 pt: `dark` picks the rendition for a dark ground.
     public static func smallMark(dark: Bool) -> NSImage? {
         image(named: dark ? "halo-mark-small" : "halo-mark-small-on-light")
     }

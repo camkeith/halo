@@ -50,11 +50,14 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     /// How long a check may stay off after Halo comes back before Quit and Reopen is offered (D5 `staleDelay`).
     private static let staleDelay: Duration = .seconds(3)
 
-    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: SpeechServiceClient?) {
+    init(
+        monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: SpeechServiceClient?,
+        dictation: DictationWiring?
+    ) {
         self.monitor = monitor
         self.coordinator = coordinator
         self.speech = speech
-        live = DiagnosticsLive(monitor: monitor, coordinator: coordinator)
+        live = DiagnosticsLive(monitor: monitor, coordinator: coordinator, dictation: dictation)
         super.init()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -159,6 +162,11 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func copyReportToPasteboard() {
+        monitor.refresh()
+        copyReport()
+    }
+
     private func copyReport() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -189,16 +197,19 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let coordinator: ResourceCoordinator?
+    @ObservationIgnored private let dictation: DictationWiring?
 
-    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?) {
+    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?, dictation: DictationWiring?) {
         self.monitor = monitor
         self.coordinator = coordinator
+        self.dictation = dictation
     }
 
     var inputs: DiagnosticsInputs {
         DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
-            speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt)
+            speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
+            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
     }
 }
 

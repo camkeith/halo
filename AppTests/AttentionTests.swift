@@ -17,7 +17,9 @@ import Testing
         HealthReport.check(
             PermissionProbes(
                 microphone: { microphone },
-                inputDevice: { InputDevice(name: "Built-in Microphone", isBluetooth: false) },
+                inputDevice: {
+                    InputDevice(name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
+                },
                 accessibilityTrusted: { trusted },
                 allAppsTrusted: { major > 27 || (major == 27 && minor >= 3) ? true : nil },
                 listenAccess: { inputMonitoring }, listenPreflight: { false }, postPreflight: { false },

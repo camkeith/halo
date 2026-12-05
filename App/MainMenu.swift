@@ -12,7 +12,14 @@ enum MainMenu {
             ])
         NSApp.windowsMenu = windowMenu
         // The app delegate answers this action at the end of the responder chain (add-permissions-onboarding D11).
-        let helpMenu = menu("Help", [item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:)))])
+        let helpMenu = menu(
+            "Help",
+            [
+                item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:))),
+                item("Privacy Policy", #selector(AppDelegate.showPrivacyPolicy(_:))),
+                item("Terms of Service", #selector(AppDelegate.showTerms(_:))),
+                item("Acknowledgements", #selector(AppDelegate.showAcknowledgements(_:))),
+            ])
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
@@ -28,7 +35,10 @@ enum MainMenu {
         menu(
             "Halo",
             [
-                item("About Halo", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                item("About Halo", #selector(AppDelegate.showAbout(_:))),
+                .separator(),
+                // Opens the Settings window (add-dictation D11).
+                item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
                 .separator(),
                 item("Hide Halo", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

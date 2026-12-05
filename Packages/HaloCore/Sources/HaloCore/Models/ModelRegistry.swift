@@ -85,7 +85,9 @@ public enum ModelRegistry {
                 sha256: "6eb1e98a0d0046dd1b71da19d3b64ebccc12622e7d62e5efcad10298b4d66292"),
         ],
         license: "Apache-2.0 with an additional naming term",
-        attribution: "S1-mini by Superwhisper, a derivative of Qwen3-0.6B (Alibaba Cloud, Apache-2.0)"
+        attribution:
+            "S1-mini by Superwhisper, a derivative of Qwen3-0.6B (Alibaba Cloud, Apache-2.0). "
+            + "\"S1-mini\" by \"Superwhisper\" is always identified by that name."
     )
 
     /// Parakeet TDT 0.6B v2, Core ML: the English fallback, the files `AsrModels.loadLocal(from:version: .v2)`

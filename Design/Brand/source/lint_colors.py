@@ -30,6 +30,7 @@ NEUTRAL_CHROMA = 0.012  # anything below this is a neutral, never gold
 # dark-ground files and the darkest gold allowed in them (DESIGN.md: glossy #5f390d, matte #9e763e)
 DARK_FLOORS = [
     ("logo/halo-mark.svg", "#5f390d"),
+    ("logo/halo-mark-thick.svg", "#5f390d"),
     ("logo/halo-mark-small.svg", "#9e763e"),
     ("logo/halo-lockup-dark.svg", "#9e763e"),
     ("AppIcon/Halo.icon/Assets/*.svg", "#5f390d"),

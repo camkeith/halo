@@ -33,7 +33,8 @@ Every gold pixel comes from `tokens.json` (`gold`, `logoRamp`, `brandConformance
 
 | File | Use |
 | --- | --- |
-| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback, banner, onboarding plate, site hero. |
+| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback and banner. |
+| `halo-mark-thick.svg`, `halo-mark-thick-on-light.svg` | The thick hourglass (the app icon ribbon). Halo uses these for any mark at 24 pt or larger, including the onboarding plate and About. |
 | `halo-mark-on-light.svg` | Glossy master for light grounds: deeper gold, faces about 15% darker, softer waist light. |
 | `halo-mark-1024.png`, `halo-mark-on-light-1024.png` | 1024 px renders of the two above, transparent. |
 | `halo-mark-mono.svg` | The master silhouette in one colour (black on transparent): the ribbon alone, no faces. In the app it is drawn with the matte fill from 33 to 63 pt; recolour the one `fill` for engraving, emboss or one-colour print. |

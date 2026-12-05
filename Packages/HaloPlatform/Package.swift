@@ -8,12 +8,21 @@ let package = Package(
         .library(name: "HaloPlatform", targets: ["HaloPlatform"])
     ],
     dependencies: [
-        .package(path: "../HaloCore")
+        .package(path: "../HaloCore"),
+        .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
     ],
     targets: [
         .target(
             name: "HaloPlatform",
-            dependencies: ["HaloCore"],
+            dependencies: [
+                "HaloCore",
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+            ],
+            swiftSettings: [.treatAllWarnings(as: .error)]
+        ),
+        .executableTarget(
+            name: "insbench",
+            dependencies: ["HaloPlatform"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(

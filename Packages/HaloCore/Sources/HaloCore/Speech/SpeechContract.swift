@@ -84,9 +84,42 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 
     /// The engine this status would route `language` to; an engine missing from `engines` counts as not installed.
     public func engine(for language: DictationLanguage) -> SpeechEngineID? {
+        engine(for: language, preferred: nil)
+    }
+
+    /// The engine for `language` when the user has pinned `preferred`. The pin is used only when that engine can
+    /// serve the language now; otherwise the automatic table applies, so a pin never leaves a language with no engine
+    /// that the automatic table could still serve.
+    public func engine(for language: DictationLanguage, preferred: SpeechEngineID?) -> SpeechEngineID? {
         Self.engine(
-            for: language, ultra: engines[.ultra] ?? .notInstalled, v2: engines[.parakeetV2] ?? .notInstalled,
-            appleLanguages: Set(appleLanguages))
+            for: language, preferred: preferred, ultra: engines[.ultra] ?? .notInstalled,
+            v2: engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(appleLanguages))
+    }
+
+    /// Whether `engine` can take a session in `language` with these states. Ultra must be ready and cover the
+    /// language, v2 must be ready and the language English, and Apple must already have that language installed.
+    public static func canServe(
+        _ engine: SpeechEngineID, language: DictationLanguage, ultra: SpeechEngineState, v2: SpeechEngineState,
+        appleLanguages: Set<DictationLanguage>
+    ) -> Bool {
+        switch engine {
+        case .ultra: language.isUltraLanguage && ultra == .ready
+        case .parakeetV2: language == .en && v2 == .ready
+        case .appleSpeech: appleLanguages.contains(language)
+        }
+    }
+
+    /// `preferred` when `canServe` says it can take the language, otherwise the automatic table.
+    public static func engine(
+        for language: DictationLanguage, preferred: SpeechEngineID?, ultra: SpeechEngineState,
+        v2: SpeechEngineState, appleLanguages: Set<DictationLanguage>
+    ) -> SpeechEngineID? {
+        if let preferred,
+            canServe(preferred, language: language, ultra: ultra, v2: v2, appleLanguages: appleLanguages)
+        {
+            return preferred
+        }
+        return engine(for: language, ultra: ultra, v2: v2, appleLanguages: appleLanguages)
     }
 
     /// Whether a session in `language` would start now (add-permissions-onboarding D3).
@@ -97,10 +130,13 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 public struct SpeechSessionRequest: Codable, Sendable, Equatable {
     public var sessionID: UUID
     public var language: DictationLanguage
+    /// Nil is Automatic. A pin the service cannot serve falls back to the automatic table.
+    public var preferredEngine: SpeechEngineID?
 
-    public init(sessionID: UUID, language: DictationLanguage) {
+    public init(sessionID: UUID, language: DictationLanguage, preferredEngine: SpeechEngineID? = nil) {
         self.sessionID = sessionID
         self.language = language
+        self.preferredEngine = preferredEngine
     }
 }
 
@@ -174,8 +210,9 @@ extension TranscriptionOutcome: SpeechJSONMessage {}
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
     /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
-    /// One way; `language` is a `DictationLanguage` raw value.
-    func prewarm(language: String)
+    /// One way. `language` is a `DictationLanguage` raw value. `preferredEngine` is a `SpeechEngineID` raw value,
+    /// or empty for Automatic.
+    func prewarm(language: String, preferredEngine: String)
     /// `request` is a `SpeechSessionRequest`; replies `SessionStartOutcome`.
     func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way; `samples` is `SpeechAudioFormat` PCM.

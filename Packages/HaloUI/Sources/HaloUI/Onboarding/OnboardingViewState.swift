@@ -3,7 +3,7 @@ import Foundation
 /// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
 /// one case, one view and one line in the App's flow.
 public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
-    case welcome, microphone, typing, hotkey, tryIt, complete
+    case welcome, microphone, typing, hotkey, tryIt, anywhere, complete
 }
 
 /// A permission step's state (DESIGN.md "Row states", design.md D5).
@@ -39,6 +39,19 @@ public enum MicrophonePhase: String, Sendable, Equatable, CaseIterable {
 /// What the Globe key does on its own; raw values match HaloPlatform's `GlobeKeyAction` (design.md D5, D10).
 public enum GlobeKey: String, Sendable, Equatable, CaseIterable {
     case doNothing, changeInputSource, emojiAndSymbols, startDictation, systemDefault
+
+    /// The Globe key advice Try it and Settings show while the key's action is not Do Nothing; nil for Do Nothing.
+    public var advice: String? {
+        let action: String
+        switch self {
+        case .doNothing: return nil
+        case .changeInputSource: action = "Your Globe key switches input sources."
+        case .emojiAndSymbols: action = "Your Globe key opens Emoji & Symbols."
+        case .startDictation: action = "Your Globe key starts Apple Dictation."
+        case .systemDefault: action = "Your Globe key may open Emoji or switch input sources."
+        }
+        return "\(action) Set it to Do Nothing to use Fn with Halo."
+    }
 }
 
 /// Why Try it waits for the speech engine, from the ledger (design.md D10 "Readiness").
@@ -89,6 +102,73 @@ public enum TryPhase: Sendable, Equatable {
         let tenths = Int((max(0, elapsed) * 10).rounded(.down))
         return String(format: "%d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10)
     }
+}
+
+/// What the Any app step shows (add-dictation design.md D12, D14): it follows the global dictation in another app.
+public enum AnywherePhase: Sendable, Equatable {
+    /// The hotkey works: hold the key in another app.
+    case ready
+    /// `app` is the target's name; `elapsed` in seconds.
+    case listening(app: String?, elapsed: Double)
+    case writing
+    /// `hallmark` from `TryPhase.hallmark(engine:seconds:)`; nil when the time was not measured.
+    case typed(app: String, verified: Bool, hallmark: String?)
+    /// Typing into apps is off, so the words went to the clipboard.
+    case copied(app: String)
+    case message(AnywhereMessage)
+    /// Hotkey listening is not ready: Input Monitoring with the guide.
+    case hotkeyOff
+    /// Listening reads ready but no key event arrived from another app (D12 "Not noticed").
+    case notNoticed
+    case microphoneNeeded(denied: Bool)
+    case waitingForModel(WaitReason)
+}
+
+/// The Any app step's messages (D14). `key` is the dictation key's name ("Fn", or "Control and Option").
+public enum AnywhereMessage: Sendable, Equatable {
+    case noTextField, ownWindow, secureField, couldNotType
+    case appNotAllowed(app: String)
+    case tooShort, nothingHeard, transcriptionFailed
+    /// The status item's notices (D14) for the words held for Paste Last and the waiting failures.
+    case focusChanged, pausedTooLong, interrupted, microphoneUnavailable, noEngine
+
+    public func text(key: String) -> String {
+        switch self {
+        case .noTextField:
+            "Halo didn't find a text field there. Click into one, then hold \(key) again. Your words are on the "
+                + "clipboard."
+        case .ownWindow:
+            "That was Halo's own window. Switch to another app, click into a text field, then hold \(key)."
+        case .secureField: "That's a password field, so Halo didn't type there."
+        case .couldNotType: "Halo couldn't type there, so it copied your words. Press ⌘V to paste."
+        case .appNotAllowed(let app):
+            "\(app) isn't one of the apps Halo may type into, so Halo copied your words. Press ⌘V to paste."
+        case .tooShort: TryPhase.tooShortMessage
+        case .nothingHeard: TryPhase.silenceMessage
+        case .transcriptionFailed: TryPhase.failureMessage
+        case .focusChanged: "Not inserted: you switched apps. Use Paste Last Transcript."
+        case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
+        case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
+        case .microphoneUnavailable: "Microphone unavailable."
+        case .noEngine: "The speech model isn't ready yet."
+        }
+    }
+}
+
+/// The guide panel in its Any app mode (D12, D14): the step's phase line, the hallmark after a typed dictation,
+/// and Back to Halo. `listening` sets the line's leading "Listening" in gold.
+public struct AnywherePanelContent: Sendable, Equatable {
+    public var line: String
+    public var listening: Bool
+    public var hallmark: String?
+
+    public init(line: String, listening: Bool = false, hallmark: String? = nil) {
+        self.line = line
+        self.listening = listening
+        self.hallmark = hallmark
+    }
+
+    public static let backToHaloTitle = "Back to Halo"
 }
 
 /// One model on the plate's ledger (design.md D8).
@@ -213,7 +293,7 @@ public struct LanguageOption: Sendable, Equatable, Hashable, Identifiable {
 public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
     case getStarted, downloadLater, allowMicrophone, waitingForMacOS, `continue`, openSoundSettings
     case openSystemSettings, notNow, allowAllApps, keepChosenApps, quitAndReopen, skip, tryAgain, openHalo
-    case holdToTalk, openKeyboardSettings, downloadModels
+    case holdToTalk, openKeyboardSettings, downloadModels, openPracticeNote, allowTyping
 
     public var title: String {
         switch self {
@@ -234,6 +314,8 @@ public enum OnboardingButton: String, Sendable, Equatable, CaseIterable {
         case .holdToTalk: "Hold to Talk"
         case .openKeyboardSettings: "Open Keyboard Settings"
         case .downloadModels: "Download Models"
+        case .openPracticeNote: "Open a Practice Note"
+        case .allowTyping: "Allow Typing"
         }
     }
 }
@@ -265,6 +347,14 @@ public struct OnboardingViewState: Sendable, Equatable {
     /// The chosen language's id.
     public var language: String
     public var globeKey: GlobeKey
+    /// The Any app step's phase (add-dictation D12).
+    public var anywherePhase: AnywherePhase
+    /// A dictation typed or copied on the Any app step, so its primary is Continue.
+    public var anywhereDone: Bool
+    /// The dictation key's name ("Fn", "Right Option", "Right Command").
+    public var dictationKey: String
+    /// The Microphone step's picker (add-dictation D12); no devices hides it.
+    public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
     public var completion: [CompletionRow]
     /// The written path to the current step's pane (the Settings guide's lines), empty when none applies.
@@ -288,6 +378,10 @@ public struct OnboardingViewState: Sendable, Equatable {
         languages: [LanguageOption] = [],
         language: String = "en",
         globeKey: GlobeKey = .doNothing,
+        anywherePhase: AnywherePhase = .ready,
+        anywhereDone: Bool = false,
+        dictationKey: String = "Fn",
+        microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
         completion: [CompletionRow] = [],
         guideLines: [String] = [],
@@ -308,6 +402,10 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.languages = languages
         self.language = language
         self.globeKey = globeKey
+        self.anywherePhase = anywherePhase
+        self.anywhereDone = anywhereDone
+        self.dictationKey = dictationKey
+        self.microphoneChoice = microphoneChoice
         self.ledger = ledger
         self.completion = completion
         self.guideLines = guideLines
@@ -324,6 +422,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .typing: typingListName
         case .hotkey: "Input Monitoring"
         case .tryIt: "Try it"
+        case .anywhere: "Any app"
         case .complete: "Complete"
         }
     }
@@ -373,6 +472,22 @@ public struct OnboardingViewState: Sendable, Equatable {
         currentStep == .microphone && permission == .granted
     }
 
+    /// The hotkey step's and the Any app step's privacy line while the idle listener sees modifier changes only
+    /// (add-dictation D3, D12, D14).
+    public static let modifiersOnlyLine =
+        "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
+
+    /// "<Key>" in the Any app copy: "Control and Option" while the Globe key does something and the key is Fn,
+    /// as Try it (add-dictation D14).
+    public var keyName: String {
+        globeKey != .doNothing && dictationKey == "Fn" ? "Control and Option" : dictationKey
+    }
+
+    /// "Fn key", or "Control and Option keys".
+    private var keyNoun: String {
+        keyName == "Control and Option" ? "Control and Option keys" : "\(keyName) key"
+    }
+
     public var headline: String {
         switch currentStep {
         case .welcome:
@@ -400,6 +515,15 @@ public struct OnboardingViewState: Sendable, Equatable {
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
             return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+        case .anywhere:
+            switch anywherePhase {
+            case .typed(let app, _, _): return "Typed into \(app)."
+            case .copied(let app): return "Copied for \(app)."
+            case .hotkeyOff: return "Let Halo notice the \(keyNoun)."
+            case .notNoticed: return "Halo didn't notice the \(keyNoun)."
+            case .microphoneNeeded: return "Halo can't hear you yet."
+            case .ready, .listening, .writing, .message, .waitingForModel: return "Now try it in any app."
+            }
         case .complete:
             return "Setup is complete."
         }
@@ -446,6 +570,22 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return nil
             case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
             }
+        case .anywhere:
+            switch anywherePhase {
+            case .ready:
+                return
+                    "Click into a text field in another app, like Notes or Mail. Hold \(keyName), speak, and let go. "
+                    + "Halo types your words there."
+            case .listening: return "Let go when you're done."
+            case .writing: return nil
+            case .typed: return "That's dictation in every app. Halo waits in the menu bar."
+            case .copied:
+                return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
+            case .message(let message): return message.text(key: keyName)
+            case .hotkeyOff, .notNoticed: return "To start dictation in other apps, Halo needs Input Monitoring."
+            case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
+            case .waitingForModel(let reason): return reason.line
+            }
         case .complete:
             return "Here's what's set up on this Mac. Diagnostics shows each of these and how to fix it."
         }
@@ -471,7 +611,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch permission {
             case .granted: return nil
             case .stale: return "Already turned it on? macOS applies it after Halo reopens."
-            default: return "Halo watches only for its shortcut keys. It never records what you type."
+            default: return Self.modifiersOnlyLine
             }
         case .tryIt:
             switch tryPhase {
@@ -480,6 +620,14 @@ public struct OnboardingViewState: Sendable, Equatable {
                 return globeKey == .doNothing
                     ? "No Fn key? Hold Control and Option. Or click the button to start and click again to stop."
                     : "Or click the button to start and click again to stop."
+            default: return nil
+            }
+        case .anywhere:
+            switch anywherePhase {
+            case .ready:
+                return "Halo types only while you hold its key, into the field you're in. It never records your screen."
+            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine
+            case .microphoneNeeded: return microphoneDoesLine
             default: return nil
             }
         case .complete:
@@ -499,6 +647,9 @@ public struct OnboardingViewState: Sendable, Equatable {
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
         case (.typing, .granted) where protectionOverride:
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        case (.anywhere, _):
+            guard case .typed(let app, false, _) = anywherePhase else { return nil }
+            return "\(app) doesn't let Halo read its text back, so check that your words are there."
         default:
             return nil
         }
@@ -506,19 +657,22 @@ public struct OnboardingViewState: Sendable, Equatable {
 
     /// Try it's Globe key advice, while the key's action is not Do Nothing (design.md D10, K7).
     public var globeLine: String? {
-        guard currentStep == .tryIt, globeKey != .doNothing else { return nil }
-        switch tryPhase {
-        case .ready, .waitingForModel, .message: break
-        default: return nil
-        }
-        let action =
-            switch globeKey {
-            case .changeInputSource: "Your Globe key switches input sources."
-            case .emojiAndSymbols: "Your Globe key opens Emoji & Symbols."
-            case .startDictation: "Your Globe key starts Apple Dictation."
-            case .systemDefault, .doNothing: "Your Globe key may open Emoji or switch input sources."
+        guard globeKey != .doNothing else { return nil }
+        switch currentStep {
+        case .tryIt:
+            switch tryPhase {
+            case .ready, .waitingForModel, .message: return globeKey.advice
+            default: return nil
             }
-        return "\(action) Set it to Do Nothing to use Fn with Halo."
+        case .anywhere:
+            guard dictationKey == "Fn" else { return nil }
+            switch anywherePhase {
+            case .ready, .message: return globeKey.advice
+            default: return nil
+            }
+        default:
+            return nil
+        }
     }
 
     // MARK: Microphone proof (design.md D10)
@@ -529,10 +683,19 @@ public struct OnboardingViewState: Sendable, Equatable {
         return deviceName
     }
 
+    /// The line under the device: why the device in use is not simply the one picked (add-dictation D12), else
+    /// the Bluetooth quality notice while a Bluetooth input is in use.
     public var bluetoothLine: String? {
-        guard microphoneShowsProof, microphonePhase != .noDevice, bluetoothInput else { return nil }
+        guard microphoneShowsProof, microphonePhase != .noDevice else { return nil }
+        if let line = microphoneChoice.note.line { return line }
+        guard bluetoothInput else { return nil }
         return "AirPods and other Bluetooth mics switch to call quality while Halo listens. "
             + "A wired or built-in mic sounds better."
+    }
+
+    /// The Microphone step's picker shows after the grant while a device is connected (add-dictation D12).
+    public var showsMicrophonePicker: Bool {
+        showsMicrophoneMeter && !microphoneChoice.devices.isEmpty
     }
 
     /// "Heard you" or the no-sound line.
@@ -560,6 +723,12 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Microphone" }
             return nil
+        case .anywhere:
+            switch anywherePhase {
+            case .microphoneNeeded: return "Microphone"
+            case .hotkeyOff, .notNoticed: return "Input Monitoring"
+            default: return nil
+            }
         case .welcome, .complete: return nil
         }
     }
@@ -570,12 +739,26 @@ public struct OnboardingViewState: Sendable, Equatable {
         if currentStep == .tryIt, case .microphoneNeeded(let denied) = tryPhase {
             return (denied ? PermissionPhase.denied : .notRequested).valueText
         }
+        if currentStep == .anywhere {
+            switch anywherePhase {
+            case .microphoneNeeded(let denied): return (denied ? PermissionPhase.denied : .notRequested).valueText
+            case .notNoticed: return PermissionPhase.stale.valueText
+            default: return PermissionPhase.notRequested.valueText
+            }
+        }
         return permission.valueText
     }
 
     public var permissionStatus: HealthStatus {
         if currentStep == .tryIt, case .microphoneNeeded(let denied) = tryPhase {
             return denied ? .attention : .pending
+        }
+        if currentStep == .anywhere {
+            switch anywherePhase {
+            case .microphoneNeeded(let denied): return denied ? .attention : .pending
+            case .notNoticed: return .attention
+            default: return .pending
+            }
         }
         return permission.status
     }
@@ -609,6 +792,15 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .waitingForModel(.notDownloaded): return .downloadModels
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
+            }
+        case .anywhere:
+            switch anywherePhase {
+            case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
+            case .hotkeyOff, .notNoticed: return .openSystemSettings
+            case .waitingForModel(.engineFailed), .waitingForModel(.downloadFailed): return .tryAgain
+            case .waitingForModel(.notDownloaded): return .downloadModels
+            case .typed, .copied: return .continue
+            case .ready, .listening, .writing, .message, .waitingForModel: return anywhereDone ? .continue : .skip
             }
         case .complete:
             return .openHalo
@@ -654,6 +846,14 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .listening, .writing: return []
             case .result: return [.tryAgain]
             default: return [.skip]
+            }
+        case .anywhere:
+            switch anywherePhase {
+            case .ready: return [.openPracticeNote]
+            case .listening, .writing, .waitingForModel(.loading), .waitingForModel(.downloading): return []
+            case .typed, .message: return [.tryAgain]
+            case .copied: return [.allowTyping]
+            case .hotkeyOff, .notNoticed, .microphoneNeeded, .waitingForModel: return anywhereDone ? [] : [.skip]
             }
         case .complete:
             return []
@@ -727,9 +927,38 @@ public struct OnboardingViewState: Sendable, Equatable {
             }
         case .typing, .hotkey:
             return permission == .granted ? "Allowed. \(headline)" : headline
+        case .anywhere:
+            // The dictation controller announces listening, the insertion and the copy (add-dictation D11).
+            switch anywherePhase {
+            case .listening, .writing, .typed, .copied: return nil
+            case .message(let message): return message.text(key: keyName)
+            default: return headline
+            }
         default:
             return headline
         }
+    }
+
+    // MARK: Any app panel (add-dictation D12)
+
+    /// The guide panel's Any app mode mirrors the phase; nil where the panel does not show (the permission and
+    /// waiting phases, which keep their own guide).
+    public var anywherePanel: AnywherePanelContent? {
+        guard currentStep == .anywhere else { return nil }
+        switch anywherePhase {
+        case .ready, .copied: return AnywherePanelContent(line: headline)
+        case .listening(let app, _):
+            return AnywherePanelContent(line: Self.listeningLine(app: app), listening: true)
+        case .writing: return AnywherePanelContent(line: "Writing")
+        case .typed(_, _, let hallmark): return AnywherePanelContent(line: headline, hallmark: hallmark)
+        case .message(let message): return AnywherePanelContent(line: message.text(key: keyName))
+        case .hotkeyOff, .notNoticed, .microphoneNeeded, .waitingForModel: return nil
+        }
+    }
+
+    /// "Listening in Notes", or "Listening" when the app is not known.
+    public static func listeningLine(app: String?) -> String {
+        app.map { "Listening in \($0)" } ?? "Listening"
     }
 }
 
@@ -752,6 +981,11 @@ public struct OnboardingActions: Sendable {
     /// The ledger's Download Models control and Try it's Download Models primary.
     public var downloadModels: @MainActor @Sendable () -> Void
     public var setLanguage: @MainActor @Sendable (String) -> Void
+    /// The Microphone step's picker: a device UID, or nil for Automatic (add-dictation D12).
+    public var setMicrophone: @MainActor @Sendable (String?) -> Void
+    /// Welcome's Terms and Privacy Policy, both opened inside Halo.
+    public var openTerms: @MainActor @Sendable () -> Void
+    public var openPrivacy: @MainActor @Sendable () -> Void
 
     public init(
         primary: @escaping @MainActor @Sendable () -> Void = {},
@@ -768,7 +1002,10 @@ public struct OnboardingActions: Sendable {
         tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
-        setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+        setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        openTerms: @escaping @MainActor @Sendable () -> Void = {},
+        openPrivacy: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -785,6 +1022,9 @@ public struct OnboardingActions: Sendable {
         self.retryModel = retryModel
         self.downloadModels = downloadModels
         self.setLanguage = setLanguage
+        self.setMicrophone = setMicrophone
+        self.openTerms = openTerms
+        self.openPrivacy = openPrivacy
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.

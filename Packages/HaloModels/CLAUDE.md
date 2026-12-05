@@ -23,7 +23,7 @@ The registry (`HaloCore`'s `ModelRegistry`) tracks three models: Parakeet Ultra 
 | `ModelStoreFailure` | `Sources/HaloModels/ModelStoreFailure.swift` | `integrity`, `insufficientSpace(requiredBytes:availableBytes:)`, `download(description:)`, `fileSystem(description:)`; `install` throws only this or `CancellationError` |
 | `ModelReadiness` | `Sources/HaloModels/ResourceCoordinator.swift` | `.missing`, `.downloading(completedBytes:totalBytes:)`, `.verifying`, `.ready(URL)`, `.failed(ModelStoreFailure)` |
 | `DownloadMeter` | `Sources/HaloModels/DownloadMeter.swift` | pure: `record(completedBytes:at:)` keeps (instant, bytes) samples; `bytesPerSecond` over the last 3 s and `secondsLeft(totalBytes:)`, both nil until the samples span 1 s, so the first figures are not noise; a count that goes backwards starts over (add-permissions-onboarding D8). The onboarding ledger feeds it from `ResourceCoordinator` readiness |
-| `ResourceCoordinator` | `Sources/HaloModels/ResourceCoordinator.swift` | `@MainActor @Observable`; `readiness` per `ModelSpec.ID` (default `ModelRegistry.all`, the three models, all `.missing` at start), `refresh()`, `install(_:)` (returns the install's `Task`), `cancel(_:)` (D9) |
+| `ResourceCoordinator` | `Sources/HaloModels/ResourceCoordinator.swift` | `@MainActor @Observable`; `readiness` per `ModelSpec.ID` (default `ModelRegistry.all`, the three models, all `.missing` at start), `refresh()`, `install(_:)` (returns the install's `Task`), `cancel(_:)`, `verify(_:)`, `remove(_:)`, `redownload(_:)`, `stagedByteCount(_:)` (D9, add-app-settings) |
 
 ## Store layout (design.md D3)
 
