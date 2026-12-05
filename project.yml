@@ -38,6 +38,8 @@ packages:
     path: Packages/HaloModels
   HaloPlatform:
     path: Packages/HaloPlatform
+  HaloData:
+    path: Packages/HaloData
 
 targets:
   Halo:
@@ -62,6 +64,7 @@ targets:
       - package: HaloUI
       - package: HaloModels
       - package: HaloPlatform
+      - package: HaloData
       - target: HaloSpeech
       - target: HaloLLM
     settings:
@@ -135,6 +138,8 @@ targets:
         link: false
       - package: HaloModels
         link: false
+      - package: HaloData
+        link: false
     settings:
       base:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
@@ -155,6 +160,7 @@ schemes:
         - package: HaloUI/HaloUITests
         - package: HaloModels/HaloModelsTests
         - package: HaloPlatform/HaloPlatformTests
+        - package: HaloData/HaloDataTests
         - package: HaloML/HaloSpeechEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
       environmentVariables:
