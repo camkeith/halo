@@ -1,0 +1,893 @@
+import CryptoKit
+import Darwin
+import Foundation
+import GRDB
+import HaloCore
+
+private enum ClassAProbe {
+    static let file: Bool = {
+        let url = FileManager.default.temporaryDirectory.appending(path: "halo-classa-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: url) }
+        return mark(url, creating: true)
+    }()
+
+    static let directory: Bool = {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "halo-classa-dir-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try (directory as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+        } catch {
+            return false
+        }
+        guard mark(directory.appending(path: "child.bin"), creating: true) else { return false }
+        let parent = try? directory.resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+        return parent == .complete
+    }()
+
+    private static func mark(_ url: URL, creating: Bool) -> Bool {
+        if creating {
+            guard FileManager.default.createFile(atPath: url.path, contents: Data([0])) else { return false }
+        }
+        do {
+            try (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+            return try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection == .complete
+        } catch {
+            return false
+        }
+    }
+}
+
+public enum SearchScope: String, Sendable {
+    case dictation
+    case meeting
+    case note
+}
+
+public enum SubjectKind: String, Sendable {
+    case dictation
+    case meeting
+}
+
+/// The encrypted library. Only `Halo.app` constructs this. The database key stays in this actor.
+public actor LocalStore {
+    private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
+    private static let migrationDigest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
+    private static let readerCount = 1
+    private static let cacheKiBPerConnection = 131_072
+
+    private let root: URL
+    private let keys: any KeyStore
+    private let fileManager = FileManager.default
+    private var pool: DatabasePool?
+    private var databaseKey: Data?
+    private var audioKey: Data?
+    private var operationInFlight = false
+    private var operationWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var openedLog: String?
+
+    public init(root: URL, keys: any KeyStore) {
+        self.root = root
+        self.keys = keys
+    }
+
+    public func open() async throws {
+        try await exclusive {
+            do {
+                try await self.openNow()
+            } catch let error as StoreError {
+                HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
+                throw error
+            } catch {
+                HaloLog.store.notice("store open failed reason=fileSystem")
+                throw StoreError.fileSystem
+            }
+        }
+    }
+
+    public func close() async {
+        await acquire()
+        pool = nil
+        databaseKey = nil
+        audioKey = nil
+        release()
+    }
+
+    /// Restores the two keys from `recovery.bin` and opens the same database.
+    public func unlock(secret: Data) async throws {
+        try await exclusive {
+            try await self.unlockNow(secret: secret)
+        }
+    }
+
+    @discardableResult
+    public func insertDictation(
+        rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
+    ) async throws -> String {
+        try await exclusive {
+            try await self.insertDictationNow(
+                rawText: rawText, cleanedText: cleanedText, bundleID: bundleID, createdAt: createdAt)
+        }
+    }
+
+    @discardableResult
+    public func insertMeeting(title: String?, createdAt: Date) async throws -> String {
+        try await exclusive {
+            try await self.insertMeetingNow(title: title, createdAt: createdAt)
+        }
+    }
+
+    @discardableResult
+    public func insertNote(title: String?, body: String, createdAt: Date) async throws -> String {
+        try await exclusive {
+            try await self.insertNoteNow(title: title, body: body, createdAt: createdAt)
+        }
+    }
+
+    public func deleteDictation(id: String) async throws {
+        try await exclusive {
+            try await self.deleteDictationNow(id: id)
+        }
+    }
+
+    public func deleteRecording(id: String) async throws {
+        try await exclusive {
+            try await self.deleteRecordingNow(id: id)
+        }
+    }
+
+    public func search(_ scope: SearchScope, query: String) async throws -> [String] {
+        try await exclusive {
+            try await self.searchNow(scope, query: query)
+        }
+    }
+
+    @discardableResult
+    public func writeRecording(subject: SubjectKind, subjectID: String, samples: [Float], createdAt: Date) async throws
+        -> String
+    {
+        try await exclusive {
+            try await self.writeRecordingNow(
+                subject: subject, subjectID: subjectID, samples: samples, createdAt: createdAt)
+        }
+    }
+
+    public func readSamples(recordingID: String) async throws -> [Float] {
+        try await exclusive {
+            try await self.readSamplesNow(recordingID: recordingID)
+        }
+    }
+
+    public func runRetention(at instant: Date) async throws {
+        try await exclusive {
+            try await self.retainNow(at: instant)
+        }
+    }
+
+    public func dictationRawText(id: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(db, sql: "SELECT raw_text FROM dictation WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    public func meetingTitle(id: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(db, sql: "SELECT title FROM meeting WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    public func noteBody(id: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(db, sql: "SELECT body FROM note WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    public func recordingCount(subject: SubjectKind, subjectID: String) async throws -> Int {
+        try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: "SELECT COUNT(*) FROM recording WHERE subject_kind = ? AND subject_id = ?",
+                    arguments: [subject.rawValue, subjectID]
+                ) ?? 0
+            }
+        }
+    }
+
+    public func migrationIdentifiers() async throws -> [String] {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+            }
+        }
+    }
+
+    func withDatabase<T: Sendable>(_ body: @Sendable (Database) throws -> T) async throws -> T {
+        try await exclusive {
+            try await self.read(body)
+        }
+    }
+
+    func withWrite<T: Sendable>(_ body: @Sendable (Database) throws -> T) async throws -> T {
+        try await exclusive {
+            try await self.write(body)
+        }
+    }
+
+    private func unlockNow(secret: Data) async throws {
+        let envelope: Data
+        do {
+            envelope = try Data(contentsOf: recoveryURL)
+        } catch {
+            throw StoreError.wrongRecoverySecret
+        }
+        let opened = try RecoverySecret.open(envelope: envelope, secret: secret)
+        let before = try? Data(contentsOf: databaseURL)
+        do {
+            try await keys.saveDatabaseKey(opened.database)
+            try await keys.saveAudioKey(opened.audio)
+            try await openNow()
+        } catch {
+            let after = try? Data(contentsOf: databaseURL)
+            if before != after {
+                throw StoreError.fileSystem
+            }
+            throw error
+        }
+    }
+
+    private func insertDictationNow(
+        rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
+    ) async throws -> String {
+        let id = Self.newID()
+        try await write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    id, StoreTime.string(from: createdAt), StoreTime.expires(after: createdAt), bundleID, rawText,
+                    cleanedText,
+                ]
+            )
+        }
+        return id
+    }
+
+    private func insertMeetingNow(title: String?, createdAt: Date) async throws -> String {
+        let id = Self.newID()
+        let stamp = StoreTime.string(from: createdAt)
+        try await write { db in
+            try db.execute(
+                sql: "INSERT INTO meeting (id, created_at, title, started_at, ended_at) VALUES (?, ?, ?, NULL, NULL)",
+                arguments: [id, stamp, title]
+            )
+        }
+        return id
+    }
+
+    private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
+        let id = Self.newID()
+        try await write { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
+                arguments: [id, StoreTime.string(from: createdAt), title, body]
+            )
+        }
+        return id
+    }
+
+    private func deleteDictationNow(id: String) async throws {
+        try await shred(
+            pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
+            arguments: [id]
+        ) { db in
+            try db.execute(
+                sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
+                arguments: [id]
+            )
+            try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
+        }
+    }
+
+    private func deleteRecordingNow(id: String) async throws {
+        try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [id]) { db in
+            try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [id])
+        }
+    }
+
+    private func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
+        let sql: String
+        switch scope {
+        case .dictation:
+            sql = """
+                SELECT dictation.id FROM dictation
+                JOIN dictation_fts ON dictation.rowid = dictation_fts.rowid
+                WHERE dictation_fts MATCH ?
+                """
+        case .meeting:
+            sql = """
+                SELECT meeting.id FROM meeting
+                JOIN meeting_fts ON meeting.rowid = meeting_fts.rowid
+                WHERE meeting_fts MATCH ?
+                """
+        case .note:
+            sql = """
+                SELECT note.id FROM note
+                JOIN note_fts ON note.rowid = note_fts.rowid
+                WHERE note_fts MATCH ?
+                """
+        }
+        do {
+            return try await read { db in
+                try String.fetchAll(db, sql: sql, arguments: [query])
+            }
+        } catch let error as StoreError {
+            throw error
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_ERROR {
+            throw StoreError.invalidQuery
+        }
+    }
+
+    private func writeRecordingNow(subject: SubjectKind, subjectID: String, samples: [Float], createdAt: Date)
+        async throws -> String
+    {
+        if samples.isEmpty { throw StoreError.invalidAudio }
+        guard let audioKey else { throw StoreError.notOpen }
+        let id = Self.newID()
+        guard let uuid = UUID(uuidString: id) else { throw StoreError.fileSystem }
+        var fileKeyData = try randomBytes(32)
+        defer { fileKeyData.resetBytes(in: 0..<fileKeyData.count) }
+        let fileKey = SymmetricKey(data: fileKeyData)
+        var prefix = try randomBytes(4)
+        defer { prefix.resetBytes(in: 0..<prefix.count) }
+        let relative = "Staging/\(id).haloaudio"
+        let staging = try fileURL(relative)
+        let header = AudioFile.header(recordingID: uuid, noncePrefix: prefix)
+        do {
+            try header.write(to: staging, options: [.atomic])
+        } catch {
+            throw StoreError.fileSystem
+        }
+        try setMode(0o600, at: staging)
+        let wrapped = try wrap(fileKey: fileKeyData, audioKey: audioKey)
+        let stamp = StoreTime.string(from: createdAt)
+        try await write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO recording (
+                      id, subject_kind, subject_id, created_at, audio_expires_at,
+                      sample_rate, channel_count, frame_count, byte_count, relative_path, wrapped_file_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)
+                    """,
+                arguments: [
+                    id, subject.rawValue, subjectID, stamp, StoreTime.expires(after: createdAt),
+                    SpeechAudioFormat.sampleRate, header.count, relative, wrapped,
+                ]
+            )
+        }
+        let handle = try FileHandle(forWritingTo: staging)
+        var closed = false
+        defer { if !closed { try? handle.close() } }
+        try handle.seekToEnd()
+        var offset = 0
+        var frameIndex: UInt32 = 0
+        var bytes = header.count
+        while offset < samples.count {
+            let count = min(AudioFile.samplesPerFrame, samples.count - offset)
+            let chunk = Array(samples[offset..<(offset + count)])
+            let frame = try AudioFile.frame(
+                index: frameIndex, samples: chunk, recordingID: uuid, noncePrefix: prefix, fileKey: fileKey)
+            try handle.write(contentsOf: frame)
+            bytes += frame.count
+            try AudioFile.synchronize(handle, frameNumber: Int(frameIndex) + 1)
+            let storedFrames = Int(frameIndex) + 1
+            let storedBytes = bytes
+            try await write { db in
+                try db.execute(
+                    sql: "UPDATE recording SET frame_count = ?, byte_count = ? WHERE id = ?",
+                    arguments: [storedFrames, storedBytes, id]
+                )
+            }
+            offset += count
+            frameIndex += 1
+        }
+        let finished = "Audio/\(id).haloaudio"
+        let destination = try fileURL(finished)
+        try handle.close()
+        closed = true
+        try fileManager.moveItem(at: staging, to: destination)
+        try await write { db in
+            try db.execute(sql: "UPDATE recording SET relative_path = ? WHERE id = ?", arguments: [finished, id])
+        }
+        try protect(destination, complete: Self.canApplyClassA, excludeBackup: false)
+        try setMode(0o600, at: destination)
+        return id
+    }
+
+    private func readSamplesNow(recordingID: String) async throws -> [Float] {
+        guard let audioKey else { throw StoreError.notOpen }
+        let row = try await read { db -> (path: String, wrapped: Data)? in
+            guard
+                let fetched = try Row.fetchOne(
+                    db, sql: "SELECT relative_path, wrapped_file_key FROM recording WHERE id = ?",
+                    arguments: [recordingID])
+            else { return nil }
+            let path: String = fetched["relative_path"]
+            let wrapped: Data = fetched["wrapped_file_key"]
+            return (path, wrapped)
+        }
+        guard let row else { throw StoreError.invalidAudio }
+        var fileKey = try unwrap(row.wrapped, audioKey: audioKey)
+        defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+        return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
+    }
+
+    private func retainNow(at instant: Date) async throws {
+        guard pool != nil else { throw StoreError.notOpen }
+        let stamp = StoreTime.string(from: instant)
+        let paths = try await write { db -> [String] in
+            let dictationIDs = try String.fetchAll(
+                db, sql: "SELECT id FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+            var paths: [String] = []
+            if !dictationIDs.isEmpty {
+                let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
+                let arguments = StatementArguments(dictationIDs)
+                paths += try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT relative_path FROM recording
+                        WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))
+                        """,
+                    arguments: arguments
+                )
+                try db.execute(
+                    sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
+                    arguments: arguments
+                )
+                try db.execute(sql: "DELETE FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+            }
+            paths += try String.fetchAll(
+                db,
+                sql: """
+                    SELECT relative_path FROM recording
+                    WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                    """,
+                arguments: [stamp]
+            )
+            try db.execute(
+                sql: """
+                    DELETE FROM recording
+                    WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                    """,
+                arguments: [stamp]
+            )
+            return paths
+        }
+        try await requireFullTruncate()
+        for path in paths {
+            try removeRelative(path)
+        }
+    }
+
+    private func openNow() async throws {
+        try createDirectories()
+        let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
+        let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
+        if databaseExists, try headerIsPlaintext() { throw StoreError.plaintextDatabase }
+        let storedDatabase = try await keys.databaseKey()
+        let storedAudio = try await keys.audioKey()
+        if databaseExists, storedDatabase == nil || storedAudio == nil { throw StoreError.recoveryRequired }
+        if !databaseExists, recoveryExists { throw StoreError.recoveryRequired }
+
+        let keyDB: Data
+        let keyAudio: Data
+        var sealRecovery = false
+        if let storedDatabase, let storedAudio {
+            keyDB = storedDatabase
+            keyAudio = storedAudio
+            sealRecovery = !recoveryExists
+        } else {
+            keyDB = try randomBytes(32)
+            keyAudio = try randomBytes(32)
+            try await keys.saveDatabaseKey(keyDB)
+            try await keys.saveAudioKey(keyAudio)
+            sealRecovery = true
+        }
+        databaseKey = keyDB
+        audioKey = keyAudio
+        try openPool(key: keyDB, databaseExisted: databaseExists)
+        try migrate()
+        if try headerIsPlaintext() {
+            pool = nil
+            throw StoreError.plaintextDatabase
+        }
+        try applyDirectoryFlags()
+        try setMode(0o700, at: root)
+        try setMode(0o600, at: databaseURL)
+        try emptyDirectory(exportsURL)
+        try await repairRecordingPaths()
+        if sealRecovery {
+            var secret = try RecoverySecret.random()
+            defer { secret.resetBytes(in: 0..<secret.count) }
+            let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
+            try writePrivate(envelope, to: recoveryURL)
+            try await keys.saveRecoverySecret(secret)
+            HaloLog.store.notice("recovery sealed")
+        }
+        try await retainNow(at: Date())
+        try await requireFullTruncate()
+        // Unlink only after the truncate. A committed delete whose checkpoint did not finish
+        // can still hold a wrapped file key in a freed page or the WAL.
+        try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
+        try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
+        let version = try await read { db in
+            try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
+        }
+        let cipher = version.hasPrefix("4.20.0") ? "4.20.0" : version
+        let perConnection = try await read { db -> Int in
+            let cache = try Int.fetchOne(db, sql: "PRAGMA cache_size") ?? 0
+            guard cache == -Self.cacheKiBPerConnection else { throw StoreError.cipherMismatch }
+            return -cache
+        }
+        let connections = Self.readerCount + 1
+        let shown = Self.publicRoot(root)
+        let line = Self.openLogLine(
+            cipher: cipher, perConnectionKiB: perConnection, connections: connections, root: shown)
+        openedLog = line
+        HaloLog.store.notice("\(line, privacy: .public)")
+        let vault = Self.fileVaultState()
+        HaloLog.store.notice("filevault=\(vault, privacy: .public)")
+    }
+
+    private func openPool(key: Data, databaseExisted: Bool) throws {
+        var configuration = Configuration()
+        configuration.maximumReaderCount = Self.readerCount
+        configuration.busyMode = .immediateError
+        configuration.prepareDatabase { db in
+            try Self.prepare(db, key: key)
+        }
+        do {
+            pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
+        } catch let error as StoreError {
+            pool = nil
+            throw error
+        } catch let error as DatabaseError {
+            pool = nil
+            if databaseExisted, Self.isNotADatabase(error) { throw StoreError.wrongKey }
+            throw StoreError.fileSystem
+        } catch {
+            pool = nil
+            throw StoreError.fileSystem
+        }
+    }
+
+    private static func prepare(_ db: Database, key: Data) throws {
+        try db.execute(sql: "PRAGMA cipher_log_level = NONE")
+        // 4.20 applies cipher_hmac_algorithm only after a codec context exists, which is the key.
+        // The default has to be set first or the context is created with HMAC_SHA512.
+        try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
+        try db.useRawKey(key)
+        let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
+        let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
+        let hmac = try String.fetchOne(db, sql: "PRAGMA cipher_hmac_algorithm") ?? ""
+        guard version.hasPrefix("4.20.0"), provider == "commoncrypto", hmac == "HMAC_SHA256" else {
+            throw StoreError.cipherMismatch
+        }
+        try db.execute(sql: "PRAGMA secure_delete = ON")
+        try db.execute(sql: "PRAGMA temp_store = MEMORY")
+        try db.execute(sql: "PRAGMA cache_size = -\(cacheKiBPerConnection)")
+        try db.execute(sql: "PRAGMA mmap_size = 0")
+        let secure = try Int.fetchOne(db, sql: "PRAGMA secure_delete")
+        let temp = try Int.fetchOne(db, sql: "PRAGMA temp_store")
+        let mmap = try Int64.fetchOne(db, sql: "PRAGMA mmap_size")
+        let cache = try Int.fetchOne(db, sql: "PRAGMA cache_size")
+        guard secure == 1, temp == 2, mmap == 0, cache == -cacheKiBPerConnection else {
+            throw StoreError.cipherMismatch
+        }
+    }
+
+    private func migrate() throws {
+        guard let pool else { throw StoreError.notOpen }
+        let sql = try migrationSQL()
+        let digest = SHA256.hash(data: Data(sql.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard digest == Self.migrationDigest else { throw StoreError.cipherMismatch }
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.execute(sql: sql)
+        }
+        try migrator.migrate(pool)
+    }
+
+    private func migrationSQL() throws -> String {
+        guard
+            let url = Bundle.module.url(forResource: "v1", withExtension: "sql", subdirectory: "Migrations")
+                ?? Bundle.module.url(forResource: "v1", withExtension: "sql")
+        else { throw StoreError.fileSystem }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private func shred(
+        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
+    ) async throws {
+        let paths = try await write { db -> [String] in
+            let paths = try String.fetchAll(db, sql: pathsSQL, arguments: arguments)
+            try delete(db)
+            return paths
+        }
+        try await requireFullTruncate()
+        for path in paths {
+            try removeRelative(path)
+        }
+    }
+
+    private func requireFullTruncate() async throws {
+        guard let pool else { throw StoreError.notOpen }
+        let counts: (Int, Int)
+        do {
+            counts = try await pool.barrierWriteWithoutTransaction { db -> (Int, Int) in
+                let result = try db.checkpoint(.truncate)
+                return (result.walFrameCount, result.checkpointedFrameCount)
+            }
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
+            throw StoreError.checkpointIncomplete
+        }
+        guard counts.0 == 0, counts.1 == 0 else { throw StoreError.checkpointIncomplete }
+    }
+
+    private func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+        guard let pool else { throw StoreError.notOpen }
+        return try await pool.write(updates)
+    }
+
+    private func read<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
+        guard let pool else { throw StoreError.notOpen }
+        return try await pool.read(value)
+    }
+
+    private func exclusive<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        await acquire()
+        do {
+            let value = try await body()
+            release()
+            return value
+        } catch {
+            release()
+            throw error
+        }
+    }
+
+    private func acquire() async {
+        if !operationInFlight {
+            operationInFlight = true
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            operationWaiters.append(continuation)
+        }
+    }
+
+    private func release() {
+        if operationWaiters.isEmpty {
+            operationInFlight = false
+            return
+        }
+        operationWaiters.removeFirst().resume()
+    }
+
+    /// Points a row at the file that exists. A rename that landed before the path update must not look unreferenced.
+    private func repairRecordingPaths() async throws {
+        let rows = try await read { db -> [(id: String, path: String)] in
+            try Row.fetchAll(db, sql: "SELECT id, relative_path FROM recording").map { row in
+                let id: String = row["id"]
+                let path: String = row["relative_path"]
+                return (id, path)
+            }
+        }
+        for row in rows {
+            let finished = "Audio/\(row.id).haloaudio"
+            let staged = "Staging/\(row.id).haloaudio"
+            let desired: String
+            if recordingFileExists(finished) {
+                desired = finished
+            } else if recordingFileExists(staged) {
+                desired = staged
+            } else {
+                continue
+            }
+            if desired == row.path { continue }
+            try await write { db in
+                try db.execute(
+                    sql: "UPDATE recording SET relative_path = ? WHERE id = ?",
+                    arguments: [desired, row.id]
+                )
+            }
+        }
+    }
+
+    private func recordingFileExists(_ relative: String) -> Bool {
+        guard let url = try? fileURL(relative) else { return false }
+        return fileManager.fileExists(atPath: url.path)
+    }
+
+    static func openLogLine(cipher: String, perConnectionKiB: Int, connections: Int, root: String) -> String {
+        let cap = perConnectionKiB * connections
+        return "store opened cipher=\(cipher) cacheCapKiB=\(cap) connections=\(connections) root=\(root)"
+    }
+
+    private func createDirectories() throws {
+        let previous = umask(0o077)
+        defer { _ = umask(previous) }
+        for url in [root, audioURL, stagingURL, exportsURL] {
+            var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+            if url != root, url != exportsURL, Self.canApplyClassAOnDirectory {
+                attributes[.protectionKey] = FileProtectionType.complete
+            }
+            try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: attributes)
+            try setMode(0o700, at: url)
+        }
+        try applyDirectoryFlags()
+    }
+
+    private func applyDirectoryFlags() throws {
+        try protect(audioURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
+        try protect(stagingURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
+        try protect(exportsURL, complete: false, excludeBackup: true)
+    }
+
+    /// True when this process can set `NSURLFileProtectionComplete` on a file and read it back.
+    static let canApplyClassA = ClassAProbe.file
+
+    /// True when a Class A directory still accepts a new file. A stuck class returns EPERM on create.
+    static let canApplyClassAOnDirectory = ClassAProbe.directory
+
+    private func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
+        if excludeBackup {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var mutable = url
+            do {
+                try mutable.setResourceValues(values)
+            } catch {
+                throw StoreError.fileSystem
+            }
+        }
+        if complete {
+            do {
+                try (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
+            } catch {
+                throw StoreError.fileSystem
+            }
+        }
+    }
+
+    private func setMode(_ mode: Int, at url: URL) throws {
+        do {
+            try fileManager.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+        } catch {
+            throw StoreError.fileSystem
+        }
+    }
+
+    private func emptyDirectory(_ url: URL) throws {
+        let children = try fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        for child in children {
+            try fileManager.removeItem(at: child)
+        }
+    }
+
+    private func deleteUnreferenced(directory: URL, prefix: String) async throws {
+        let known = try await read { db in
+            try String.fetchSet(db, sql: "SELECT relative_path FROM recording")
+        }
+        let children = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        for child in children {
+            let relative = "\(prefix)/\(child.lastPathComponent)"
+            if !known.contains(relative) {
+                try fileManager.removeItem(at: child)
+            }
+        }
+    }
+
+    private func removeRelative(_ relative: String) throws {
+        let url = try fileURL(relative)
+        if fileManager.fileExists(atPath: url.path) {
+            try fileManager.removeItem(at: url)
+        }
+    }
+
+    private func fileURL(_ relative: String) throws -> URL {
+        try AudioFile.validateRelativePath(relative)
+        let url = root.appending(path: relative).standardizedFileURL
+        let rootPath = root.standardizedFileURL.path
+        guard url.path == rootPath || url.path.hasPrefix(rootPath + "/") else { throw StoreError.invalidPath }
+        return url
+    }
+
+    private func writePrivate(_ data: Data, to url: URL) throws {
+        let previous = umask(0o077)
+        defer { _ = umask(previous) }
+        do {
+            try data.write(to: url, options: .atomic)
+            try setMode(0o600, at: url)
+        } catch let error as StoreError {
+            throw error
+        } catch {
+            throw StoreError.fileSystem
+        }
+    }
+
+    private func headerIsPlaintext() throws -> Bool {
+        guard fileManager.fileExists(atPath: databaseURL.path) else { return false }
+        let handle = try FileHandle(forReadingFrom: databaseURL)
+        defer { try? handle.close() }
+        let prefix = try handle.read(upToCount: 16) ?? Data()
+        return prefix == Self.sqliteHeader
+    }
+
+    private func wrap(fileKey: Data, audioKey: Data) throws -> Data {
+        let sealed = try AES.GCM.seal(fileKey, using: SymmetricKey(data: audioKey))
+        guard let combined = sealed.combined else { throw StoreError.fileSystem }
+        var wrapped = Data([1])
+        wrapped.append(combined)
+        return wrapped
+    }
+
+    private func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
+        guard wrapped.first == 1, wrapped.count > 1 else { throw StoreError.invalidAudio }
+        do {
+            let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())
+            return try AES.GCM.open(box, using: SymmetricKey(data: audioKey))
+        } catch {
+            throw StoreError.invalidAudio
+        }
+    }
+
+    private var databaseURL: URL { root.appending(path: "halo.db") }
+    private var recoveryURL: URL { root.appending(path: "recovery.bin") }
+    private var audioURL: URL { root.appending(path: "Audio", directoryHint: .isDirectory) }
+    private var stagingURL: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
+    private var exportsURL: URL { root.appending(path: "Exports.tmp", directoryHint: .isDirectory) }
+
+    private static func newID() -> String { UUID().uuidString.lowercased() }
+
+    private static func isNotADatabase(_ error: DatabaseError) -> Bool {
+        error.resultCode == .SQLITE_NOTADB || error.extendedResultCode == .SQLITE_NOTADB
+    }
+
+    private static func publicRoot(_ url: URL) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+
+    private static func fileVaultState() -> String {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/fdesetup")
+        process.arguments = ["status"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let text = String(decoding: data, as: UTF8.self)
+            if text.contains("FileVault is On") { return "on" }
+            if text.contains("FileVault is Off") { return "off" }
+            return "unknown"
+        } catch {
+            return "unknown"
+        }
+    }
+}
