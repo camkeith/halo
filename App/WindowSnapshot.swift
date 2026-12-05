@@ -56,9 +56,21 @@
             ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
+            ("settings-general", { S.generalWindow() }),
+            ("settings-dictation", { S.window(S.dictation) }),
+            ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
+            ("settings-dictation-attention", { S.window(S.dictationAttention) }),
+            ("settings-dictation-lower", { S.window(S.dictationLower, startsAtBottom: true) }),
+            ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
+            ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
+            ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
+            ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
+            ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
+            ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
         ]
 
         private typealias F = OnboardingFixtures
+        private typealias S = SettingsFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder

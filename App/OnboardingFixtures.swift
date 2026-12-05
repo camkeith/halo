@@ -34,8 +34,9 @@
 
         // MARK: Reports
 
-        static let builtIn = InputDevice(name: "Built-in Microphone", isBluetooth: false)
-        static let airPods = InputDevice(name: "AirPods Pro", isBluetooth: true)
+        static let builtIn = InputDevice(
+            name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
+        static let airPods = InputDevice(name: "AirPods Pro", uid: "AirPodsPro:input", transport: .bluetooth)
 
         /// A report from fake probes; by default macOS 26.1 with nothing granted yet and the Globe key on Do Nothing.
         static func report(
@@ -123,21 +124,31 @@
         static var microphoneWaiting: OnboardingInputs {
             inputs(.microphone, report()) { $0.requestingMicrophone = true }
         }
+        /// The built-in microphone as the default input, the only device.
+        static let builtInOnly = InputEnvironment(defaultInput: builtIn, devices: [builtIn], lidClosed: false)
+
         static var microphoneGranted: OnboardingInputs {
-            inputs(.microphone, report(microphone: .granted)) { $0.microphoneCheck = .heard }
+            inputs(.microphone, report(microphone: .granted)) {
+                $0.microphoneCheck = .heard
+                $0.environment = builtInOnly
+            }
         }
         /// Nothing heard for 5 s, so the meter rests at the floor.
         static var microphoneNoSound: OnboardingInputs {
             inputs(.microphone, report(microphone: .granted)) {
                 $0.microphoneCheck = .noSound
                 $0.level = MicrophoneCapture.floor
+                $0.environment = builtInOnly
             }
         }
         static var microphoneNoDevice: OnboardingInputs {
             inputs(.microphone, report(microphone: .granted, device: nil)) { $0.level = MicrophoneCapture.floor }
         }
+        /// AirPods are the default input; Automatic uses the built-in microphone (add-dictation D6, D12).
         static var microphoneBluetooth: OnboardingInputs {
-            inputs(.microphone, report(microphone: .granted, device: airPods))
+            inputs(.microphone, report(microphone: .granted, device: airPods)) {
+                $0.environment = InputEnvironment(defaultInput: airPods, devices: [builtIn, airPods], lidClosed: false)
+            }
         }
         static var microphoneDenied: OnboardingInputs { inputs(.microphone, report(microphone: .denied)) }
 

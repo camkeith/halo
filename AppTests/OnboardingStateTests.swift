@@ -27,17 +27,17 @@ import Testing
         let typing = try #require(state.completion.first { $0.name == "Typing" })
         #expect(typing.value == "Clipboard only")
         #expect(state.isDone(.typing) == false)
-        #expect(state.stepIndexLabel == "2 of 4 steps done, Accessibility, Input Monitoring skipped")
+        #expect(state.stepIndexLabel == "3 of 5 steps done, Accessibility, Input Monitoring skipped")
     }
 
     /// The spec's "Skipped steps on Complete" through the real flow: on macOS 26.1 a skipped Accessibility adds
-    /// the Input Monitoring step, so Complete counts four steps.
+    /// the Input Monitoring step, so Complete counts five steps with Any app.
     @Test func skippedAccessibilityOnComplete() {
         var inputs = F.completeClipboardOnly
         inputs.skipped = [.typing]
         let state = OnboardingModel.makeState(inputs)
-        #expect(state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt])
-        #expect(state.stepIndexLabel == "3 of 4 steps done, Accessibility skipped")
+        #expect(state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .anywhere])
+        #expect(state.stepIndexLabel == "4 of 5 steps done, Accessibility skipped")
     }
 
     @Test func chosenAppsOnlyOffersAllApps() {
@@ -99,11 +99,21 @@ import Testing
         #expect(state.bluetoothLine == nil)
     }
 
+    /// AirPods as the default input with the built-in microphone present: Automatic uses the built-in one and says
+    /// why (add-dictation D12). With AirPods as the only input, the Bluetooth quality notice stays.
     @Test func bluetoothInput() {
         let state = OnboardingModel.makeState(F.microphoneBluetooth)
-        #expect(state.deviceLine == "AirPods Pro")
+        #expect(state.deviceLine == "Built-in Microphone")
         #expect(
             state.bluetoothLine
+                == "Halo uses the built-in mic while AirPods Pro is connected, so your audio stays at full quality.")
+        #expect(state.microphoneChoice.automaticTitle == "Automatic (Built-in Microphone)")
+        var only = F.microphoneBluetooth
+        only.environment = InputEnvironment(defaultInput: F.airPods, devices: [F.airPods], lidClosed: false)
+        let alone = OnboardingModel.makeState(only)
+        #expect(alone.deviceLine == "AirPods Pro")
+        #expect(
+            alone.bluetoothLine
                 == "AirPods and other Bluetooth mics switch to call quality while Halo listens. "
                 + "A wired or built-in mic sounds better.")
         #expect(OnboardingModel.makeState(F.microphoneGranted).bluetoothLine == nil)

@@ -14,7 +14,8 @@ public enum ControlScope: String, Sendable, Codable, CaseIterable {
 /// The control scope check (design.md D6). Written from Apple's API and the behavior in
 /// gap-macos-27-3 section 4; no code is copied from other projects.
 public enum ControlPermission {
-    /// `kAXTrustedCheckOptionTargetBundleIdentifier`, present only on macOS 27.3 and later.
+    /// The 27.3 trust option key that names a target bundle id, present only on macOS 27.3 and
+    /// later. Resolved by name, because the macOS 26.0 SDK does not declare it.
     public static let targetKey: String? = constant(named: "kAXTrustedCheckOptionTargetBundleIdentifier")
     /// `kAXTrustedCheckTargetAllApplications`, present only on macOS 27.3 and later.
     public static let allApplications: String? = constant(named: "kAXTrustedCheckTargetAllApplications")
@@ -37,6 +38,14 @@ public enum ControlPermission {
     public static func allAppsTrusted() -> Bool? {
         guard let targetKey, let allApplications else { return nil }
         let options = ["AXTrustedCheckOptionPrompt": false, targetKey: allApplications] as [String: Any]
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    /// Whether the process may control the app with this bundle id (add-dictation design.md
+    /// D8): on 27.3 and later the per-target answer, asking nothing; before 27.3 the global trust.
+    public static func trusted(forBundleID bundleID: String) -> Bool {
+        guard let targetKey else { return AXIsProcessTrusted() }
+        let options = ["AXTrustedCheckOptionPrompt": false, targetKey: bundleID] as [String: Any]
         return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 

@@ -1,0 +1,170 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import HaloPlatform
+import Testing
+
+/// Key events built by hand; no tap is created.
+struct KeyMapperTests {
+    private static let fn = CGKeyCode(kVK_Function)
+    private static let rightOption = CGKeyCode(kVK_RightOption)
+    private static let leftOption = CGKeyCode(kVK_Option)
+    private static let rightCommand = CGKeyCode(kVK_RightCommand)
+    private static let control = CGKeyCode(kVK_Control)
+    private static let space = CGKeyCode(kVK_Space)
+    private static let upArrow = CGKeyCode(kVK_UpArrow)
+    private static let letterA = CGKeyCode(kVK_ANSI_A)
+
+    /// `.maskAlternate` plus the right or left device bit (`NX_DEVICERALTKEYMASK` 0x40, `L` 0x20).
+    private static let rightOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
+    private static let leftOptionFlags = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20)
+    private static let rightCommandFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+
+    private func flags(_ keyCode: CGKeyCode, _ flags: CGEventFlags, _ time: UInt64) -> KeyEvent {
+        .flags(keyCode: keyCode, flags: flags, machTime: time)
+    }
+
+    private func down(_ keyCode: CGKeyCode, _ time: UInt64, isRepeat: Bool = false) -> KeyEvent {
+        .keyDown(keyCode: keyCode, flags: [], isRepeat: isRepeat, machTime: time)
+    }
+
+    @Test func fnDownAndUp() {
+        var mapper = KeyMapper()
+        #expect(mapper.map(flags(Self.fn, .maskSecondaryFn, 10)) == .input(.keyDown(at: 10, chord: false)))
+        #expect(mapper.isHeld)
+        #expect(mapper.map(flags(Self.fn, [], 20)) == .input(.keyUp(at: 20)))
+        #expect(!mapper.isHeld)
+    }
+
+    @Test func rightOptionDownAndUp() {
+        var mapper = KeyMapper(key: .rightOption)
+        #expect(mapper.map(flags(Self.rightOption, Self.rightOptionFlags, 1)) == .input(.keyDown(at: 1, chord: false)))
+        #expect(mapper.map(flags(Self.rightOption, [], 2)) == .input(.keyUp(at: 2)))
+    }
+
+    @Test func rightCommandDownAndUp() {
+        var mapper = KeyMapper(key: .rightCommand)
+        #expect(
+            mapper.map(flags(Self.rightCommand, Self.rightCommandFlags, 1)) == .input(.keyDown(at: 1, chord: false)))
+        #expect(mapper.map(flags(Self.rightCommand, [], 2)) == .input(.keyUp(at: 2)))
+    }
+
+    @Test func leftOptionIgnoredWhenRightOptionSelected() {
+        var mapper = KeyMapper(key: .rightOption)
+        #expect(mapper.map(flags(Self.leftOption, Self.leftOptionFlags, 1)) == .none)
+        #expect(!mapper.isHeld)
+        #expect(mapper.map(flags(Self.leftOption, [], 2)) == .none)
+    }
+
+    @Test func fnIgnoredWhenAnotherKeySelected() {
+        var mapper = KeyMapper(key: .rightCommand)
+        #expect(mapper.map(flags(Self.fn, .maskSecondaryFn, 1)) == .none)
+    }
+
+    @Test func chordDownAndUp() {
+        var mapper = KeyMapper(controlOption: true)
+        #expect(mapper.map(flags(Self.control, .maskControl, 1)) == .none)
+        #expect(
+            mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 2))
+                == .input(.keyDown(at: 2, chord: true)))
+        #expect(mapper.chordHeld)
+        #expect(mapper.map(flags(Self.control, .maskAlternate, 3)) == .input(.keyUp(at: 3)))
+        #expect(mapper.map(flags(Self.leftOption, [], 4)) == .none)
+    }
+
+    @Test func chordOffByDefault() {
+        var mapper = KeyMapper()
+        #expect(mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 1)) == .none)
+    }
+
+    @Test func chordIgnoredWithVoiceOver() {
+        var mapper = KeyMapper(controlOption: true, voiceOverRunning: true)
+        #expect(mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 1)) == .none)
+        #expect(!mapper.isHeld)
+    }
+
+    @Test func anyKeyDuringChordHoldIsOtherKeyAtAnyTime() {
+        var mapper = KeyMapper(controlOption: true)
+        _ = mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 0))
+        // Ten seconds of mach ticks later, still discarded by the machine (D5).
+        #expect(mapper.map(down(CGKeyCode(kVK_LeftArrow), 240_000_000)) == .input(.otherKey(at: 240_000_000)))
+        #expect(mapper.map(down(Self.space, 240_000_100)) == .input(.otherKey(at: 240_000_100)))
+    }
+
+    @Test func otherKeyDuringFnHold() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.map(down(Self.upArrow, 5)) == .input(.otherKey(at: 5)))
+        #expect(mapper.map(.keyUp(keyCode: Self.upArrow, machTime: 6)) == .none)
+    }
+
+    @Test func keysWithoutAHoldMapToNothing() {
+        var mapper = KeyMapper()
+        #expect(mapper.map(down(Self.letterA, 1)) == .none)
+    }
+
+    @Test func keyRepeatIgnored() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.map(down(Self.letterA, 5, isRepeat: true)) == .none)
+    }
+
+    @Test func spaceUnderFnMapsToNothing() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.map(down(Self.space, 5)) == .none)
+        #expect(mapper.isHeld)
+    }
+
+    @Test func spaceUnderRightOptionIsOtherKey() {
+        var mapper = KeyMapper(key: .rightOption)
+        _ = mapper.map(flags(Self.rightOption, Self.rightOptionFlags, 0))
+        #expect(mapper.map(down(Self.space, 5)) == .input(.otherKey(at: 5)))
+    }
+
+    @Test func tapDisabledIsAReconcileRequest() {
+        var mapper = KeyMapper()
+        #expect(mapper.map(.tapDisabled(.timeout)) == .reconcile)
+        #expect(mapper.map(.tapDisabled(.userInput)) == .reconcile)
+    }
+
+    @Test func droppedFnUpProducesKeyUpOnReconcile() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.reconcile(flags: .maskSecondaryFn, at: 50).isEmpty)
+        #expect(mapper.isHeld)
+        #expect(mapper.reconcile(flags: [], at: 100) == [.keyUp(at: 100)])
+        #expect(!mapper.isHeld)
+        #expect(mapper.reconcile(flags: [], at: 150).isEmpty)
+    }
+
+    /// Inside the tap callback the combined state lags one event (task 3.4): reconciling
+    /// before each event's mapping never releases the key that event pressed.
+    @Test func reconcileBeforeMappingToleratesLaggingFlags() {
+        var mapper = KeyMapper()
+        let press = flags(Self.fn, .maskSecondaryFn, 10)
+        #expect(mapper.reconcile(flags: [], at: 10).isEmpty)
+        #expect(mapper.map(press) == .input(.keyDown(at: 10, chord: false)))
+        #expect(mapper.reconcile(flags: .maskSecondaryFn, at: 20).isEmpty)
+        #expect(mapper.map(down(Self.letterA, 20)) == .input(.otherKey(at: 20)))
+    }
+
+    @Test func droppedFnUpIsReleasedByTheNextModifierChange() {
+        var mapper = KeyMapper()
+        _ = mapper.map(flags(Self.fn, .maskSecondaryFn, 0))
+        #expect(mapper.map(flags(CGKeyCode(kVK_Shift), .maskShift, 30)) == .input(.keyUp(at: 30)))
+    }
+
+    @Test func droppedChordUpProducesKeyUpOnReconcile() {
+        var mapper = KeyMapper(controlOption: true)
+        _ = mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 0))
+        #expect(mapper.reconcile(flags: .maskControl, at: 9) == [.keyUp(at: 9)])
+    }
+
+    @Test func keyChangeAppliesToTheNextEvent() {
+        var mapper = KeyMapper()
+        mapper.key = .rightCommand
+        #expect(mapper.map(flags(Self.fn, .maskSecondaryFn, 1)) == .none)
+        #expect(
+            mapper.map(flags(Self.rightCommand, Self.rightCommandFlags, 2)) == .input(.keyDown(at: 2, chord: false)))
+    }
+}
