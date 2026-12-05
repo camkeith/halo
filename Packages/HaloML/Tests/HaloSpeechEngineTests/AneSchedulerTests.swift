@@ -117,4 +117,47 @@ import Testing
         #expect(await scheduler.lastUse(of: .ultra) == clock.now)
         #expect(await scheduler.lastUse(of: .parakeetV2) == nil)
     }
+
+    @Test func alwaysOnLiveWaitsBehindFinalAndRunsBeforePost() async throws {
+        let scheduler = AneScheduler()
+        let gate = Gate()
+        let order = Mutex<[String]>([])
+        let finalJob: @Sendable () async throws -> Void = {
+            order.withLock { $0.append("final start") }
+            await gate.wait()
+            order.withLock { $0.append("final end") }
+        }
+        let liveJob: @Sendable () async throws -> Void = {
+            order.withLock { $0.append("live") }
+        }
+        let postJob: @Sendable () async throws -> Void = {
+            order.withLock { $0.append("post") }
+        }
+
+        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
+        await eventually("final started") { order.withLock { $0 } == ["final start"] }
+
+        let live = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, liveJob) }
+        let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(order.withLock { $0 } == ["final start"])
+
+        gate.open()
+        try await final.value
+        try await live.value
+        try await post.value
+        #expect(order.withLock { $0 } == ["final start", "final end", "live", "post"])
+    }
+
+    @Test func alwaysOnLiveRunsAtUtility() async throws {
+        let scheduler = AneScheduler()
+        let priority = Mutex<TaskPriority?>(nil)
+        // Detached low, like jobsRunAtThePriorityOfTheirKind: awaiting from the suite would escalate the job.
+        Task.detached(priority: .low) {
+            let observed = try await scheduler.run(.alwaysOnLive, engine: .ultra) { Task.currentPriority }
+            priority.withLock { $0 = observed }
+        }
+        await eventually("always-on live ran") { priority.withLock { $0 } != nil }
+        #expect(priority.withLock { $0 } == .utility)
+    }
 }

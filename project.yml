@@ -162,6 +162,7 @@ schemes:
         - package: HaloPlatform/HaloPlatformTests
         - package: HaloData/HaloDataTests
         - package: HaloML/HaloSpeechEngineTests
+        - package: HaloML/HaloLLMEngineTests
       # HubResumeTests checks that HubModelFileSource ignores both; nothing reads them otherwise.
       environmentVariables:
         HF_TOKEN: halo-test-token

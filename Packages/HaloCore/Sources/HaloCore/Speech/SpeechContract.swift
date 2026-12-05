@@ -93,14 +93,31 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public func canServe(_ language: DictationLanguage) -> Bool { engine(for: language) != nil }
 }
 
+/// Which client owns a speech session. Dictation and always-on may run together; each kind has at most one open
+/// session (add-speech-service D2; always-on live jobs use `AneScheduler.alwaysOnLive`).
+public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
+    case dictation
+    case alwaysOn
+}
+
 /// The argument of `beginSession`.
 public struct SpeechSessionRequest: Codable, Sendable, Equatable {
     public var sessionID: UUID
     public var language: DictationLanguage
+    /// Defaults to dictation so older clients that omit `kind` keep working.
+    public var kind: SpeechSessionKind
 
-    public init(sessionID: UUID, language: DictationLanguage) {
+    public init(sessionID: UUID, language: DictationLanguage, kind: SpeechSessionKind = .dictation) {
         self.sessionID = sessionID
         self.language = language
+        self.kind = kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(UUID.self, forKey: .sessionID)
+        language = try container.decode(DictationLanguage.self, forKey: .language)
+        kind = try container.decodeIfPresent(SpeechSessionKind.self, forKey: .kind) ?? .dictation
     }
 }
 

@@ -33,6 +33,11 @@ import Testing
         try Self.roundTrip(SessionStartOutcome.started(.appleSpeech))
         try Self.roundTrip(TranscriptionOutcome.transcribed(Self.transcript))
         try Self.roundTrip(SpeechSessionRequest(sessionID: UUID(), language: .de))
+        try Self.roundTrip(SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .alwaysOn))
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000001","language":"en"}"#
+        let decoded = try SpeechSessionRequest(jsonData: Data(legacy.utf8))
+        #expect(decoded.kind == .dictation)
+        #expect(decoded.language == .en)
         try Self.roundTrip(
             SpeechServiceStatus(
                 engines: [.ultra: .ready, .parakeetV2: .notInstalled, .appleSpeech: .failed(description: "y")],
