@@ -197,6 +197,13 @@
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
+                    // Close without NSWindowTransformAnimation. AppKit can still be deallocating that
+                    // animation when close() runs, and the snapshot run crashes.
+                    window.animationBehavior = .none
+                    NSAnimationContext.runAnimationGroup { context in
+                        context.duration = 0
+                        window.orderOut(nil)
+                    }
                     window.close()
                 }
             }
