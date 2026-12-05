@@ -1,0 +1,7 @@
+# Local Terraform working files and state; state stays on the lead's Mac (add-website D37, K18).
+.terraform/
+*.tfstate*
+# Crash logs and saved plans can hold state values.
+crash.log
+crash.*.log
+*.tfplan

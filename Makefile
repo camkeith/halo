@@ -21,8 +21,15 @@ PBXPROJ := Halo.xcodeproj/project.pbxproj
 # Packages without a Tests folder drop out of the list.
 SWIFT_PATHS := $(wildcard App Services AppTests Packages/*/Sources Packages/*/Tests Packages/*/Package.swift)
 
+# The website's origin with a trailing slash; make site-deploy passes the CloudFront domain (add-website D34).
+SITE_URL ?= http://127.0.0.1:8787/
+TERRAFORM_PINNED := .tools/terraform-1.17.2/terraform
+TERRAFORM ?= $(TERRAFORM_PINNED)
+# Astro runs from website/ with its telemetry off, never through npx (add-website D29).
+ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
+
 .PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots
+	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -114,6 +121,41 @@ format:
 
 design:
 	$(PYTHON) -I Scripts/gen-design.py
+
+# Edits the website with astro dev on 127.0.0.1 only; npm ci only when the lock is newer (add-website D40).
+site:
+	cd website && if [ ! node_modules/.package-lock.json -nt package-lock.json ]; then npm ci; fi
+	cd website && $(ASTRO) dev --host 127.0.0.1 --port 8787
+
+# Builds the static site into website/dist with SITE_URL.
+site-build:
+	cd website && npm ci && $(ASTRO) build
+
+# Serves the built site on 127.0.0.1 only, with the production Content-Security-Policy header (D35).
+site-preview: site-build
+	cd website && $(ASTRO) preview --host 127.0.0.1 --port 8787
+
+# Tokens, build, types and Scripts/site-check.py over website/dist; every step runs, the target fails if any did (D40).
+site-check:
+	@status=0; \
+	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
+	$(MAKE) --no-print-directory site-build || status=1; \
+	(cd website && $(ASTRO) check --minimumFailingSeverity hint) || status=1; \
+	SITE_URL=$(SITE_URL) $(PYTHON) -I Scripts/site-check.py || status=1; \
+	exit $$status
+
+# Builds with the CloudFront origin and publishes to S3, lead only; refuses a dirty tree or missing outputs (D38).
+site-deploy:
+	TERRAFORM=$(TERRAFORM) TERRAFORM_PINNED=$(TERRAFORM_PINNED) Scripts/site-deploy.sh
+
+# Format, provider lock and validation of infra/website with no backend and no AWS call (add-website D37, D40).
+# With the default TERRAFORM, the installer re-checks the archive's SHA-256 and re-extracts the binary on every
+# run, so no unverified Terraform runs; CI passes TERRAFORM=terraform.
+infra-check:
+	@if [ "$(TERRAFORM)" = "$(TERRAFORM_PINNED)" ]; then Scripts/install-terraform.sh; fi
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website fmt -check -recursive
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website init -backend=false -input=false -lockfile=readonly
+	CHECKPOINT_DISABLE=1 $(TERRAFORM) -chdir=infra/website validate
 
 docs-check:
 	Scripts/docs-check.sh

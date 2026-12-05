@@ -16,6 +16,10 @@ fail() {
 PROSE='^(a|an|any|each|every|it|no|one|sure|that|the|them|these|this|those|up)$'
 
 # 1. Every `make <target>` mentioned in the docs is a target of the Makefile.
+# Read the make database once. `make -n` is not a dry run for a recipe that
+# calls $(MAKE): GNU make executes that recipe, so site-check looked missing
+# on CI when node was not on PATH.
+db=$(make -C "$ROOT" -qp 2>/dev/null || true)
 docs=()
 for f in "$ROOT/README.md" "$ROOT/CLAUDE.md" "$ROOT"/Packages/*/CLAUDE.md; do
     [ -f "$f" ] && docs+=("$f")
@@ -23,7 +27,8 @@ done
 for f in "${docs[@]+"${docs[@]}"}"; do
     for target in $(grep -oE '(^|[^A-Za-z0-9_-])make[[:space:]]+[a-z][a-z0-9-]*' "$f" \
         | sed -E 's/.*make[[:space:]]+//' | grep -vE "$PROSE" | sort -u); do
-        if ! make -C "$ROOT" -n "$target" > /dev/null 2>&1; then
+        # grep -q on a pipe trips pipefail via SIGPIPE after the first match.
+        if ! grep -qE "^${target}:" <<< "$db"; then
             fail "${f#"$ROOT"/} mentions make $target, which is not a make target"
         fi
     done
