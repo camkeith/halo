@@ -43,10 +43,10 @@ import Testing
             let body = "shared-body"
             let created = Date()
             let first = try await store.insertNote(title: nil, body: body, createdAt: created)
-            let firstVersion = try await store.writeNoteVersion(noteID: first, body: body, createdAt: created)
+            let firstVersion = try await currentVersion(store, noteID: first)
             let oneCopy = try await storedBytes(store)
             let second = try await store.insertNote(title: nil, body: body, createdAt: created)
-            let secondVersion = try await store.writeNoteVersion(noteID: second, body: body, createdAt: created)
+            let secondVersion = try await currentVersion(store, noteID: second)
             #expect(try await store.noteVersionBody(id: firstVersion) == body)
             #expect(try await store.noteVersionBody(id: secondVersion) == body)
             #expect(try await storedBytes(store) == oneCopy)
@@ -78,8 +78,7 @@ import Testing
             let created = Date()
             let kept = try await store.insertNote(title: nil, body: body, createdAt: created)
             let dropped = try await store.insertNote(title: nil, body: body, createdAt: created)
-            let keptVersion = try await store.writeNoteVersion(noteID: kept, body: body, createdAt: created)
-            _ = try await store.writeNoteVersion(noteID: dropped, body: body, createdAt: created)
+            let keptVersion = try await currentVersion(store, noteID: kept)
             let hash = try await sectionHash(store, versionID: keptVersion)
             try await store.purgeNoteVersions(noteID: dropped)
             #expect(try await store.noteVersionBody(id: keptVersion) == body)
@@ -96,7 +95,7 @@ import Testing
         try await withStore { store in
             let body = "# a\n# a\n"
             let note = try await store.insertNote(title: nil, body: body, createdAt: Date())
-            let version = try await store.writeNoteVersion(noteID: note, body: body, createdAt: Date())
+            let version = try await currentVersion(store, noteID: note)
             #expect(try await store.noteVersionBody(id: version) == body)
             #expect(try await sectionCount(store, versionID: version) == 2)
             let hashes = try await store.withDatabase { db in
@@ -139,7 +138,8 @@ import Testing
     @Test func backfillWritesOneBaselineAndSkipsTheSecondRun() async throws {
         try await withStore { store in
             let kept = try await store.insertNote(title: "kept", body: "already-versioned", createdAt: Date())
-            _ = try await store.writeNoteVersion(noteID: kept, body: "already-versioned", createdAt: Date())
+            let keptIDs = try await versionRows(store, noteID: kept).map(\.id)
+            #expect(!keptIDs.isEmpty)
             let created = "2026-05-01T08:30:00Z"
             let body = "baseline café \(UUID().uuidString)"
             let id = UUID().uuidString.lowercased()
@@ -160,7 +160,7 @@ import Testing
                 try String.fetchOne(db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [id])
             }
             #expect(current == versions[0].id)
-            #expect(try await versionRows(store, noteID: kept).count == 1)
+            #expect(try await versionRows(store, noteID: kept).map(\.id) == keptIDs)
             try await store.backfillBaselineVersions()
             let again = try await versionRows(store, noteID: id)
             #expect(again.count == 1)
@@ -177,6 +177,13 @@ private func withStore(_ body: (LocalStore) async throws -> Void) async throws {
     let store = fixture.store()
     try await store.open()
     try await body(store)
+}
+
+private func currentVersion(_ store: LocalStore, noteID: String) async throws -> String {
+    let id = try await store.withDatabase { db in
+        try String.fetchOne(db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [noteID])
+    }
+    return try #require(id)
 }
 
 private func sectionCount(_ store: LocalStore, versionID: String) async throws -> Int {

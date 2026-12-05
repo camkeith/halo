@@ -126,6 +126,25 @@ public actor LocalStore {
         }
     }
 
+    /// Writes one change set for a title change, a body change, or both. Body text stays on the versions.
+    @discardableResult
+    public func commitNote(
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil, at time: Date
+    ) async throws -> String {
+        try await exclusive {
+            try await self.commitNoteNow(id: id, title: title, body: body, author: author, turnID: turnID, at: time)
+        }
+    }
+
+    /// The change set's sentence, from its template key and the note's live title.
+    public func changeMessage(id: String) async throws -> String {
+        try await exclusive {
+            try await self.read { db in
+                try ChangeJournal.message(db, changeSetID: id)
+            }
+        }
+    }
+
     public func deleteDictation(id: String) async throws {
         try await exclusive {
             try await self.deleteDictationNow(id: id)
@@ -314,14 +333,20 @@ public actor LocalStore {
     }
 
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
-        let id = Self.newID()
-        try await write { db in
-            try db.execute(
-                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
-                arguments: [id, StoreTime.string(from: createdAt), title, body]
-            )
+        let stamp = StoreTime.string(from: createdAt)
+        return try await write { db in
+            try ChangeJournal.createNote(db, title: title, body: body, createdAt: stamp)
         }
-        return id
+    }
+
+    private func commitNoteNow(
+        id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, at time: Date
+    ) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await write { db in
+            try ChangeJournal.commit(
+                db, noteID: id, title: title, body: body, author: author, turnID: turnID, createdAt: stamp)
+        }
     }
 
     private func deleteDictationNow(id: String) async throws {
@@ -362,7 +387,7 @@ public actor LocalStore {
             sql = """
                 SELECT note.id FROM note
                 JOIN note_fts ON note.rowid = note_fts.rowid
-                WHERE note_fts MATCH ?
+                WHERE note_fts MATCH ? AND note.trashed_at IS NULL
                 """
         }
         do {

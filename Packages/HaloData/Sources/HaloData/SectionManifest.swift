@@ -32,9 +32,12 @@ enum SectionManifest {
     }
 
     /// Inserts a version, its section rows, and any new blobs. The caller's transaction owns the result.
-    static func insertVersion(_ db: Database, noteID: String, body: String, createdAt: String) throws -> String {
+    /// `versionID` lets a caller order two versions that share a timestamp.
+    static func insertVersion(
+        _ db: Database, noteID: String, body: String, createdAt: String, versionID explicitID: String? = nil
+    ) throws -> String {
         let stored = try encodedPieces(of: body)
-        let versionID = UUID().uuidString.lowercased()
+        let versionID = explicitID ?? UUID().uuidString.lowercased()
         try db.inSavepoint {
             try writeVersion(db, versionID: versionID, noteID: noteID, createdAt: createdAt, pieces: stored)
             return .commit

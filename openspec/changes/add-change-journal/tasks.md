@@ -29,9 +29,9 @@ Conventions for every task:
 
 ## 4. Change sets and field changes
 
-- [ ] 4.1 Journal `insertNote` and a body edit (D4). `ChangeSetTests` asserts one version on insert, no change set for a dictation insert, a body token absent from `change_set` and `change_field`, a title-only edit that does not increase `SUM(stored_bytes)`, and a stored message that keeps its template key and contains neither the old nor the new title. Rendering includes the live title and, after purge, does not include the old title. Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter ChangeSetTests 2>&1 | tee build/ChangeSetTests.log; grep -E 'Suite "?ChangeSetTests"? passed' build/ChangeSetTests.log && ! grep -E '(Test|Suite) .* failed' build/ChangeSetTests.log`
+- [x] 4.1 Journal `insertNote` and a body edit (D4). `ChangeSetTests` asserts one version on insert, no change set for a dictation insert, a body token absent from `change_set` and `change_field`, a title-only edit that does not increase `SUM(stored_bytes)`, and a stored message that keeps its template key and contains neither the old nor the new title. Rendering includes the live title and, after purge, does not include the old title. Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter ChangeSetTests 2>&1 | tee build/ChangeSetTests.log; grep -E 'Suite "?ChangeSetTests"? passed' build/ChangeSetTests.log && ! grep -E '(Test|Suite) .* failed' build/ChangeSetTests.log`
 
-- [ ] 4.2 Re-run the v1 write suite now that insert goes through the journal (K2). Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter WriteSearchTests 2>&1 | tee build/WriteSearchTests.log; grep -E 'Suite "?WriteSearchTests"? passed' build/WriteSearchTests.log && ! grep -E '(Test|Suite) .* failed' build/WriteSearchTests.log`
+- [x] 4.2 Re-run the v1 write suite now that insert goes through the journal (K2). Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter WriteSearchTests 2>&1 | tee build/WriteSearchTests.log; grep -E 'Suite "?WriteSearchTests"? passed' build/WriteSearchTests.log && ! grep -E '(Test|Suite) .* failed' build/WriteSearchTests.log`
 
 ## 5. Taint
 
