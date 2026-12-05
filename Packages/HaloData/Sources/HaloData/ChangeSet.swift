@@ -182,6 +182,63 @@ enum ChangeJournal {
         )
     }
 
+    /// Sets `trashed_at` and writes an owner `trashed-note` set. Versions stay.
+    static func trash(_ db: Database, noteID: String, createdAt: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+        else { throw StoreError.invalidJournal }
+        let existing: String? = row["trashed_at"]
+        guard existing == nil else { throw StoreError.invalidJournal }
+        try db.execute(
+            sql: "UPDATE note SET trashed_at = ? WHERE id = ?",
+            arguments: [createdAt, noteID]
+        )
+        _ = try insertSet(
+            db,
+            noteID: noteID,
+            author: .owner,
+            turnID: nil,
+            messageKey: "trashed-note",
+            createdAt: createdAt,
+            fields: [Field(name: "trashed_at", beforeValue: nil, afterValue: createdAt)]
+        )
+    }
+
+    /// Clears `trashed_at` and writes an owner `restored-note` set. A missing note is not inserted.
+    static func restore(_ db: Database, noteID: String, createdAt: String) throws {
+        guard
+            let row = try Row.fetchOne(
+                db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+        else { throw StoreError.invalidJournal }
+        let existing: String? = row["trashed_at"]
+        guard let existing else { throw StoreError.invalidJournal }
+        try db.execute(sql: "UPDATE note SET trashed_at = NULL WHERE id = ?", arguments: [noteID])
+        _ = try insertSet(
+            db,
+            noteID: noteID,
+            author: .owner,
+            turnID: nil,
+            messageKey: "restored-note",
+            createdAt: createdAt,
+            fields: [Field(name: "trashed_at", beforeValue: existing, afterValue: nil)]
+        )
+    }
+
+    /// Purges the note immediately. Does not set `trashed_at`.
+    static func deleteNow(_ db: Database, noteID: String) throws {
+        guard try Row.fetchOne(db, sql: "SELECT id FROM note WHERE id = ?", arguments: [noteID]) != nil else {
+            throw StoreError.invalidJournal
+        }
+        try purge(db, noteID: noteID)
+    }
+
+    /// Drops every version, then the note. `pin_until` does not keep a version. The note delete tombstones change sets.
+    static func purge(_ db: Database, noteID: String) throws {
+        try db.execute(sql: "DELETE FROM note_version WHERE note_id = ?", arguments: [noteID])
+        try db.execute(sql: "DELETE FROM note WHERE id = ?", arguments: [noteID])
+    }
+
     /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
     static func undo(_ db: Database, changeSetID: String, createdAt: String) throws -> UndoResult {
         guard

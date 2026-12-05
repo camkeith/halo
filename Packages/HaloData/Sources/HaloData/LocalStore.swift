@@ -164,6 +164,27 @@ public actor LocalStore {
         }
     }
 
+    /// Moves a note to Trash. Search hides it. The body stays readable until purge.
+    public func trashNote(id: String, at time: Date) async throws {
+        try await exclusive {
+            try await self.trashNoteNow(id: id, at: time)
+        }
+    }
+
+    /// Returns a trashed note to search. A missing note is not recreated.
+    public func restoreNote(id: String, at time: Date) async throws {
+        try await exclusive {
+            try await self.restoreNoteNow(id: id, at: time)
+        }
+    }
+
+    /// Purges the note and its versions now. An agent pin does not keep them.
+    public func deleteNoteNow(id: String) async throws {
+        try await exclusive {
+            try await self.purgeNoteNow(id: id)
+        }
+    }
+
     /// The change set's sentence, from its template key and the note's live title.
     public func changeMessage(id: String) async throws -> String {
         try await exclusive {
@@ -416,6 +437,27 @@ public actor LocalStore {
         }
     }
 
+    private func trashNoteNow(id: String, at time: Date) async throws {
+        let stamp = StoreTime.string(from: time)
+        try await write { db in
+            try ChangeJournal.trash(db, noteID: id, createdAt: stamp)
+        }
+    }
+
+    private func restoreNoteNow(id: String, at time: Date) async throws {
+        let stamp = StoreTime.string(from: time)
+        try await write { db in
+            try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
+        }
+    }
+
+    private func purgeNoteNow(id: String) async throws {
+        try await write { db in
+            try ChangeJournal.deleteNow(db, noteID: id)
+        }
+        try await requireFullTruncate()
+    }
+
     private func deleteDictationNow(id: String) async throws {
         try await shred(
             pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
@@ -565,6 +607,8 @@ public actor LocalStore {
     private func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
+        let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let paths = try await write { db -> [String] in
             let dictationIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM dictation WHERE expires_at <= ?", arguments: [stamp])
@@ -601,6 +645,14 @@ public actor LocalStore {
                     """,
                 arguments: [stamp]
             )
+            let trashedNotes = try String.fetchAll(
+                db,
+                sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                arguments: [trashCutoff]
+            )
+            for noteID in trashedNotes {
+                try ChangeJournal.purge(db, noteID: noteID)
+            }
             return paths
         }
         try await requireFullTruncate()
