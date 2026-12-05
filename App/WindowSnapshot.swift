@@ -78,6 +78,7 @@
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
             ("settings-dictation-lower", { S.window(S.dictationLower, startsAtBottom: true) }),
             ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
+            ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),

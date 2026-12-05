@@ -7,14 +7,15 @@ import Observation
 import SwiftUI
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Models, Privacy, Advanced, About), opening on Dictation. Titled, closable, not
-/// resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and paints
-/// `ground` under the toolbar. Changes write `DictationSettings` at once. The Microphone meter runs its own capture
-/// only while the window is key, Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Always-on, Models, Privacy, Advanced, About), opening on Dictation. Titled,
+/// closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and
+/// paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs its own capture only
+/// while the window is key, Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
         var settings: DictationSettings
+        var alwaysOn: AlwaysOnSettings
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -162,6 +163,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
+            Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
@@ -373,6 +375,21 @@ private struct DictationHost: View {
             ultraDownloading: sources.ultraDownloading(),
             level: live.level)
         DictationSettingsView(state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder)
+    }
+}
+
+private struct AlwaysOnHost: View {
+    let sources: SettingsWindowController.Sources
+
+    var body: some View {
+        AlwaysOnSettingsView(
+            state: AlwaysOnSettingsViewState(audioRetention: sources.alwaysOn.audioRetention.rawValue),
+            actions: AlwaysOnSettingsActions(
+                setAudioRetention: { id in
+                    if let value = AlwaysOnAudioRetention(rawValue: id) {
+                        sources.alwaysOn.audioRetention = value
+                    }
+                }))
     }
 }
 

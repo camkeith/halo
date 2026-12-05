@@ -234,9 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = dictation.controller
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
+        let alwaysOn = AlwaysOnSettings(defaults: .standard)
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                alwaysOn: alwaysOn,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -272,7 +274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
-                resetSettings: { dictation.settings.resetDictation() },
+                resetSettings: {
+                    dictation.settings.resetDictation()
+                    alwaysOn.reset()
+                },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) }))

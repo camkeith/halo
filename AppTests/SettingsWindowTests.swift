@@ -25,6 +25,7 @@ import Testing
     private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
+            alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },
@@ -71,7 +72,8 @@ import Testing
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(tabs.tabStyle == .toolbar)
         #expect(
-            tabs.tabViewItems.map(\.label) == ["General", "Dictation", "Models", "Privacy", "Advanced", "About"])
+            tabs.tabViewItems.map(\.label)
+                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 

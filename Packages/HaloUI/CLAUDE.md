@@ -52,7 +52,7 @@ Tests (Swift Testing) in `Tests/HaloUITests/`: `ColorTokenTests`, `HaloFontsTest
 
 ## Dictation controls
 
-`DictationSettingsView` renders `DictationSettingsViewState` and sends actions to the app. The app injects the shortcut recorder builder so HaloUI can render the pane without importing KeyboardShortcuts. `GeneralSettingsView` uses `GeneralSettingsViewState` for the login item. Size the Settings window with `HaloTokens.Layout.settingsWindowWidth` and `settingsWindowHeight`.
+`DictationSettingsView` renders `DictationSettingsViewState` and sends actions to the app. The app injects the shortcut recorder builder so HaloUI can render the pane without importing KeyboardShortcuts. `GeneralSettingsView` uses `GeneralSettingsViewState` for the login item. `AlwaysOnSettingsView` picks the rolling Always-on audio window (1 hour to 7 days); transcripts stay. Size the Settings window with `HaloTokens.Layout.settingsWindowWidth` and `settingsWindowHeight`.
 
 The microphone picker row serves Settings and onboarding. `AnywhereStepBody` displays the system-wide try-it step, and `AnywhereGuideView` supplies its nonactivating guide panel.
 

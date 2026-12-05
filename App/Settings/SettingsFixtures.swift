@@ -27,6 +27,9 @@
                 })
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+            let alwaysOn = AlwaysOnSettingsView(
+                state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
+                actions: AlwaysOnSettingsActions())
             let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
             let privacy = PrivacySettingsView(state: privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(actions: AdvancedSettingsActions())
@@ -34,6 +37,7 @@
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
+                .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
@@ -66,10 +70,11 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
-        static func modelsWindow() -> NSWindow { paneWindow(2) }
-        static func privacyWindow() -> NSWindow { paneWindow(3) }
-        static func advancedWindow() -> NSWindow { paneWindow(4) }
-        static func aboutWindow() -> NSWindow { paneWindow(5) }
+        static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
+        static func modelsWindow() -> NSWindow { paneWindow(3) }
+        static func privacyWindow() -> NSWindow { paneWindow(4) }
+        static func advancedWindow() -> NSWindow { paneWindow(5) }
+        static func aboutWindow() -> NSWindow { paneWindow(6) }
 
         private static func paneWindow(_ index: Int) -> NSWindow {
             let window = SettingsFixtures.window(dictation)
