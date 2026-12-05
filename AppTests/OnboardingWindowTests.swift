@@ -44,8 +44,11 @@ import Testing
 
     /// Every onboarding step fits its window: the column's document is never taller than what it shows.
     @Test func noOnboardingStepScrolls() async throws {
-        let entries = WindowSnapshot.windows.filter { $0.name.hasPrefix("onboarding-") }
-        #expect(entries.count == 39)
+        // The Any app guide panels are panels, not steps, so they have no column.
+        let entries = WindowSnapshot.windows.filter {
+            $0.name.hasPrefix("onboarding-") && !$0.name.hasPrefix("onboarding-anywhere-panel-")
+        }
+        #expect(entries.count == 53)
         for entry in entries {
             let window = entry.make()
             defer { window.close() }
