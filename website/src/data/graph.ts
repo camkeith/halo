@@ -58,6 +58,11 @@ export const nodes: GraphNode[] = [
   { id: 'legal', label: 'Legal', type: 'person', x: 88, y: 57, from: 21, to: 43, side: 'left' },
   { id: 'kickoff', label: 'Kickoff', type: 'meeting', x: 22, y: 86, from: 7, to: 7 },
   { id: 'launch', label: 'Launch', type: 'project', x: 62, y: 85, from: 7, to: 49 },
+  // Field density for the instrument read: dim satellites outside the selected neighborhood.
+  { id: 'ops', label: 'Ops', type: 'person', x: 8, y: 54, from: 14, side: 'right' },
+  { id: 'board', label: 'Board packet', type: 'note', x: 32, y: 22, from: 80 },
+  { id: 'eu', label: 'EU path', type: 'project', x: 92, y: 78, from: 28, to: 70, side: 'left' },
+  { id: 'hiring', label: 'Hiring sync', type: 'meeting', x: 48, y: 78, from: 55, to: 55 },
 ];
 
 /** The link typed in the Today note (drawn by the demonstration). */
@@ -78,6 +83,10 @@ export const edges: GraphEdge[] = [
   { a: 'product', b: 'launch', from: 7, to: 49 },
   { a: 'sync', b: 'legal', from: 43, to: 43 },
   { a: 'sync', b: 'launch', from: 43, to: 43 },
+  { a: 'board', b: 'pricing', from: 80 },
+  { a: 'ops', b: 'launch', from: 14, to: 49 },
+  { a: 'eu', b: 'legal', from: 28, to: 43 },
+  { a: 'hiring', b: 'product', from: 55, to: 55 },
 ];
 
 /** The selected meeting once the link exists. */

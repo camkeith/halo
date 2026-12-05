@@ -59,6 +59,7 @@ export default function Ask() {
 
   const demo = useDemo({
     name: 'Ask',
+    loop: true,
     build,
     onStep: (k) => {
       setWorked(k === 0 ? '0.0' : '1.2');

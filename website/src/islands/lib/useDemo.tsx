@@ -29,6 +29,8 @@ export interface DemoConfig {
   beforePlay?: () => Promise<unknown>;
   /** When true, an outside driver (the sticky dictation scene) plays the steps. */
   driven?: () => boolean;
+  /** When true, replay from step 1 after a natural finish while still in view. Skip parks on the end frame until Replay. */
+  loop?: boolean;
 }
 
 export interface Demo {
@@ -85,6 +87,9 @@ export function useDemo(cfg: DemoConfig): Demo {
     let tl: Timeline | null = null;
     let gen = 0;
     let armed = false;
+    /** Skip finishes without looping; Replay clears this and starts again. */
+    let holdEnd = false;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const setStep = (k: number) => {
       root.dataset.step = String(k);
@@ -139,6 +144,19 @@ export function useDemo(cfg: DemoConfig): Demo {
         if (mine !== gen) return;
         if (k >= steps || cfgRef.current.driven?.()) {
           show(k);
+          const loopGen = gen;
+          if (
+            cfgRef.current.loop &&
+            !holdEnd &&
+            !cfgRef.current.driven?.() &&
+            !mq.matches &&
+            meetsThreshold(plate)
+          ) {
+            await new Promise((resolve) => window.setTimeout(resolve, GAP));
+            if (loopGen !== gen || holdEnd || !meetsThreshold(plate)) return;
+            arm(1, true);
+            void run(1, true);
+          }
           return;
         }
         show(k, true);
@@ -165,7 +183,6 @@ export function useDemo(cfg: DemoConfig): Demo {
     const onVisibility = () => {
       if (document.hidden && phase !== 'end') finish();
     };
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const onMotion = () => {
       if (mq.matches && phase !== 'end') {
         finish();
@@ -176,12 +193,16 @@ export function useDemo(cfg: DemoConfig): Demo {
 
     api.current = {
       act: (fn) => {
+        holdEnd = true;
         if (phase !== 'end') finish();
         fn();
       },
       control: () => {
-        if (phase === 'playing') finish();
-        else {
+        if (phase === 'playing') {
+          holdEnd = true;
+          finish();
+        } else {
+          holdEnd = false;
           arm(cfgRef.current.driven?.() ? Number(root.dataset.step) || 1 : 1, true);
           void run(Number(root.dataset.step) + 1, true);
         }
@@ -189,6 +210,7 @@ export function useDemo(cfg: DemoConfig): Demo {
       show,
       playStep: (k) => {
         if (mq.matches) return;
+        holdEnd = false;
         arm(k, false);
         void run(k, false);
       },
