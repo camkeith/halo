@@ -11,6 +11,8 @@ Halo is a native, local-first macOS app with two jobs:
 
 The source of truth for every decision below is [docs/research/00-synthesis.md](docs/research/00-synthesis.md) (decision table D1 to D25, conflicts resolved, budgets, risks, ordered change list). The design language is [DESIGN.md](DESIGN.md) ("Touchstone"). When this file and the synthesis disagree, the synthesis wins and this file must be fixed in the same change.
 
+Background capture and time views are proposals in [report 15](docs/research/15-always-on-timeline.md). Capture is a separate Recording, Paused and Off source for the local library, not a dictation mode. Connected devices and local learning remain future research. Model selection for Settings, the LLM service, the model browser and Ask is proposed in [report 16](docs/research/16-model-selection.md). The existing model store supplies verified downloads.
+
 ## 2. Status
 
 - **Exists:** the app scaffold (`openspec/changes/add-app-scaffold`): AppKit app with a status item and an empty main window, `HaloSpeech.xpc` and `HaloLLM.xpc` stubs answering a typed ping, packages `HaloCore`, `HaloUI`, `HaloML`, Makefile, lint and docs guards, CI.
