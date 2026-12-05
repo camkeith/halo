@@ -130,6 +130,8 @@ The content address is SHA-256 of the piece's uncompressed UTF-8 bytes, lowercas
 
 The 16-bit modulus is the whole content-defined rule. Report 14 says "about 4 KB" and does not name an algorithm. A Gear table would be another arbitrary constant; this modulus needs no table and averages one cut per 4096 bytes after the 2048-byte minimum. Pieces are at most 8192 bytes except when a single UTF-8 sequence forces the boundary backward, which cannot exceed one character.
 
+A heading plus more than 8192 UTF-8 bytes after it has a section length greater than 8192, so the rule emits more than one piece. The body `# a`, a newline, and 4097 bytes of 0x01 is 4101 bytes. Every scanned window is 0x0101, and 257 modulo 4096 is not 0, so that body stays one piece. Length above 4096 is not by itself a cut.
+
 Alternative rejected: one blob per whole body. That misses dedup of an unchanged heading. Alternative rejected: gzip. LZFSE is the system codec named by report 14 section 4.2, and it needs no vendored library.
 
 ### D3. Reference counts
@@ -241,8 +243,9 @@ A run is `start`, `end` (exclusive), and `label`, in UTF-16 code units of the Sw
 On commit, build the stored list from the diff of the previous body to the new body, then check it:
 
 - Unchanged UTF-16 units keep a label greater than or equal to their previous label. A lower label fails the commit.
-- Units the diff inserted or replaced take the caller's label when the caller covered them. Uncovered units default to `first-party` for an owner and `third-party` for an agent.
-- An agent commit fails if any unit in the new body would be stored as `first-party`. New agent text is `third-party` unless the caller supplies `mixed` or `third-party`. An agent cannot lower an unchanged unit.
+- A non-empty caller list names only the spans it contains. Units the diff inserted or replaced take the caller's label when the caller named them. Inserted or replaced units that list does not name default to `first-party` for an owner and `third-party` for an agent.
+- An empty caller list is not that default. It claims that every unit is `first-party`. On an unchanged tainted body that claim would lower the existing label, so the agent commit fails and writes nothing.
+- An agent commit fails if any unit the diff inserted or replaced would be stored as `first-party`, or if any unchanged unit would be stored with a lower label than before. Unchanged text that is already `first-party` stays `first-party`, and that does not fail the commit. An agent insert that leaves that text in place commits when its new units are `third-party` or `mixed`.
 - An owner commit may label a changed span `third-party` or `mixed` (a paste). Unchanged units still cannot drop.
 
 Failure throws `invalidJournal` and does not update `note`, versions, or change sets.
@@ -261,7 +264,7 @@ Undo of one available change set, at a caller-supplied time:
 4. Write the merged title and body through the same version path, as a new owner change set with message key `undone`, `turn_id` null, and `pin_until` null. Set the original set's `undo_state` to `undone`.
 5. If the state is `expired` or `tombstone`, or the set is already `undone`, write nothing and return that state. Expired means the current body is unchanged. Tombstone means the note is not recreated.
 
-The byte-identical fixture is normative. Where a spec or task writes a backslash followed by n inside a fixture, that pair stands for one newline byte. The letters alpha and a newline, after an agent sets alpha, a newline, beta, and a newline, undo back to alpha and a newline. The surviving-owner fixture: that agent edit, then the owner sets `alpha\nbeta\ngamma\n`, undo returns `alpha\ngamma\n`. The same-line fixture: the agent replaces one line and the owner changes that same line; undo leaves the owner's line and names `body`.
+The byte-identical fixture is normative. Where a spec or task writes a backslash followed by n inside a fixture, that pair stands for one newline byte. The letters alpha and a newline, after an agent sets alpha, a newline, beta, and a newline, undo back to alpha and a newline. That agent edit commits: the inserted lines are `third-party` and the unchanged owner line stays `first-party`. The surviving-owner fixture: that agent edit, then the owner sets `alpha\nbeta\ngamma\n`, undo returns `alpha\ngamma\n`. The same-line fixture: the agent replaces one line and the owner changes that same line; undo leaves the owner's line and names `body`. The taint undo fixture is the same kind of insert: the agent adds `third-party` text, the owner appends `first-party` text, and undo leaves the owner text `first-party`.
 
 Undo by `turn_id` loads change sets with that exact `turn_id` and `undo_state = 'available'`, ordered by `seq` descending, and undoes each. A different turn's note is untouched. An unknown turn undoes nothing and returns an empty result. Tests build the sets by calling the commit function. There is no agent process.
 
@@ -314,9 +317,9 @@ Normative horizon fixtures:
 | Owner versions at `2026-03-01T10:00:00Z`, `10:20:00Z`, and `10:40:00Z` | `2026-03-02T10:40:01Z` | only `10:40:00Z` |
 | Unpinned owner versions at `2026-01-15T10:00:00Z` and `2026-01-15T18:00:00Z`, the later one current | `2026-02-15T00:00:00Z` | `18:00:00Z` |
 | Agent version at `2026-01-15T12:00:00Z` and current owner version at `2026-01-15T18:00:00Z` | `2026-02-24T00:00:00Z` | both, and the agent undo still restores text |
-| That same pair | `2027-01-15T00:00:00Z` | only `18:00:00Z`, and the agent undo is expired |
+| That same pair | `2027-01-15T12:00:00Z` | only `18:00:00Z`, and the agent undo is expired |
 
-`2026-02-24` is 40 days after 15 January, inside the hourly-to-daily handoff and inside the pin. `2027-01-15T00:00:00Z` is after `pin_until` of a change created at `2026-01-15T12:00:00Z`. The February instant is not itself a pin boundary.
+`2026-02-24` is 40 days after 15 January, inside the hourly-to-daily handoff and inside the pin. `2027-01-15T12:00:00Z` is `pin_until` for a change created at `2026-01-15T12:00:00Z`. The pin holds while `pin_until` is greater than the instant, so the pin does not hold at that instant. The February instant is not itself a pin boundary.
 
 After the horizon pass, while `SUM(stored_bytes)` of `section_blob` is greater than the cap, delete the oldest unpinned non-current version (smallest `created_at`, then `id`) and expire its change set. Repeat. Never delete a pinned version in this loop. Never delete the current version. If the sum is still over the cap, stop. The report's `overCap` is true. That is the visible overage. Pinned data is not dropped to hide it.
 

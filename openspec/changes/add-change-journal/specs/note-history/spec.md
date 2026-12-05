@@ -10,8 +10,12 @@ Stores note text as shared content-addressed sections, thins older versions, car
 A note body MUST be stored as an ordered manifest of content-addressed sections. Concatenating those sections MUST equal the body. Identical section bytes MUST share one stored blob, whether they appear in two notes or twice in one history.
 
 #### Scenario: Round trip
-- **WHEN** a body that contains a heading line and more than 4096 UTF-8 bytes after that heading is saved and read back
+- **WHEN** a body that contains a heading line and more than 8192 UTF-8 bytes after that heading is saved and read back
 - **THEN** the text matches and the long part was stored as more than one section
+
+#### Scenario: Repeated byte under the hard cut stays one section
+- **WHEN** the body is the heading line `# a`, a newline, and 4097 bytes of value 0x01, and that body is saved and read back
+- **THEN** the text matches and the body was stored as one section
 
 #### Scenario: Dedup
 - **WHEN** two notes are saved with the same body
@@ -66,7 +70,7 @@ Each note version MUST store a taint run list as UTF-16 code-unit offsets. An em
 - **THEN** the commit fails and the current body is unchanged
 
 ### Requirement: Commits cannot launder unchanged taint
-An agent commit MUST fail, and MUST write nothing, if it labels any character first-party or if it lowers the label of a character the diff did not change. An owner commit MUST keep the previous label on unchanged characters. Characters the owner changed MUST default to first-party unless the owner supplies a higher label for those characters. A partly edited tainted run MUST split, and the untouched part MUST stay tainted.
+An agent commit MUST fail, and MUST write nothing, if it labels an inserted or replaced character first-party or if it lowers the label of a character the diff did not change. An unchanged first-party character MUST NOT fail that commit. An owner commit MUST keep the previous label on unchanged characters. Characters the owner changed MUST default to first-party unless the owner supplies a higher label. A partly edited tainted run MUST split, and the untouched part MUST stay tainted.
 
 #### Scenario: Agent empty list is rejected
 - **WHEN** the current body is tainted and an agent commit submits the same body with an empty run list
@@ -118,14 +122,14 @@ The horizon pass MUST keep every version newer than 24 hours, the last version o
 - **THEN** the `10:00:00Z` version is gone and the `18:00:00Z` version remains
 
 ### Requirement: Agent pins last 12 months
-An agent change set MUST pin the versions it references until 12 calendar months after its time, measured in UTC, or until that note is purged, whichever comes first. Thinning MUST NOT delete those versions while the pin holds. After `pin_until`, the ordinary horizon MUST apply. A pin MUST NOT keep a purged note.
+An agent change set MUST pin the versions it references until 12 calendar months after its time, at the same UTC clock time, or until that note is purged, whichever comes first. The pin holds while `pin_until` is greater than the thinning instant. Thinning MUST NOT delete those versions while the pin holds. When `pin_until` is not greater than the instant, the ordinary horizon MUST apply. A pin MUST NOT keep a purged note.
 
 #### Scenario: A non-final agent version survives the day horizon
 - **WHEN** an agent version at `2026-01-15T12:00:00Z` shares its UTC day with a later current owner version, and thinning runs at `2026-02-24T00:00:00Z`
 - **THEN** the agent version remains and Undo of that agent change can restore its text
 
 #### Scenario: The pin ends at 12 months
-- **WHEN** that same pair is thinned at `2027-01-15T00:00:00Z`
+- **WHEN** that same pair is thinned at `2027-01-15T12:00:00Z`
 - **THEN** the agent version is gone and Undo of that agent change is expired
 
 ### Requirement: The storage cap drops unpinned versions first
