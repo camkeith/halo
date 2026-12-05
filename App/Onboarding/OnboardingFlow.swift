@@ -7,19 +7,21 @@ import HaloUI
 enum OnboardingFlow {
     /// Welcome, the numbered steps, then Complete. Before 27.3 Input Monitoring joins before Try it only when typing
     /// is skipped or not fully granted, because full typing trust also lets a listen-only tap see keys (K2). On
-    /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override.
+    /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override. Any app
+    /// (add-dictation D12) follows Try it on every regime.
     static func steps(regime: PermissionRegime, scope: ControlScope, skipped: Set<OnboardingStep>) -> [OnboardingStep] {
         switch regime {
         case .accessibility, .deviceControl:
             let hotkey = skipped.contains(.typing) || scope != .full
-            return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [.tryIt, .complete]
+            return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [.tryIt, .anywhere, .complete]
         case .protectionOverride:
-            return [.welcome, .microphone, .hotkey, .typing, .tryIt, .complete]
+            return [.welcome, .microphone, .hotkey, .typing, .tryIt, .anywhere, .complete]
         }
     }
 }
 
-/// Onboarding progress in an injected `UserDefaults`, so tests use a suite (design.md D12). No language is stored.
+/// Onboarding progress in an injected `UserDefaults`, so tests use a suite (design.md D12). Try it's language is
+/// the dictation setting `dictation.language` (add-dictation D12), not part of the progress.
 struct OnboardingProgress {
     static let completedKey = "onboarding.completed"
     static let stepKey = "onboarding.step"

@@ -1,0 +1,169 @@
+import AppKit
+import KeyboardShortcuts
+import SwiftUI
+
+/// A Halo action the user can record a shortcut for (add-dictation D4).
+public enum ShortcutAction: String, Sendable, CaseIterable {
+    case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+
+    /// The action's name in Settings and in the duplicate refusal (D14).
+    public var title: String {
+        switch self {
+        case .toggleDictation: "Toggle dictation"
+        case .pauseDictation: "Pause or resume"
+        case .pasteLastTranscript: "Paste last transcript"
+        case .copyLastTranscript: "Copy last transcript"
+        }
+    }
+}
+
+/// A recorded shortcut as an `NSMenuItem` shows it: the key equivalent and its modifiers.
+public struct MenuKeyEquivalent: Sendable, Equatable {
+    public var keyEquivalent: String
+    public var modifierMask: NSEvent.ModifierFlags
+
+    public init(keyEquivalent: String, modifierMask: NSEvent.ModifierFlags) {
+        self.keyEquivalent = keyEquivalent
+        self.modifierMask = modifierMask
+    }
+}
+
+/// The recorded shortcuts as plain values (D4). The live lookup reads KeyboardShortcuts'
+/// storage; tests and fixtures pass fixed values, so they never touch `UserDefaults.standard`.
+public struct ShortcutLookup: Sendable {
+    /// The menu key equivalent of an action's shortcut, or nil when none is recorded.
+    public var menuKey: @MainActor @Sendable (ShortcutAction) -> MenuKeyEquivalent?
+    /// An action's shortcut as a key and its Carbon modifiers, or nil when none is recorded.
+    public var chord: @MainActor @Sendable (ShortcutAction) -> SessionHotkey?
+
+    public init(
+        menuKey: @escaping @MainActor @Sendable (ShortcutAction) -> MenuKeyEquivalent?,
+        chord: @escaping @MainActor @Sendable (ShortcutAction) -> SessionHotkey?
+    ) {
+        self.menuKey = menuKey
+        self.chord = chord
+    }
+
+    /// A lookup over fixed values.
+    public static func fixed(
+        menuKeys: [ShortcutAction: MenuKeyEquivalent] = [:], chords: [ShortcutAction: SessionHotkey] = [:]
+    ) -> ShortcutLookup {
+        ShortcutLookup(menuKey: { menuKeys[$0] }, chord: { chords[$0] })
+    }
+}
+
+public enum DictationShortcuts {
+    /// The refusal for recording `chord` for `action`, or nil when no other Halo action uses
+    /// it (D4, D14). `others` holds the other actions' shortcuts.
+    public static func refusal(
+        for chord: SessionHotkey, action: ShortcutAction, others: [ShortcutAction: SessionHotkey]
+    ) -> String? {
+        let taken = ShortcutAction.allCases.first { $0 != action && others[$0] == chord }
+        return taken.map { "Halo already uses this shortcut for \($0.title)." }
+    }
+
+    /// Shows `key` on `item`, or clears the item's key equivalent when `key` is nil.
+    @MainActor
+    public static func apply(_ key: MenuKeyEquivalent?, to item: NSMenuItem) {
+        item.keyEquivalent = key?.keyEquivalent ?? ""
+        item.keyEquivalentModifierMask = key?.modifierMask ?? []
+    }
+
+    /// The live shortcuts: the only code that touches the `KeyboardShortcuts` names, which
+    /// read and write `UserDefaults.standard` (D4). Never used by a test.
+    @MainActor public static let live = LiveShortcuts()
+}
+
+/// The `KeyboardShortcuts` side of `DictationShortcuts` (D4).
+@MainActor
+public final class LiveShortcuts {
+    fileprivate init() {}
+
+    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
+    /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
+    /// locked session, through `SessionKeyRegistrar`.
+    public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
+        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
+            KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
+        }
+        KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
+    }
+
+    /// The recorded shortcuts as plain values.
+    public var lookup: ShortcutLookup {
+        ShortcutLookup(
+            menuKey: { action in
+                guard let shortcut = KeyboardShortcuts.getShortcut(for: action.name),
+                    let key = shortcut.nsMenuItemKeyEquivalent
+                else { return nil }
+                return MenuKeyEquivalent(keyEquivalent: key, modifierMask: shortcut.modifiers)
+            },
+            chord: { action in KeyboardShortcuts.getShortcut(for: action.name).map(SessionHotkey.init) })
+    }
+
+    /// The other actions' shortcuts, for the duplicate check.
+    fileprivate func chords(except action: ShortcutAction) -> [ShortcutAction: SessionHotkey] {
+        let lookup = lookup
+        var chords: [ShortcutAction: SessionHotkey] = [:]
+        for other in ShortcutAction.allCases where other != action {
+            chords[other] = lookup.chord(other)
+        }
+        return chords
+    }
+}
+
+/// A shortcut recorder for one action: `KeyboardShortcuts.Recorder` with Halo's duplicate
+/// check (D4, D14). The app passes it to the settings view as a view builder and never
+/// imports `KeyboardShortcuts` itself.
+public struct ShortcutRecorder: View {
+    private let action: ShortcutAction
+    private let onChange: (@MainActor () -> Void)?
+
+    public init(_ action: ShortcutAction, onChange: (@MainActor () -> Void)? = nil) {
+        self.action = action
+        self.onChange = onChange
+    }
+
+    public var body: some View {
+        KeyboardShortcuts.Recorder(for: action.name) { _ in
+            if action == .pauseDictation { KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name) }
+            onChange?()
+        }
+        .shortcutValidation { shortcut in
+            let others = DictationShortcuts.live.chords(except: action)
+            guard let reason = DictationShortcuts.refusal(for: SessionHotkey(shortcut), action: action, others: others)
+            else { return .allow }
+            return .disallow(reason: reason)
+        }
+        .accessibilityLabel(action.title)
+    }
+}
+
+extension SessionHotkey {
+    fileprivate init(_ shortcut: KeyboardShortcuts.Shortcut) {
+        self.init(keyCode: UInt32(shortcut.carbonKeyCode), carbonModifiers: UInt32(shortcut.carbonModifiers))
+    }
+}
+
+extension ShortcutAction {
+    /// The `KeyboardShortcuts` name; touched only by `LiveShortcuts` and `ShortcutRecorder`.
+    fileprivate var name: KeyboardShortcuts.Name {
+        switch self {
+        case .toggleDictation: .toggleDictation
+        case .pauseDictation: .pauseDictation
+        case .pasteLastTranscript: .pasteLastTranscript
+        case .copyLastTranscript: .copyLastTranscript
+        }
+    }
+}
+
+extension KeyboardShortcuts.Name {
+    fileprivate static let toggleDictation = Self("toggleDictation")
+    /// Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
+    fileprivate static let pauseDictation = Self(
+        "pauseDictation", initial: .init(.space, modifiers: [.control, .shift]))
+    fileprivate static let pasteLastTranscript = Self(
+        "pasteLastTranscript", initial: .init(.v, modifiers: [.control, .command]))
+    fileprivate static let copyLastTranscript = Self(
+        "copyLastTranscript", initial: .init(.c, modifiers: [.control, .command]))
+}

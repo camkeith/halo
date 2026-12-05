@@ -1,0 +1,528 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+import HaloCore
+import HaloPlatform
+import Testing
+
+/// The whole pipeline with fakes for every seam (add-dictation design.md D17): no real tap, microphone, pasteboard,
+/// AX call, key post or defaults domain. The controller's clock moves only when a test advances it.
+@MainActor
+struct DictationControllerTests {
+    private let rig = DictationRig()
+
+    private var controller: DictationController { rig.controller }
+
+    /// Holds Fn for `hold` of controller time and releases it.
+    private func dictate(hold: Duration = .milliseconds(300)) async {
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(hold)
+        rig.fnUp()
+    }
+
+    /// A push-to-talk session's sleeps are registered (the cap, the 250 ms check and the 300 ms snapshot), so an
+    /// advance of the clock reaches them.
+    private func pushToTalkTimersScheduled() async -> Bool {
+        await eventually { rig.clock.sleepers == 3 }
+    }
+
+    private func isListening(_ mode: DictationMode) -> (DictationState) -> Bool {
+        { if case .listening(mode, _) = $0 { true } else { false } }
+    }
+
+    private func sessionID(_ state: DictationState) -> UUID? {
+        switch state {
+        case .listening(_, let id), .paused(_, let id), .finalizing(let id): id
+        case .idle, .inserted, .failed: nil
+        }
+    }
+
+    // MARK: Signals and states
+
+    @Test func pushToTalkStatesAndOneSignalPair() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.holdFinish()
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        let id = sessionID(controller.state)
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await rig.waitFor { $0 == .finalizing(sessionID: id!) })
+        rig.speech.releaseFinish()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(log.keyDowns == [id!])
+        #expect(log.settled.map(\.id) == [id!])
+        #expect(log.settled.first?.outcome == .inserted(.verified))
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        #expect(controller.lastOutcome == .inserted(.verified))
+        #expect(controller.lastTranscript?.text == "hello there")
+    }
+
+    @Test func fiveSessionsGiveFivePairsToTwoSubscribers() async {
+        let first = SignalLog(controller.signals())
+        let second = SignalLog(controller.signals())
+        controller.startListening()
+        // 1. A short tap is discarded.
+        await dictate(hold: .milliseconds(100))
+        #expect(await eventually { first.settled.count == 1 })
+        rig.advance(.seconds(1))
+        // 2. Esc right away cancels.
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.escape()
+        rig.fnUp()
+        #expect(await eventually { first.settled.count == 2 })
+        rig.advance(.seconds(1))
+        // 3. Silence.
+        rig.speech.setDefaultText("  ")
+        await dictate()
+        #expect(await eventually { first.settled.count == 3 })
+        rig.advance(.seconds(1))
+        // 4. Typing into apps is off: copied.
+        rig.speech.setDefaultText("hello there")
+        rig.scope = .notGranted
+        await dictate()
+        #expect(await eventually { first.settled.count == 4 })
+        rig.advance(.seconds(1))
+        // 5. Verified.
+        rig.scope = .full
+        await dictate()
+        #expect(await eventually { first.settled.count == 5 && second.settled.count == 5 })
+
+        #expect(first.signals == second.signals)
+        #expect(first.signals.count == 10)
+        for (index, signal) in first.signals.enumerated() where index.isMultiple(of: 2) {
+            guard case .keyDown(let id, _) = signal, case .settled(let settledID, _, _, _) = first.signals[index + 1]
+            else {
+                Issue.record("signal \(index) is not a keyDown followed by settled")
+                continue
+            }
+            #expect(id == settledID)
+        }
+        #expect(
+            first.settled.map(\.outcome) == [
+                .discarded, .cancelled, .failed(.nothingHeard),
+                .failed(.copiedInstead(.typingOff, appName: "Notes")), .inserted(.verified),
+            ])
+    }
+
+    @Test func pauseAndResumeKeepOneSession() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        let id = sessionID(controller.state)
+        #expect(await eventually { rig.speech.count("begin") == 1 })
+        for _ in 0..<2 {
+            rig.pause()
+            #expect(await rig.waitForPaused())
+            #expect(sessionID(controller.state) == id)
+            rig.advance(.seconds(20))
+            rig.pause()
+            #expect(await rig.waitFor(isListening(.toggle)))
+            #expect(sessionID(controller.state) == id)
+        }
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.speech.count("begin") == 1)
+        #expect(rig.speech.count("finish ") == 1)
+        #expect(rig.microphone.pauses == 2)
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+    }
+
+    // MARK: Focus-change rule
+
+    @Test func handsFreeFocusChangeHoldsForPasteLast() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        rig.frontmost = DictationRig.mail
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.focusChanged, appName: "Notes")) })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastTranscript?.text == "hello there")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+    }
+
+    @Test func noTextElementAtStartInsertsAtStop() async {
+        rig.ax.setFocus(.noFocusedElement, pid: DictationRig.notes.pid)
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { controller.target != nil })
+        rig.ax.setFocus(focus(.native, token: 3), pid: DictationRig.notes.pid)
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+    }
+
+    @Test func webLeafReplacedInTheSameWindowInserts() async {
+        rig.ax.setFocus(focus(.web, token: 5, window: 9), pid: DictationRig.notes.pid)
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { controller.target?.appClass == .web })
+        rig.ax.setFocus(focus(.web, token: 6, window: 9), pid: DictationRig.notes.pid)
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+    }
+
+    // MARK: Secure field and Esc
+
+    @Test func secureFieldAtKeyDownCancelsWithoutWaitingForCapture() async {
+        let log = SignalLog(controller.signals())
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.ax.targetReads == 1 })
+        // Capture started while the AX read is still pending.
+        #expect(rig.microphone.starts == 1)
+        #expect(await eventually { rig.speech.count("begin") == 1 })
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: nil)) })
+        #expect(await eventually { rig.speech.count("cancel") == 1 })
+        #expect(rig.microphone.stops == 1)
+        #expect(!rig.microphone.running)
+        #expect(rig.speech.count("finish") == 0)
+        #expect(controller.lastTranscript == nil)
+        #expect(log.settled.map(\.outcome) == [.failed(.notInserted(.secureField, appName: nil))])
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.clip == .user)
+    }
+
+    @Test func escAfterThreeSecondsKeepsTheTranscriptForPasteLast() async {
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(controller.state == .idle)
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled] })
+        #expect(await eventually { controller.lastTranscript?.cancelled == true })
+        #expect(controller.lastTranscript?.text == "hello there")
+        #expect(rig.speech.count("finish ") == 1)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+    }
+
+    @Test func escAtOneHundredMillisecondsKeepsNothing() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.speech.count("begin") == 1 })
+        rig.advance(.milliseconds(100))
+        rig.escape()
+        #expect(controller.state == .idle)
+        #expect(await eventually { rig.speech.count("cancel") == 1 })
+        #expect(rig.speech.count("finish") == 0)
+        #expect(controller.lastTranscript == nil)
+        #expect(controller.lastOutcome == .cancelled)
+    }
+
+    // MARK: Settings and suspension
+
+    @Test func theStoredLanguageReachesTheSession() async {
+        rig.settings.language = .de
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.speech.requests.first?.language == .de })
+        #expect(rig.speech.log.contains("prewarm de"))
+    }
+
+    @Test func suspendedIgnoresKeysAndRegistersNothing() async {
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(rig.hotkeys.registered.contains(.escape))
+        controller.suspended = true
+        #expect(rig.hotkeys.registered.isEmpty)
+        rig.escape()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        rig.fnDown()
+        rig.advance(.milliseconds(400))
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(rig.hotkeys.registered.isEmpty)
+        #expect(log.keyDowns.count == 1)
+        #expect(rig.source.counts.keyTapStarts == 0)
+        controller.suspended = false
+        #expect(rig.hotkeys.registered.contains(.escape))
+    }
+
+    @Test func keyChangeAppliesToTheNextEvent() async {
+        controller.startListening()
+        rig.settings.key = .rightCommand
+        rig.fnDown()
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.state == .idle)
+        #expect(rig.microphone.starts == 0)
+        rig.rightCommandDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        // Right Command never registers Fn + Space.
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+    }
+
+    @Test func fnSpaceLocksHandsFreeWhileFnIsHeld() async {
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(rig.hotkeys.registered.contains(.fnSpace))
+        rig.hotkeys.press(.fnSpace)
+        #expect(await rig.waitFor(isListening(.handsFree)))
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+        #expect(controller.state.isListeningHandsFree)
+    }
+
+    // MARK: Capture
+
+    @Test func captureIsPreparedAtIdleAndStartedOnlyOnKeyDown() async {
+        controller.startListening()
+        #expect(rig.microphone.prepares == 1)
+        #expect(rig.microphone.selected == ["BuiltIn"])
+        #expect(rig.microphone.starts == 0)
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(rig.microphone.starts == 1)
+        #expect(rig.microphone.recordings == 1)
+        #expect(rig.microphone.prepares == 1)
+    }
+
+    @Test func microphoneNotDeterminedNeverTouchesCapture() async {
+        rig.microphoneAccess = .notDetermined
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitFor { $0 == .failed(.microphoneUnavailable) })
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(rig.microphone.calls == 0)
+        #expect(await eventually { log.settled.map(\.outcome) == [.failed(.microphoneUnavailable)] })
+    }
+
+    @Test func aDefaultDeviceChangeAtIdleReprepares() async {
+        controller.startListening()
+        #expect(rig.microphone.selected == ["BuiltIn"])
+        rig.inputs = InputEnvironment(
+            defaultInput: DictationRig.usb, devices: [DictationRig.builtIn, DictationRig.usb], lidClosed: false)
+        controller.prepareCapture()
+        #expect(rig.microphone.selected.last == "USB-1")
+        #expect(rig.microphone.prepares == 2)
+        // A change nobody reported is caught at the next key-down, before capture starts.
+        rig.inputs = InputEnvironment(
+            defaultInput: DictationRig.builtIn, devices: [DictationRig.builtIn, DictationRig.usb], lidClosed: false)
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(rig.microphone.selected.last == "BuiltIn")
+        #expect(rig.microphone.prepares == 3)
+        #expect(rig.microphone.starts == 1)
+    }
+
+    @Test func startFromMenuTargetsTheFrontmostApp() async {
+        controller.startListening()
+        controller.startFromMenu()
+        #expect(controller.state.isListeningToggle)
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        controller.stop()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+    }
+
+    @Test func aLostMicrophoneInsertsWhatWasCaptured() async {
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.speech.count("begin") == 1 })
+        rig.microphone.emit(.noInputDevice)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
+    }
+
+    @Test func aMicrophoneLostBeforeAnyAudioIsUnavailable() async {
+        rig.microphone.chunks = 0
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        rig.microphone.emit(.noInputDevice)
+        #expect(await rig.waitFor { $0 == .failed(.microphoneUnavailable) })
+    }
+
+    @Test func backToBackSessionsInsertInOrder() async {
+        rig.speech.setText("first", forSession: 1)
+        rig.speech.setText("second", forSession: 2)
+        rig.speech.holdFinish()
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.speech.log.contains("finishStart 1") })
+        await dictate()
+        #expect(await eventually { controller.state.isFinalizing })
+        #expect(!rig.speech.log.contains("begin 2"))
+        rig.speech.releaseFinish()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi firstsecond" })
+        let log = rig.speech.log
+        #expect(log.firstIndex(of: "finish 1")! < log.firstIndex(of: "begin 2")!)
+    }
+
+    // MARK: Stuck keys
+
+    @Test func theReconcileEndsAPushToTalkSessionWhoseKeyUpWasLost() async {
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(300))
+        // The 60-minute cap and the next 250 ms check.
+        #expect(await eventually { rig.clock.sleepers == 2 })
+        rig.source.flags = []
+        rig.advance(.milliseconds(250))
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+    }
+
+    @Test func aDisabledTapReconciles() async {
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.advance(.milliseconds(300))
+        rig.source.flags = []
+        rig.source.send(.tapDisabled(.timeout))
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+    }
+
+    @Test func aShortTapAndFnArrowNeverReadTheClipboard() async {
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate(hold: .milliseconds(100))
+        #expect(await eventually { log.settled.count == 1 })
+        rig.advance(.seconds(1))
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.otherKey()
+        #expect(await eventually { log.settled.count == 2 })
+        rig.fnUp()
+        rig.advance(.seconds(1))
+        #expect(await rig.waitForHandled(5))
+        #expect(log.settled.map(\.outcome) == [.discarded, .discarded])
+        #expect(rig.snapshotter.startCount == 0)
+        #expect(rig.source.counts.keyTapStarts == 2)
+        #expect(rig.source.counts.keyTapStops == 2)
+    }
+
+    @Test func aHoldPastThreeHundredMillisecondsSnapshotsTheClipboard() async {
+        rig.ax.setFocus(focus(.web), pid: DictationRig.notes.pid)
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(300))
+        #expect(await eventually { rig.snapshotter.startCount == 1 })
+        rig.fnUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { rig.world.snapshot.restores == 1 })
+    }
+
+    // MARK: Outcomes, announcements, timing
+
+    @Test func outcomesReturnToIdleAfterOnePointFiveSecondsAndNoTimerStaysIdle() async {
+        controller.startListening()
+        #expect(rig.clock.sleepers == 0)
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { rig.clock.sleepers == 1 })
+        rig.advance(.milliseconds(1_400))
+        #expect(controller.state == .inserted(.verified, appName: "Notes"))
+        rig.advance(.milliseconds(100))
+        #expect(await rig.waitForIdle())
+        #expect(controller.lastOutcome == .inserted(.verified))
+        #expect(rig.clock.sleepers == 0)
+    }
+
+    @Test func announcementsComeFromTheControllerOnly() async {
+        controller.startListening()
+        // A discarded tap and an early cancel announce only that listening began.
+        await dictate(hold: .milliseconds(100))
+        #expect(await rig.waitForIdle())
+        rig.advance(.seconds(1))
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        rig.pause()
+        #expect(await rig.waitForPaused())
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        rig.advance(.seconds(2))
+        rig.scope = .notGranted
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
+        #expect(
+            rig.announcements == [
+                "Listening", "Listening", "Paused", "Text inserted into Notes", "Listening",
+                "Couldn't type here. Copied instead.",
+            ])
+    }
+
+    @Test func keyToAudioUsesTheTimebase() async {
+        let rig = DictationRig(timebase: MachTimebase(numer: 125, denom: 3))
+        let log = SignalLog(rig.controller.signals())
+        rig.microphone.firstBufferHostTime = rig.nextTick + 2_400_000
+        rig.controller.startListening()
+        rig.fnDown()
+        #expect(await eventually { rig.controller.keyToAudioMilliseconds == 100 })
+        #expect(await eventually { log.keyDowns.count == 1 })
+        guard case .keyDown(_, let uptime)? = log.signals.first else { return }
+        #expect(uptime == MachTimebase(numer: 125, denom: 3).nanoseconds(rig.nextTick - 1_000))
+        #expect(MachTimebase(numer: 125, denom: 3).milliseconds(from: 1_000, to: 2_401_000) == 100)
+    }
+
+    @Test func backgroundDeliveryIsSeenOnlyWhileHaloIsInactive() async {
+        controller.startListening()
+        rig.active = true
+        rig.fnDown()
+        #expect(await rig.waitForHandled(1))
+        #expect(controller.backgroundDelivery == .unknown)
+        rig.active = false
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.backgroundDelivery == .seen)
+    }
+
+    @Test func aRefusedTapIsAFailedListener() {
+        rig.source.refuseStart()
+        controller.startListening()
+        #expect(controller.listener == .failed)
+    }
+
+    @Test func copyLastWritesAPlainString() async {
+        controller.copyLast()
+        #expect(rig.world.snapshot.clip == .user)
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        controller.copyLast()
+        #expect(rig.world.snapshot.clip == .plain("hello there"))
+    }
+}
+
+extension DictationState {
+    fileprivate var isListeningHandsFree: Bool {
+        if case .listening(.handsFree, _) = self { true } else { false }
+    }
+
+    fileprivate var isListeningToggle: Bool {
+        if case .listening(.toggle, _) = self { true } else { false }
+    }
+
+    fileprivate var isFinalizing: Bool {
+        if case .finalizing = self { true } else { false }
+    }
+}

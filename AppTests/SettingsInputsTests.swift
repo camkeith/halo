@@ -1,0 +1,272 @@
+import AppKit
+import Foundation
+import HaloCore
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// The Dictation pane's state from fixed inputs (add-dictation design.md D11, D14): the copy per state, the language
+/// list and availability, the device list and its lines, and the chords from a fixed `ShortcutLookup`. No test reads
+/// the real defaults, devices or KeyboardShortcuts.
+@Suite @MainActor struct SettingsInputsTests {
+    private static let locale = Locale(identifier: "en_US")
+
+    private static let macBook = SettingsFixtures.macBook
+    private static let shure = SettingsFixtures.shure
+    private static let airPods = SettingsFixtures.airPods
+    private static let krisp = SettingsFixtures.krisp
+
+    private static func inputs(
+        report: HealthReport = OnboardingFixtures.granted,
+        environment: InputEnvironment = SettingsFixtures.environment,
+        speech: SpeechServiceStatus? = SettingsFixtures.readySpeech,
+        _ change: (DictationSettings) -> Void = { _ in }
+    ) -> SettingsInputs {
+        SettingsInputs(
+            settings: SettingsFixtures.settings(change), report: report, environment: environment,
+            backgroundDelivery: .seen, speech: speech)
+    }
+
+    private static func state(_ inputs: SettingsInputs) -> DictationSettingsViewState {
+        SettingsInputs.makeState(inputs, locale: locale)
+    }
+
+    // MARK: Status copy
+
+    @Test func nothingToReport() {
+        #expect(Self.state(Self.inputs()).statusRows.isEmpty)
+    }
+
+    @Test func secureInputNamesTheHolderAndTheKey() {
+        var report = OnboardingFixtures.granted
+        report.secureInput = true
+        report.secureInputApp = "1Password"
+        let state = Self.state(Self.inputs(report: report) { $0.key = .rightCommand })
+        #expect(
+            state.statusRows.map(\.text) == [
+                "1Password has secure input on. Holding Right Command still works; Halo won't type into password fields."
+            ])
+    }
+
+    @Test func listenerFailed() {
+        var inputs = Self.inputs()
+        inputs.listener = .failed
+        let rows = Self.state(inputs).statusRows
+        #expect(
+            rows.map(\.text) == [
+                "Halo couldn't start its key listener, so holding Fn in other apps won't start dictation."
+            ])
+        #expect(rows.first?.action?.title == "Diagnostics…")
+    }
+
+    @Test func listeningOffAndMicrophone() {
+        let report = OnboardingFixtures.report(microphone: .denied)
+        let rows = Self.state(Self.inputs(report: report)).statusRows
+        #expect(rows.map(\.id) == ["hotkey", "microphone", "typing"])
+        #expect(rows[0].text == "Holding Fn in other apps won't start dictation.")
+        #expect(rows[1].text == "Halo can't use the microphone, so dictation can't start.")
+        #expect(rows[2].text == "Typing into apps is off, so Halo copies your words instead.")
+        #expect(rows.compactMap(\.action?.title) == Array(repeating: "Open System Settings", count: 3))
+    }
+
+    @Test func notNoticedFromInactiveTime() {
+        var inputs = Self.inputs()
+        inputs.backgroundDelivery = .unknown
+        inputs.inactiveSeconds = 601
+        #expect(
+            Self.state(inputs).statusRows.map(\.text) == [
+                "Halo hasn't noticed any keys from other apps. Input Monitoring may be off."
+            ])
+        inputs.inactiveSeconds = 540
+        #expect(Self.state(inputs).statusRows.isEmpty)
+    }
+
+    @Test func chosenAppsOn27Point3() {
+        var report = OnboardingFixtures.report(
+            major: 27, minor: 3, microphone: .granted, trusted: true, allApps: false, inputMonitoring: true)
+        // Clipboard reads allowed, so only the scope row shows (the clipboard row has its own test).
+        report.clipboard = .alwaysAllow
+        #expect(
+            Self.state(Self.inputs(report: report)).statusRows.map(\.text) == [
+                "Halo types only into the apps you chose. In other apps it copies your words."
+            ])
+    }
+
+    @Test func clipboardPolicySkipOnlyOn27WithoutAllow() {
+        func rows(major: Int, clipboard: PasteboardAccess) -> [String] {
+            var report = OnboardingFixtures.report(
+                major: major, minor: 0, microphone: .granted, trusted: true, inputMonitoring: true)
+            report.clipboard = clipboard
+            return Self.state(Self.inputs(report: report)).statusRows.map(\.id)
+        }
+        #expect(rows(major: 27, clipboard: .ask) == ["clipboard"])
+        #expect(rows(major: 27, clipboard: .alwaysAllow).isEmpty)
+        #expect(rows(major: 26, clipboard: .ask).isEmpty)
+    }
+
+    @Test func globeLineFromTheReport() {
+        let report = OnboardingFixtures.report(microphone: .granted, trusted: true, fnUsage: 1)
+        #expect(
+            Self.state(Self.inputs(report: report)).globeLine
+                == "Your Globe key switches input sources. Set it to Do Nothing to use Fn with Halo.")
+        #expect(Self.state(Self.inputs(report: report) { $0.key = .rightOption }).globeLine == nil)
+    }
+
+    @Test func settingsReachTheState() {
+        let state = Self.state(
+            Self.inputs {
+                $0.key = .rightOption
+                $0.keyBehavior = .tap
+                $0.controlOption = true
+                $0.language = .fr
+            })
+        #expect(state.key == .rightOption)
+        #expect(state.keyBehavior == .tap)
+        #expect(state.controlOption)
+        #expect(!state.showsKeySpace)
+        #expect(state.language == "fr")
+        #expect(state.keyBehaviorTitle == "Right Option key")
+    }
+
+    // MARK: Language
+
+    @Test func languageOrderAndNames() {
+        let languages = SettingsInputs.languages(locale: Self.locale)
+        #expect(languages.count == 27)
+        #expect(
+            languages.prefix(7).map(\.name) == [
+                "English", "German", "French", "Spanish", "Portuguese", "Italian", "Dutch",
+            ])
+        #expect(languages.prefix(7).allSatisfy { !$0.beta })
+        #expect(!languages.dropFirst(7).contains { !$0.beta })
+        #expect(
+            languages.dropFirst(7).prefix(18).map(\.id) == [
+                "bg", "hr", "cs", "da", "et", "fi", "el", "hu", "lv", "lt", "mt", "pl", "ro", "sk", "sl", "sv", "ru",
+                "uk",
+            ])
+        #expect(languages.suffix(2).map(\.name) == ["Japanese", "Chinese"])
+    }
+
+    @Test func languageAvailability() {
+        typealias A = DictationSettingsViewState.LanguageAvailability
+        func status(_ ultra: SpeechEngineState, v2: SpeechEngineState = .notInstalled, apple: [DictationLanguage] = [])
+            -> SpeechServiceStatus
+        {
+            SpeechServiceStatus(engines: [.ultra: ultra, .parakeetV2: v2], appleLanguages: apple)
+        }
+        #expect(SettingsInputs.availability(.pl, speech: nil, downloading: false) == A.ready)
+        #expect(SettingsInputs.availability(.pl, speech: status(.ready), downloading: false) == A.ready)
+        #expect(SettingsInputs.availability(.pl, speech: status(.loading), downloading: false) == A.loading)
+        #expect(
+            SettingsInputs.availability(.pl, speech: status(.notInstalled), downloading: false)
+                == A.notDownloaded(downloading: false))
+        #expect(
+            SettingsInputs.availability(.pl, speech: status(.notInstalled), downloading: true)
+                == A.notDownloaded(downloading: true))
+        #expect(
+            SettingsInputs.availability(.pl, speech: status(.failed(description: "x")), downloading: false)
+                == A.engineFailed)
+        #expect(
+            SettingsInputs.availability(.en, speech: status(.notInstalled, v2: .ready), downloading: false) == A.ready)
+        #expect(
+            SettingsInputs.availability(.de, speech: status(.notInstalled, apple: [.de]), downloading: false) == A.ready
+        )
+        #expect(SettingsInputs.availability(.ja, speech: status(.ready), downloading: false) == A.appleLocaleMissing)
+        #expect(SettingsInputs.availability(.ja, speech: status(.ready, apple: [.ja]), downloading: false) == A.ready)
+    }
+
+    @Test func languageLines() {
+        let polish = Self.state(Self.inputs { $0.language = .pl })
+        #expect(polish.languageLine == "Beta: Halo hasn't measured its accuracy in Polish yet.")
+        let japanese = Self.state(Self.inputs { $0.language = .ja })
+        #expect(
+            japanese.languageLine
+                == "Japanese needs Apple's on-device speech model for Japanese, which isn't on this Mac yet.")
+        let missing = Self.state(SettingsFixtures.dictationLanguageMissing)
+        #expect(missing.languageLine == "German needs Parakeet Ultra, which isn't downloaded yet.")
+        #expect(missing.showsDownloadModels)
+    }
+
+    // MARK: Microphone
+
+    @Test func devicesInPickerOrder() {
+        let state = Self.state(Self.inputs())
+        #expect(state.mainDevices.map(\.name) == ["Shure MV7", "MacBook Pro Microphone", "AirPods Pro"])
+        #expect(state.otherDevices.map(\.name) == ["Krisp Microphone"])
+        #expect(state.automaticTitle == "Automatic (MacBook Pro Microphone)")
+        #expect(state.selectedDevice == nil)
+        #expect(state.microphoneLine == nil)
+    }
+
+    @Test func bluetoothDefaultIsAvoided() {
+        let environment = InputEnvironment(
+            defaultInput: Self.airPods, devices: [Self.macBook, Self.airPods], lidClosed: false)
+        let state = Self.state(Self.inputs(environment: environment))
+        #expect(state.automaticTitle == "Automatic (MacBook Pro Microphone)")
+        #expect(
+            state.microphoneLine
+                == "Halo uses the built-in mic while AirPods Pro is connected, so your audio stays at full quality.")
+    }
+
+    @Test func lidClosedNamesTheDevice() {
+        let environment = InputEnvironment(
+            defaultInput: Self.airPods, devices: [Self.macBook, Self.shure, Self.airPods], lidClosed: true)
+        let state = Self.state(Self.inputs(environment: environment))
+        #expect(state.microphoneLine == "Your Mac's lid is closed, so Halo uses Shure MV7.")
+    }
+
+    @Test func virtualDefaultIsAvoided() {
+        let environment = InputEnvironment(
+            defaultInput: Self.krisp, devices: [Self.macBook, Self.krisp], lidClosed: false)
+        let state = Self.state(Self.inputs(environment: environment))
+        #expect(state.microphoneLine == "Halo doesn't pick virtual devices like Krisp Microphone on its own.")
+        #expect(state.automaticTitle == "Automatic (MacBook Pro Microphone)")
+    }
+
+    @Test func missingChosenDevice() {
+        let environment = InputEnvironment(defaultInput: Self.macBook, devices: [Self.macBook], lidClosed: false)
+        let state = Self.state(
+            Self.inputs(environment: environment) {
+                $0.microphone = .device(uid: Self.shure.uid)
+                $0.microphoneName = Self.shure.name
+            })
+        #expect(state.microphoneLine == "Shure MV7 isn't connected. Halo uses Automatic until it's back.")
+        #expect(state.selectedTitle == "Shure MV7")
+        #expect(state.selectedDevice == Self.shure.uid)
+    }
+
+    @Test func chosenDeviceIsSelected() {
+        let state = Self.state(Self.inputs { $0.microphone = .device(uid: Self.shure.uid) })
+        #expect(state.selectedTitle == "Shure MV7")
+        #expect(state.microphoneLine == nil)
+    }
+
+    // MARK: Shortcuts
+
+    @Test func shortcutTextFromAFixedLookup() {
+        let lookup = SettingsFixtures.defaultShortcuts
+        #expect(SettingsInputs.shortcutText(.pasteLastTranscript, lookup: lookup) == "⌃⌘V")
+        #expect(SettingsInputs.shortcutText(.copyLastTranscript, lookup: lookup) == "⌃⌘C")
+        #expect(SettingsInputs.shortcutText(.pauseDictation, lookup: lookup) == "⌃⇧Space")
+        #expect(SettingsInputs.shortcutText(.toggleDictation, lookup: lookup) == nil)
+        #expect(
+            SettingsInputs.shortcutText(.toggleDictation, lookup: SettingsFixtures.customShortcuts) == "⌃⌥D")
+    }
+
+    // MARK: Inactive time
+
+    @Test func inactiveTimeSumsOnlyInactiveStretches() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var time = InactiveTime()
+        time.reset(at: start, active: true)
+        time.resignActive(at: start.addingTimeInterval(10))
+        time.becomeActive(at: start.addingTimeInterval(70))
+        #expect(time.seconds(at: start.addingTimeInterval(100)) == 60)
+        time.resignActive(at: start.addingTimeInterval(100))
+        #expect(time.seconds(at: start.addingTimeInterval(130)) == 90)
+        time.reset(at: start.addingTimeInterval(130), active: false)
+        #expect(time.seconds(at: start.addingTimeInterval(140)) == 10)
+    }
+}

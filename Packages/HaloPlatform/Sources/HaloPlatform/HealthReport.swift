@@ -104,6 +104,8 @@ public struct HealthReport: Sendable, Equatable, Codable {
     public var postEventPreflight: Bool
     public var globe: GlobeKeyAction
     public var secureInput: Bool
+    /// The app holding Secure Input while it is on, nil when off or unknown (add-dictation D13). Never logged.
+    public var secureInputApp: String?
     public var clipboard: PasteboardAccess
     public var signature: SignatureKind
 
@@ -117,6 +119,7 @@ public struct HealthReport: Sendable, Equatable, Codable {
         let trusted = probes.accessibilityTrusted()
         let scope = ControlPermission.scope(trusted: trusted, allAppsTrusted: trusted ? probes.allAppsTrusted() : nil)
         let inputMonitoring = probes.listenAccess() || probes.listenPreflight()
+        let secureInput = probes.secureInput()
         return HealthReport(
             osVersion: facts.osVersion,
             regime: facts.regime,
@@ -127,7 +130,8 @@ public struct HealthReport: Sendable, Equatable, Codable {
             hotkeyReady: hotkeyReady(regime: facts.regime, scope: scope, inputMonitoring: inputMonitoring),
             postEventPreflight: probes.postPreflight(),
             globe: GlobeKeyAction(fnUsageType: probes.fnUsage()),
-            secureInput: probes.secureInput(),
+            secureInput: secureInput,
+            secureInputApp: secureInput ? probes.secureInputHolder() : nil,
             clipboard: probes.pasteboard(),
             signature: facts.signature
         )

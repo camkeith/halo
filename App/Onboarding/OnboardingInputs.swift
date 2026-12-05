@@ -24,10 +24,22 @@ struct OnboardingInputs: Equatable {
     /// The live input level in dBFS.
     var level = MicrophoneCapture.floor
     var tryPhase: TryPhase = .ready
-    /// Try it's language, in memory only (D10).
+    /// Try it's language, the stored dictation language (add-dictation D12).
     var language: DictationLanguage = .en
     /// The fastest Try it latency in seconds, once a test ran.
     var fastestTest: Double?
+    /// The Any app step's phase from its reducer, before the permission and engine checks (add-dictation D12).
+    var anywherePhase: AnywherePhase = .ready
+    /// Why no engine serves the dictation language now; nil when one does.
+    var anywhereWait: WaitReason?
+    /// What the Any app step proved, for its primary action and the Complete row.
+    var anywhereResult: AnywhereStep.Result?
+    var dictationKey: DictationKey = .fn
+    /// The input devices for the Microphone step's picker; nil hides it.
+    var environment: InputEnvironment?
+    var microphone: MicrophoneSelection = .automatic
+    /// The chosen device's last known name, for the missing-device line.
+    var microphoneName: String?
     var ledger: [LedgerRow] = []
     var animateTurn = false
 }
@@ -38,6 +50,8 @@ extension OnboardingModel {
         let report = inputs.report
         let flow = OnboardingFlow.steps(regime: report.regime, scope: report.scope, skipped: inputs.skipped)
         let noDevice = inputs.captureHasNoDevice || report.inputDevice == nil
+        let resolution = resolution(inputs)
+        let device = resolution?.device ?? report.inputDevice
         return OnboardingViewState(
             currentStep: inputs.step,
             numberedSteps: flow.filter { $0 != .welcome && $0 != .complete },
@@ -48,18 +62,64 @@ extension OnboardingModel {
             permission: permission(inputs),
             microphonePhase: noDevice
                 ? .noDevice : inputs.captureFailed ? .noSound : microphonePhase(inputs.microphoneCheck),
-            deviceName: report.inputDevice?.name,
-            bluetoothInput: report.inputDevice?.isBluetooth ?? false,
+            deviceName: device?.name,
+            bluetoothInput: device?.isBluetooth ?? false,
             level: inputs.level,
             tryPhase: tryPhase(inputs),
             languages: TryItSession.languages.map { LanguageOption(id: $0.language.rawValue, name: $0.name) },
             language: inputs.language.rawValue,
             globeKey: GlobeKey(rawValue: report.globe.rawValue) ?? .systemDefault,
+            anywherePhase: anywherePhase(inputs),
+            anywhereDone: inputs.anywhereResult != nil,
+            dictationKey: inputs.dictationKey.displayName,
+            microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
             completion: completion(inputs),
             guideLines: guideLines(inputs),
             animateTurn: inputs.animateTurn
         )
+    }
+
+    /// The device the step captures from, by the microphone setting (add-dictation D6, D12); nil without devices.
+    private static func resolution(_ inputs: OnboardingInputs) -> MicrophoneSelection.Resolution? {
+        guard let environment = inputs.environment else { return nil }
+        return inputs.microphone.resolve(
+            defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed,
+            lastKnownName: inputs.microphoneName)
+    }
+
+    /// The Microphone step's picker, as Settings shows it (add-dictation D12).
+    private static func microphoneChoice(
+        _ inputs: OnboardingInputs, resolution: MicrophoneSelection.Resolution?
+    ) -> MicrophoneChoice {
+        guard let environment = inputs.environment, let resolution else { return MicrophoneChoice() }
+        let automatic = MicrophoneSelection.automatic.resolve(
+            defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed)
+        let selected: String? =
+            switch inputs.microphone {
+            case .automatic: nil
+            case .device(let uid): uid
+            }
+        return MicrophoneChoice(
+            devices: SettingsInputs.devices(environment.devices), selected: selected,
+            automaticDevice: automatic.device?.name,
+            note: SettingsInputs.note(resolution, defaultInput: environment.defaultInput))
+    }
+
+    /// The Any app phase after the checks that block a dictation: listening, then the Microphone, then an engine
+    /// for the language (add-dictation D12). They replace only ready and not noticed, never an outcome.
+    static func anywherePhase(_ inputs: OnboardingInputs) -> AnywherePhase {
+        let phase = inputs.anywherePhase
+        guard phase == .ready || phase == .notNoticed else { return phase }
+        let report = inputs.report
+        guard report.hotkeyReady else { return .hotkeyOff }
+        switch report.microphone {
+        case .granted: break
+        case .notDetermined: return .microphoneNeeded(denied: false)
+        case .denied, .restricted: return .microphoneNeeded(denied: true)
+        }
+        if let wait = inputs.anywhereWait { return .waitingForModel(wait) }
+        return phase
     }
 
     private static func microphonePermission(_ inputs: OnboardingInputs) -> PermissionPhase {
@@ -84,7 +144,7 @@ extension OnboardingModel {
         case .hotkey:
             if report.hotkeyReady { return .granted }
             return inputs.stale ? .stale : .notRequested
-        case .welcome, .complete:
+        case .welcome, .anywhere, .complete:
             return .notRequested
         }
     }
@@ -109,6 +169,16 @@ extension OnboardingModel {
     private static func guideLines(_ inputs: OnboardingInputs) -> [String] {
         let regime = inputs.report.regime
         let name = inputs.appName
+        if inputs.step == .anywhere {
+            switch anywherePhase(inputs) {
+            case .hotkeyOff, .notNoticed:
+                return SystemSettingsPane.inputMonitoring.guideLines(regime: regime, appName: name)
+            case .microphoneNeeded(denied: true):
+                return SystemSettingsPane.microphone.guideLines(regime: regime, appName: name)
+            default:
+                return []
+            }
+        }
         switch (inputs.step, permission(inputs)) {
         case (.microphone, .denied), (.tryIt, .denied):
             return SystemSettingsPane.microphone.guideLines(regime: regime, appName: name)
@@ -154,6 +224,16 @@ extension OnboardingModel {
         let fastest = inputs.fastestTest.map {
             CompletionRow(name: "Fastest test", value: String(format: "%.2f s", $0), kind: .figure)
         }
+        let anywhere: CompletionRow =
+            switch inputs.anywhereResult {
+            case .tested(let seconds?):
+                CompletionRow(
+                    name: "Any app", value: "Tested · \(String(format: "%.2f", seconds)) s", kind: .status(.ready))
+            case .tested(nil): CompletionRow(name: "Any app", value: "Tested", kind: .status(.ready))
+            case .copied: CompletionRow(name: "Any app", value: "Copied, not typed", kind: .status(.info))
+            case nil: CompletionRow(name: "Any app", value: "Not tried", kind: .status(.info))
+            }
         return [microphone, typing, fnKey] + inputs.ledger.map(\.completionRow) + [fastest].compactMap { $0 }
+            + [anywhere]
     }
 }

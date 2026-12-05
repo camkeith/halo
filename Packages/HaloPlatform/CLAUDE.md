@@ -1,11 +1,11 @@
 # HaloPlatform
 
-macOS integration for `Halo.app`: the permission regimes, control scope detection, System Settings deep links and requests, the health report, microphone capture and the microphone check (`add-permissions-onboarding` design.md D3 to D6, D10, D11). Hotkeys, insertion and AX context are planned here (`add-dictation`). The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md) and `openspec/changes/add-permissions-onboarding/design.md`.
+macOS integration for `Halo.app`: the permission regimes, control scope detection, System Settings deep links and requests, the health report, microphone capture and the microphone check (`add-permissions-onboarding` design.md D3 to D6, D10, D11). The package also owns the hotkey listener, dictation session and text insertion. The repository guide is the root [CLAUDE.md](../../CLAUDE.md); decisions come from [docs/research/00-synthesis.md](../../docs/research/00-synthesis.md) and `openspec/changes/add-permissions-onboarding/design.md`.
 
 ## Manifest
 
-- `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloPlatform`, targets `HaloPlatform` and `HaloPlatformTests`. Warnings are errors in both targets.
-- Dependencies: `HaloCore` (local path) only. Apple frameworks only otherwise; no third-party package.
+- `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloPlatform`, targets `HaloPlatform` and `HaloPlatformTests`, plus the `insbench` executable target. Warnings are errors in all three targets.
+- Dependencies are local `HaloCore` and KeyboardShortcuts 3.1.0.
 
 ## Public types that exist today
 
@@ -25,6 +25,47 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 | `MicrophoneCapture`, `MicrophoneCaptureError`, `MicrophoneCaptureEvent` | `Sources/HaloPlatform/MicrophoneCapture.swift` | `final class ... Sendable` with one `Mutex` state: `start()` (throws `noInputDevice`), `stop()`, the smoothed `level` in dBFS, `beginRecording()` (100 ms chunks of 16 kHz mono Float32, `chunkSize` 1,600) and `endRecording()`, `events` (`deviceChanged`, `noInputDevice`); pure helpers `validate(sampleRate:channelCount:)`, `rms`, `dBFS(rms:)`, `smooth`, `speechFormat`, `makeConverter(from:)`, `convert`, `flush` (D10) |
 | `MicrophoneCheck` | `Sources/HaloPlatform/MicrophoneCheck.swift` | pure proof: `update(level:at:)` gives `listening`, `heard` (above -40 dBFS for 300 ms, then held) or `noSound` (5 s without a level above -60 dBFS) |
 
+### Dictation API for later changes
+
+UI consumers render `DictationState`. `DictationOutcome` records how a session ended, including a `DictationFailure` when it failed. Subscribe to `DictationController.signals()` for `DictationSignal` events. Every keyDown has exactly one settled event for its session ID, including cancellation and discard. DictationGuard opens its protection interval at keyDown and closes it at settled. The controller's Announcer owns VoiceOver announcements. The bar and notch render state without announcing a second time.
+
+The controller exposes mode, session state, level and outcomes. Band levels, gate edges, processing estimate, meeting and Hide state belong to later changes. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
+
+| Public API | Source under `Sources/HaloPlatform` |
+|---|---|
+| `ClamshellState` | `ClamshellState.swift` |
+| `BackgroundDelivery`, `ListenerState`, `Announcer`, `MachTimebase`, `InputEnvironment`, `DictationController` | `Dictation/DictationController.swift` |
+| `DictationSettings` | `Dictation/DictationSettings.swift` |
+| `DictationMode`, `InsertionVerification`, `CopyReason`, `HoldReason`, `DictationFailure`, `DictationState`, `DictationOutcome`, `DictationSignal` | `Dictation/DictationState.swift` |
+| `DictationTranscriber` | `Dictation/DictationTranscriber.swift` |
+| `LastTranscript` | `Dictation/LastTranscript.swift` |
+| `SessionHotkey`, `CarbonSessionHotkeys` | `Hotkeys/CarbonSessionHotkeys.swift` |
+| `SessionNumber`, `DictationKeyBehavior`, `MachineInput`, `MachineEffect`, `MachineSignal`, `ActiveSession`, `MachineSnapshot`, `DictationMachine` | `Hotkeys/DictationMachine.swift` |
+| `ShortcutAction`, `MenuKeyEquivalent`, `ShortcutLookup`, `DictationShortcuts`, `LiveShortcuts`, `ShortcutRecorder` | `Hotkeys/DictationShortcuts.swift` |
+| `TapDisabledReason`, `KeyEvent`, `KeyEventSource` | `Hotkeys/KeyEvent.swift` |
+| `KeyEventTapError`, `TapRecreateReason`, `KeyEventTap` | `Hotkeys/KeyEventTap.swift` |
+| `DictationKey`, `KeyMapping`, `KeyMapper` | `Hotkeys/KeyMapper.swift` |
+| `SessionKey`, `SessionKeys`, `HotkeyRegistering`, `SessionKeyRegistrar` | `Hotkeys/SessionKeys.swift` |
+| `TapFilter` | `Hotkeys/TapFilter.swift` |
+| `ElementToken`, `FocusedElement`, `FocusRead`, `TextState`, `AccessibilityClient`, `LiveAccessibilityClient` | `Insertion/AccessibilityClient.swift` |
+| `AppClass` | `Insertion/AppClass.swift` |
+| `ClipboardPolicy` | `Insertion/ClipboardPolicy.swift` |
+| `InputSourceState` | `Insertion/InputSourceState.swift` |
+| `InsertionPlanner` | `Insertion/InsertionPlanner.swift` |
+| `FrontmostApp`, `InsertionTarget` | `Insertion/InsertionTarget.swift` |
+| `KeyPoster` | `Insertion/KeyPoster.swift` |
+| `PasteKeyResolver` | `Insertion/PasteKeyResolver.swift` |
+| `PasteboardStore`, `ClipboardSnapshot`, `PasteboardWriting`, `PasteboardWriter`, `PendingSnapshot`, `ClipboardSnapshotting`, `ClipboardSnapshotter` | `Insertion/PasteboardClient.swift` |
+| `TerminalText` | `Insertion/TerminalText.swift` |
+| `InsertionClock`, `SystemInsertionClock`, `VerifyCode`, `RestoreCode`, `InsertionResult`, `TextInserter` | `Insertion/TextInserter.swift` |
+| `UnicodeTyper` | `Insertion/UnicodeTyper.swift` |
+| `MicrophoneSelection` | `MicrophoneSelection.swift` |
+| `SecureInputHolder` | `SecureInputHolder.swift` |
+
+Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshotter queue, and the pasteboard promise never waits for AX. Never set AXManualAccessibility or query kAXFocusedApplicationAttribute.
+
+Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
+
 Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`. They use fake probes, synthetic buffers and fixed instants; none requests a permission, opens System Settings or starts the microphone.
 
 ## Rules
@@ -32,12 +73,12 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 - Only `Halo.app` links `HaloPlatform` (`project.yml`); the services never import it. `HaloAppTests` imports it without linking it (`link: false`), like `HaloCore` and `HaloUI`.
 - Lint guard 8 (`platformConfinement`, `Scripts/lint-guards.sh`, run by `make lint`): no `Packages/*/Package.swift` other than this package's names `HaloPlatform`, and no Swift file under `Services/` imports it.
 - Nonisolated by default; API that must run on the main thread is marked `@MainActor`. `NSPasteboard.accessBehavior` and `NSWorkspace` calls run on the main thread only.
-- No hotkey tap and no text insertion yet: this change reads permissions, it does not use them (`add-dictation` adds both).
+- The idle tap observes modifier changes only. Guard 9 enforces listen-only taps. Register session shortcuts synchronously through the Carbon adapter. Do not use KeyboardShortcuts.events(for:) for these keys. Guard 10 confines KeyboardShortcuts imports to the library.
 - Never use `CGPreflightPostEventAccess()` for a live check: macOS keeps its launch-time answer. It appears only in Diagnostics' Copy Report, labelled launch-cached (code review C12); typing capability comes from `ControlScope`.
 - `MicrophoneCapture.validate(sampleRate:channelCount:)` runs before every `installTap` (a 0 Hz or 0-channel format raises an exception Swift cannot catch).
 - No `@unchecked Sendable`: shared mutable state lives in a `Mutex` (D3 "Swift 6 shapes").
 - No test requests a permission, opens System Settings, starts the real microphone or uses the network.
-- No log line carries user content, device names, paths, bundle ids, transcript text or audio.
+- Neither logs nor insbench JSON lines carry user content, device names, paths, bundle ids, transcript text or audio.
 - Never run or suggest `tccutil`; a stale grant is handled with Quit and Reopen (D5).
 
 ## Build and test
@@ -47,7 +88,3 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 | `swift test --package-path Packages/HaloPlatform` | the package tests with SwiftPM; no Xcode project needed |
 | `make test` | the full suite through `xcodebuild`, including `HaloPlatformTests` |
 | `make lint` | swift-format lint and the source guards |
-
-## Planned
-
-- (planned) The listen-only event tap, recorded shortcuts, text insertion, the per-target scope check and the microphone picker (`add-dictation`).

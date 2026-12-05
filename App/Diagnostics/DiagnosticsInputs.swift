@@ -48,6 +48,10 @@ struct DiagnosticsInputs: Equatable {
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
     var checkedAt: Date
+    /// The configured dictation key, named in the Secure input row (add-dictation D13).
+    var key: DictationKey = .fn
+    /// The key listener's own state (add-dictation D13).
+    var listener: ListenerState = .off
 
     // MARK: View state
 
@@ -120,10 +124,23 @@ struct DiagnosticsInputs: Equatable {
             consequence: "Halo copies your words; you press ⌘V.", fix: settingsFix(.typing))
     }
 
+    /// The permission, then the listener's own state: listening, off, or a tap macOS refused while the permission
+    /// reads granted (add-dictation D13), which a relaunch retries.
     private var hotkeyRow: Row {
         guard !report.hotkeyReady else {
             let source = report.inputMonitoring ? "Input Monitoring" : report.regime.typingListName
-            return Row(id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source)")
+            switch listener {
+            case .listening:
+                return Row(
+                    id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Listening")
+            case .off:
+                return Row(id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Off")
+            case .failed:
+                return Row(
+                    id: "hotkey", name: "Fn key listening", status: .problem, words: "Ready · \(source)",
+                    consequence: "Halo couldn't start its key listener.",
+                    fix: Self.fix(.quitAndReopen, "Quit and Reopen"))
+            }
         }
         return Row(
             id: "hotkey", name: "Fn key listening", status: .attention, words: "Off",
@@ -153,9 +170,13 @@ struct DiagnosticsInputs: Equatable {
         guard report.secureInput else {
             return Row(id: "secureInput", name: "Secure input", status: .ready, words: "Off")
         }
+        // Holding the key still works under Secure Input: it is a modifier change, and the session keys are Carbon
+        // hotkeys. Only the focused password field is refused (add-dictation D13).
+        let holder = report.secureInputApp ?? "An app"
         return Row(
             id: "secureInput", name: "Secure input", status: .attention, words: "On",
-            consequence: "An app has secure input on, so typing into apps is paused.")
+            consequence: "\(holder) has secure input on. Holding \(key.displayName) still works; "
+                + "Halo won't type into password fields.")
     }
 
     private func modelRow(_ spec: ModelSpec) -> Row {

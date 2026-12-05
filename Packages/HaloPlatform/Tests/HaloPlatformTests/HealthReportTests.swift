@@ -5,20 +5,22 @@ import Testing
 
 @MainActor
 struct HealthReportTests {
-    private func probes(trusted: Bool = true, allApps: Bool? = nil, listen: Bool = false, fnUsage: Int? = nil)
-        -> PermissionProbes
-    {
+    private func probes(
+        trusted: Bool = true, allApps: Bool? = nil, listen: Bool = false, fnUsage: Int? = nil,
+        secureInput: Bool = false, holder: String? = nil
+    ) -> PermissionProbes {
         PermissionProbes(
             microphone: { .granted },
-            inputDevice: { InputDevice(name: "Test Mic", isBluetooth: false) },
+            inputDevice: { InputDevice(name: "Test Mic", uid: "TestMic", transport: .wired) },
             accessibilityTrusted: { trusted },
             allAppsTrusted: { allApps },
             listenAccess: { listen },
             listenPreflight: { false },
             postPreflight: { false },
             fnUsage: { fnUsage },
-            secureInput: { false },
-            pasteboard: { .default }
+            secureInput: { secureInput },
+            pasteboard: { .default },
+            secureInputHolder: { holder }
         )
     }
 
@@ -79,6 +81,18 @@ struct HealthReportTests {
                 + " secureInput=off clipboard=default signature=certificate")
         #expect(!line.contains("/"))
         #expect(!line.contains("Test Mic"))
+    }
+
+    @Test func secureInputNamesTheHolder() {
+        let on = HealthReport.check(probes(secureInput: true, holder: "Safari"), facts: facts(26, 1))
+        #expect(on.secureInput)
+        #expect(on.secureInputApp == "Safari")
+        // The holder is not logged: the line keeps its codes only.
+        #expect(on.logLine.contains("secureInput=on"))
+        #expect(!on.logLine.contains("Safari"))
+        #expect(HealthReport.check(probes(secureInput: true), facts: facts(26, 1)).secureInputApp == nil)
+        // Off: the holder probe is not consulted.
+        #expect(HealthReport.check(probes(holder: "Safari"), facts: facts(26, 1)).secureInputApp == nil)
     }
 
     @Test func factsAreTheValuePassedIn() {

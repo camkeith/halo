@@ -1,0 +1,212 @@
+import AppKit
+import Foundation
+import HaloCore
+import HaloPlatform
+import HaloUI
+import Observation
+import SwiftUI
+import Testing
+
+@testable import Halo
+
+/// The Settings window as a whole window (add-dictation design.md D11, D17): its token size and style, the two tabs,
+/// one window however often it opens, each pane's form filling the window under the toolbar, the ground color under
+/// the toolbar, and the meter's capture following the window's key state and running dictations. The live
+/// controller runs on fakes: no test starts the microphone, opens System Settings or registers a login item.
+@Suite @MainActor struct SettingsWindowTests {
+    /// What the fake sources read; observable, so the controller sees a dictation start.
+    @MainActor @Observable final class FakeWorld {
+        var report = OnboardingFixtures.granted
+        var running = false
+        var captures: [OnboardingModelTests.FakeCapture] = []
+        var healthRefreshes = 0
+    }
+
+    private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
+        SettingsWindowController.Sources(
+            settings: SettingsFixtures.settings(),
+            report: { world.report },
+            refreshHealth: { world.healthRefreshes += 1 },
+            listener: { .listening },
+            backgroundDelivery: { .seen },
+            dictationRunning: { world.running },
+            inactiveSeconds: { 0 },
+            environment: { SettingsFixtures.environment },
+            fetchSpeech: { SettingsFixtures.readySpeech },
+            ultraDownloading: { false },
+            makeCapture: {
+                let capture = OnboardingModelTests.FakeCapture()
+                world.captures.append(capture)
+                return capture
+            },
+            loginItem: LoginItem(
+                status: { .enabled }, register: {}, unregister: {}, openSystemSettingsLoginItems: {}),
+            recorder: { _ in AnyView(Text("⌃⌘V")) },
+            openPane: { _ in },
+            requestMicrophone: {},
+            showDiagnostics: {},
+            downloadModels: {})
+    }
+
+    private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
+    private static let resign = Notification(name: NSWindow.didResignKeyNotification)
+
+    @Test func geometry() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        try await show(window)
+
+        let content = try #require(window.contentView)
+        #expect(content.bounds.size == NSSize(width: 600, height: 620))
+        #expect(!window.styleMask.contains(.resizable))
+        #expect(window.styleMask.contains(.fullSizeContentView))
+        #expect(window.styleMask.contains(.titled))
+        #expect(window.styleMask.contains(.closable))
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(tabs.tabStyle == .toolbar)
+        #expect(tabs.tabViewItems.map(\.label) == ["General", "Dictation"])
+        #expect(tabs.selectedTabViewItemIndex == 1)
+    }
+
+    @Test func oneWindowAfterTwoOpens() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.show()
+        let first = try #require(controller.window)
+        defer { first.close() }
+        controller.show()
+        #expect(controller.window === first)
+        #expect(NSApp.windows.filter { $0.contentViewController is NSTabViewController && $0.isVisible }.count == 1)
+    }
+
+    @Test func eachFormFillsTheWindow() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        for index in [0, 1] {
+            tabs.selectedTabViewItemIndex = index
+            try await show(window)
+            let content = try #require(window.contentView)
+            let pane = try #require(tabs.tabViewItems[index].viewController?.view)
+            let scroll = try #require(outermostScrollView(in: pane), "tab \(index): no form scroll view")
+            let frame = scroll.convert(scroll.bounds, to: nil)
+            #expect(
+                abs(frame.minX - content.bounds.minX) <= 0.5 && abs(frame.maxX - content.bounds.maxX) <= 0.5
+                    && abs(frame.minY - content.bounds.minY) <= 0.5 && abs(frame.maxY - content.bounds.maxY) <= 0.5,
+                "tab \(index): scroll view \(NSStringFromRect(frame)), content \(NSStringFromRect(content.bounds))")
+        }
+    }
+
+    @Test func meterFollowsTheKeyWindow() throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        controller.show()
+        defer { controller.window?.close() }
+        controller.windowDidResignKey(Self.resign)
+        #expect(!controller.meterRunning)
+
+        controller.windowDidBecomeKey(Self.key)
+        #expect(controller.meterRunning)
+        let capture = try #require(world.captures.last)
+        #expect(capture.started == 1)
+        #expect(capture.selected == [SettingsFixtures.macBook.uid])
+
+        controller.windowDidResignKey(Self.resign)
+        #expect(!controller.meterRunning)
+        #expect(capture.stops == 1)
+    }
+
+    @Test func meterStopsWhenADictationStarts() async throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        controller.show()
+        defer { controller.window?.close() }
+        controller.windowDidBecomeKey(Self.key)
+        #expect(controller.meterRunning)
+        let capture = try #require(world.captures.last)
+
+        world.running = true
+        try await waitUntil { !controller.meterRunning }
+        #expect(capture.stops == 1)
+
+        world.running = false
+        try await waitUntil { controller.meterRunning }
+        #expect(world.captures.count == 2)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(!controller.meterRunning)
+    }
+
+    @Test func noMeterWithoutTheMicrophone() throws {
+        let world = FakeWorld()
+        world.report = OnboardingFixtures.report(microphone: .denied, trusted: true)
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        controller.show()
+        defer { controller.window?.close() }
+        controller.windowDidBecomeKey(Self.key)
+        #expect(!controller.meterRunning)
+        #expect(world.captures.isEmpty)
+    }
+
+    @Test(
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        .timeLimit(.minutes(1)),
+        arguments: ["light", "dark"]
+    )
+    func groundUnderTheToolbar(appearance: String) async throws {
+        let name: NSAppearance.Name = appearance == "dark" ? .darkAqua : .aqua
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        window.appearance = NSAppearance(named: name)
+        window.center()
+        window.orderFront(nil)
+        try await Task.sleep(for: .seconds(1.5))
+        let image = try await WindowSnapshot.capture(window)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let scale = window.backingScaleFactor
+        let x = Int((window.frame.width / 2 * scale).rounded(.down))
+        let y = Int((4 * scale).rounded(.down))
+        let color = try #require(bitmap.colorAt(x: x, y: y))
+        func byte(_ component: CGFloat) -> Int { Int((component * 255).rounded()) }
+        let pixel = (byte(color.redComponent), byte(color.greenComponent), byte(color.blueComponent))
+        if color.alphaComponent == 0 || pixel == (0, 0, 0) {
+            Issue.record("capture is blank; the GUI session must be awake and unlocked")
+            return
+        }
+        let token = HaloTokens.Color.ground.value(for: name)
+        let ground = (Int(token >> 16 & 0xff), Int(token >> 8 & 0xff), Int(token & 0xff))
+        let matches = abs(pixel.0 - ground.0) <= 2 && abs(pixel.1 - ground.1) <= 2 && abs(pixel.2 - ground.2) <= 2
+        #expect(matches, "4 pt below the top \(pixel) is not the ground \(ground) (\(appearance))")
+    }
+}
+
+@MainActor private func show(_ window: NSWindow) async throws {
+    window.orderFront(nil)
+    window.contentView?.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(200))
+}
+
+/// Polls `condition` on the main actor for up to 5 s.
+@MainActor private func waitUntil(_ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition() {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("condition not met within 5 s")
+            return
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+/// The one scroll view in `view` that sits in no other scroll view.
+@MainActor private func outermostScrollView(in view: NSView) -> NSScrollView? {
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    func nested(_ view: NSView) -> Bool {
+        var parent = view.superview
+        while let current = parent {
+            if current is NSScrollView { return true }
+            parent = current.superview
+        }
+        return false
+    }
+    let outermost = ([view] + descendants(view)).compactMap { $0 as? NSScrollView }.filter { !nested($0) }
+    return outermost.count == 1 ? outermost[0] : nil
+}

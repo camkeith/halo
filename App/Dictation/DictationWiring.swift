@@ -1,0 +1,223 @@
+import AVFoundation
+import AppKit
+import CoreAudio
+import HaloCore
+import HaloPlatform
+import Observation
+
+/// The live dictation pipeline (add-dictation design.md D3, D6, D8): one `DictationController` over the real key
+/// listener, capture, speech service and insertion engine, created once by `AppDelegate` after the
+/// `SpeechServiceClient`, never for a test host or a snapshot run.
+///
+/// It keeps the listener in step with the health monitor's hotkey readiness (created when listening is allowed,
+/// removed when it is not, so the tap never asks macOS for a permission the user has not given), recreates the tap
+/// after wake and when the user session becomes active, ends a session when the Mac sleeps, and prepares capture
+/// again on wake, the Microphone grant, a microphone setting change, a device change and a lid change.
+final class DictationWiring {
+    let controller: DictationController
+    let settings: DictationSettings
+    /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
+    let inserter: TextInserter
+    let accessibility: LiveAccessibilityClient
+    private let tap: KeyEventTap
+    private let monitor: HealthMonitor
+    private let chromium: ChromiumAccessibility
+    private var hotkeyReady: Bool?
+    /// Halo's inactive time since the listener started, for Settings' "not noticed" row (D3, D11).
+    private var inactive = InactiveTime()
+    private var microphone: MicrophoneAccess?
+    private var inputs: InputEnvironment?
+    private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
+    private var lidChanges: Task<Void, Never>?
+    private var deviceListener: AudioObjectPropertyListenerBlock?
+    private static let deviceAddresses = [
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain),
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain),
+    ]
+
+    init(monitor: HealthMonitor, speech: SpeechServiceClient) {
+        self.monitor = monitor
+        let tap = KeyEventTap()
+        self.tap = tap
+        // The Globe key's action from the health report, so a key event never reads preferences.
+        let settings = DictationSettings(
+            defaults: .standard, globe: { [weak monitor] in monitor?.report.globe ?? .doNothing })
+        self.settings = settings
+        // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
+        let accessibility = LiveAccessibilityClient()
+        self.accessibility = accessibility
+        let inserter = TextInserter.live(
+            sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
+        self.inserter = inserter
+        let shortcuts = DictationShortcuts.live
+        controller = DictationController(
+            DictationController.Dependencies(
+                source: tap,
+                hotkeys: { CarbonSessionHotkeys(onPress: $0) },
+                shortcuts: shortcuts.lookup,
+                settings: settings,
+                capture: MicrophoneCapture(),
+                microphoneAccess: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
+                inputs: { InputEnvironment.current() },
+                transcriber: .live(speech),
+                inserter: inserter,
+                accessibility: accessibility,
+                scope: ControlPermission.liveScope,
+                trusted: ControlPermission.trusted(forBundleID:),
+                frontmost: { FrontmostApp.current() },
+                isActive: { NSApp.isActive },
+                voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
+                announcer: .live,
+                clock: SystemInsertionClock()))
+        chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
+
+        shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
+            wiring.controller.systemWillSleep()
+        }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { wiring in
+            wiring.tap.recreate(reason: .wake)
+            wiring.controller.prepareCapture()
+        }
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
+            wiring.tap.recreate(reason: .session)
+        }
+        observe(NotificationCenter.default, NSApplication.didResignActiveNotification) { wiring in
+            wiring.inactive.resignActive(at: Date())
+        }
+        observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) { wiring in
+            wiring.inactive.becomeActive(at: Date())
+        }
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.inputsChanged() }
+        }
+        deviceListener = listener
+        for var address in Self.deviceAddresses {
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+        }
+        lidChanges = Task { [weak self] in
+            for await _ in ClamshellState.changes() { self?.controller.prepareCapture() }
+        }
+        inputs = InputEnvironment.current()
+        healthChanged()
+        observeHealth()
+        observeMicrophoneSetting()
+    }
+
+    isolated deinit {
+        lidChanges?.cancel()
+        for observer in observers { observer.center.removeObserver(observer.token) }
+        if let deviceListener {
+            for var address in Self.deviceAddresses {
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &address, .main, deviceListener)
+            }
+        }
+        controller.stopListening()
+    }
+
+    /// Halo's inactive time in total since the listener started, in seconds.
+    var inactiveSeconds: TimeInterval { inactive.seconds(at: Date()) }
+
+    /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
+    static func typingAllowed(_ app: FrontmostApp) -> Bool {
+        switch ControlPermission.liveScope() {
+        case .full: true
+        case .chosenAppsOnly: app.bundleID.map(ControlPermission.trusted(forBundleID:)) ?? false
+        case .notGranted: false
+        }
+    }
+
+    /// The listener follows hotkey readiness; capture is prepared again when the Microphone grant changes.
+    private func healthChanged() {
+        let report = monitor.report
+        if report.hotkeyReady != hotkeyReady {
+            hotkeyReady = report.hotkeyReady
+            if report.hotkeyReady {
+                controller.startListening()
+                inactive.reset(at: Date(), active: NSApp.isActive)
+            } else {
+                controller.stopListening()
+                // No tap is created without the permission, so asking for it stays onboarding's (D3).
+                HaloLog.app.notice("hotkey tap=unavailable reason=permission")
+            }
+        }
+        if report.microphone != microphone {
+            microphone = report.microphone
+            controller.prepareCapture()
+        }
+    }
+
+    /// A default input or device list change that changes what capture would resolve prepares it again; a callback
+    /// that changed nothing (CoreAudio also reports its own aggregate devices) does not rebuild the engine.
+    private func inputsChanged() {
+        let current = InputEnvironment.current()
+        guard current != inputs else { return }
+        inputs = current
+        controller.prepareCapture()
+    }
+
+    private func observeHealth() {
+        withObservationTracking {
+            _ = monitor.report
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.healthChanged()
+                self?.observeHealth()
+            }
+        }
+    }
+
+    private func observeMicrophoneSetting() {
+        withObservationTracking {
+            _ = settings.microphone
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.controller.prepareCapture()
+                self?.observeMicrophoneSetting()
+            }
+        }
+    }
+
+    private func observe(
+        _ center: NotificationCenter, _ name: Notification.Name,
+        _ action: @escaping @MainActor (DictationWiring) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+        observers.append((center, token))
+    }
+}
+
+/// The time Halo was not the active app since a moment, summed from activation notifications, with no timer
+/// (add-dictation D3 "Delivery evidence", D11 Status).
+struct InactiveTime: Equatable {
+    private var total: TimeInterval = 0
+    private var inactiveSince: Date?
+
+    /// Starts counting again from zero; `active` is whether Halo is the active app now.
+    mutating func reset(at now: Date, active: Bool) {
+        total = 0
+        inactiveSince = active ? nil : now
+    }
+
+    mutating func resignActive(at now: Date) {
+        if inactiveSince == nil { inactiveSince = now }
+    }
+
+    mutating func becomeActive(at now: Date) {
+        guard let since = inactiveSince else { return }
+        total += max(0, now.timeIntervalSince(since))
+        inactiveSince = nil
+    }
+
+    /// The total so far, including a stretch still running.
+    func seconds(at now: Date) -> TimeInterval {
+        total + (inactiveSince.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+    }
+}
