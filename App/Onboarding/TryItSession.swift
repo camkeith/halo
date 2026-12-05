@@ -221,9 +221,10 @@ struct TryItConditions {
         // Recording starts at once so no audio is lost while the session opens; the stream buffers until the
         // forwarding task sends it.
         let chunks = capture.beginRecording()
-        let request = SpeechSessionRequest(sessionID: id, language: language)
+        let request = SpeechSessionRequest(
+            sessionID: id, language: language, preferredEngine: settings.speechPin)
         forward = Task { [transcriber] in
-            await transcriber.prewarm(request.language)
+            await transcriber.prewarm(request.language, request.preferredEngine)
             do {
                 _ = try await transcriber.begin(request)
             } catch {

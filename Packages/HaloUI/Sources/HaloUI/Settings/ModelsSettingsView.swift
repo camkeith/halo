@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// The Settings Models pane: installed speech and cleanup models, the dictation engine choice, fit in words, and
+/// storage. Gold appears only on a verified SHA-256 hallmark. Downloads are labelled as leaving this Mac.
+public struct ModelsSettingsView: View {
+    private typealias S = ModelsSettingsViewState
+
+    private let state: ModelsSettingsViewState
+    private let actions: ModelsSettingsActions
+    @State private var pending: Pending?
+
+    public init(state: ModelsSettingsViewState, actions: ModelsSettingsActions) {
+        self.state = state
+        self.actions = actions
+    }
+
+    public var body: some View {
+        SettingsPane {
+            Section {
+                SettingsLine(text: state.macLine)
+            }
+            Section {
+                Picker(S.choiceTitle, selection: binding(state.speechChoice, actions.setChoice)) {
+                    ForEach(S.SpeechChoice.allCases) { Text($0.title).tag($0) }
+                }
+                SettingsLine(text: state.speechLine)
+                SettingsLine(text: state.appleLine)
+                ForEach(state.speechRows) { row in
+                    ModelRowView(row: row, actions: actions, pending: $pending)
+                }
+            } header: {
+                Text(S.speechTitle)
+            } footer: {
+                SettingsLine(text: S.leavesMac)
+            }
+            Section {
+                ForEach(state.cleanupRows) { row in
+                    ModelRowView(row: row, actions: actions, pending: $pending)
+                }
+            } header: {
+                Text(S.cleanupTitle)
+            } footer: {
+                SettingsLine(text: S.leavesMac)
+            }
+            Section {
+                SettingsLine(text: state.storageLine)
+                ForEach(state.storageItems) { item in
+                    LabeledContent(item.name, value: item.size)
+                }
+            } header: {
+                Text(S.storageTitle)
+            }
+        }
+        .confirmationDialog(
+            pending?.title ?? "", isPresented: pendingPresented, titleVisibility: .visible
+        ) {
+            Button(pending?.confirmTitle ?? "", role: pending?.destructive == true ? .destructive : nil) {
+                pending?.perform(actions)
+                pending = nil
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: {
+            Text(pending?.message ?? "")
+        }
+    }
+
+    private var pendingPresented: Binding<Bool> {
+        Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+    }
+}
+
+private struct ModelRowView: View {
+    let row: ModelsSettingsViewState.Row
+    let actions: ModelsSettingsActions
+    @Binding var pending: Pending?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.name)
+                    .haloTextStyle(HaloTokens.Typography.body)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                Spacer(minLength: HaloTokens.Spacing.sm)
+                if row.inUse {
+                    Text(row.inUseText)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                }
+            }
+            SettingsLine(text: "\(row.role) · \(row.fit)")
+            SettingsLine(text: "\(row.status) · \(row.size)")
+            Text(row.revision)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .accessibilityLabel("Revision \(row.revisionFull)")
+            if let hallmark = row.hallmark {
+                HallmarkView(text: hallmark)
+            }
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                if let title = row.verifyTitle {
+                    Button(title) { actions.verify(row.id) }
+                }
+                if let title = row.downloadTitle {
+                    Button(title) {
+                        if let message = row.confirmDownload {
+                            pending = .redownload(row, message)
+                        } else {
+                            actions.download(row.id)
+                        }
+                    }
+                }
+                if row.showInFinder {
+                    Button("Show in Finder") { actions.showInFinder(row.id) }
+                }
+                if let title = row.removeTitle {
+                    Button(title) {
+                        if row.removeEnabled { pending = .remove(row) }
+                    }
+                    .disabled(!row.removeEnabled)
+                }
+            }
+            if let reason = row.removeReason {
+                SettingsLine(text: reason)
+            }
+        }
+        .padding(.vertical, HaloTokens.Spacing.xxs)
+    }
+}
+
+private enum Pending: Identifiable {
+    case remove(ModelsSettingsViewState.Row)
+    case redownload(ModelsSettingsViewState.Row, String)
+
+    var id: String {
+        switch self {
+        case .remove(let row): "remove-\(row.id)"
+        case .redownload(let row, _): "download-\(row.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .remove: "Remove this model?"
+        case .redownload: "Re-download this model?"
+        }
+    }
+
+    var confirmTitle: String {
+        switch self {
+        case .remove(let row): row.removeTitle ?? "Remove"
+        case .redownload: "Re-download"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .remove(let row): row.confirmRemove
+        case .redownload(_, let message): message
+        }
+    }
+
+    var destructive: Bool {
+        if case .remove = self { return true }
+        return false
+    }
+
+    @MainActor func perform(_ actions: ModelsSettingsActions) {
+        switch self {
+        case .remove(let row): actions.remove(row.id)
+        case .redownload(let row, _): actions.download(row.id)
+        }
+    }
+}

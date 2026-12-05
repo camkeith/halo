@@ -4,14 +4,14 @@ import HaloCore
 /// The speech service as dictation and onboarding's Try it use it (add-dictation design.md D2); `live` wraps the
 /// app's client, tests pass fakes. The client already logs only numbers, never the text.
 public struct DictationTranscriber: Sendable {
-    public var prewarm: @Sendable (DictationLanguage) async -> Void
+    public var prewarm: @Sendable (DictationLanguage, SpeechEngineID?) async -> Void
     public var begin: @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID
     public var append: @Sendable (UUID, [Float]) async -> Void
     public var finish: @Sendable (UUID) async throws -> Transcript
     public var cancel: @Sendable (UUID) async -> Void
 
     public init(
-        prewarm: @escaping @Sendable (DictationLanguage) async -> Void,
+        prewarm: @escaping @Sendable (DictationLanguage, SpeechEngineID?) async -> Void,
         begin: @escaping @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID,
         append: @escaping @Sendable (UUID, [Float]) async -> Void,
         finish: @escaping @Sendable (UUID) async throws -> Transcript,
@@ -26,7 +26,7 @@ public struct DictationTranscriber: Sendable {
 
     public static func live(_ client: SpeechServiceClient) -> DictationTranscriber {
         DictationTranscriber(
-            prewarm: { await client.prewarm($0) },
+            prewarm: { language, preferred in await client.prewarm(language, preferred: preferred) },
             begin: { try await client.beginSession($0) },
             append: { await client.appendAudio(sessionID: $0, samples: $1) },
             finish: { try await client.finishSession(sessionID: $0) },

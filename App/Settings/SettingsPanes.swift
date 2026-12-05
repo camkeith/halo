@@ -1,0 +1,197 @@
+import Darwin
+import Foundation
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+
+/// This Mac's chip, marketed memory and free disk, for the Models pane. Disk figures stay decimal bytes.
+enum MacFacts {
+    static func chipName() -> String {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        guard size > 1 else { return "This Mac" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0 else { return "This Mac" }
+        let units = bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        let name = String(decoding: units, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "This Mac" : name
+    }
+
+    static var memoryBytes: UInt64 { ProcessInfo.processInfo.physicalMemory }
+
+    static func freeBytes() -> Int64 {
+        var url = ModelStoreLocation.defaultRoot()
+        while !FileManager.default.fileExists(atPath: url.path), url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+        }
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
+}
+
+enum SpeechChoiceMap {
+    static func choice(_ pin: SpeechEngineID?) -> ModelsSettingsViewState.SpeechChoice {
+        switch pin {
+        case nil: .automatic
+        case .ultra: .ultra
+        case .parakeetV2: .parakeetV2
+        case .appleSpeech: .appleSpeech
+        }
+    }
+
+    static func pin(_ choice: ModelsSettingsViewState.SpeechChoice) -> SpeechEngineID? {
+        switch choice {
+        case .automatic: nil
+        case .ultra: .ultra
+        case .parakeetV2: .parakeetV2
+        case .appleSpeech: .appleSpeech
+        }
+    }
+}
+
+/// Builds the Models pane from the registry and, when present, the live store. A nil coordinator reads every model
+/// as not downloaded, which is what a test host shows.
+enum ModelsPaneBuilder {
+    static func state(
+        settings: DictationSettings, speech: SpeechServiceStatus?, coordinator: ResourceCoordinator?,
+        locale: Locale = .current, chip: String = MacFacts.chipName(),
+        memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes()
+    ) -> ModelsSettingsViewState {
+        let pin = settings.speechPin
+        let routed = speech?.engine(for: settings.language, preferred: pin)
+        let names = (speech?.appleLanguages ?? []).map { languageName($0, locale: locale) }.sorted()
+        let input = ModelsSettingsInput(
+            chip: chip,
+            memoryBytes: memoryBytes,
+            freeBytes: freeBytes,
+            choice: SpeechChoiceMap.choice(pin),
+            pinApplied: pin != nil && routed == pin,
+            languageName: languageName(settings.language, locale: locale),
+            languageIsEnglish: settings.language == .en,
+            routedName: routed?.displayName,
+            appleLanguageNames: names,
+            models: ModelRegistry.all.map { model($0, routed: routed, coordinator: coordinator) }
+        )
+        return ModelsSettingsViewState.make(input)
+    }
+
+    private static func languageName(_ language: DictationLanguage, locale: Locale) -> String {
+        locale.localizedString(forLanguageCode: language.rawValue)?.capitalized ?? language.rawValue
+    }
+
+    private static func model(
+        _ spec: ModelSpec, routed: SpeechEngineID?, coordinator: ResourceCoordinator?
+    ) -> ModelsSettingsInput.Model {
+        let phase = phase(spec.id, coordinator: coordinator)
+        let engine: SpeechEngineID? =
+            switch spec.id {
+            case ModelRegistry.parakeetUltra.id: .ultra
+            case ModelRegistry.parakeetV2.id: .parakeetV2
+            default: nil
+            }
+        let required: String? =
+            switch spec.id {
+            case ModelRegistry.parakeetUltra.id: "Halo needs Parakeet Ultra to dictate."
+            case ModelRegistry.s1MiniQ4KM.id: "Halo keeps S1-mini for cleanup."
+            default: nil
+            }
+        let kind: ModelsSettingsInput.Kind = spec.id == ModelRegistry.s1MiniQ4KM.id ? .cleanup : .speech
+        let role =
+            switch spec.id {
+            case ModelRegistry.parakeetV2.id: "English fallback"
+            case ModelRegistry.s1MiniQ4KM.id: "Cleanup"
+            default: "Dictation"
+            }
+        return ModelsSettingsInput.Model(
+            id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
+            revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
+            inUse: engine != nil && engine == routed, phase: phase)
+    }
+
+    private static func phase(_ id: String, coordinator: ResourceCoordinator?) -> ModelsSettingsInput.Phase {
+        let readiness: ModelReadiness? = coordinator.flatMap { $0.readiness[id] }
+        switch readiness {
+        case .downloading(let completed, let total):
+            return .downloading(completed: completed, total: total)
+        case .verifying:
+            return .verifying
+        case .ready:
+            return .ready
+        case .failed(let failure):
+            return .failed(failure.sentence)
+        case .missing, nil:
+            let staged = coordinator?.stagedByteCount(id) ?? 0
+            if staged > 0 { return .partial(stagedBytes: staged) }
+            return .missing
+        }
+    }
+}
+
+enum PrivacyPaneBuilder {
+    static func state(_ report: HealthReport) -> PrivacySettingsViewState {
+        PrivacySettingsViewState.make(
+            PrivacySettingsInput(
+                microphoneWords: microphoneWords(report.microphone),
+                microphoneStatus: microphoneStatus(report.microphone),
+                typingName: report.regime.typingListName,
+                typingWords: typingWords(report.scope),
+                typingStatus: typingStatus(report.scope),
+                inputMonitoringWords: report.inputMonitoring ? "Allowed" : "Not allowed",
+                inputMonitoringStatus: report.inputMonitoring ? .ready : .attention,
+                hotkeyLine: !report.inputMonitoring && report.hotkeyReady
+                    ? "Halo can still notice the Fn key through typing permission." : nil
+            ))
+    }
+
+    private static func microphoneWords(_ access: MicrophoneAccess) -> String {
+        switch access {
+        case .granted: "Allowed"
+        case .denied: "Not allowed"
+        case .restricted: "Restricted"
+        case .notDetermined: "Not requested"
+        }
+    }
+
+    private static func microphoneStatus(_ access: MicrophoneAccess) -> HealthStatus {
+        switch access {
+        case .granted: .ready
+        case .denied, .restricted: .problem
+        case .notDetermined: .info
+        }
+    }
+
+    private static func typingWords(_ scope: ControlScope) -> String {
+        switch scope {
+        case .full: "Allowed"
+        case .chosenAppsOnly: "Chosen apps only"
+        case .notGranted: "Not allowed"
+        }
+    }
+
+    private static func typingStatus(_ scope: ControlScope) -> HealthStatus {
+        switch scope {
+        case .full: .ready
+        case .chosenAppsOnly: .attention
+        case .notGranted: .problem
+        }
+    }
+}
+
+enum AboutPaneBuilder {
+    static func state(version: String, build: String) -> AboutSettingsViewState {
+        AboutSettingsViewState(
+            version: version, build: build,
+            models: ModelRegistry.all.map {
+                AboutSettingsViewState.Credit(
+                    id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
+            })
+    }
+
+    static func current() -> AboutSettingsViewState {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return state(version: version, build: build)
+    }
+}

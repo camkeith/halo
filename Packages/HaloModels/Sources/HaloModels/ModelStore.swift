@@ -158,6 +158,36 @@ public struct ModelStore: Sendable {
         checkInstalled(spec)
     }
 
+    /// Deletes the install directory and the staging directory of `spec`, and drops that repository's Hub cache.
+    /// Other models are left in place. An install directory is removed, never edited.
+    @concurrent public func remove(_ spec: ModelSpec) async throws {
+        let manager = FileManager.default
+        let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
+        try fileSystem {
+            if manager.fileExists(atPath: installDirectory.path) { try manager.removeItem(at: installDirectory) }
+            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+        }
+        try source.discardPartialData(repo: spec.repo)
+    }
+
+    /// Bytes of regular files already in staging for `spec`, or 0 when staging does not exist.
+    public func stagedByteCount(_ spec: ModelSpec) -> Int64 {
+        let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: staging, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles])
+        else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard values?.isRegularFile == true, let size = values?.fileSize else { continue }
+            total += Int64(size)
+        }
+        return total
+    }
+
     private func checkInstalled(_ spec: ModelSpec) -> InstalledState {
         let manager = FileManager.default
         let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)

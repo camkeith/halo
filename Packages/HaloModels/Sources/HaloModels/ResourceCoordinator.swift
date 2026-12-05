@@ -36,11 +36,7 @@ public enum ModelReadiness: Sendable, Equatable {
         for (spec, check) in checks {
             let state = await check.value
             guard installs[spec.id] == nil else { continue }
-            switch state {
-            case .notInstalled: set(.missing, for: spec.id)
-            case .verified(let directory): set(.ready(directory), for: spec.id)
-            case .corrupt(let error): set(.failed(.integrity(error)), for: spec.id)
-            }
+            apply(state, to: spec.id)
         }
     }
 
@@ -81,6 +77,57 @@ public enum ModelReadiness: Sendable, Equatable {
     /// Cancels a running install. Bytes already received stay in staging; readiness returns to `.missing`.
     public func cancel(_ id: ModelSpec.ID) {
         installs[id]?.task.cancel()
+    }
+
+    /// Verifies one installed model. Makes no network request. Does nothing while that model is installing.
+    public func verify(_ id: ModelSpec.ID) async {
+        guard let spec = models.first(where: { $0.id == id }), installs[id] == nil else { return }
+        let state = await verification(of: spec).value
+        guard installs[id] == nil else { return }
+        apply(state, to: spec.id)
+    }
+
+    /// Deletes the install and any staging for `id`, then sets `.missing`. A running install is cancelled first.
+    public func remove(_ id: ModelSpec.ID) async {
+        guard let spec = models.first(where: { $0.id == id }) else { return }
+        installs[id]?.task.cancel()
+        _ = await installs[id]?.task.value
+        _ = await verifications[id]?.value
+        guard installs[id] == nil else { return }
+        do {
+            try await store.remove(spec)
+        } catch let failure as ModelStoreFailure {
+            set(.failed(failure), for: id)
+            return
+        } catch {
+            set(.failed(.fileSystem(description: String(describing: error))), for: id)
+            return
+        }
+        guard installs[id] == nil else { return }
+        set(.missing, for: id)
+    }
+
+    /// Removes `id` and installs it again. The download leaves this Mac.
+    @discardableResult public func redownload(_ id: ModelSpec.ID) -> Task<Void, Never>? {
+        guard models.contains(where: { $0.id == id }) else { return nil }
+        return Task {
+            await self.remove(id)
+            _ = await self.install(id)?.value
+        }
+    }
+
+    /// Bytes already in staging for `id`, for a partial download that is not currently installing.
+    public func stagedByteCount(_ id: ModelSpec.ID) -> Int64 {
+        guard let spec = models.first(where: { $0.id == id }) else { return 0 }
+        return store.stagedByteCount(spec)
+    }
+
+    private func apply(_ state: InstalledState, to id: ModelSpec.ID) {
+        switch state {
+        case .notInstalled: set(.missing, for: id)
+        case .verified(let directory): set(.ready(directory), for: id)
+        case .corrupt(let error): set(.failed(.integrity(error)), for: id)
+        }
     }
 
     /// The running verification of `spec`, or a new one. It leaves the table on the main actor once the store is done.

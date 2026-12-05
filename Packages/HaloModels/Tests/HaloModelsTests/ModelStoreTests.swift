@@ -264,4 +264,15 @@ import Testing
         #expect(await fixture.store.verifyInstalled(Self.spec) == .corrupt(.notRegularFile(path: path)))
         #expect(!fixture.exists(fixture.installDirectory))
     }
+
+    @Test func removeDeletesTheInstallAndStaging() async throws {
+        let fixture = Fixture()
+        _ = try await fixture.install()
+        try fixture.stage([0])
+        #expect(fixture.store.stagedByteCount(Self.spec) > 0)
+        try await fixture.store.remove(Self.spec)
+        #expect(!fixture.exists(fixture.installDirectory))
+        #expect(fixture.store.stagedByteCount(Self.spec) == 0)
+        #expect(await fixture.store.verifyInstalled(Self.spec) == .notInstalled)
+    }
 }

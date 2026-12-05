@@ -57,11 +57,12 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
-    public func prewarm(language: String) {
+    public func prewarm(language: String, preferredEngine: String) {
         guard let language = DictationLanguage(rawValue: language) else { return }
+        let preferred = SpeechEngineID(rawValue: preferredEngine)
         Task(priority: .userInitiated) {
             await engine.startLoadsIfNeeded()
-            await engine.prewarm(language: language)
+            await engine.prewarm(language: language, preferred: preferred)
         }
     }
 
@@ -85,7 +86,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                 await engine.startLoadsIfNeeded()
                 let opened = await engine.beginSession(
                     language: request.language, kind: request.kind,
-                    finishing: { finishing.withLock { $0 } })
+                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine)
                 switch opened {
                 case .success((let id, let session)):
                     Self.send(SessionStartOutcome.started(id), to: reply)

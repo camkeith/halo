@@ -25,6 +25,7 @@ import Testing
     private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
+            alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },
@@ -45,7 +46,13 @@ import Testing
             openPane: { _ in },
             requestMicrophone: {},
             showDiagnostics: {},
-            downloadModels: {})
+            downloadModels: {},
+            coordinator: nil,
+            resetOnboarding: {},
+            resetSettings: {},
+            copyReport: {},
+            openLegal: { _ in },
+            openBrowser: { _ in })
     }
 
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
@@ -64,7 +71,9 @@ import Testing
         #expect(window.styleMask.contains(.closable))
         let tabs = try #require(window.contentViewController as? NSTabViewController)
         #expect(tabs.tabStyle == .toolbar)
-        #expect(tabs.tabViewItems.map(\.label) == ["General", "Dictation"])
+        #expect(
+            tabs.tabViewItems.map(\.label)
+                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
@@ -82,7 +91,7 @@ import Testing
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }
         let tabs = try #require(window.contentViewController as? NSTabViewController)
-        for index in [0, 1] {
+        for index in tabs.tabViewItems.indices {
             tabs.selectedTabViewItemIndex = index
             try await show(window)
             let content = try #require(window.contentView)

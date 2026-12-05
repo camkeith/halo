@@ -183,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let model = OnboardingModel(
-            progress: progress, monitor: monitor, effects: .live, guide: .live(guide),
+            progress: progress, monitor: monitor,
+            effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { MicrophoneCapture() }, installs: installs,
             prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote())
@@ -216,14 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Help › Halo Diagnostics and the status item's Diagnostics… (D11). A test host has no health monitor.
     @objc func showDiagnostics(_ sender: Any?) {
-        guard let healthMonitor else { return }
-        let controller =
-            diagnosticsWindowController
-            ?? DiagnosticsWindowController(
-                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient,
-                dictation: dictation)
-        diagnosticsWindowController = controller
-        controller.show()
+        diagnosticsController()?.show()
     }
 
     /// Halo › Settings… and the status item's Settings… (add-dictation D11): one window, brought to the front again.
@@ -242,9 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = dictation.controller
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
+        let alwaysOn = AlwaysOnSettings(defaults: .standard)
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                alwaysOn: alwaysOn,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -277,7 +273,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     progress.downloadConsent = true
                     onboardingInstalls?.start()
-                }))
+                },
+                coordinator: coordinator,
+                resetOnboarding: { [weak self] in self?.rerunSetup() },
+                resetSettings: {
+                    dictation.settings.resetDictation()
+                    alwaysOn.reset()
+                },
+                copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
+                openLegal: { [weak self] id in self?.showLegal(id) },
+                openBrowser: { NSWorkspace.shared.open($0) }))
+    }
+
+    private func diagnosticsController() -> DiagnosticsWindowController? {
+        guard let healthMonitor else { return nil }
+        let controller =
+            diagnosticsWindowController
+            ?? DiagnosticsWindowController(
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient, dictation: dictation)
+        diagnosticsWindowController = controller
+        return controller
+    }
+
+    private func rerunSetup() {
+        if let onboardingModel {
+            onboardingModel.restartAtWelcome()
+            onboardingWindowController?.show()
+            return
+        }
+        progress.completed = false
+        progress.skipped = []
+        progress.step = .welcome
+        guard let healthMonitor, let onboardingInstalls, let speechClient, let dictation else { return }
+        makeOnboarding(
+            monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, dictation: dictation
+        ).show()
+    }
+
+    func showLegal(_ id: String) {
+        guard let document = LegalWindowController.Document(rawValue: id) else { return }
+        LegalWindowController.shared.show(document)
+    }
+
+    @objc func showAbout(_ sender: Any?) {
+        showSettings(tab: "About")
+    }
+
+    @objc func showPrivacyPolicy(_ sender: Any?) {
+        showLegal("privacy")
+    }
+
+    @objc func showTerms(_ sender: Any?) {
+        showLegal("terms")
+    }
+
+    @objc func showAcknowledgements(_ sender: Any?) {
+        showSettings(tab: "About")
+    }
+
+    private func showSettings(tab: String) {
+        guard let healthMonitor, let dictation, let speechClient else { return }
+        let controller =
+            settingsWindowController ?? makeSettings(monitor: healthMonitor, dictation: dictation, speech: speechClient)
+        settingsWindowController = controller
+        controller.show(tab: tab)
     }
 
     /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).

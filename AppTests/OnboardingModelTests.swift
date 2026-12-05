@@ -165,7 +165,7 @@ import Testing
 
         var transcriber: DictationTranscriber {
             DictationTranscriber(
-                prewarm: { _ in },
+                prewarm: { _, _ in },
                 begin: { await self.begin($0) },
                 append: { _, _ in await MainActor.run { self.appended += 1 } },
                 finish: { _ in await self.finish() },
@@ -246,7 +246,8 @@ import Testing
                 },
                 promptTyping: { self.prompts += 1 }, requestPostEvent: { self.postEventRequests += 1 },
                 requestListen: { self.listenRequests += 1 },
-                activate: { self.activations += 1 }, quitAndReopen: {}, isActive: { self.active })
+                activate: { self.activations += 1 }, quitAndReopen: {}, isActive: { self.active },
+                openLegal: { _ in })
         }
 
         var guide: GuidePresenter {
