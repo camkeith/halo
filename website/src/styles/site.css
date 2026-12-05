@@ -357,7 +357,7 @@ h2 {
   height: 14px;
   background: url("/brand/halo-mark-thick-small-on-light.svg") center / 128% no-repeat;
 }
-/* The processing still: Writing under Reduce Motion (D42). */
+/* The processing still: the strip's Writing specimen under Reduce Motion and with no JavaScript (D42). */
 .glyph-writing {
   display: block;
   width: 28px;
@@ -381,8 +381,9 @@ h2 {
 
 /* The live mark (D42): the bar's state is the animation. Each layer fills the mark's box (the
    mark's height), so a level of 0.5 is the waist. The still frames below match islands/lib/meter.ts
-   (STEP_LEVEL 0.62; Warming up drawn 60 percent from the waist) and are the end frames, the strip
-   and what Reduce Motion and no JavaScript show. */
+   (STEP_LEVEL 0.62; Warming up drawn 60 percent from the waist) and are the end frames and the
+   strip. The strip's Writing specimen uses the processing glyph under Reduce Motion and with
+   no JavaScript. */
 .live { position: relative; display: inline-block; flex: none; width: var(--bar-mark); height: var(--bar-mark); }
 .live > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .live > .lv-ghost { opacity: 0.25; }
@@ -413,7 +414,7 @@ h2 {
 .lv-is-paused .lv-badge { opacity: 1; }
 .island .lv-ghost, .island-spec .lv-ghost { opacity: 0.45; }
 .well > .glyph-writing { display: none; }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (scripting: none) {
   .well > .lv-is-writing { display: none; }
   .well > .glyph-writing { display: block; }
 }
@@ -718,8 +719,8 @@ h2 {
   100% { opacity: 1; }
 }
 
-/* Section 1: the dictation plate (D12). The end frame of each step is [data-step]; 3 is the
-   default (the server render). */
+/* Section 1: the dictation plate (D12). Step end frames key on .dict-demo[data-step];
+   3 is the default (the server render). Other islands also set data-step. */
 .dict-plate { padding-bottom: 72px; }
 .dict-demo { display: flex; flex-direction: column; gap: var(--space-lg); height: 100%; }
 .said { padding-right: 56px; }
@@ -748,18 +749,18 @@ h2 {
 .dict-demo :is(.typed, .c0, .c1, .hallmark, .keycap-down, .dict-bar, .bar-label, .tile, .t-text) {
   transition: opacity var(--dur-reduce-motion-fade) linear;
 }
-[data-step="2"] .said-clean, [data-step="1"] .said-raw, [data-step="0"] .said-raw { opacity: 1; }
-:is([data-step="0"], [data-step="1"], [data-step="2"]) .said-list { opacity: 0; }
-:is([data-step="0"], [data-step="1"], [data-step="2"]) .msg-window { opacity: 1; }
-:is([data-step="0"], [data-step="1"], [data-step="2"]) .tiles { opacity: 0; }
-:is([data-step="0"], [data-step="1"]) :is(.typed, .c1, .msg-window .hallmark) { opacity: 0; }
-:is([data-step="0"], [data-step="1"]) .composer .c0 { opacity: 1; }
-:is([data-step="0"], [data-step="1"]) .strike { clip-path: inset(0% 100% 0% 0%); }
-[data-step="0"] .said-raw .w { opacity: 0; }
-[data-step="1"] .dict-bar { opacity: 1; }
-:is([data-step="0"], [data-step="1"]) .dict-bar .bar-label { opacity: 0; }
-[data-step="1"] .keycap-down { opacity: 1; }
-[data-step="1"] .keycap-label { transform: translateY(1px); }
+.dict-demo[data-step="2"] .said-clean, .dict-demo[data-step="1"] .said-raw, .dict-demo[data-step="0"] .said-raw { opacity: 1; }
+.dict-demo:is([data-step="0"], [data-step="1"], [data-step="2"]) .said-list { opacity: 0; }
+.dict-demo:is([data-step="0"], [data-step="1"], [data-step="2"]) .msg-window { opacity: 1; }
+.dict-demo:is([data-step="0"], [data-step="1"], [data-step="2"]) .tiles { opacity: 0; }
+.dict-demo:is([data-step="0"], [data-step="1"]) :is(.typed, .c1, .msg-window .hallmark) { opacity: 0; }
+.dict-demo:is([data-step="0"], [data-step="1"]) .composer .c0 { opacity: 1; }
+.dict-demo:is([data-step="0"], [data-step="1"]) .strike { clip-path: inset(0% 100% 0% 0%); }
+.dict-demo[data-step="0"] .said-raw .w { opacity: 0; }
+.dict-demo[data-step="1"] .dict-bar { opacity: 1; }
+.dict-demo:is([data-step="0"], [data-step="1"]) .dict-bar .bar-label { opacity: 0; }
+.dict-demo[data-step="1"] .keycap-down { opacity: 1; }
+.dict-demo[data-step="1"] .keycap-label { transform: translateY(1px); }
 @container (max-width: 479px) {
   .tiles { grid-template-columns: minmax(0, 1fr); }
 }
