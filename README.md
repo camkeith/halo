@@ -212,11 +212,26 @@ Other targets:
 
 Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc until `add-release-pipeline` adds Developer ID signing.
 
+## Website
+
+Halo's website is a static Astro site in `website/`: one page that shows Halo's features, a Privacy Policy and Terms of Service rendered from [docs/legal/privacy.md](docs/legal/privacy.md) and [docs/legal/terms.md](docs/legal/terms.md), and a 404 page. It makes no third-party requests, sets no cookies and runs no analytics: fonts are self-hosted, and its colors, type and motion come from `website/src/styles/tokens.css`, which `make design` generates from `Design/System/tokens.json`. It is served from a private S3 bucket through Amazon CloudFront (Terraform in `infra/website/`), with no access logs. Until Halo has its own domain, the address is the CloudFront URL printed by `terraform output` (`distribution_domain`).
+
+It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `website/package-lock.json` pins.
+
+| Command | What it does |
+|---|---|
+| `make site` | edit the site with a live dev server at `http://127.0.0.1:8787/` |
+| `make site-preview` | build the site and serve the build at `http://127.0.0.1:8787/` with the production Content Security Policy |
+| `make site-check` | run before a pull request: the token check, the build, `astro check`, then `Scripts/site-check.py` (addresses, alt text, links, em dashes, colors, the Content Security Policy, page and JavaScript budgets) |
+| `make infra-check` | format and validate the Terraform in `infra/website/` with the pinned Terraform, without touching AWS |
+| `make site-deploy` | maintainers only: build with the CloudFront address, upload to S3 and invalidate CloudFront; refuses to run with uncommitted changes or before the infrastructure exists |
+
 ## Project documents
 
 - [Research synthesis and v1 plan](docs/research/00-synthesis.md): decisions, Wispr Flow parity checklist, budgets, risks and the ordered build plan.
 - [Design system (Touchstone)](DESIGN.md)
 - [Developer and agent guide](CLAUDE.md)
+- [Privacy Policy](docs/legal/privacy.md) and [Terms of Service](docs/legal/terms.md)
 - OpenSpec changes: [`openspec/changes/`](openspec/changes/)
 
 ### Research reports
