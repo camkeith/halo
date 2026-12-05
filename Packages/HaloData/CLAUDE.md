@@ -6,7 +6,7 @@ The encrypted library, linked only by `Halo.app`. One SQLCipher 4.20.0 database 
 
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloData`, targets `HaloData` and `HaloDataTests`. Warnings are errors in both.
 - Depends on `HaloCore` and the vendored GRDB fork (`Vendor/GRDB`). The fork links the static SQLCipher amalgamation (`Vendor/SQLCipher`, product `CSQLCipher`). No `SQLCipher.framework` and no `usePassphrase` in `Sources/`.
-- `Migrations/v1.sql` is copied into the bundle. Its SHA-256 is pinned in `LocalStore` and in `MigrationTests`.
+- `Migrations/v1.sql` and `Migrations/v2.sql` are copied into the bundle. Each file's SHA-256 is pinned in `LocalStore` and in `MigrationTests`. `v2.sql` is the change journal (`change_set`, `change_field`, `section_blob`, `note_version`, `note_version_section`, and `section_seen`). Do not edit `v1.sql`.
 
 ## Interim root
 
@@ -23,7 +23,15 @@ Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600
 | `MemoryKeyStore` | `KeyStore.swift` | in-memory store used by tests; no `SecItemAdd` |
 | `LoginKeychainStore` | `KeyStore.swift` | login-keychain items. `query(account:bundleIdentifier:)` omits `kSecAttrAccessible` and `kSecUseDataProtectionKeychain` and is not synchronizable. The stored value is `HALOKC01` sealed to the host UUID. Service name is `io.github.camkeith.halo.store.` plus the bundle id |
 | `RecoverySecret` | `RecoverySecret.swift` | 16-byte secret, Base32 text (`aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aa` for 16 zero bytes), `recovery.bin` seal and open. A wrong secret throws `wrongRecoverySecret` and writes nothing |
-| `LocalStore` | `LocalStore.swift` | actor. `open()`, `close()`, `unlock(secret:)`, inserts, deletes, `search`, `writeRecording`, `readSamples`, `runRetention(at:)`. Opens with `useRawKey`, `HMAC_SHA256`, `secure_delete`, and a 256 MB pool cache cap |
+| `LocalStore` | `LocalStore.swift` | actor. `open()`, `close()`, `unlock(secret:)`, inserts, deletes, `search`, `writeRecording`, `readSamples`, `runRetention(at:)`, note commits, Undo, Trash, `thinHistory(at:capBytes:)`, `storageReport()`, and `noteText(id:asOf:)`. Opens with `useRawKey`, `HMAC_SHA256`, `secure_delete`, and a 256 MB pool cache cap. Open also runs retention and `thinHistory` |
+| `ChangeAuthor` | `ChangeSet.swift` | `owner` or `agent`. An agent change set pins the versions it references for 12 calendar months |
+| `UndoState` | `ChangeSet.swift` | `available`, `expired`, `tombstone`, `undone` |
+| `UndoResult` | `ChangeSet.swift` | what one undo did, including any kept fields |
+| `TaintLabel` | `TaintRuns.swift` | `first-party`, `mixed`, `third-party` |
+| `TaintRun` | `TaintRuns.swift` | a half-open UTF-16 span on a note version |
+| `DerivedDataEvent` | `DerivedData.swift` | `purge` and `removeHistory` |
+| `DerivedDataHandler` | `DerivedData.swift` | a registered copy that purge or history removal clears inside the caller's transaction |
+| `StorageReport` | `HistoryThinning.swift` | referenced section-blob bytes, the cap, pinned and unpinned bytes, and whether the store is over the cap |
 | `SearchScope` | `LocalStore.swift` | `dictation`, `meeting`, `note` |
 | `SubjectKind` | `LocalStore.swift` | `dictation`, `meeting` |
 | `StoreError` | `StoreError.swift` | case names only. Not a key, and not logged with associated text |
@@ -53,4 +61,4 @@ Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600
 
 ## Not in this package
 
-History UI, library views, the change journal, the recovery-key screen, the app group container, and the data protection keychain. The screen's wording and when it is shown are still an open owner decision. Until that screen exists, losing the login keychain loses the library, because the user has not been shown the secret.
+History UI, the Trash view, library views, the recovery-key screen, the app group container, and the data protection keychain. Note history, Undo, Trash retention, `thinHistory`, and as-of reads are in this package. The screen's wording and when it is shown are still an open owner decision. Until that screen exists, losing the login keychain loses the library, because the user has not been shown the secret. The interim root above is unchanged.

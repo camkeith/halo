@@ -1,0 +1,189 @@
+import Foundation
+import GRDB
+import Testing
+
+@testable import HaloData
+
+@Suite struct DerivedDataTests {
+    @Test func registeredHandlerSeesThePurge() async throws {
+        try await withStore { store in
+            let token = uniqueToken("haloderived")
+            let handler = RecordingHandler()
+            await store.registerDerivedData(handler)
+            let note = try await store.insertNote(title: nil, body: token, createdAt: Date())
+            try await store.deleteNoteNow(id: note)
+            #expect(handler.calls() == [RecordedCall(event: .purge, noteID: note)])
+            #expect(try await store.noteBody(id: note) == nil)
+            #expect(try await journalTextContains(store, token: token) == false)
+            #expect(try await sectionBlobsContain(store, token: token) == false)
+        }
+    }
+
+    @Test func throwingHandlerLeavesTheBodyReadable() async throws {
+        try await withStore { store in
+            let body = "still here"
+            let note = try await store.insertNote(title: nil, body: body, createdAt: Date())
+            let versions = try await versionCount(store, noteID: note)
+            await store.registerDerivedData(ThrowingHandler())
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.deleteNoteNow(id: note)
+            }
+            #expect(try await store.noteBody(id: note) == body)
+            #expect(try await versionCount(store, noteID: note) == versions)
+            let state = try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT undo_state FROM change_set ORDER BY seq DESC LIMIT 1")
+            }
+            #expect(state == "available")
+        }
+    }
+
+    @Test func removeHistoryDropsTheOlderTokenAndUndoSkips() async throws {
+        try await withStore { store in
+            let older = uniqueToken("haloolder")
+            let current = uniqueToken("halolive")
+            #expect(current.contains(older) == false)
+            let created = try at("2026-05-01T00:00:00Z")
+            let edited = try at("2026-05-01T00:00:01Z")
+            let note = try await store.insertNote(title: nil, body: older, createdAt: created)
+            let edit = try await store.commitNote(
+                id: note, title: nil, body: current, author: .owner, at: edited)
+            let handler = RecordingHandler()
+            await store.registerDerivedData(handler)
+            let sets = try await changeSetCount(store)
+            try await store.removeNoteHistory(id: note)
+            #expect(handler.calls() == [RecordedCall(event: .removeHistory, noteID: note)])
+            #expect(try await store.noteBody(id: note) == current)
+            #expect(try await versionBodies(store, noteID: note) == [current])
+            #expect(try await sectionBlobsContain(store, token: older) == false)
+            #expect(try await store.search(.note, query: current) == [note])
+            #expect(try await store.search(.note, query: older).isEmpty)
+            let state = try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [edit])
+            }
+            #expect(state == "tombstone")
+            let result = try await store.undoChangeSet(id: edit, at: try at("2026-05-01T00:00:02Z"))
+            #expect(result.state == .tombstone)
+            #expect(result.recordedChangeSetID == nil)
+            #expect(try await changeSetCount(store) == sets)
+            #expect(try await store.noteBody(id: note) == current)
+            #expect(!contains(Data(older.utf8), in: try await decryptedPages(store)))
+        }
+    }
+}
+
+private final class RecordingHandler: DerivedDataHandler, @unchecked Sendable {
+    let kind = "recording"
+    private let lock = NSLock()
+    private var recorded: [RecordedCall] = []
+
+    func apply(event: DerivedDataEvent, noteID: String, db _: Database) {
+        lock.lock()
+        recorded.append(RecordedCall(event: event, noteID: noteID))
+        lock.unlock()
+    }
+
+    func calls() -> [RecordedCall] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+}
+
+private struct RecordedCall: Equatable {
+    var event: DerivedDataEvent
+    var noteID: String
+}
+
+private struct ThrowingHandler: DerivedDataHandler {
+    let kind = "throwing"
+
+    func apply(event _: DerivedDataEvent, noteID _: String, db _: Database) throws {
+        throw StoreError.invalidJournal
+    }
+}
+
+private func at(_ text: String) throws -> Date {
+    try #require(StoreTime.date(from: text))
+}
+
+private func uniqueToken(_ prefix: String) -> String {
+    prefix + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+}
+
+private func withStore(_ body: (LocalStore) async throws -> Void) async throws {
+    let fixture = StoreFixture()
+    defer { fixture.remove() }
+    let store = fixture.store()
+    try await store.open()
+    try await body(store)
+}
+
+private func versionCount(_ store: LocalStore, noteID: String) async throws -> Int {
+    try await store.withDatabase { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note_version WHERE note_id = ?", arguments: [noteID]) ?? 0
+    }
+}
+
+private func versionBodies(_ store: LocalStore, noteID: String) async throws -> [String] {
+    let ids = try await store.withDatabase { db in
+        try String.fetchAll(
+            db,
+            sql: "SELECT id FROM note_version WHERE note_id = ? ORDER BY created_at, id",
+            arguments: [noteID]
+        )
+    }
+    var bodies: [String] = []
+    for id in ids {
+        bodies.append(try await store.noteVersionBody(id: id))
+    }
+    return bodies
+}
+
+private func changeSetCount(_ store: LocalStore) async throws -> Int {
+    try await store.withDatabase { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM change_set") ?? 0
+    }
+}
+
+private func journalTextContains(_ store: LocalStore, token: String) async throws -> Bool {
+    let tables = ["change_set", "change_field", "note", "note_version", "note_version_section", "section_seen"]
+    return try await store.withDatabase { db in
+        for table in tables {
+            let info = try Row.fetchAll(db, sql: "PRAGMA table_info(\(quote(table)))")
+            for column in info {
+                let name: String = column["name"]
+                let declared: String = column["type"]
+                guard isText(declared) else { continue }
+                let rows = try Row.fetchAll(db, sql: "SELECT \(quote(name)) AS value FROM \(quote(table))")
+                for row in rows {
+                    let value: String? = row["value"]
+                    if let value, value.contains(token) { return true }
+                }
+            }
+        }
+        return false
+    }
+}
+
+private func sectionBlobsContain(_ store: LocalStore, token: String) async throws -> Bool {
+    let blobs = try await store.withDatabase { db in
+        try Data.fetchAll(db, sql: "SELECT compressed FROM section_blob")
+    }
+    let needle = Data(token.utf8)
+    return blobs.contains { $0.range(of: needle) != nil }
+}
+
+private func quote(_ identifier: String) -> String {
+    "\"" + identifier.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+}
+
+private func isText(_ declared: String) -> Bool {
+    let type = declared.uppercased()
+    if type.isEmpty { return true }
+    if type.contains("INT") || type.contains("REAL") || type.contains("FLOA") || type.contains("DOUB")
+        || type.contains("BLOB") || type.contains("NUM")
+    {
+        return false
+    }
+    return true
+}
