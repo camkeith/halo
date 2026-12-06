@@ -1,0 +1,36 @@
+import Foundation
+
+enum StoreTime {
+    static let retentionSeconds: TimeInterval = 30 * 86_400
+
+    static func string(from date: Date) -> String {
+        formatter().string(from: date)
+    }
+
+    static func date(from string: String) -> Date? {
+        formatter().date(from: string)
+    }
+
+    static func expires(after date: Date) -> String {
+        string(from: date.addingTimeInterval(retentionSeconds))
+    }
+
+    /// UTC calendar months, same clock time. `2026-01-15T12:00:00Z` plus 12 months is `2027-01-15T12:00:00Z`.
+    static func addingMonths(_ months: Int, to date: Date) -> Date? {
+        guard let timeZone = TimeZone(secondsFromGMT: 0) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        return calendar.date(byAdding: .month, value: months, to: date)
+    }
+
+    /// A new formatter each call. `DateFormatter` is not safe to share across the parallel test processes' stores.
+    private static func formatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        return formatter
+    }
+}

@@ -1,10 +1,13 @@
 import AppKit
 import HaloCore
+import HaloPlatform
 
-/// The menu bar item: the template Halo image with Open Halo, Diagnostics and Quit Halo (design.md D4). Until
-/// onboarding is complete "Finish Setting Up Halo…" takes Open Halo's place, because onboarding replaces the main
-/// window (D12); after it, "Halo Needs Attention" leads while a check needs the user and stands in for
-/// Diagnostics…, which it opens, so Open Halo stays (add-permissions-onboarding D11). The image never changes.
+/// The menu bar item (design.md D4, add-dictation D11). The button shows the template Halo image, and the image with
+/// the capture dot while a dictation listens. Until onboarding is complete "Finish Setting Up Halo…" takes Open
+/// Halo's place, because onboarding replaces the main window (D12); after it, "Halo Needs Attention" leads while a
+/// check needs the user and stands in for Diagnostics…, which it opens, so Open Halo stays
+/// (add-permissions-onboarding D11). The dictation items follow the lead: Start or Stop, Pause or Resume, the last
+/// outcome's notice, Paste and Copy Last Transcript with their recorded chords, and the engine line.
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Which items the menu shows, above the separator and Quit Halo.
     struct Layout: Equatable {
@@ -24,76 +27,244 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
+    /// The dictation facts the status item shows (D11), as values.
+    struct Dictation: Equatable {
+        var state: DictationState = .idle
+        var lastOutcome: DictationOutcome?
+        var lastOutcomeDate: Date?
+        var transcript: LastTranscript?
+        /// The latest speech service status; nil until it answers.
+        var speech: SpeechServiceStatus?
+        var language: DictationLanguage = .en
+    }
+
+    /// What the button and the dictation items show, from `Dictation` (D11, D14).
+    struct Content: Equatable {
+        static let plainImage = "halo-menubar-18"
+        static let listeningImage = "halo-menubar-listening-18"
+        /// How long the last outcome's notice stays in the menu.
+        static let noticeAge: TimeInterval = 120
+
+        var imageName = plainImage
+        var accessibilityLabel = "Halo"
+        /// A session listens or is paused: the first dictation item stops it.
+        var sessionActive = false
+        /// "Start Dictation" or "Stop Dictation".
+        var dictationTitle: String { sessionActive ? "Stop Dictation" : "Start Dictation" }
+        /// "Pause Dictation" or "Resume Dictation" for a locked session; nil hides the item.
+        var pauseTitle: String?
+        /// The last outcome's notice line; nil hides it.
+        var notice: String?
+        /// Paste and Copy Last Transcript are enabled.
+        var hasTranscript = false
+        var engineLine = "Speech model not ready"
+
+        static func make(_ dictation: Dictation, now: Date) -> Content {
+            var content = Content()
+            switch dictation.state {
+            case .listening(let mode, _):
+                content.imageName = listeningImage
+                content.accessibilityLabel = "Halo, listening"
+                content.sessionActive = true
+                if mode != .pushToTalk { content.pauseTitle = "Pause Dictation" }
+            case .paused:
+                content.accessibilityLabel = "Halo, paused"
+                content.sessionActive = true
+                content.pauseTitle = "Resume Dictation"
+            case .idle, .finalizing, .inserted, .failed:
+                break
+            }
+            if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
+                let outcome = dictation.lastOutcome
+            {
+                content.notice = notice(outcome, keptCancel: dictation.transcript?.cancelled == true)
+            }
+            content.hasTranscript = dictation.transcript != nil
+            if let engine = dictation.speech?.engine(for: dictation.language) {
+                content.engineLine = "\(engine.displayName) · On this Mac"
+            }
+            return content
+        }
+
+        /// The notice for a failure, or for a cancel that kept its transcript (D14); nil for the rest.
+        static func notice(_ outcome: DictationOutcome, keptCancel: Bool) -> String? {
+            switch outcome {
+            case .inserted, .discarded: nil
+            case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
+            case .failed(.copiedInstead(.noTextField, _)): "No text field. Copied instead."
+            case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
+            case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
+            case .failed(.notInserted(.pausedTooLong, _)):
+                "Paused too long, so not inserted. Use Paste Last Transcript."
+            case .failed(.notInserted(.interrupted, _)): "Interrupted by sleep. Use Paste Last Transcript."
+            case .failed(.notInserted(.secureField, _)): "Not typed into a password field."
+            case .failed(.microphoneUnavailable): "Microphone unavailable."
+            case .failed(.noSpeechEngine): "The speech model isn't ready yet."
+            case .failed(.transcriptionFailed): "Couldn't transcribe that."
+            case .failed(.nothingHeard): nil
+            }
+        }
+    }
+
+    /// The dictation commands the menu sends; nil when no dictation runs (a test host).
+    struct Actions {
+        var start: () -> Void
+        var stop: () -> Void
+        var togglePause: () -> Void
+        var pasteLast: () -> Void
+        var copyLast: () -> Void
+    }
+
+    /// The menu itself, apart from the status bar so tests can build it (D11 order).
+    final class Menu: NSObject, NSMenuItemValidation {
+        let menu = NSMenu()
+        let leadItem = NSMenuItem(title: "", action: #selector(openLead), keyEquivalent: "")
+        let dictationItem = NSMenuItem(title: "", action: #selector(startOrStop), keyEquivalent: "")
+        let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
+        /// Disabled text: no action.
+        let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
+        let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
+        /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
+        let settingsItem = NSMenuItem(
+            title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
+        let diagnosticsItem = NSMenuItem(
+            title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
+
+        var actions: Actions?
+        var openWindow: () -> Void = {}
+        var openOnboarding: () -> Void = {}
+        var openDiagnostics: () -> Void = {}
+        private var onboardingComplete = true
+        private var content = Content()
+
+        override init() {
+            super.init()
+            let dictationItems = [dictationItem, pauseItem, noticeItem, pasteItem, copyItem, engineItem]
+            for item in [leadItem] + dictationItems + [openItem, diagnosticsItem] where item.action != nil {
+                item.target = self
+            }
+            for item in [leadItem] + dictationItems { menu.addItem(item) }
+            menu.addItem(.separator())
+            for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
+            menu.addItem(.separator())
+            menu.addItem(
+                NSMenuItem(title: "Quit Halo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        }
+
+        /// Shows the layout, the dictation content and the recorded chords of Paste and Copy Last.
+        func update(layout: Layout, onboardingComplete: Bool, content: Content, shortcuts: ShortcutLookup) {
+            self.onboardingComplete = onboardingComplete
+            self.content = content
+            leadItem.title = layout.lead ?? ""
+            leadItem.isHidden = layout.lead == nil
+            openItem.isHidden = !layout.showsOpenHalo
+            diagnosticsItem.isHidden = !layout.showsDiagnostics
+            let dictation = actions != nil
+            dictationItem.title = content.dictationTitle
+            dictationItem.isHidden = !dictation
+            pauseItem.title = content.pauseTitle ?? ""
+            pauseItem.isHidden = !dictation || content.pauseTitle == nil
+            noticeItem.title = content.notice ?? ""
+            noticeItem.isHidden = !dictation || content.notice == nil
+            pasteItem.isHidden = !dictation
+            copyItem.isHidden = !dictation
+            DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            engineItem.title = content.engineLine
+            engineItem.isHidden = !dictation
+        }
+
+        func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+            switch menuItem {
+            case pasteItem, copyItem: content.hasTranscript && actions != nil
+            case dictationItem, pauseItem: actions != nil
+            default: true
+            }
+        }
+
+        /// Finish Setting Up Halo… opens onboarding; Halo Needs Attention opens Diagnostics.
+        @objc private func openLead() {
+            onboardingComplete ? openDiagnostics() : openOnboarding()
+        }
+
+        @objc private func startOrStop() {
+            content.sessionActive ? actions?.stop() : actions?.start()
+        }
+
+        @objc private func togglePause() { actions?.togglePause() }
+        @objc private func pasteLast() { actions?.pasteLast() }
+        @objc private func copyLast() { actions?.copyLast() }
+        @objc private func openMain() { openWindow() }
+        @objc private func showDiagnostics() { openDiagnostics() }
+    }
+
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let leadItem = NSMenuItem(title: "", action: #selector(openLead), keyEquivalent: "")
-    private let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
-    private let diagnosticsItem = NSMenuItem(
-        title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
-    private let openWindow: () -> Void
-    private let openOnboarding: () -> Void
-    private let openDiagnostics: () -> Void
+    let menu = Menu()
     private let menuWillShow: () -> Void
+    private var layout = Layout.make(attention: false, onboardingComplete: true)
     private var onboardingComplete = true
+    private var content = Content()
+    private var shortcuts = ShortcutLookup.fixed()
+    private var imageName: String?
 
     /// `menuWillShow` runs before the menu opens, so the caller can check health and call `update`.
     init(
         openWindow: @escaping () -> Void, openOnboarding: @escaping () -> Void,
         openDiagnostics: @escaping () -> Void, menuWillShow: @escaping () -> Void
     ) {
-        self.openWindow = openWindow
-        self.openOnboarding = openOnboarding
-        self.openDiagnostics = openDiagnostics
         self.menuWillShow = menuWillShow
         super.init()
+        menu.openWindow = openWindow
+        menu.openOnboarding = openOnboarding
+        menu.openDiagnostics = openDiagnostics
+        menu.menu.delegate = self
+        statusItem.menu = menu.menu
+        render()
+    }
 
-        if let button = statusItem.button {
-            // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
-            if let image = Bundle.main.image(forResource: "halo-menubar-18") {
-                image.isTemplate = true
-                button.image = image
-            } else {
-                HaloLog.ui.error("menu bar image halo-menubar-18 is missing; showing a text title")
-                statusItem.length = NSStatusItem.variableLength
-                button.title = "Halo"
-            }
-            button.setAccessibilityLabel("Halo")
-        }
-
-        let menu = NSMenu()
-        menu.delegate = self
-        for item in [leadItem, openItem, diagnosticsItem] {
-            item.target = self
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Halo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        statusItem.menu = menu
-        update(attention: false, onboardingComplete: true)
+    /// The dictation commands and the recorded shortcuts; set once the dictation pipeline exists.
+    func attach(_ actions: Actions, shortcuts: ShortcutLookup) {
+        menu.actions = actions
+        self.shortcuts = shortcuts
+        render()
     }
 
     func update(attention: Bool, onboardingComplete: Bool) {
         self.onboardingComplete = onboardingComplete
-        let layout = Layout.make(attention: attention, onboardingComplete: onboardingComplete)
-        leadItem.title = layout.lead ?? ""
-        leadItem.isHidden = layout.lead == nil
-        openItem.isHidden = !layout.showsOpenHalo
-        diagnosticsItem.isHidden = !layout.showsDiagnostics
+        layout = Layout.make(attention: attention, onboardingComplete: onboardingComplete)
+        render()
+    }
+
+    func update(dictation: Dictation, now: Date = Date()) {
+        content = Content.make(dictation, now: now)
+        render()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menuWillShow()
     }
 
-    /// Finish Setting Up Halo… opens onboarding; Halo Needs Attention opens Diagnostics.
-    @objc private func openLead() {
-        onboardingComplete ? openDiagnostics() : openOnboarding()
-    }
-
-    @objc private func openMain() {
-        openWindow()
-    }
-
-    @objc private func showDiagnostics() {
-        openDiagnostics()
+    private func render() {
+        menu.update(layout: layout, onboardingComplete: onboardingComplete, content: content, shortcuts: shortcuts)
+        guard let button = statusItem.button else { return }
+        button.setAccessibilityLabel(content.accessibilityLabel)
+        guard content.imageName != imageName else { return }
+        imageName = content.imageName
+        // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
+        if let image = Bundle.main.image(forResource: content.imageName) {
+            image.isTemplate = true
+            button.image = image
+            button.title = ""
+            statusItem.length = NSStatusItem.squareLength
+        } else {
+            HaloLog.ui.error(
+                "menu bar image \(self.content.imageName, privacy: .public) is missing; showing a text title")
+            statusItem.length = NSStatusItem.variableLength
+            button.image = nil
+            button.title = "Halo"
+        }
     }
 }

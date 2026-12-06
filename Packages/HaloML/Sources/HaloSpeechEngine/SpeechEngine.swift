@@ -62,14 +62,16 @@ public actor SpeechEngine {
     }
 
     /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
-    /// no re-warm, so the final does not queue behind one (D7).
+    /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
+    /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32).
     public func beginSession(
-        language: DictationLanguage, finishing: @escaping @Sendable () -> Bool = { false }
+        language: DictationLanguage, kind: SpeechSessionKind = .dictation,
+        finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
-        var engine = route(language)
+        var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
             appleLanguages = await apple.installedLanguages()
-            engine = route(language)
+            engine = route(language, preferred: preferred)
         }
         guard let engine else { return .failure(.noEngine(language)) }
         HaloLog.speech.notice(
@@ -77,11 +79,13 @@ public actor SpeechEngine {
         )
         if let runner = runners[engine] {
             let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
+            let jobKind: AneJobKind = kind == .alwaysOn ? .alwaysOnLive : .dictationFinal
+            let rewarmPriority: TaskPriority = kind == .alwaysOn ? .utility : .userInitiated
             let session = DictationSession(
-                runner: runner, scheduler: scheduler, engine: engine, language: language,
+                runner: runner, scheduler: scheduler, engine: engine, language: language, jobKind: jobKind,
                 rewarm: {
                     guard !finishing() else { return }
-                    await scheduler.submitBackground(engine: engine, priority: .userInitiated, job: job)
+                    await scheduler.submitBackground(engine: engine, priority: rewarmPriority, job: job)
                 })
             return .success((engine, session))
         }
@@ -94,17 +98,17 @@ public actor SpeechEngine {
 
     /// Key-down: runs one encoder-only call on the engine that would serve `language`, unless the scheduler is busy
     /// or the engine ran inside the residency window (D6). Apple needs nothing (its model is out of process).
-    public func prewarm(language: DictationLanguage) async {
-        guard let engine = route(language), let runner = runners[engine] else { return }
+    public func prewarm(language: DictationLanguage, preferred: SpeechEngineID? = nil) async {
+        guard let engine = route(language, preferred: preferred), let runner = runners[engine] else { return }
         let ran = await scheduler.submitBackground(engine: engine, job: Self.prewarmJob(runner, engine: engine))
         HaloLog.speech.notice(
             "prewarm \(ran ? "run" : "skipped", privacy: .public) engine=\(engine.rawValue, privacy: .public)")
     }
 
-    private func route(_ language: DictationLanguage) -> SpeechEngineID? {
+    private func route(_ language: DictationLanguage, preferred: SpeechEngineID? = nil) -> SpeechEngineID? {
         SpeechServiceStatus.engine(
-            for: language, ultra: states[.ultra] ?? .notInstalled, v2: states[.parakeetV2] ?? .notInstalled,
-            appleLanguages: appleLanguages)
+            for: language, preferred: preferred, ultra: states[.ultra] ?? .notInstalled,
+            v2: states[.parakeetV2] ?? .notInstalled, appleLanguages: appleLanguages)
     }
 
     /// The encoder call inside a `prewarm` signpost interval; a failure is logged with its case only and never

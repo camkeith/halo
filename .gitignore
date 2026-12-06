@@ -30,3 +30,8 @@ Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 # Cloned SwiftPM packages and pinned tools (XcodeGen)
 .spm/
 .tools/
+
+# Website (add-website): npm install, Astro build and generated types
+website/node_modules/
+website/dist/
+website/.astro/

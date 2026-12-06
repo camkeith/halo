@@ -23,24 +23,29 @@ Every gold pixel comes from `tokens.json` (`gold`, `logoRamp`, `brandConformance
 
 | Rendition | Where | Colour |
 | --- | --- | --- |
-| Glossy | App icon, onboarding plate, website hero, README banner; 64 px and larger only (rendered mark height; the app icon is exempt) | Stops on the logo ramp (#2f1203 to #f0e7ca), each the ramp colour of the same OKLCH lightness, chroma 0.089 or less. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d. |
-| Matte | Everything in the app: the small master from 14 to 32 pt, the master silhouette from 33 to 63 pt; the lockups; the floating-bar glyphs | Vertical two-stop, mark-light on top, mark-shadow at the bottom: light #9e763e to #5f390d, dark #e4c98c to #9e763e (High Contrast: light #815923 to #5f390d, dark #e4c98c to #cfb077) |
+| Glossy | App icon, onboarding plate, website hero, README banner, the lockups (the thick mark); 64 px and larger only (rendered mark height; the app icon and the lockups are exempt) | Stops on the logo ramp (#2f1203 to #f0e7ca), each the ramp colour of the same OKLCH lightness, chroma 0.089 or less. Highlights stop at #f0e7ca. On dark grounds nothing is darker than #5f390d. |
+| Matte | Everything in the app: the small master from 14 to 32 pt, the master silhouette from 33 to 63 pt; the thick small master on the website and in the floating-bar glyphs | Vertical two-stop, mark-light on top, mark-shadow at the bottom: light #9e763e to #5f390d, dark #e4c98c to #9e763e (High Contrast: light #815923 to #5f390d, dark #e4c98c to #cfb077) |
 | Template | Menu bar, Tinted icon | One colour, supplied by the system (the files are black on transparent) |
 
 ## Files
 
 ### `logo/`
 
+The thick hourglass is the master for large and lockup use: the app icon's ribbon, `Halo.icon`'s five layers composed as `icon.json` stacks them (ribbon-base, ribbon-under-face, ribbon-light-face, ribbon-shade, then waist-highlight; normal blend, full opacity), without the squircle ground. It has the same silhouette as `halo-mark.svg`; the icon's lighter `glass` skin keeps the whole ribbon and its champagne faces bright, so it reads as thick.
+
 | File | Use |
 | --- | --- |
-| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback, banner, onboarding plate, site hero. |
+| `halo-mark-thick.svg` | The thick master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall): the icon's layers in the `glass` skin. Website hero, banner and the lockups. In the app, the dark mark at 24 pt or larger, including the onboarding plate and About. |
+| `halo-mark-thick-on-light.svg` | The thick master for light grounds: the same layers in the `glass-onlight` skin (the `onlight` colours), so the faces keep their contrast on Limestone. In the app, the light mark at 24 pt or larger. |
+| `halo-mark-thick-small.svg`, `halo-mark-thick-small-on-light.svg` | The thick optical small master for 14 to 32 px, in matte gold for dark and light grounds: the master silhouette (ribbon plus faces) with the over/under gap opened (`THICK_SMALL`, gap 36) so the break stays open by at least 1 px at 18 px. The website's hallmarks, meters and bar wells, and the `Glyphs/`. |
+| `halo-mark.svg` | Glossy master for dark grounds, transparent, 1024 x 1024 artboard (mark 800 tall). App icon fallback. |
 | `halo-mark-on-light.svg` | Glossy master for light grounds: deeper gold, faces about 15% darker, softer waist light. |
 | `halo-mark-1024.png`, `halo-mark-on-light-1024.png` | 1024 px renders of the two above, transparent. |
 | `halo-mark-mono.svg` | The master silhouette in one colour (black on transparent): the ribbon alone, no faces. In the app it is drawn with the matte fill from 33 to 63 pt; recolour the one `fill` for engraving, emboss or one-colour print. |
 | `halo-mark-small.svg`, `halo-mark-small-on-light.svg` | Optical small master for 14 to 32 pt, in matte gold for dark and light grounds: a heavier ribbon (2.7 pt at the waist, 2.6 pt at the apexes when 18 pt tall), flatter ends, and a wider over/under gap so the break stays open by at least 1 px at 32 px. |
-| `halo-lockup.svg` | Lockup for light grounds: matte mark (master silhouette, #9e763e to #5f390d) and the "Halo" wordmark in ink #141816. Outlined, no font needed. |
-| `halo-lockup-dark.svg` | The same for dark grounds: #e4c98c to #9e763e, ink #e6ebe8. |
-| `halo-banner.png` | 1600 x 400 README and social banner on Lydite: a stone plate with fine grain holding the glossy mark, the wordmark and one line of copy. No glow. |
+| `halo-lockup.svg` | Lockup for light grounds: the thick mark (`glass-onlight` layers) and the "Halo" wordmark in ink #141816. Outlined, no font needed. |
+| `halo-lockup-dark.svg` | The same for dark grounds: the `glass` layers, ink #e6ebe8. |
+| `halo-banner.png` | 1600 x 400 README and social banner on Lydite: a stone plate with fine grain holding the thick mark, the wordmark and one line of copy. No glow. |
 
 ### `AppIcon/`
 
@@ -62,14 +67,15 @@ Every gold pixel comes from `tokens.json` (`gold`, `logoRamp`, `brandConformance
 
 ### `Glyphs/`
 
-The floating bar's mark, one file per state and appearance. Each is a 28 x 28 pt canvas: the bar's opaque well (`floatingBar.wellSize`). The app draws the well itself (sunken, radius 8) and places the glyph on it; the mark inside is the small master, 18 pt tall (`floatingBar.markSize`).
+The floating bar's mark, one file per state and appearance. Each is a 28 x 28 pt canvas: the bar's opaque well (`floatingBar.wellSize`). The app draws the well itself (sunken, radius 8) and places the glyph on it; the mark inside is the thick small master, 18 pt tall (`floatingBar.markSize`).
 
 | State | Files | Glyph |
 | --- | --- | --- |
 | Idle | `halo-idle.svg` (dark), `-on-light.svg`, `-template.svg` | The mark, static, in ink-3 (#8c928f dark, #5b625f light). Never gold, never animates. |
-| Listening | `halo-listening.svg`, `-on-light.svg`, `-template.svg` | The ribbon is the meter. The undrawn ribbon shows at 25 percent; the drawn part is full matte gold. Each lobe draws from the waist: the upper lobe up the under strand and back down the over strand, the lower lobe down the over strand and back up the under strand. The file is a still frame (upper 72 percent, lower 42 percent). |
+| Listening | `halo-listening.svg`, `-on-light.svg`, `-template.svg` | The ribbon is the meter. The undrawn ribbon shows at 25 percent; the drawn part is full matte gold. Each lobe is revealed from the waist outward with a horizontal cut, as the website's meter draws it. The file is a still frame (upper 72 percent, lower 42 percent). |
 | Processing | `halo-processing.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in matte gold; gold (mark-light at 90 percent) settles in the lower chamber, drawn behind the ribbon. Still frame at 45 percent. |
 | Paused | `halo-paused.svg`, `-on-light.svg`, `-template.svg` | The mark, static, in ink-3, plus a pause badge: a 7.5 pt ink-2 disc (#acb3af dark, #474d4a light) with the bars knocked out, in the well's bottom-right corner, 1.5 pt clear of the ribbon. The mark never turns on its side. |
+| Live mark | `halo-live.json` | The geometry of the animated mark (DESIGN.md "Live mark", add-website D42) on the same 28 pt canvas: the ribbon outline, the two strands' centerlines (front: top apex, crossing, bottom apex; back: bottom apex, crossing, top apex; each `halfLength` long, together one loop), a clip for each strand's streak (the ribbon minus the other strand, so the streak passes over the crossing on the front strand and under it on the back one), the streak's stroke width (3.6 pt: the ribbon and its faces, never the far side of a lobe) and the pause badge. The website draws its bar and island from it; `add-floating-bar` builds its Core Animation layers from the same numbers. |
 
 ### `source/`
 
@@ -77,8 +83,8 @@ The generator (Python) and the conformance lint. See Regenerating and Conformanc
 
 | File | Role |
 | --- | --- |
-| `make.py` | Builds every asset; steps `logo icon menubar glyphs lockup banner verify sheet` |
-| `brand.py` | Geometry presets (`MASTER`, `SMALL`), the glossy skins (`SKINS`), the matte pairs (`SIMPLE`), neutral tokens, the meter and settle geometry for the glyphs, SVG writers |
+| `make.py` | Builds every asset; steps `logo thick icon menubar glyphs lockup banner verify sheet` (`glyphs` also writes `Glyphs/halo-live.json`) |
+| `brand.py` | Geometry presets (`MASTER`, `SMALL`, `THICK_SMALL`), the glossy skins (`SKINS`, including `glass` and `glass-onlight` for the thick mark), the matte pairs (`SIMPLE`), neutral tokens, the meter (`lobes`) and settle geometry for the glyphs, SVG writers |
 | `geom.py`, `template.py` | The fitted centerline, ribbon construction and the pixel-fitted menu bar masters |
 | `wordmark.py` | Outlines Archivo with HarfBuzz shaping, and reports ink bounds |
 | `lint_colors.py` | The `brandConformance` lint (Python standard library only) |
@@ -129,10 +135,10 @@ The system supplies the sheen, so each face has two or three stops.
 
 ## Lockup, clear space and minimum sizes
 
-- **Lockup.** "Halo" in Archivo wdth 112, wght 520, tracking -1%, title case, outlined. Mark height = 1.6 x the wordmark's cap height (Archivo's cap height is 0.686 em). The gap from the ribbon's edge to the H's ink is 0.6 cap height. The cap height is centred on the mark. The lockup is matte, never glossy.
+- **Lockup.** "Halo" in Archivo wdth 112, wght 520, tracking -1%, title case, outlined. Mark height = 1.6 x the wordmark's cap height (Archivo's cap height is 0.686 em). The gap from the ribbon's edge to the H's ink is 0.6 cap height. The cap height is centred on the mark. The mark is the thick hourglass (the icon's layers).
 - **Clear space:** the ribbon's waist width on every side. The lockup SVGs include exactly this padding.
 - **Smallest lockup:** use a 29 px wordmark: 97 px of ink, 101 px with clear space. Below 96 px total width, use the mark alone.
-- **Mark sizes:** never below 14 pt, anywhere. Small master 14 to 32 pt, master silhouette 33 to 63 pt (both matte), glossy from 64 px (rendered mark height; the app icon is exempt) and only on the icon, the onboarding plate, the site hero and this README's banner. Menu bar: the template images at 16, 18 or 22 pt, never a scaled logo. Keep 8 pt (or a label) between the mark and any digits.
+- **Mark sizes:** never below 14 pt, anywhere. Small master 14 to 32 pt, master silhouette 33 to 63 pt (both matte), glossy from 64 px (rendered mark height; the app icon and the thick lockups are exempt) and only on the icon, the onboarding plate, the site hero, the lockups and this README's banner. Menu bar: the template images at 16, 18 or 22 pt, never a scaled logo. Keep 8 pt (or a label) between the mark and any digits.
 
 ## Usage
 
@@ -140,7 +146,7 @@ Do:
 
 - Use the glossy masters only where the design system allows glossy; use matte everywhere in the app.
 - Use the single-colour master when only one ink is available.
-- Let the ribbon itself carry state: it draws with your voice, gold settles in the lower chamber while Halo writes, and a badge (not a rotation, not opacity alone) marks pause.
+- Let the ribbon itself carry state: it fills from the bottom with your voice, a gold streak loops the dark hourglass while Halo writes, and a badge (not a rotation, not opacity alone) marks pause.
 
 Don't:
 
@@ -212,15 +218,15 @@ statusItem.button?.image = image
 
 ## Floating bar glyphs and motion
 
-The glyph files are still frames and design references. In the app the live mark is drawn by Core Animation from the same geometry (DESIGN.md, "Live mark"):
+The glyph files are still frames and design references. The state is carried by motion, not by the word (DESIGN.md, "Live mark", add-website D42); in the app the live mark is drawn by Core Animation from `Glyphs/halo-live.json`:
 
-- **Listening:** a `CAShapeLayer` mask strokes the ribbon's centerline (line width wider than the ribbon) with `strokeEnd` driven by the smoothed input level (15 ms attack, 120 ms release) through a `CADisplayLink` that stops when the bar is hidden. The upper lobe follows low-band energy and the lower lobe high-band energy. The undrawn ribbon shows at 25 percent. No rings, sweeps or waveform bars.
-- **Processing:** appears only after 150 ms. The mark is static in gold and the lower lobe fills over the real processing time (the hourglass settling), never a canned loop. On insertion the lower lobe completes and the bar collapses in 180 ms.
-- **Paused:** the mark goes static in ink-3 and the pause badge appears; Resume replaces Pause.
+- **Listening:** the hourglass fills from the bottom like a level gauge, its height the smoothed input level (15 ms attack, 120 ms release): a `CALayer` mask rectangle rising from the ribbon's bottom, driven by a `CADisplayLink` that stops when the bar is hidden. Quiet speech fills the lower lobe; loud speech rises through the waist. The undrawn ribbon shows at 25 percent. No rings, sweeps or waveform bars.
+- **Writing (processing):** appears only after 150 ms. The level drains to the waist and the hourglass goes dark while one gold streak with a tapered tail loops the figure-eight (one loop per 1.4 s, linear) until the text is ready: a dashed centerline `CAShapeLayer` per strand, masked by that strand's clip, animating `lineDashPhase`. No glow, shimmer or pulse.
+- **Ready:** the lower lobe fills with gold and the mark makes one half turn (240 ms) as the text lands; the bar then collapses in 180 ms.
+- **Paused:** the level freezes and settles to ink-3 over 180 ms while the pause badge slides on; then nothing moves.
+- **Warming up:** the ribbon draws on determinately from the waist as the model loads.
 - **Idle:** static ink-3 mark, off by default, never animates.
-- **Reduce Motion:** transforms become 120 ms opacity changes; the live level still steps without easing; processing is a static mark plus "Writing".
-
-The geometry for the meter lives in `brand.py` (`meter`, `settle`): use the same centerline parameters so the app's mask follows the real ribbon.
+- **Reduce Motion:** no streak and no turn; transforms become 120 ms opacity changes; the live level still steps without easing; Writing is the static processing still plus "Writing".
 
 ## Typography in the logo
 
@@ -238,7 +244,7 @@ Standard library only, so it runs in CI as is. It reads `Design/System/tokens.js
 - In files drawn for dark grounds, no gold is darker than #5f390d (glossy) or #9e763e (matte).
 - Colours written in any other form (named, `rgb()`, a non-sRGB colour space) fail.
 
-Current result: 28 of 28 SVGs and the icon document pass.
+Current result: 32 of 32 SVGs and the icon document pass.
 
 ## Regenerating
 
@@ -247,8 +253,8 @@ Everything is generated from `source/`. The geometry is parametric (`brand.py`: 
 ```sh
 cd Design/Brand/source
 HALO_FONT=/path/to/Archivo.ttf DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
-uv run --with numpy --with skia-pathops --with pillow --with fonttools \
-       --with uharfbuzz --with cairosvg python make.py            # or: make.py logo icon verify sheet
+uv run --python /usr/bin/python3 --with numpy --with skia-pathops --with pillow --with fonttools \
+       --with uharfbuzz --with cairosvg python -I make.py         # or: make.py thick lockup banner glyphs sheet
 python3 lint_colors.py
 ```
 

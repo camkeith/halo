@@ -1,9 +1,11 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import HaloCore
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -17,7 +19,8 @@ import Testing
         var microphone = MicrophoneAccess.granted
         var trusted = false
         var listen = false
-        var device: InputDevice? = InputDevice(name: "Built-in Microphone", isBluetooth: false)
+        var device: InputDevice? = InputDevice(
+            name: "Built-in Microphone", uid: "BuiltInMicrophoneDevice", transport: .builtIn)
         var fnUsage: Int? = 0
         /// The 27.3 all-apps answer; nil before 27.3.
         var allApps: Bool?
@@ -49,6 +52,8 @@ import Testing
         /// Successful starts.
         var started = 0
         var stops = 0
+        var prepares = 0
+        var pauses = 0
         var recordings = 0
         var onStop: () -> Void = {}
         private var recording: AsyncStream<[Float]>.Continuation?
@@ -64,9 +69,25 @@ import Testing
             (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
+        func prepare() throws {
+            prepares += 1
+        }
+
         func stop() {
             stops += 1
             onStop()
+        }
+
+        func pauseInput() {
+            pauses += 1
+        }
+
+        var firstBufferHostTime: UInt64? { nil }
+        /// The UID of each `select(deviceUID:)` call, in order.
+        var selected: [String?] = []
+
+        func select(deviceUID: String?) {
+            selected.append(deviceUID)
         }
 
         func emit(_ event: MicrophoneCaptureEvent) {
@@ -92,6 +113,8 @@ import Testing
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
         var installed: [ModelSpec.ID] = []
         var log: [String] = []
+        /// A removal reports a file-system failure instead of deleting the model.
+        var failRemoval = false
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
 
@@ -106,6 +129,11 @@ import Testing
                 await withCheckedContinuation { self.gate = $0 }
                 self.log.append("end \(id)")
             }
+        }
+
+        func remove(_ id: ModelSpec.ID) async {
+            log.append("remove \(id)")
+            readiness[id] = failRemoval ? .failed(.fileSystem(description: "disk")) : .missing
         }
 
         func releaseUltra() {
@@ -142,13 +170,60 @@ import Testing
             return transcript
         }
 
-        var transcriber: SpeechTranscriber {
-            SpeechTranscriber(
-                prewarm: { _ in },
+        var transcriber: DictationTranscriber {
+            DictationTranscriber(
+                prewarm: { _, _ in },
                 begin: { await self.begin($0) },
                 append: { _, _ in await MainActor.run { self.appended += 1 } },
                 finish: { _ in await self.finish() },
                 cancel: { _ in await MainActor.run { self.cancelled += 1 } })
+        }
+    }
+
+    /// A key event source that counts `start()` (add-dictation task 11.5); it never creates a tap.
+    final class FakeKeySource: KeyEventSource {
+        private let count = Mutex(0)
+        var starts: Int { count.withLock { $0 } }
+        var events: AsyncStream<KeyEvent> { AsyncStream { $0.finish() } }
+        func start() throws { count.withLock { $0 += 1 } }
+        func stop() {}
+        func startKeyTap() {}
+        func stopKeyTap() {}
+        func currentFlags() -> CGEventFlags { [] }
+    }
+
+    /// The global dictation as onboarding sees it (add-dictation D12): a scripted state, target, delivery and
+    /// signals, the suspension calls, the 27.3 listener start through a fake key source, and the input devices.
+    @MainActor @Observable final class FakeDictation {
+        var state = DictationState.idle
+        var targetApp: FrontmostApp?
+        var delivery = BackgroundDelivery.unknown
+        var environment = InputEnvironment(
+            defaultInput: OnboardingFixtures.builtIn, devices: [OnboardingFixtures.builtIn], lidClosed: false)
+        @ObservationIgnored var suspended: [Bool] = []
+        @ObservationIgnored let keySource = FakeKeySource()
+        @ObservationIgnored private var continuations: [AsyncStream<DictationSignal>.Continuation] = []
+
+        /// The last suspension the model asked for.
+        var isSuspended: Bool { suspended.last ?? false }
+
+        func send(_ signal: DictationSignal) {
+            for continuation in continuations { continuation.yield(signal) }
+        }
+
+        func dictation(settings: DictationSettings) -> OnboardingDictation {
+            OnboardingDictation(
+                settings: settings,
+                source: AnywhereSource(
+                    state: { self.state }, targetApp: { self.targetApp }, backgroundDelivery: { self.delivery },
+                    signals: {
+                        let (stream, continuation) = AsyncStream.makeStream(of: DictationSignal.self)
+                        self.continuations.append(continuation)
+                        return stream
+                    }),
+                setSuspended: { self.suspended.append($0) },
+                startListener: { try? self.keySource.start() },
+                environment: { self.environment })
         }
     }
 
@@ -162,6 +237,12 @@ import Testing
         var microphoneRequests = 0
         var activations = 0
         var allowed = 0
+        var closes = 0
+        /// Whether Halo is the active app, as the model reads it.
+        var active = true
+        /// Every Any app panel shown, with its Back to Halo action.
+        var panels: [AnywherePanelContent] = []
+        var backToHalo: (@MainActor () -> Void)?
 
         var effects: OnboardingEffects {
             OnboardingEffects(
@@ -172,13 +253,25 @@ import Testing
                 },
                 promptTyping: { self.prompts += 1 }, requestPostEvent: { self.postEventRequests += 1 },
                 requestListen: { self.listenRequests += 1 },
-                activate: { self.activations += 1 }, quitAndReopen: {})
+                activate: { self.activations += 1 }, quitAndReopen: {}, isActive: { self.active },
+                openLegal: { _ in })
         }
 
         var guide: GuidePresenter {
             GuidePresenter(
-                show: { pane, _, _ in self.guides.append(pane) }, markAllowed: { self.allowed += 1 }, close: {})
+                show: { pane, _, _ in self.guides.append(pane) }, markAllowed: { self.allowed += 1 },
+                close: { self.closes += 1 },
+                showAnywhere: { content, back in
+                    self.panels.append(content)
+                    self.backToHalo = back
+                })
         }
+    }
+
+    /// The model's wall clock (inactive time) and the practice notes it opened.
+    @MainActor final class World {
+        var date = Date(timeIntervalSinceReferenceDate: 0)
+        var openedNotes: [URL] = []
     }
 
     static let macOS27Point3 = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
@@ -191,8 +284,13 @@ import Testing
         let installer = FakeInstaller()
         let installs: OnboardingInstalls
         let speech: FakeSpeech
+        let dictation = FakeDictation()
         let suiteName = "OnboardingModelTests.\(UUID().uuidString)"
         let progress: OnboardingProgress
+        let settings: DictationSettings
+        /// The practice note's folder, removed by `cleanUp`.
+        let noteFolder = FileManager.default.temporaryDirectory.appending(path: "OnboardingModelTests-\(UUID())")
+        let world = World()
         let monitor: HealthMonitor
         let model: OnboardingModel
 
@@ -205,26 +303,36 @@ import Testing
             testClock: TestClock? = nil,
             meterInterval: Duration = .milliseconds(10),
             captureError: (any Error)? = nil,
+            defaultLanguage: DictationLanguage = .en,
+            configureDictation: (FakeDictation, DictationSettings) -> Void = { _, _ in },
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
                 majorVersion: 26, minorVersion: 1, patchVersion: 0)
         ) {
             configure(system)
             capture.startError = captureError
-            installs = OnboardingInstalls(installer: installer)
             installer.readiness = readiness
             installer.holdUltra = holdUltra
             speech = FakeSpeech(clock: testClock)
-            progress = OnboardingProgress(defaults: UserDefaults(suiteName: suiteName)!)
+            let defaults = UserDefaults(suiteName: suiteName)!
+            progress = OnboardingProgress(defaults: defaults)
             progress.step = step
+            installs = OnboardingInstalls(installer: installer, progress: progress)
+            settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+            configureDictation(dictation, settings)
+            try? FileManager.default.createDirectory(at: noteFolder, withIntermediateDirectories: true)
             monitor = HealthMonitor(
                 probes: system.probes,
                 facts: SystemFacts(osVersion: osVersion, signature: .certificate),
                 pollInterval: .milliseconds(10))
             let capture = capture
+            let world = world
+            let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
                 makeCapture: { capture }, installs: installs, prepare: prepare, transcriber: speech.transcriber,
-                language: .en, appName: "Halo", clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
+                dictation: dictation.dictation(settings: settings), practiceNote: note,
+                defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
+                clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
                 advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval)
             model.windowDidShow()
         }
@@ -232,6 +340,7 @@ import Testing
         func cleanUp() {
             model.windowDidClose()
             progress.defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: noteFolder)
         }
     }
 
@@ -362,7 +471,7 @@ import Testing
         harness.model.actions.notNow()
         #expect(harness.progress.skipped == [.typing])
         #expect(harness.model.state.currentStep == .hotkey)
-        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt])
+        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .anywhere])
     }
 
     @Test func inputMonitoringRequestsThenOpensThePane() {
@@ -407,6 +516,143 @@ import Testing
         harness.model.actions.downloadModels()
         #expect(harness.progress.downloadConsent)
         #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+    }
+
+    /// A confirmed removal deletes that model and shows it as not downloaded, including after consent, and leaves
+    /// the other row alone. Asking to download again installs the removed model.
+    @Test func confirmedRemovalReturnsTheRowToNotDownloaded() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(
+            step: .microphone,
+            readiness: [
+                ultra: .ready(URL(filePath: "/models/ultra")),
+                s1: .ready(URL(filePath: "/models/s1")),
+            ],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) })
+        defer { harness.cleanUp() }
+        harness.model.actions.downloadModels()
+        let ultraReady = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
+        let s1Ready = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.s1MiniQ4KM))
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ultraReady })
+        #expect(await eventually { harness.installer.installed.contains(ultra) })
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
+        #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
+        #expect(harness.model.state.ledger.last?.phase == s1Ready)
+        let before = harness.installer.installed.filter { $0 == ultra }.count
+        harness.model.actions.downloadModels()
+        #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
+    }
+
+    /// Removing a model the sequence has not reached keeps that install from starting.
+    @Test func removalSkipsTheModelInTheRunningSequence() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .welcome, holdUltra: true)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        harness.model.actions.removeModel(s1)
+        harness.installer.releaseUltra()
+        #expect(await eventually { harness.installer.log.contains("end \(ultra)") })
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(s1))
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.s1MiniQ4KM.totalBytes)
+        #expect(harness.model.state.ledger.last?.phase == notDownloaded)
+    }
+
+    /// A removal is stored with consent still on. The resume that follows `refresh()` leaves that model out, and
+    /// so does the next launch. Download Models asks for it again, after the install already running.
+    @Test func removalStaysOutUntilDownloadModels() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(
+            step: .microphone,
+            readiness: [ultra: .ready(URL(filePath: "/models/ultra"))])
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        #expect(harness.progress.downloadConsent)
+        #expect(harness.progress.removedModels == Set([ultra]))
+
+        harness.installs.start()
+        #expect(await eventually { harness.installer.installed.contains(s1) })
+        #expect(!harness.installer.installed.contains(ultra))
+
+        let resumed = OnboardingInstalls(installer: harness.installer, progress: harness.progress)
+        resumed.start()
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(ultra))
+
+        let before = harness.installer.installed.filter { $0 == ultra }.count
+        harness.model.actions.downloadModels()
+        #expect(harness.progress.removedModels.isEmpty)
+        #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
+    }
+
+    /// Download Models while a sequence is installing one model does not start the removed model beside it.
+    @Test func downloadWhileASequenceRunsStaysInOrder() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .welcome, holdUltra: true)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        harness.model.actions.removeModel(s1)
+        harness.model.actions.downloadModels()
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.log.contains("start \(s1)"))
+        harness.installer.releaseUltra()
+        #expect(await eventually { harness.installer.log.contains("start \(s1)") })
+        let ended = harness.installer.log.firstIndex(of: "end \(ultra)")
+        let started = harness.installer.log.firstIndex(of: "start \(s1)")
+        #expect(ended != nil && started != nil && ended! < started!)
+    }
+
+    /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try
+    /// Again polls the engine again once the reinstall is ready.
+    @Test func removingUltraDoesNotStickOnLoading() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let url = URL(filePath: "/models/ultra")
+        let prepares = Mutex(0)
+        let harness = Harness(
+            step: .microphone,
+            readiness: [ultra: .ready(url)],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                return SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [])
+            })
+        defer { harness.cleanUp() }
+        let ready = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ready })
+        let baseline = prepares.withLock { $0 }
+        #expect(baseline > 0)
+
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        #expect(await eventually { harness.installer.readiness[ultra] == .missing })
+
+        harness.model.actions.downloadModels()
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { prepares.withLock { $0 } > baseline })
+
+        harness.installer.failRemoval = true
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ready })
+        harness.model.actions.removeModel(ultra)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        let failed = LedgerRow.Phase.failed(message: "Couldn't save the model.")
+        #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+        let afterFailure = prepares.withLock { $0 }
+        harness.model.actions.retryModel(ultra)
+        #expect(!harness.progress.removedModels.contains(ultra))
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { prepares.withLock { $0 } > afterFailure })
     }
 
     @Test func engineFailureShowsTheEngineRow() async {
@@ -519,7 +765,9 @@ import Testing
         #expect(harness.capture.stops == 1)
         try? await Task.sleep(for: .milliseconds(100))
         #expect(harness.capture.started == 1)
-        harness.system.device = InputDevice(name: "AirPods Pro", isBluetooth: true)
+        let airPods = InputDevice(name: "AirPods Pro", uid: "AirPodsPro:input", transport: .bluetooth)
+        harness.dictation.environment = InputEnvironment(defaultInput: airPods, devices: [airPods], lidClosed: false)
+        harness.system.device = airPods
         #expect(await eventually { harness.capture.started == 2 })
         #expect(harness.model.state.headline == "Halo can hear you.")
         #expect(harness.model.state.deviceLine == "AirPods Pro")
@@ -581,5 +829,155 @@ import Testing
         harness.model.actions.perform(.tryAgain, asPrimary: true)
         #expect(harness.installer.installed.last == ultra)
         #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
+    }
+
+    // MARK: Language and suspension (add-dictation D12, task 11.3)
+
+    /// A German system with no stored language: entering Try it stores `de`, which later dictations use.
+    @Test func tryItStoresTheSystemLanguageWhenUnset() {
+        let harness = Harness(step: .tryIt, defaultLanguage: .de)
+        defer { harness.cleanUp() }
+        #expect(harness.settings.language == .de)
+        #expect(harness.progress.defaults.string(forKey: DictationSettings.Key.language) == "de")
+        #expect(harness.model.state.language == "de")
+    }
+
+    /// A language chosen earlier (in Settings) is kept.
+    @Test func tryItKeepsAStoredLanguage() {
+        let harness = Harness(
+            step: .tryIt, defaultLanguage: .de, configureDictation: { _, settings in settings.language = .nl })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.language == .nl)
+        #expect(harness.model.state.language == "nl")
+    }
+
+    /// Global dictation is suspended only while Try it shows: not before, not after, not while the window is
+    /// closed, minimized or hidden.
+    @Test func suspendedOnlyOnTryIt() async {
+        let harness = Harness(step: .microphone)
+        defer { harness.cleanUp() }
+        #expect(!harness.dictation.isSuspended)
+        harness.model.actions.notNow()
+        harness.model.actions.notNow()
+        if harness.model.state.currentStep == .hotkey { harness.model.actions.notNow() }
+        #expect(harness.model.state.currentStep == .tryIt)
+        #expect(harness.dictation.isSuspended)
+        harness.model.windowDidClose()
+        #expect(!harness.dictation.isSuspended)
+        harness.model.windowDidShow()
+        #expect(harness.dictation.isSuspended)
+        harness.model.actions.notNow()
+        #expect(harness.model.state.currentStep == .anywhere)
+        #expect(!harness.dictation.isSuspended)
+    }
+
+    // MARK: Microphone picker (add-dictation D12, task 11.4)
+
+    static let builtIn = OnboardingFixtures.builtIn
+    static let airPods = OnboardingFixtures.airPods
+    static let shure = InputDevice(name: "Shure MV7", uid: "AppleUSBAudioEngine:Shure:MV7", transport: .wired)
+    static let krisp = InputDevice(name: "Krisp Microphone", uid: "KrispMicrophone", transport: .virtual)
+
+    @Test func pickingADeviceRestartsTheCapture() {
+        let harness = Harness(
+            step: .microphone,
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.builtIn, devices: [Self.builtIn, Self.shure], lidClosed: false)
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.capture.started == 1)
+        #expect(harness.capture.selected.last == Self.builtIn.uid)
+        #expect(harness.model.state.showsMicrophonePicker)
+        #expect(harness.model.state.microphoneChoice.automaticTitle == "Automatic (Built-in Microphone)")
+        harness.model.actions.setMicrophone(Self.shure.uid)
+        #expect(harness.capture.started == 2)
+        #expect(harness.capture.selected.last == Self.shure.uid)
+        #expect(harness.settings.microphone == .device(uid: Self.shure.uid))
+        #expect(harness.settings.microphoneName == "Shure MV7")
+        #expect(harness.model.state.microphoneChoice.selectedTitle == "Shure MV7")
+        #expect(harness.model.state.deviceLine == "Shure MV7")
+        harness.model.actions.setMicrophone(nil)
+        #expect(harness.capture.started == 3)
+        #expect(harness.settings.microphone == .automatic)
+        #expect(harness.capture.selected.last == Self.builtIn.uid)
+    }
+
+    @Test func automaticAvoidsBluetooth() {
+        let harness = Harness(
+            step: .microphone, configure: { $0.device = Self.airPods },
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.airPods, devices: [Self.builtIn, Self.airPods], lidClosed: false)
+            })
+        defer { harness.cleanUp() }
+        let state = harness.model.state
+        #expect(harness.capture.selected.last == Self.builtIn.uid)
+        #expect(state.microphoneChoice.automaticTitle == "Automatic (Built-in Microphone)")
+        #expect(state.deviceLine == "Built-in Microphone")
+        #expect(
+            state.bluetoothLine
+                == "Halo uses the built-in mic while AirPods Pro is connected, so your audio stays at full quality.")
+    }
+
+    @Test func lidClosedLineNamesTheDevice() {
+        let harness = Harness(
+            step: .microphone, configure: { $0.device = Self.airPods },
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.airPods, devices: [Self.builtIn, Self.airPods], lidClosed: true)
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.capture.selected.last == Self.airPods.uid)
+        #expect(harness.model.state.bluetoothLine == "Your Mac's lid is closed, so Halo uses AirPods Pro.")
+    }
+
+    @Test func virtualDevicesAreUnderOtherDevices() {
+        let harness = Harness(
+            step: .microphone,
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.builtIn, devices: [Self.krisp, Self.builtIn, Self.shure], lidClosed: false)
+            })
+        defer { harness.cleanUp() }
+        let choice = harness.model.state.microphoneChoice
+        #expect(choice.mainDevices.map(\.name) == ["Shure MV7", "Built-in Microphone"])
+        #expect(choice.otherDevices.map(\.name) == ["Krisp Microphone"])
+        #expect(MicrophoneChoice.otherDevicesTitle == "Other Devices")
+    }
+
+    @Test func missingDeviceShowsTheLine() {
+        let harness = Harness(
+            step: .microphone,
+            configureDictation: { _, settings in
+                settings.microphone = .device(uid: Self.shure.uid)
+                settings.microphoneName = "Shure MV7"
+            })
+        defer { harness.cleanUp() }
+        let state = harness.model.state
+        #expect(state.bluetoothLine == "Shure MV7 isn't connected. Halo uses Automatic until it's back.")
+        #expect(state.microphoneChoice.selectedTitle == "Shure MV7")
+        #expect(harness.capture.selected.last == Self.builtIn.uid)
+    }
+
+    // MARK: Hotkey step on 27.3 (add-dictation D12, task 11.5)
+
+    @Test func hotkeyStepStartsTheListenerOn27Point3() {
+        let harness = Harness(step: .hotkey, osVersion: Self.macOS27Point3)
+        defer { harness.cleanUp() }
+        #expect(harness.dictation.keySource.starts == 0)
+        harness.model.actions.primary()
+        #expect(harness.dictation.keySource.starts == 1)
+        #expect(harness.recorder.listenRequests == 1)
+        #expect(harness.recorder.opened == [.inputMonitoring])
+    }
+
+    /// Before 27.3 the listener follows the permission alone; the step does not start it.
+    @Test func hotkeyStepBefore27Point3LeavesTheListener() {
+        let harness = Harness(step: .hotkey)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(harness.dictation.keySource.starts == 0)
+        #expect(harness.recorder.opened == [.inputMonitoring])
     }
 }

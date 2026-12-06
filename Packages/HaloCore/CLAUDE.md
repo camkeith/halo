@@ -11,7 +11,7 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 
 | Type | File | Role |
 |---|---|---|
-| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models` |
+| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models`, `store` |
 | `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service) and `endOfSpeechToText` (app) |
 | `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`): a Release app gives `io.github.camkeith.halo.speech` and `.llm`, a Debug app (`io.github.camkeith.halo.dev`) gives `io.github.camkeith.halo.dev.speech` and `.dev.llm` |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
@@ -23,7 +23,7 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 | `DictationLanguage` | `Sources/HaloCore/Speech/SpeechContract.swift` | the 27 explicit languages (25 Parakeet Ultra languages, `ja`, `zh`), no `auto`; `isUltraLanguage` |
 | `SpeechAudioFormat` | `Sources/HaloCore/Speech/SpeechContract.swift` | PCM over XPC: `sampleRate` 16,000, mono, little-endian Float32; `data(from:)`, `samples(from:)` (throws `invalidAudio` on a partial sample) |
 | `SpeechEngineID`, `SpeechEngineState`, `SpeechServiceStatus` | `Sources/HaloCore/Speech/SpeechContract.swift` | `ultra`, `parakeetV2`, `appleSpeech`; `notInstalled`, `loading`, `ready`, `failed`; the `prepare` reply. `SpeechServiceStatus.engine(for:ultra:v2:appleLanguages:)` is the one routing table (English Ultra, v2, Apple; de, fr, es, pt, it Ultra, Apple; the other Ultra languages Ultra only; ja and zh Apple only; nil means `noEngine`), moved here from `HaloML` (add-permissions-onboarding D3) so the engine and the app share one copy; `engine(for:)` applies it to a status, and `canServe(_:)` (`engine(for:) != nil`) tells onboarding's Try it whether a session in that language would start now |
-| `SpeechSessionRequest`, `SessionStartOutcome`, `TranscriptionMode`, `Transcript`, `TranscriptionOutcome` | `Sources/HaloCore/Speech/SpeechContract.swift` | session id and language; `started(engine)` or `failed`; `batch` or `slidingWindow`; text, engine, language, mode, audio and decode milliseconds; `transcribed` or `failed` |
+| `SpeechSessionKind`, `SpeechSessionRequest`, `SessionStartOutcome`, `TranscriptionMode`, `Transcript`, `TranscriptionOutcome` | `Sources/HaloCore/Speech/SpeechContract.swift` | `dictation` or `alwaysOn`; session id, language, kind and optional `preferredEngine` (nil is Automatic); `started(engine)` or `failed`; `batch` or `slidingWindow`; text, engine, language, mode, audio and decode milliseconds; `transcribed` or `failed`. `engine(for:preferred:...)` uses the pin only when `canServe` says that engine can take the language |
 | `SpeechServiceError` | `Sources/HaloCore/Speech/SpeechContract.swift` | `noEngine(language)`, `sessionNotFound`, `invalidAudio`, `engineFailed(description:)` |
 | `SpeechJSONMessage` | `Sources/HaloCore/Speech/SpeechContract.swift` | `jsonData()` and `init(jsonData:)` for the values that cross XPC as JSON `Data` |
 | `HaloSpeechServiceXPC` | `Sources/HaloCore/Speech/SpeechContract.swift` | the speech service's `@objc` protocol, extends `HaloServiceXPC`: `prepare`, `prewarm`, `beginSession`, `appendAudio`, `finishSession`, `cancelSession` |
@@ -50,7 +50,7 @@ Further rules from the root CLAUDE.md:
 
 - Never log transcript text, clipboard contents or keys.
 - Registry pins come from design.md of the change that adds a model (for the onboarding pair, `add-model-store` D4; for v2, `add-speech-service` D10); always a full 40-hex commit with per-file size and SHA-256, never a branch name. Copy the values, never retype them.
-- XPC contracts are typed and live here. PCM and results may cross XPC; the database key (planned, `add-local-store`) never does.
+- XPC contracts are typed and live here. PCM and results may cross XPC; the database key never does, and it is never logged.
 - `HaloAppTests` imports HaloCore without linking it (`link: false` in `project.yml`); its symbols come from the Halo test host. Do not add a `HaloCore.framework` (smoke check 11 fails on one).
 
 ## Build and test

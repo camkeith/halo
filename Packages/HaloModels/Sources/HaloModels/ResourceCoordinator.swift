@@ -18,10 +18,14 @@ public enum ModelReadiness: Sendable, Equatable {
 
     private let store: ModelStore
     private let models: [ModelSpec]
-    /// At most one store operation runs per id: an install waits for a running verification or for the cancelled
-    /// install it replaces, and `refresh` skips ids with an install (D9). The token tells a replaced install apart.
+    /// At most one store operation runs per id. An install waits for a running verification, a removal, or the
+    /// cancelled install it replaces. `refresh` skips an id that is installing or being removed. The token tells a
+    /// replaced install apart. `epochs` changes when a removal starts, so an earlier verification cannot publish
+    /// over the deleted files.
     @ObservationIgnored private var installs: [ModelSpec.ID: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var verifications: [ModelSpec.ID: Task<InstalledState, Never>] = [:]
+    @ObservationIgnored private var removals: [ModelSpec.ID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var epochs: [ModelSpec.ID: UUID] = [:]
 
     public init(store: ModelStore, models: [ModelSpec] = ModelRegistry.all) {
         self.store = store
@@ -32,36 +36,45 @@ public enum ModelReadiness: Sendable, Equatable {
     /// Verifies the installed models, skipping any with an install in flight. Makes no network request. Every
     /// check starts at once, so each model reads `.verifying` from the start instead of `.missing` until its turn.
     public func refresh() async {
-        let checks = models.filter { installs[$0.id] == nil }.map { ($0, verification(of: $0)) }
-        for (spec, check) in checks {
+        let checks = models.filter { installs[$0.id] == nil && removals[$0.id] == nil }.map { spec in
+            (spec, verification(of: spec), epochs[spec.id])
+        }
+        for (spec, check, epoch) in checks {
             let state = await check.value
-            guard installs[spec.id] == nil else { continue }
-            switch state {
-            case .notInstalled: set(.missing, for: spec.id)
-            case .verified(let directory): set(.ready(directory), for: spec.id)
-            case .corrupt(let error): set(.failed(.integrity(error)), for: spec.id)
-            }
+            guard installs[spec.id] == nil, removals[spec.id] == nil, epochs[spec.id] == epoch else { continue }
+            apply(state, to: spec.id)
         }
     }
 
     /// Starts installing `id` and returns its task, which ends when the install does. Returns the running task when
     /// one is in flight, and nil when `id` is unknown or ready. After `cancel(_:)`, starts a new install that waits
-    /// for the cancelled one to stop.
+    /// for the cancelled one to stop. A removal in progress is waited out first.
     @discardableResult public func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
         guard let spec = models.first(where: { $0.id == id }) else { return nil }
         let previous = installs[id]?.task
         if let previous, !previous.isCancelled { return previous }
-        if case .ready = readiness[id] { return nil }
+        let removal = removals[id]
+        if removal == nil, case .ready = readiness[id] { return nil }
         let verification = verifications[id]
         let token = UUID()
         let store = store
         let task = Task {
+            _ = await removal?.value
             _ = await previous?.value
             _ = await verification?.value
+            guard installs[id]?.token == token else { return }
+            if case .ready = self.readiness[id] {
+                installs[id] = nil
+                return
+            }
+            let epoch = self.epochs[id]
             let outcome: ModelReadiness
             do {
                 let directory = try await store.install(spec) { completed, total in
-                    Task { @MainActor in self.progress(id, token, completedBytes: completed, totalBytes: total) }
+                    Task { @MainActor in
+                        guard self.epochs[id] == epoch else { return }
+                        self.progress(id, token, completedBytes: completed, totalBytes: total)
+                    }
                 }
                 outcome = .ready(directory)
             } catch let failure as ModelStoreFailure {
@@ -72,6 +85,7 @@ public enum ModelReadiness: Sendable, Equatable {
             }
             guard installs[id]?.token == token else { return }
             installs[id] = nil
+            guard self.epochs[id] == epoch else { return }
             set(outcome, for: id)
         }
         installs[id] = (token, task)
@@ -81,6 +95,75 @@ public enum ModelReadiness: Sendable, Equatable {
     /// Cancels a running install. Bytes already received stay in staging; readiness returns to `.missing`.
     public func cancel(_ id: ModelSpec.ID) {
         installs[id]?.task.cancel()
+    }
+
+    /// Verifies one installed model. Makes no network request. Does nothing while that model is installing or
+    /// being removed.
+    public func verify(_ id: ModelSpec.ID) async {
+        guard let spec = models.first(where: { $0.id == id }), installs[id] == nil, removals[id] == nil else { return }
+        let epoch = epochs[id]
+        let state = await verification(of: spec).value
+        guard installs[id] == nil, removals[id] == nil, epochs[id] == epoch else { return }
+        apply(state, to: spec.id)
+    }
+
+    /// Deletes the install and any staging for `id`, then sets `.missing`. A running install is cancelled first,
+    /// and an in-flight verification cannot publish a ready state after the files are gone.
+    public func remove(_ id: ModelSpec.ID) async {
+        guard let spec = models.first(where: { $0.id == id }) else { return }
+        if let running = removals[id] {
+            await running.value
+            return
+        }
+        let previous = installs[id]?.task
+        previous?.cancel()
+        verifications[id]?.cancel()
+        let epoch = UUID()
+        epochs[id] = epoch
+        let task = Task { @MainActor in
+            _ = await previous?.value
+            _ = await verifications[id]?.value
+            guard self.epochs[id] == epoch else { return }
+            do {
+                try await self.store.remove(spec)
+            } catch let failure as ModelStoreFailure {
+                if self.epochs[id] == epoch { self.set(.failed(failure), for: id) }
+                return
+            } catch {
+                if self.epochs[id] == epoch {
+                    self.set(.failed(.fileSystem(description: String(describing: error))), for: id)
+                }
+                return
+            }
+            guard self.epochs[id] == epoch else { return }
+            self.set(.missing, for: id)
+        }
+        removals[id] = task
+        await task.value
+        if removals[id] == task { removals[id] = nil }
+    }
+
+    /// Removes `id` and installs it again. The download leaves this Mac.
+    @discardableResult public func redownload(_ id: ModelSpec.ID) -> Task<Void, Never>? {
+        guard models.contains(where: { $0.id == id }) else { return nil }
+        return Task {
+            await self.remove(id)
+            _ = await self.install(id)?.value
+        }
+    }
+
+    /// Bytes already in staging for `id`, for a partial download that is not currently installing.
+    public func stagedByteCount(_ id: ModelSpec.ID) -> Int64 {
+        guard let spec = models.first(where: { $0.id == id }) else { return 0 }
+        return store.stagedByteCount(spec)
+    }
+
+    private func apply(_ state: InstalledState, to id: ModelSpec.ID) {
+        switch state {
+        case .notInstalled: set(.missing, for: id)
+        case .verified(let directory): set(.ready(directory), for: id)
+        case .corrupt(let error): set(.failed(.integrity(error)), for: id)
+        }
     }
 
     /// The running verification of `spec`, or a new one. It leaves the table on the main actor once the store is done.

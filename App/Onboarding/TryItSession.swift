@@ -4,25 +4,6 @@ import HaloPlatform
 import HaloUI
 import Observation
 
-/// The speech service as Try it uses it (design.md D10 "Pipeline"); `live` wraps the app's client, tests pass
-/// fakes. The client already logs only numbers, never the text.
-struct SpeechTranscriber {
-    var prewarm: @Sendable (DictationLanguage) async -> Void
-    var begin: @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID
-    var append: @Sendable (UUID, [Float]) async -> Void
-    var finish: @Sendable (UUID) async throws -> Transcript
-    var cancel: @Sendable (UUID) async -> Void
-
-    static func live(_ client: SpeechServiceClient) -> SpeechTranscriber {
-        SpeechTranscriber(
-            prewarm: { await client.prewarm($0) },
-            begin: { try await client.beginSession($0) },
-            append: { await client.appendAudio(sessionID: $0, samples: $1) },
-            finish: { try await client.finishSession(sessionID: $0) },
-            cancel: { await client.cancelSession(sessionID: $0) })
-    }
-}
-
 /// What Try it needs before it can record (design.md D10 "Readiness"), read from the model on demand.
 struct TryItConditions {
     var microphone: MicrophoneAccess
@@ -35,7 +16,7 @@ struct TryItConditions {
 /// The Try it step's local test (design.md D2, D10): Fn or Control and Option while the onboarding window is key,
 /// or the Hold to Talk control, records through the running capture, streams 16 kHz audio to the speech service
 /// and shows the words with the time from stop to transcript. The text lives only in `phase` and is never logged
-/// or stored; the language is in memory only (add-dictation owns the stored setting).
+/// or stored; the language is the stored dictation language `dictation.language` (add-dictation D12).
 @MainActor @Observable final class TryItSession {
     /// The v1 full languages (synthesis D25), in picker order.
     static let languages: [(language: DictationLanguage, name: String)] = [
@@ -49,7 +30,11 @@ struct TryItConditions {
         return languages.first { $0.language.rawValue == code }?.language ?? .en
     }
 
-    var language: DictationLanguage
+    /// Reads and writes `dictation.language`, so the choice here is the dictation language (add-dictation D12).
+    var language: DictationLanguage {
+        get { settings.language }
+        set { settings.language = newValue }
+    }
     /// The fastest measured test in this process, in seconds, for the Complete step.
     private(set) var fastest: Double?
 
@@ -64,8 +49,9 @@ struct TryItConditions {
     private var level = MicrophoneCapture.floor
     private var elapsed = 0.0
 
+    @ObservationIgnored private let settings: DictationSettings
     @ObservationIgnored private let capture: () -> (any MicrophoneCapturing)?
-    @ObservationIgnored private let transcriber: SpeechTranscriber
+    @ObservationIgnored private let transcriber: DictationTranscriber
     @ObservationIgnored private let conditions: () -> TryItConditions
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let minimumHold: Duration
@@ -87,9 +73,9 @@ struct TryItConditions {
 
     init(
         capture: @escaping () -> (any MicrophoneCapturing)?,
-        transcriber: SpeechTranscriber,
+        transcriber: DictationTranscriber,
         conditions: @escaping () -> TryItConditions,
-        language: DictationLanguage = TryItSession.defaultLanguage(for: .current),
+        settings: DictationSettings,
         clock: any Clock<Duration> = ContinuousClock(),
         minimumHold: Duration = .milliseconds(300),
         cap: Duration = .seconds(15),
@@ -98,7 +84,7 @@ struct TryItConditions {
         self.capture = capture
         self.transcriber = transcriber
         self.conditions = conditions
-        self.language = language
+        self.settings = settings
         self.clock = clock
         self.minimumHold = minimumHold
         self.cap = cap
@@ -235,9 +221,10 @@ struct TryItConditions {
         // Recording starts at once so no audio is lost while the session opens; the stream buffers until the
         // forwarding task sends it.
         let chunks = capture.beginRecording()
-        let request = SpeechSessionRequest(sessionID: id, language: language)
+        let request = SpeechSessionRequest(
+            sessionID: id, language: language, preferredEngine: settings.speechPin)
         forward = Task { [transcriber] in
-            await transcriber.prewarm(request.language)
+            await transcriber.prewarm(request.language, request.preferredEngine)
             do {
                 _ = try await transcriber.begin(request)
             } catch {

@@ -120,9 +120,10 @@ got=$(plist "$APP" CFBundleIconName)
 [ "$got" = Halo ] || p+="CFBundleIconName '$got'; "
 report 9 app-icon "$p"
 
-# 10. Menu bar images copied byte for byte from Design/Brand, not merged into a TIFF.
+# 10. Menu bar images (plain and listening, add-dictation D18) copied byte for byte from Design/Brand, not merged
+#     into a TIFF.
 p=""
-for i in halo-menubar-18.png halo-menubar-18@2x.png; do
+for i in halo-menubar-18.png halo-menubar-18@2x.png halo-menubar-listening-18.png halo-menubar-listening-18@2x.png; do
     cmp -s "$APP/Contents/Resources/$i" "$ROOT/Design/Brand/MenuBar/$i" || p+="$i differs or is missing; "
 done
 [ ! -e "$APP/Contents/Resources/halo-menubar-18.tiff" ] || p+="halo-menubar-18.tiff exists; "
@@ -190,5 +191,55 @@ ents=$(codesign -d --entitlements :- "$APP" 2>/dev/null)
 grep -qF 'com.apple.security.device.audio-input' <<< "$ents" || p+="entitlement com.apple.security.device.audio-input missing; "
 [ -n "$(plist "$APP" NSMicrophoneUsageDescription)" ] || p+="NSMicrophoneUsageDescription empty; "
 report 14 microphone "$p"
+
+# 15. SQLCipher is linked statically into the app (add-local-store D11). Debug symbols live in
+#     Halo.debug.dylib, so that image is the one nm reads when it exists.
+p=""
+app_macho=$(executable "$APP")
+if [ -f "$APP/Contents/MacOS/Halo.debug.dylib" ]; then
+    app_macho="$APP/Contents/MacOS/Halo.debug.dylib"
+fi
+if [ ! -f "$app_macho" ]; then
+    p+="missing app binary; "
+else
+    defined=$(nm -m "$app_macho" 2>/dev/null | grep '_sqlite3_open_v2' | grep -v 'undefined' | grep -v 'libsqlite3' || true)
+    [ -n "$defined" ] || p+="no defined _sqlite3_open_v2 in $(basename "$app_macho"); "
+fi
+for s in HaloSpeech HaloLLM; do
+    bin="$XPC/$s.xpc/Contents/MacOS/$s"
+    if [ ! -f "$bin" ]; then
+        p+="missing $s; "
+    elif nm "$bin" 2>/dev/null | grep -q '_sqlite3_open_v2'; then
+        p+="$s defines sqlite3_open_v2; "
+    fi
+done
+otool_bins=("$app_macho" "$(executable "$APP")" "$(executable "$SPEECH")" "$(executable "$LLM")")
+seen=""
+for b in "${otool_bins[@]}"; do
+    [ -f "$b" ] || continue
+    case " $seen " in
+        *" $b "*) continue ;;
+    esac
+    seen+=" $b"
+    if otool -L "$b" 2>/dev/null | grep -E 'libsqlite3|SQLCipher\.framework' >/dev/null; then
+        p+="$(basename "$b") links libsqlite3 or SQLCipher.framework; "
+    fi
+done
+if [ -n "$(find "$APP" -name 'SQLCipher.framework' -print 2>/dev/null)" ]; then
+    p+="SQLCipher.framework in the bundle; "
+fi
+report 15 sqlcipher-binding "$p"
+
+# 16. The bundled Privacy Policy and Terms match docs/legal byte for byte (add-app-settings).
+p=""
+for name in privacy terms; do
+    found=$(find "$APP/Contents/Resources" -name "${name}.md" -print -quit)
+    if [ -z "$found" ]; then
+        p+="missing ${name}.md; "
+    elif ! cmp -s "$found" "$ROOT/docs/legal/${name}.md"; then
+        p+="${name}.md differs from docs/legal; "
+    fi
+done
+report 16 legal "$p"
 
 exit "$failed"

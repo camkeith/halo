@@ -1,0 +1,28 @@
+---
+// The shared footer (add-website D4): availability, the action, the four lines and the links.
+import Link from './Link.astro';
+import { availability, repository } from '../site';
+---
+<footer class="site-footer">
+  <div class="frame footer-grid">
+    <div class="footer-brand">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="/brand/halo-lockup-dark.svg" />
+        <img src="/brand/halo-lockup.svg" alt="Halo" width="102" height="36" />
+      </picture>
+      <p class="availability"><span data-availability>{availability}</span></p>
+      <Link class="button" href={repository}>View on GitHub</Link>
+    </div>
+    <div class="footer-notes">
+      <p>For Apple silicon Macs with macOS 26 or later.</p>
+      <p>The demonstrations on this page are illustrations; the figures in them are examples, not measurements.</p>
+      <p>This page sets no cookies and loads nothing from other sites.</p>
+      <p><Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link> are used under the SIL Open Font License 1.1.</p>
+    </div>
+    <ul class="footer-links">
+      <li><Link href="/privacy/">Privacy</Link></li>
+      <li><Link href="/terms/">Terms</Link></li>
+      <li><Link href={repository}>Source on GitHub</Link></li>
+    </ul>
+  </div>
+</footer>

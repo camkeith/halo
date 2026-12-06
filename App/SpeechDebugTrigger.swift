@@ -1,11 +1,17 @@
 #if DEBUG
     import AVFoundation
     import HaloCore
+    import HaloPlatform
 
     /// Debug only: streams a 16 kHz mono WAV named by `-HaloTranscribeFile` to the speech service and writes the
     /// transcript to `<path>.txt` (add-speech-service D11). Launch arguments only, never `UserDefaults`.
+    ///
+    /// With `-HaloTranscribeInsert YES` each repetition's transcript also goes through the live `TextInserter` into
+    /// the frontmost app and logs the D15 `dictation done` line, with `endToInsertMs` from `finishSession` to the
+    /// verified insertion (add-dictation D16). `-HaloTranscribeInsertBundle <bundle id>` names the only app it may
+    /// type into; any other frontmost app, and Halo itself, log `outcome=failed reason=wrongTarget` and get nothing.
     enum SpeechDebugTrigger {
-        static func runIfRequested(client: SpeechServiceClient) async {
+        static func runIfRequested(client: SpeechServiceClient, dictation: DictationWiring?) async {
             let arguments = ProcessInfo.processInfo.arguments
             func value(_ name: String) -> String? {
                 guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else {
@@ -22,6 +28,8 @@
                 HaloLog.speech.notice("debug transcribe failed: bad repeat count")
                 return
             }
+            let insert = value("-HaloTranscribeInsert") == "YES" ? dictation : nil
+            let insertBundle = value("-HaloTranscribeInsertBundle")
 
             // Wait for a loading Parakeet model, so the run is not routed past it to a fallback. Each `prepare`
             // retries a missing model and reports it `.loading` again, so a ready Parakeet model also ends the wait.
@@ -58,7 +66,12 @@
                         let chunk = Array(samples[start..<min(start + chunkSize, samples.count)])
                         await client.appendAudio(sessionID: sessionID, samples: chunk)
                     }
-                    text = try await client.finishSession(sessionID: sessionID).text
+                    let finishStart = ContinuousClock.now
+                    let transcript = try await client.finishSession(sessionID: sessionID)
+                    text = transcript.text
+                    if let insert {
+                        await self.insert(transcript, finishStart: finishStart, bundle: insertBundle, through: insert)
+                    }
                 } catch {
                     HaloLog.speech.notice(
                         "debug transcribe failed: \(caseName(error), privacy: .public) language=\(language.rawValue, privacy: .public)"
@@ -71,6 +84,35 @@
             } catch {
                 HaloLog.speech.notice("debug transcribe write failed: \(caseName(error), privacy: .public)")
             }
+        }
+
+        /// Inserts one repetition's transcript into the frontmost app and logs its `dictation done` line.
+        private static func insert(
+            _ transcript: Transcript, finishStart: ContinuousClock.Instant, bundle: String?,
+            through dictation: DictationWiring
+        ) async {
+            func log(_ outcome: (outcome: String, reason: String), _ insertion: InsertionResult?, _ end: Int?) {
+                let line = DictationController.doneLine(
+                    mode: .pushToTalk, outcome: outcome, insertion: insertion, engine: transcript.engine,
+                    audioMilliseconds: transcript.audioMilliseconds, endToInsertMilliseconds: end, pauses: 0)
+                HaloLog.app.notice("\(line, privacy: .public)")
+            }
+            guard let app = FrontmostApp.current(), app.pid != ProcessInfo.processInfo.processIdentifier,
+                bundle == nil || app.bundleID == bundle
+            else { return log(("failed", "wrongTarget"), nil, nil) }
+            let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { return log(DictationController.codes(.failed(.nothingHeard)), nil, nil) }
+            let target = await InsertionTarget.capture(
+                app: app, readFocus: DictationWiring.typingAllowed(app), accessibility: dictation.accessibility)
+            var landedAt: ContinuousClock.Instant?
+            let result = await dictation.inserter.insert(words, into: target) { _ in landedAt = .now }
+            let end = landedAt.map { milliseconds(finishStart.duration(to: $0)) }
+            log(DictationController.codes(result.outcome), result, end)
+        }
+
+        private static func milliseconds(_ duration: Duration) -> Int {
+            let parts = duration.components
+            return Int((Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15).rounded())
         }
 
         private struct UnsupportedFormat: Error {}

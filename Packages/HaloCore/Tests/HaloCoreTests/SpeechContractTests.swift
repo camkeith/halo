@@ -33,6 +33,11 @@ import Testing
         try Self.roundTrip(SessionStartOutcome.started(.appleSpeech))
         try Self.roundTrip(TranscriptionOutcome.transcribed(Self.transcript))
         try Self.roundTrip(SpeechSessionRequest(sessionID: UUID(), language: .de))
+        try Self.roundTrip(SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .alwaysOn))
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000001","language":"en"}"#
+        let decoded = try SpeechSessionRequest(jsonData: Data(legacy.utf8))
+        #expect(decoded.kind == .dictation)
+        #expect(decoded.language == .en)
         try Self.roundTrip(
             SpeechServiceStatus(
                 engines: [.ultra: .ready, .parakeetV2: .notInstalled, .appleSpeech: .failed(description: "y")],
@@ -101,6 +106,24 @@ import Testing
         engines[.ultra] = ultra
         engines[.parakeetV2] = v2
         return SpeechServiceStatus(engines: engines, appleLanguages: apple)
+    }
+
+    @Test func aPinIsUsedOnlyWhenThatEngineCanServe() {
+        let pinned = SpeechServiceStatus.engine(
+            for: .en, preferred: .parakeetV2, ultra: .ready, v2: .ready, appleLanguages: [.en])
+        #expect(pinned == .parakeetV2)
+        let fallback = SpeechServiceStatus.engine(
+            for: .de, preferred: .parakeetV2, ultra: .ready, v2: .ready, appleLanguages: [.de])
+        #expect(fallback == .ultra)
+        let missing = SpeechServiceStatus.engine(
+            for: .en, preferred: .parakeetV2, ultra: .ready, v2: .notInstalled, appleLanguages: [.en])
+        #expect(missing == .ultra)
+        let apple = SpeechServiceStatus.engine(
+            for: .ja, preferred: .appleSpeech, ultra: .ready, v2: .ready, appleLanguages: [.ja])
+        #expect(apple == .appleSpeech)
+        #expect(
+            SpeechServiceStatus.canServe(
+                .ultra, language: .ja, ultra: .ready, v2: .ready, appleLanguages: [.ja]) == false)
     }
 
     @Test func englishFallsUltraThenV2ThenAppleThenNothing() {

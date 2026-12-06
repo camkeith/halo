@@ -10,6 +10,8 @@ actor DictationSession: TranscriptionSession {
     private let scheduler: AneScheduler
     private let engine: SpeechEngineID
     private let language: DictationLanguage
+    /// Dictation finals use `.dictationFinal`; always-on hops and stretch finals use `.alwaysOnLive` (D32).
+    private let jobKind: AneJobKind
     private let rewarm: @Sendable () async -> Void
     private var buffer: [Float] = []
     private var sliding: (any SlidingSession)?
@@ -19,12 +21,13 @@ actor DictationSession: TranscriptionSession {
     /// residency window decide whether a prewarm actually runs (D6).
     init(
         runner: any ParakeetRunner, scheduler: AneScheduler, engine: SpeechEngineID, language: DictationLanguage,
-        rewarm: @escaping @Sendable () async -> Void
+        jobKind: AneJobKind = .dictationFinal, rewarm: @escaping @Sendable () async -> Void
     ) {
         self.runner = runner
         self.scheduler = scheduler
         self.engine = engine
         self.language = language
+        self.jobKind = jobKind
         self.rewarm = rewarm
     }
 
@@ -52,12 +55,12 @@ actor DictationSession: TranscriptionSession {
     func finish() async throws -> (text: String, mode: TranscriptionMode) {
         if let failure { throw failure }
         if let sliding {
-            let text = try await scheduler.run(.dictationFinal, engine: engine) { try await sliding.finish() }
+            let text = try await scheduler.run(jobKind, engine: engine) { try await sliding.finish() }
             return (text, .slidingWindow)
         }
         guard !buffer.isEmpty else { return ("", .batch) }
-        let (runner, samples, language) = (runner, buffer, language)
-        let text = try await scheduler.run(.dictationFinal, engine: engine) {
+        let (runner, samples, language, jobKind) = (runner, buffer, language, jobKind)
+        let text = try await scheduler.run(jobKind, engine: engine) {
             try await runner.transcribe(samples, language: language)
         }
         return (text, .batch)

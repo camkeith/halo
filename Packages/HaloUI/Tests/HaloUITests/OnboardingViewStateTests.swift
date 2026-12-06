@@ -291,6 +291,17 @@ import Testing
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
 
+    @Test func downloadedLedgerRowsOfferRemoval() {
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha")).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .loading).isDownloaded)
+        #expect(!LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).isDownloaded)
+        #expect(
+            !LedgerRow(
+                id: "s", name: "S1-mini",
+                phase: .downloading(completed: 1, total: 2, bytesPerSecond: nil, secondsLeft: nil)
+            ).isDownloaded)
+    }
+
     @Test func permissionValues() {
         #expect(state(.typing) { $0.permission = .granted }.permissionValue == "Allowed")
         #expect(state(.microphone) { $0.permission = .waiting }.permissionValue == "Waiting for macOS")
@@ -349,6 +360,157 @@ import Testing
         #expect(state(.typing) { $0.permission = .granted }.announcement == "Allowed. Halo can type into every app.")
     }
 
+    /// The hotkey step's privacy line now that the idle listener sees modifier changes only (add-dictation D12).
+    @Test func hotkeyPrivacyLine() {
+        let line = "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
+        #expect(state(.hotkey).doesLine == line)
+        #expect(state(.hotkey, protectionOverride: true).doesLine == line)
+        #expect(OnboardingViewState.modifiersOnlyLine == line)
+    }
+
+    /// Every Any app phase's headline, primary and secondary titles and announcement (add-dictation D12, D14).
+    @Test func anywhereCopy() {
+        func any(_ phase: AnywherePhase, done: Bool = false, globe: GlobeKey = .doNothing, key: String = "Fn")
+            -> OnboardingViewState
+        {
+            state(.anywhere) {
+                $0.anywherePhase = phase
+                $0.anywhereDone = done
+                $0.globeKey = globe
+                $0.dictationKey = key
+            }
+        }
+        let hallmark = "on this Mac · Parakeet Ultra · 0.21 s"
+        let cases: [(OnboardingViewState, String, String?, [OnboardingButton])] = [
+            (any(.ready), "Now try it in any app.", "Skip", [.openPracticeNote]),
+            (any(.ready, done: true), "Now try it in any app.", "Continue", [.openPracticeNote]),
+            (any(.listening(app: "Notes", elapsed: 1)), "Now try it in any app.", "Skip", []),
+            (any(.writing), "Now try it in any app.", "Skip", []),
+            (
+                any(.typed(app: "Notes", verified: true, hallmark: hallmark), done: true), "Typed into Notes.",
+                "Continue",
+                [.tryAgain]
+            ),
+            (any(.copied(app: "Mail"), done: true), "Copied for Mail.", "Continue", [.allowTyping]),
+            (any(.message(.noTextField)), "Now try it in any app.", "Skip", [.tryAgain]),
+            (any(.hotkeyOff), "Let Halo notice the Fn key.", "Open System Settings", [.skip]),
+            (
+                any(.hotkeyOff, key: "Right Option"), "Let Halo notice the Right Option key.", "Open System Settings",
+                [.skip]
+            ),
+            (any(.notNoticed), "Halo didn't notice the Fn key.", "Open System Settings", [.skip]),
+            (
+                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Control and Option keys.",
+                "Open System Settings", [.skip]
+            ),
+            (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
+            (any(.microphoneNeeded(denied: true)), "Halo can't hear you yet.", "Open System Settings", [.skip]),
+            (any(.waitingForModel(.loading)), "Now try it in any app.", "Skip", []),
+            (any(.waitingForModel(.engineFailed)), "Now try it in any app.", "Try Again", [.skip]),
+        ]
+        for (state, headline, primary, secondary) in cases {
+            #expect(state.headline == headline, "\(state.anywherePhase)")
+            #expect(state.primaryTitle == primary, "\(state.anywherePhase)")
+            #expect(state.secondaryButtons == secondary, "\(state.anywherePhase)")
+        }
+        #expect(OnboardingButton.openPracticeNote.title == "Open a Practice Note")
+        #expect(OnboardingButton.allowTyping.title == "Allow Typing")
+        #expect(any(.listening(app: "Notes", elapsed: 2.4)).paragraph == "Let go when you're done.")
+        #expect(any(.writing).paragraph == nil)
+        #expect(
+            any(.ready, key: "Right Command").paragraph
+                == "Click into a text field in another app, like Notes or Mail. Hold Right Command, speak, and let go. "
+                + "Halo types your words there.")
+        #expect(any(.ready, globe: .emojiAndSymbols, key: "Right Command").globeLine == nil)
+        #expect(
+            any(.typed(app: "Slack", verified: false, hallmark: hallmark)).caption
+                == "Slack doesn't let Halo read its text back, so check that your words are there.")
+        #expect(any(.typed(app: "Notes", verified: true, hallmark: hallmark)).caption == nil)
+    }
+
+    /// The Any app step's accessibility strings: the plate names it "Any app", the controller announces listening,
+    /// writing and the insertion, the step announces its messages and waiting states, and the permission row names
+    /// Input Monitoring or the Microphone.
+    @Test func anywhereAccessibility() {
+        let ready = state(.anywhere) { $0.numberedSteps = [.microphone, .typing, .tryIt, .anywhere] }
+        #expect(ready.name(of: .anywhere) == "Any app")
+        #expect(ready.stepIndexLabel == "Step 4 of 4, Any app")
+        #expect(ready.announcement == "Now try it in any app.")
+        for phase: AnywherePhase in [
+            .listening(app: "Notes", elapsed: 0), .writing,
+            .typed(app: "Notes", verified: true, hallmark: nil), .copied(app: "Mail"),
+        ] {
+            #expect(state(.anywhere) { $0.anywherePhase = phase }.announcement == nil)
+        }
+        let message = state(.anywhere) { $0.anywherePhase = .message(.secureField) }
+        #expect(message.announcement == "That's a password field, so Halo didn't type there.")
+        let off = state(.anywhere) { $0.anywherePhase = .hotkeyOff }
+        #expect(off.permissionName == "Input Monitoring")
+        #expect(off.permissionValue == "Not allowed yet")
+        let notNoticed = state(.anywhere) { $0.anywherePhase = .notNoticed }
+        #expect(notNoticed.permissionValue == "Not detected yet")
+        #expect(notNoticed.permissionStatus == .attention)
+        let microphone = state(.anywhere) { $0.anywherePhase = .microphoneNeeded(denied: true) }
+        #expect(microphone.permissionName == "Microphone")
+        #expect(microphone.permissionValue == "Not allowed")
+    }
+
+    /// The guide panel's Any app mode mirrors the phase (add-dictation D12, D14).
+    @Test func anywherePanel() {
+        func panel(_ phase: AnywherePhase) -> AnywherePanelContent? {
+            state(.anywhere) { $0.anywherePhase = phase }.anywherePanel
+        }
+        let hallmark = "on this Mac · Parakeet Ultra · 0.21 s"
+        #expect(panel(.ready) == AnywherePanelContent(line: "Now try it in any app."))
+        #expect(
+            panel(.listening(app: "Notes", elapsed: 3))
+                == AnywherePanelContent(line: "Listening in Notes", listening: true))
+        #expect(panel(.listening(app: nil, elapsed: 3)) == AnywherePanelContent(line: "Listening", listening: true))
+        #expect(panel(.writing) == AnywherePanelContent(line: "Writing"))
+        #expect(
+            panel(.typed(app: "Notes", verified: true, hallmark: hallmark))
+                == AnywherePanelContent(line: "Typed into Notes.", hallmark: hallmark))
+        #expect(
+            panel(.message(.ownWindow))
+                == AnywherePanelContent(
+                    line: "That was Halo's own window. Switch to another app, click into a text field, then hold Fn."))
+        #expect(panel(.hotkeyOff) == nil)
+        #expect(panel(.waitingForModel(.loading)) == nil)
+        #expect(state(.tryIt).anywherePanel == nil)
+        #expect(AnywherePanelContent.backToHaloTitle == "Back to Halo")
+    }
+
+    /// The Microphone step's picker and its lines (add-dictation D12, D14).
+    @Test func microphonePickerLines() {
+        func granted(_ note: MicrophoneChoice.Note, bluetooth: Bool = false) -> OnboardingViewState {
+            state(.microphone) {
+                $0.permission = .granted
+                $0.bluetoothInput = bluetooth
+                $0.microphoneChoice = MicrophoneChoice(
+                    devices: [.init(id: "b", name: "MacBook Pro Microphone")],
+                    automaticDevice: "MacBook Pro Microphone",
+                    note: note)
+            }
+        }
+        #expect(granted(.none).showsMicrophonePicker)
+        #expect(granted(.none).bluetoothLine == nil)
+        #expect(granted(.none, bluetooth: true).bluetoothLine?.hasPrefix("AirPods and other Bluetooth mics") == true)
+        #expect(
+            granted(.avoidedBluetooth(device: "AirPods Pro"), bluetooth: false).bluetoothLine
+                == "Halo uses the built-in mic while AirPods Pro is connected, so your audio stays at full quality.")
+        #expect(
+            granted(.missing(device: "Shure MV7")).bluetoothLine
+                == "Shure MV7 isn't connected. Halo uses Automatic until it's back.")
+        #expect(granted(.none).microphoneChoice.automaticTitle == "Automatic (MacBook Pro Microphone)")
+        #expect(state(.microphone) { $0.permission = .granted }.showsMicrophonePicker == false)
+        let noDevice = state(.microphone) {
+            $0.permission = .granted
+            $0.microphonePhase = .noDevice
+            $0.microphoneChoice = MicrophoneChoice(devices: [.init(id: "b", name: "MacBook Pro Microphone")])
+        }
+        #expect(noDevice.showsMicrophonePicker == false)
+    }
+
     /// No shipped string is a TODO, and the trust copy never says "nothing you say leaves" (DESIGN.md).
     @Test func noPlaceholderOrOverPromise() {
         var all: [String] = OnboardingButton.allCases.map(\.title) + WaitReason.allCases.map(\.line)
@@ -357,6 +519,27 @@ import Testing
             .microphoneNeeded(denied: false), .microphoneNeeded(denied: true), .noInputDevice, .ready, .writing,
             .listening(level: -20, elapsed: 1, handsFree: true), .waitingForModel(.notDownloaded),
         ]
+        let anywhere: [AnywherePhase] = [
+            .ready, .listening(app: "Notes", elapsed: 1), .writing,
+            .typed(app: "Notes", verified: false, hallmark: "h"),
+            .copied(app: "Mail"), .hotkeyOff, .notNoticed, .microphoneNeeded(denied: true),
+            .waitingForModel(.downloadFailed),
+        ]
+        let messages: [AnywhereMessage] = [
+            .noTextField, .ownWindow, .secureField, .couldNotType, .appNotAllowed(app: "Microsoft Outlook"), .tooShort,
+            .nothingHeard, .transcriptionFailed, .focusChanged, .pausedTooLong, .interrupted, .microphoneUnavailable,
+            .noEngine,
+        ]
+        for phase in anywhere + messages.map(AnywherePhase.message) {
+            for globe in [GlobeKey.doNothing, .startDictation] {
+                let s = state(.anywhere) {
+                    $0.anywherePhase = phase
+                    $0.globeKey = globe
+                }
+                all += [s.headline, s.anywherePanel?.line].compactMap { $0 }
+                all += [s.paragraph, s.doesLine, s.caption, s.globeLine, s.announcement].compactMap { $0 }
+            }
+        }
         for protectionOverride in [false, true] {
             for step in OnboardingStep.allCases {
                 for permission in PermissionPhase.allCases {

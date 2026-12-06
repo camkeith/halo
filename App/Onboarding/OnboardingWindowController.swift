@@ -85,7 +85,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         isOpen = false
-        model.windowDidClose()
+        model.windowWillClose()
     }
 
     /// A minimized window is not visible: the microphone, the live checks and the guide stop until it returns.

@@ -1,0 +1,160 @@
+import CryptoKit
+import Darwin
+import Foundation
+import HaloCore
+
+enum AudioFile {
+    static let samplesPerFrame = SpeechAudioFormat.sampleRate
+    private static let magic = Data("HALOAF01".utf8)
+    private static let headerLength = 40
+
+    static func validateRelativePath(_ relative: String) throws {
+        if relative.isEmpty || relative.hasPrefix("/") || relative.contains("\\") {
+            throw StoreError.invalidPath
+        }
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        if parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
+            throw StoreError.invalidPath
+        }
+    }
+
+    static func header(recordingID: UUID, noncePrefix: Data) -> Data {
+        precondition(noncePrefix.count == 4)
+        var data = Data()
+        data.append(magic)
+        append(UInt16(1), to: &data)
+        append(UInt16(headerLength), to: &data)
+        data.append(uuidBytes(recordingID))
+        append(UInt32(SpeechAudioFormat.sampleRate), to: &data)
+        append(UInt16(1), to: &data)
+        append(UInt16(1), to: &data)
+        data.append(noncePrefix)
+        return data
+    }
+
+    static func frame(
+        index: UInt32, samples: [Float], recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey
+    ) throws -> Data {
+        if samples.isEmpty || samples.count > samplesPerFrame { throw StoreError.invalidAudio }
+        let plain = SpeechAudioFormat.data(from: samples)
+        let nonceData = nonce(prefix: noncePrefix, index: index)
+        let box = try AES.GCM.seal(
+            plain,
+            using: fileKey,
+            nonce: try AES.GCM.Nonce(data: nonceData),
+            authenticating: aad(recordingID: recordingID, index: index)
+        )
+        let payload = box.ciphertext + box.tag
+        var data = Data()
+        append(index, to: &data)
+        append(UInt32(plain.count), to: &data)
+        append(UInt32(payload.count), to: &data)
+        data.append(payload)
+        return data
+    }
+
+    static func readSamples(from url: URL, fileKey: SymmetricKey) throws -> [Float] {
+        let file = try Data(contentsOf: url)
+        guard file.count >= headerLength, file.prefix(8) == magic else { throw StoreError.invalidAudio }
+        let version = readUInt16(file, at: 8)
+        let length = readUInt16(file, at: 10)
+        guard version == 1, length == headerLength else { throw StoreError.invalidAudio }
+        let recordingID = file.subdata(in: 12..<28)
+        guard readUInt32(file, at: 28) == UInt32(SpeechAudioFormat.sampleRate) else { throw StoreError.invalidAudio }
+        guard readUInt16(file, at: 32) == 1, readUInt16(file, at: 34) == 1 else { throw StoreError.invalidAudio }
+        let noncePrefix = file.subdata(in: 36..<40)
+        let uuid = uuidFromBytes(recordingID)
+        var offset = headerLength
+        var samples: [Float] = []
+        var expected: UInt32 = 0
+        while offset < file.count {
+            guard offset + 12 <= file.count else { throw StoreError.invalidAudio }
+            let index = readUInt32(file, at: offset)
+            let plainCount = Int(readUInt32(file, at: offset + 4))
+            let cipherCount = Int(readUInt32(file, at: offset + 8))
+            guard index == expected, plainCount > 0, plainCount.isMultiple(of: 4), cipherCount == plainCount + 16 else {
+                throw StoreError.invalidAudio
+            }
+            let start = offset + 12
+            let end = start + cipherCount
+            guard end <= file.count else { throw StoreError.invalidAudio }
+            let payload = file.subdata(in: start..<end)
+            let tag = payload.suffix(16)
+            let ciphertext = payload.prefix(payload.count - 16)
+            let box = try AES.GCM.SealedBox(
+                nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
+                ciphertext: ciphertext,
+                tag: tag
+            )
+            let plain = try AES.GCM.open(box, using: fileKey, authenticating: aad(recordingID: uuid, index: index))
+            guard plain.count == plainCount else { throw StoreError.invalidAudio }
+            let decoded: [Float]
+            do {
+                decoded = try SpeechAudioFormat.samples(from: plain)
+            } catch {
+                throw StoreError.invalidAudio
+            }
+            samples.append(contentsOf: decoded)
+            offset = end
+            expected += 1
+        }
+        return samples
+    }
+
+    static func synchronize(_ handle: FileHandle, frameNumber: Int) throws {
+        try handle.synchronize()
+        if frameNumber.isMultiple(of: 10) {
+            _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
+        }
+    }
+
+    private static func aad(recordingID: UUID, index: UInt32) -> Data {
+        var data = Data()
+        data.append(magic)
+        data.append(uuidBytes(recordingID))
+        append(index, to: &data)
+        return data
+    }
+
+    private static func nonce(prefix: Data, index: UInt32) -> Data {
+        var data = Data(prefix)
+        var wide = UInt64(index).bigEndian
+        withUnsafeBytes(of: &wide) { data.append(contentsOf: $0) }
+        return data
+    }
+
+    private static func uuidBytes(_ uuid: UUID) -> Data {
+        var value = uuid.uuid
+        return Data(bytes: &value, count: MemoryLayout.size(ofValue: value))
+    }
+
+    private static func uuidFromBytes(_ data: Data) -> UUID {
+        var bytes = uuid_t(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        withUnsafeMutableBytes(of: &bytes) { raw in
+            raw.copyBytes(from: data.prefix(16))
+        }
+        return UUID(uuid: bytes)
+    }
+
+    private static func append(_ value: UInt16, to data: inout Data) {
+        var little = value.littleEndian
+        withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+    }
+
+    private static func append(_ value: UInt32, to data: inout Data) {
+        var little = value.littleEndian
+        withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+    }
+
+    private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
+        data.withUnsafeBytes { raw in
+            UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
+        }
+    }
+
+    private static func readUInt32(_ data: Data, at offset: Int) -> UInt32 {
+        data.withUnsafeBytes { raw in
+            UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+        }
+    }
+}
