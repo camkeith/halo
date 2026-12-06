@@ -561,7 +561,7 @@ import Testing
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
         #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
         #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
-        #expect(harness.model.state.ledger.last?.phase == s1Ready)
+        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready)
         let before = harness.installer.installed.filter { $0 == ultra }.count
         harness.model.actions.downloadModels()
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
@@ -581,7 +581,7 @@ import Testing
         for _ in 0..<30 { await Task.yield() }
         #expect(!harness.installer.installed.contains(s1))
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.s1MiniQ4KM.totalBytes)
-        #expect(harness.model.state.ledger.last?.phase == notDownloaded)
+        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == notDownloaded)
     }
 
     /// A removal is stored with consent still on. The resume that follows `refresh()` leaves that model out, and
