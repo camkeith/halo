@@ -24,11 +24,12 @@ extension ResourceCoordinator: ModelInstalling {}
         self.installer = installer
     }
 
-    /// Starts the sequence unless it runs; a ready model is skipped (its `install` returns nil).
-    func start() {
-        guard task == nil else { return }
+    /// Starts the sequence unless it runs. `ids` is the checked selection, in registry order. A ready model is
+    /// skipped (its `install` returns nil). An empty selection does not start.
+    func start(_ ids: [String]) {
+        guard task == nil, !ids.isEmpty else { return }
         task = Task { [weak self, installer] in
-            for spec in ModelRegistry.onboarding { await installer.install(spec.id)?.value }
+            for id in ids { await installer.install(id)?.value }
             self?.task = nil
         }
     }

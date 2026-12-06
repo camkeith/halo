@@ -42,6 +42,9 @@ import Observation
     @ObservationIgnored private let guide: GuidePresenter
     @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
     @ObservationIgnored private let installs: OnboardingInstalls
+    @ObservationIgnored private let choice: DownloadChoice
+    /// Bumped when a check changes so the plate re-reads the selection.
+    private var selectionTick = 0
     private var installer: any ModelInstalling { installs.installer }
     @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
     @ObservationIgnored private let dictation: OnboardingDictation
@@ -106,7 +109,9 @@ import Observation
         staleDelay: Duration = .seconds(3),
         meterInterval: Duration = .milliseconds(33),
         enginePollInterval: Duration = .seconds(1),
-        engineTimeout: Duration = .seconds(180)
+        engineTimeout: Duration = .seconds(180),
+        memoryBytes: UInt64? = HardwareMemory.bytes,
+        choice: DownloadChoice? = nil
     ) {
         self.progress = progress
         self.monitor = monitor
@@ -114,6 +119,7 @@ import Observation
         self.guide = guide
         self.makeCapture = makeCapture
         self.installs = installs
+        self.choice = choice ?? DownloadChoice(progress: progress, memoryBytes: memoryBytes)
         self.prepare = prepare
         self.dictation = dictation
         self.practiceNote = practiceNote
@@ -169,7 +175,8 @@ import Observation
             tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
-            microphoneName: dictation.settings.microphoneName, ledger: ledger, animateTurn: true)
+            microphoneName: dictation.settings.microphoneName, ledger: ledger,
+            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
     }
 
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
@@ -178,12 +185,13 @@ import Observation
         return conditions.status?.canServe(dictation.settings.language) == true ? nil : conditions.wait
     }
 
-    /// The plate's ledger, one row per onboarding model (D8).
+    /// The plate's ledger, one row per model the registry can download.
     private var ledger: [LedgerRow] {
-        ModelRegistry.onboarding.map { spec in
+        _ = selectionTick
+        return ModelRegistry.all.map { spec in
             LedgerRow.make(
                 spec: spec, readiness: installer.readiness[spec.id], consent: consent, meter: meters[spec.id],
-                engine: ultraEngine)
+                engine: ultraEngine, checked: choice.contains(spec.id))
         }
     }
 
@@ -213,6 +221,7 @@ import Observation
             tryAgain: { [weak self] in self?.tryAgain() },
             retryModel: { [weak self] in self?.retryModel($0) },
             downloadModels: { [weak self] in self?.downloadModels() },
+            toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
                 if let language = DictationLanguage(rawValue: code) { self?.tryIt.language = language }
             },
@@ -264,9 +273,16 @@ import Observation
 
     /// Download in the ledger after Download Later (or on Try it): stores consent and starts the sequence (D8).
     private func downloadModels() {
+        let ids = choice.installOrder
+        guard !ids.isEmpty else { return }
         consent = true
         progress.downloadConsent = true
-        installs.start()
+        installs.start(ids)
+    }
+
+    private func toggleModel(_ id: String) {
+        choice.toggle(id)
+        selectionTick += 1
     }
 
     /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
@@ -311,7 +327,7 @@ import Observation
     private func readinessChanged() {
         let readiness = installer.readiness
         let now = instant()
-        for spec in ModelRegistry.onboarding {
+        for spec in ModelRegistry.all {
             if case .downloading(let completed, _) = readiness[spec.id] {
                 meters[spec.id, default: DownloadMeter()].record(completedBytes: completed, at: now)
             } else if meters[spec.id] != nil {

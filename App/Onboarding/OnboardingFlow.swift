@@ -27,6 +27,8 @@ struct OnboardingProgress {
     static let stepKey = "onboarding.step"
     static let skippedKey = "onboarding.skipped"
     static let downloadConsentKey = "onboarding.downloadConsent"
+    /// Present only after the user changes a check. The array is the checked model ids.
+    static let downloadSelectionKey = "onboarding.downloadSelection"
 
     let defaults: UserDefaults
 
@@ -49,5 +51,20 @@ struct OnboardingProgress {
     var downloadConsent: Bool {
         get { defaults.bool(forKey: Self.downloadConsentKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.downloadConsentKey) }
+    }
+
+    /// Nil until the user changes a check. Then the checked model ids, including an empty selection.
+    var downloadSelection: [String]? {
+        get {
+            guard defaults.object(forKey: Self.downloadSelectionKey) != nil else { return nil }
+            return defaults.stringArray(forKey: Self.downloadSelectionKey) ?? []
+        }
+        nonmutating set {
+            if let newValue {
+                defaults.set(newValue, forKey: Self.downloadSelectionKey)
+            } else {
+                defaults.removeObject(forKey: Self.downloadSelectionKey)
+            }
+        }
     }
 }

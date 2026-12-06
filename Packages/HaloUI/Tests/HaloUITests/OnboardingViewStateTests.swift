@@ -86,7 +86,7 @@ import Testing
                         LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
                         LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
                     ]
-                }, "Hold Fn and say hello.", "Download Models (1.1 GB)"
+                }, "Hold Fn and say hello.", "Download 2 models (1.1 GB)"
             ),
             (
                 state(.tryIt) { $0.tryPhase = .waitingForModel(.downloading) }, "Hold Fn and say hello.",
@@ -271,16 +271,22 @@ import Testing
         #expect(held.holdToTalkValue == "Recording")
     }
 
-    /// One ledger download control after Download Later, none on Welcome.
+    /// One ledger download control, including on Welcome. Its title follows the checked rows.
     @Test func ledgerDownloadTitle() {
         let rows = [
             LedgerRow(id: "u", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000)),
             LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 468_000_000)),
         ]
-        #expect(state(.welcome) { $0.ledger = rows }.ledgerDownloadTitle == nil)
-        #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadTitle == "Download Models (1.1 GB)")
+        #expect(state(.welcome) { $0.ledger = rows }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
+        #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadTitle == "Download 2 models (1.1 GB)")
+        #expect(state(.microphone) { $0.ledger = rows }.ledgerDownloadEnabled)
         #expect(
-            state(.microphone) { $0.ledger = [rows[0]] }.ledgerDownloadTitle == "Download Model (632.2 MB)")
+            state(.microphone) { $0.ledger = [rows[0]] }.ledgerDownloadTitle == "Download 1 model (632.2 MB)")
+        let cleared = rows.map { row in
+            LedgerRow(id: row.id, name: row.name, phase: row.phase, role: row.role, checked: false)
+        }
+        #expect(state(.microphone) { $0.ledger = cleared }.ledgerDownloadTitle == "Select a model")
+        #expect(!state(.microphone) { $0.ledger = cleared }.ledgerDownloadEnabled)
         // On Try it the download is the primary, so the ledger does not repeat it.
         #expect(
             state(.tryIt) {
@@ -289,6 +295,42 @@ import Testing
             }.ledgerDownloadTitle == nil)
         let queued = rows.map { LedgerRow(id: $0.id, name: $0.name, phase: .queued(totalBytes: 1)) }
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
+    }
+
+    @Test func recommendationLineDisappearsWhenACheckChanges() {
+        let recommended: Set<String> = ["parakeet-ultra-coreml", "s1-mini-q4km"]
+        let rows = [
+            LedgerRow(
+                id: "parakeet-ultra-coreml", name: "Parakeet Ultra", phase: .notDownloaded(totalBytes: 632_200_000),
+                role: "Dictation", checked: true),
+            LedgerRow(
+                id: "s1-mini-q4km", name: "S1-mini", phase: .notDownloaded(totalBytes: 484_200_000), role: "Cleanup",
+                checked: true),
+            LedgerRow(
+                id: "parakeet-tdt-v2-coreml", name: "Parakeet TDT v2", phase: .notDownloaded(totalBytes: 100),
+                role: "English fallback", checked: false),
+        ]
+        let matched = state(.microphone) {
+            $0.ledger = rows
+            $0.recommendedIDs = recommended
+            $0.memoryKnown = true
+        }
+        #expect(matched.recommendationLine == "Recommended for this Mac.")
+        #expect(!matched.recommendationLine!.contains("Qwen"))
+        var changed = rows
+        changed[1].checked = false
+        let edited = state(.microphone) {
+            $0.ledger = changed
+            $0.recommendedIDs = recommended
+        }
+        #expect(edited.recommendationLine == nil)
+        #expect(edited.ledgerDownloadTitle == "Download 1 model (632.2 MB)")
+        let unknown = state(.microphone) {
+            $0.ledger = rows
+            $0.recommendedIDs = recommended
+            $0.memoryKnown = false
+        }
+        #expect(unknown.recommendationLine == "A model recommendation is unavailable on this Mac.")
     }
 
     @Test func permissionValues() {

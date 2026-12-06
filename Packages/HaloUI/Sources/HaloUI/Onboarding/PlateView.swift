@@ -38,7 +38,10 @@ public struct PlateView: View {
             StepIndexView(state: state)
                 .padding(.top, HaloTokens.Spacing.xl3)
             Spacer(minLength: HaloTokens.Spacing.lg)
-            LedgerView(rows: state.ledger, downloadTitle: state.ledgerDownloadTitle, actions: actions)
+            LedgerView(
+                rows: state.ledger, recommendationLine: state.recommendationLine,
+                downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
+                actions: actions)
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -142,21 +145,30 @@ private struct StepIndexView: View {
     }
 }
 
-/// The model ledger at the bottom of the plate (design.md D8), with one download control for the models that
-/// wait for consent after Download Later.
+/// The model ledger at the bottom of the plate (design.md D8). Not-yet-downloaded models are checkboxes.
+/// One button under the list downloads the checked models.
 private struct LedgerView: View {
     let rows: [LedgerRow]
+    let recommendationLine: String?
     let downloadTitle: String?
+    let downloadEnabled: Bool
     let actions: OnboardingActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            if let recommendationLine {
+                Text(recommendationLine)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(rows) { row in
                 LedgerRowView(row: row, actions: actions)
             }
             if let downloadTitle {
                 Button(downloadTitle) { actions.downloadModels() }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .disabled(!downloadEnabled)
             }
         }
     }
@@ -167,6 +179,16 @@ private struct LedgerRowView: View {
     let actions: OnboardingActions
 
     var body: some View {
+        if row.showsCheckbox {
+            ModelCheckRow(name: row.name, detail: row.checkDetail ?? row.name, checked: row.checked) {
+                actions.toggleModel(row.id)
+            }
+        } else {
+            statusBody
+        }
+    }
+
+    private var statusBody: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {

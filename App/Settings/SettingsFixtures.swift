@@ -85,12 +85,12 @@
         static var modelsState: ModelsSettingsViewState {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
-                phase: ModelsSettingsInput.Phase
+                phase: ModelsSettingsInput.Phase, checked: Bool = true
             ) -> ModelsSettingsInput.Model {
                 ModelsSettingsInput.Model(
                     id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
-                    inUse: inUse, phase: phase)
+                    inUse: inUse, phase: phase, checked: checked)
             }
             return ModelsSettingsViewState.make(
                 ModelsSettingsInput(
@@ -103,7 +103,7 @@
                             required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
                         model(
                             ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                            inUse: false, phase: .missing),
+                            inUse: false, phase: .missing, checked: false),
                         model(
                             ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
                             required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),

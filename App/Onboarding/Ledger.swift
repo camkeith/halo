@@ -13,12 +13,14 @@ extension LedgerRow {
     /// the download, else not downloaded. Parakeet Ultra reads "loading" after its install until its engine is
     /// ready; a model without an engine in this change goes straight to its hallmark.
     static func make(
-        spec: ModelSpec, readiness: ModelReadiness?, consent: Bool, meter: DownloadMeter?, engine: EngineReadiness
+        spec: ModelSpec, readiness: ModelReadiness?, consent: Bool, meter: DownloadMeter?, engine: EngineReadiness,
+        checked: Bool = true
     ) -> LedgerRow {
         let phase: Phase =
             switch readiness ?? .missing {
             case .missing:
-                consent ? .queued(totalBytes: spec.totalBytes) : .notDownloaded(totalBytes: spec.totalBytes)
+                consent && checked
+                    ? .queued(totalBytes: spec.totalBytes) : .notDownloaded(totalBytes: spec.totalBytes)
             case .downloading(let completed, let total):
                 .downloading(
                     completed: completed, total: total, bytesPerSecond: meter?.bytesPerSecond,
@@ -34,7 +36,17 @@ extension LedgerRow {
             case .failed(let failure):
                 .failed(message: failure.sentence)
             }
-        return LedgerRow(id: spec.id, name: spec.displayName, phase: phase)
+        return LedgerRow(id: spec.id, name: spec.displayName, phase: phase, role: role(for: spec.id), checked: checked)
+    }
+
+    /// The one short job line on a checkbox row.
+    static func role(for id: String) -> String {
+        switch id {
+        case ModelRegistry.parakeetUltra.id: "Dictation"
+        case ModelRegistry.s1MiniQ4KM.id: "Cleanup"
+        case ModelRegistry.parakeetV2.id: "English fallback"
+        default: "Assistant"
+        }
     }
 
     /// "on this Mac · SHA-256 315ba01f": the first 8 hex of the largest file's pinned digest, which the store
