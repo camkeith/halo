@@ -39,6 +39,16 @@ import Testing
         #expect(slidingSessions.isEmpty)
     }
 
+    @Test func alwaysOnSlidingAppendRunsAsALiveJob() async throws {
+        let session = DictationSession(
+            runner: runner, scheduler: AneScheduler(), engine: .ultra, language: .en, jobKind: .alwaysOnLive,
+            rewarm: {})
+        await session.append(ramp(0..<240_001))
+        let priority = slidingSessions.first?.calls.withLock { $0.appendPriorities.last }
+        #expect(priority == .utility)
+        #expect(runner.calls.withLock { $0.batchInputs }.isEmpty)
+    }
+
     @Test func pastFifteenSecondsPromotesToTheSlidingWindow() async throws {
         let session = makeSession()
         await session.append(ramp(0..<100_000))

@@ -312,7 +312,9 @@ final class FakeTargetAX: AccessibilityClient {
         return state.withLock { $0.reads[pid] ?? .noFocusedElement }
     }
 
-    func write(_ text: String, to token: ElementToken) async -> Bool { await world.write(text, to: token) }
+    func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
+        await world.write(text, to: token, proceed: proceed)
+    }
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
 }

@@ -137,12 +137,16 @@ public final class TextInserter {
     ///   - snapshot: the clipboard snapshot started earlier in the session, if any; taken
     ///     again when the clipboard changed since, and cancelled when the route does not paste.
     ///   - onLanded: called once with the outcome as soon as it is known, before the 1 s wait
-    ///     of an unverified restore.
+    ///     of an unverified restore. Not called when `proceed` stopped the insertion.
+    ///   - proceed: false once the session was cancelled. Read again after every await, and on
+    ///     the AX queue or the poster queue at the start of a write, paste or typed insertion
+    ///     that is already awaited, so that call does not change the field.
     public func insert(
         _ text: String,
         into target: InsertionTarget,
         snapshot: PendingSnapshot? = nil,
-        onLanded: (DictationOutcome) -> Void = { _ in }
+        onLanded: (DictationOutcome) -> Void = { _ in },
+        proceed: @escaping @Sendable () -> Bool = { true }
     ) async -> InsertionResult {
         let currentScope = scope()
         let route = InsertionPlanner.route(
@@ -151,10 +155,10 @@ public final class TextInserter {
             trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
             pasteKey: pasteKey(),
             inputMode: inputMode())
-        var (result, restore) = await run(route, text: text, target: target, snapshot: snapshot)
+        var (result, restore) = await run(route, text: text, target: target, snapshot: snapshot, proceed: proceed)
         if restore == nil { snapshot?.cancel() }
         result.receipt = pasteboard.promiseServed
-        onLanded(result.outcome)
+        if result.outcome != .cancelled { onLanded(result.outcome) }
         if let restore {
             result.restore = await restoreCode(restore, verify: result.verify, dispatchedAt: result.dispatchedAt)
         }
@@ -187,7 +191,8 @@ public final class TextInserter {
     }
 
     private func run(
-        _ route: Route, text: String, target: InsertionTarget, snapshot: PendingSnapshot?
+        _ route: Route, text: String, target: InsertionTarget, snapshot: PendingSnapshot?,
+        proceed: @escaping @Sendable () -> Bool
     ) async -> (InsertionResult, PlannedRestore?) {
         let appName = target.app.name
         var result = InsertionResult(route: route, appClass: target.appClass, outcome: .failed(.nothingHeard))
@@ -195,14 +200,20 @@ public final class TextInserter {
         case .refused:
             result.outcome = .failed(.notInserted(.secureField, appName: appName))
         case .clipboardOnly(let reason):
+            guard proceed() else { return stopped(&result) }
             copyInstead(text, reason: reason, appName: appName, &result)
         case .axWrite(let fallback):
             guard let token = target.element?.token else {
-                return await run(fallback, text: text, target: target, snapshot: snapshot)
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
             }
             let before = await accessibility.readBack(token: token)
-            guard await accessibility.write(text, to: token) else {
-                return await run(fallback, text: text, target: target, snapshot: snapshot)
+            guard proceed() else { return stopped(&result) }
+            let wrote = await accessibility.write(text, to: token, proceed: proceed)
+            // A cancel observed on the AX queue skipped the attribute. A failed write still
+            // falls through to the keyed route, and a write that landed is not sent again.
+            if !wrote, !proceed() { return stopped(&result) }
+            guard wrote else {
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
             }
             result.dispatchedAt = clock.now
             let verify = await readBack(token, before: before, window: Self.axReadBackWindow, immediate: true) {
@@ -210,7 +221,9 @@ public final class TextInserter {
             }
             // Unchanged: the write was a silent no-op, so the keyed route runs once. Changed
             // but not matching: never written again, because a second write can duplicate.
-            if verify == .failed { return await run(fallback, text: text, target: target, snapshot: snapshot) }
+            if verify == .failed {
+                return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
+            }
             settle(verify, &result)
         case .paste(let keyCode):
             let terminal = target.appClass == .terminal
@@ -218,11 +231,15 @@ public final class TextInserter {
             let allowed = ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior)
             if !allowed { snapshot?.cancel() }
             let saved = allowed ? await resolveSnapshot(snapshot) : nil
+            guard proceed() else { return stopped(&result) }
             let token = target.element?.token
             let before = await readBefore(token)
+            guard proceed() else { return stopped(&result) }
+            _ = await poster.waitForModifierRelease(proceed: proceed)
+            guard proceed() else { return stopped(&result) }
             let written = pasteboard.writePromise(shaped)
-            _ = await poster.waitForModifierRelease()
-            await poster.postPaste(keyCode: keyCode, to: target.app.pid)
+            let posted = await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed)
+            guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written) }
             result.dispatchedAt = clock.now
             let verify = await readBackKeyed(token, before: before, text: shaped, terminal: terminal)
             if verify == .failed {
@@ -237,8 +254,11 @@ public final class TextInserter {
         case .typing:
             let token = target.element?.token
             let before = await readBefore(token)
-            _ = await poster.waitForModifierRelease()
-            await poster.type(text, to: target.app.pid)
+            guard proceed() else { return stopped(&result) }
+            _ = await poster.waitForModifierRelease(proceed: proceed)
+            guard proceed() else { return stopped(&result) }
+            let typed = await poster.type(text, to: target.app.pid, proceed: proceed)
+            guard typed else { return stopped(&result) }
             result.dispatchedAt = clock.now
             let verify = await readBackKeyed(token, before: before, text: text, terminal: false)
             if verify == .failed {
@@ -248,6 +268,30 @@ public final class TextInserter {
                 settle(verify, &result)
             }
         }
+        return (result, nil)
+    }
+
+    /// The field was not changed. The caller cancels a snapshot that no route used.
+    private func stopped(_ result: inout InsertionResult) -> (InsertionResult, PlannedRestore?) {
+        result.outcome = .cancelled
+        return (result, nil)
+    }
+
+    /// The promise was written and the chord was not. Put the previous clipboard back when this
+    /// write is still the latest one and the snapshot was saved. A cancel that resumed the
+    /// snapshot read with nil never reaches here: the paste route returns before `writePromise`.
+    private func stoppedAfterPromise(
+        _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int
+    ) -> (InsertionResult, PlannedRestore?) {
+        if let saved, pasteboard.changeCount == written {
+            pasteboard.restore(saved)
+            result.restore = .restored
+        } else if saved == nil {
+            result.restore = .skippedLarge
+        } else {
+            result.restore = .skippedChanged
+        }
+        result.outcome = .cancelled
         return (result, nil)
     }
 

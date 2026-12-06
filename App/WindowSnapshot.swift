@@ -195,6 +195,11 @@
             for entry in windows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
+                    // No open or close animation. AppKit's window transform animation crashes
+                    // (SIGSEGV) if it is still deallocating when the window is closed, which
+                    // ended the snapshot run on Privacy Policy and skipped Terms.
+                    window.animationBehavior = .none
+                    window.isReleasedWhenClosed = false
                     // The window's own appearance; the system appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
@@ -219,17 +224,22 @@
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
-                    // Close without NSWindowTransformAnimation. AppKit can still be deallocating that
-                    // animation when close() runs, and the snapshot run crashes.
-                    window.animationBehavior = .none
-                    await NSAnimationContext.runAnimationGroup { context in
-                        context.duration = 0
-                        window.orderOut(nil)
-                    }
-                    window.close()
+                    dismiss(window)
                 }
             }
         }
+
+        /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
+        /// it while a transform animation still exists, crashes in `objc_release`.
+        static func dismiss(_ window: NSWindow) {
+            window.animationBehavior = .none
+            window.isReleasedWhenClosed = false
+            window.orderOut(nil)
+            window.close()
+            retainedWindows.append(window)
+        }
+
+        private static var retainedWindows: [NSWindow] = []
 
         private static func fail(_ reason: String) -> Never {
             HaloLog.ui.error("snapshot failed: \(reason, privacy: .public)")

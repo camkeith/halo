@@ -73,6 +73,8 @@ final class FakeRunner: ParakeetRunner {
     let transcribeGate: Gate?
     let prewarmGate: Gate?
     let text: @Sendable ([Float]) -> String
+    /// Shared by every sliding session this runner opens, so a test can see overlapping appends.
+    let appends = AppendTracker()
 
     init(
         transcribeGate: Gate? = nil, prewarmGate: Gate? = nil,
@@ -95,7 +97,7 @@ final class FakeRunner: ParakeetRunner {
     }
 
     func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
-        let session = FakeSlidingSession(language: language)
+        let session = FakeSlidingSession(language: language, appends: appends)
         calls.withLock { $0.slidingSessions.append(session) }
         return session
     }
@@ -110,23 +112,57 @@ final class FakeRunner: ParakeetRunner {
     }
 }
 
-/// Records every sample in order, its language, cancellation and the priority of `finish()`.
+/// Counts sliding appends that are inside the model call at once. `gate` holds them there.
+final class AppendTracker: Sendable {
+    struct Counts: Sendable {
+        var current = 0
+        var max = 0
+        var started = 0
+    }
+
+    let counts = Mutex(Counts())
+    let gate = Mutex<Gate?>(nil)
+
+    /// Marks one append as inside the model call and returns the gate it should wait on.
+    func enter() -> Gate? {
+        counts.withLock { counts in
+            counts.started += 1
+            counts.current += 1
+            if counts.current > counts.max { counts.max = counts.current }
+        }
+        return gate.withLock { $0 }
+    }
+
+    func leave() { counts.withLock { $0.current -= 1 } }
+}
+
+/// Records every sample in order, its language, cancellation and the priority of `append` and `finish()`.
 final class FakeSlidingSession: SlidingSession {
     struct Calls {
         var samples: [Float] = []
+        var appendPriorities: [TaskPriority] = []
         var finishPriority: TaskPriority?
         var cancelled = false
     }
 
     let language: DictationLanguage
     let calls = Mutex(Calls())
+    private let appends: AppendTracker
 
-    init(language: DictationLanguage) {
+    init(language: DictationLanguage, appends: AppendTracker = AppendTracker()) {
         self.language = language
+        self.appends = appends
     }
 
     func append(_ samples: [Float]) async throws {
-        calls.withLock { $0.samples += samples }
+        let gate = appends.enter()
+        await gate?.wait()
+        defer { appends.leave() }
+        let priority = Task.currentPriority
+        calls.withLock {
+            $0.samples += samples
+            $0.appendPriorities.append(priority)
+        }
     }
 
     func finish() async throws -> String {

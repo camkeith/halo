@@ -375,8 +375,11 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     /// The line under the picker (D14), nil when the device in use is simply the one picked.
     public var microphoneLine: String? { deviceNote.line }
 
-    /// The meter shows while Microphone is allowed.
+    /// The meter shows while Microphone is allowed. It is an input level, not a listening state.
     public var showsMeter: Bool { microphone == .granted }
+
+    /// Lit ticks stay ink. Gold means Halo is listening, and this pane is not.
+    public var meterListens: Bool { false }
 }
 
 /// The Dictation pane's actions; defaults do nothing, for fixtures.

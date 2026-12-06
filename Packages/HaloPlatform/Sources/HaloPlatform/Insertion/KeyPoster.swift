@@ -33,30 +33,42 @@ public actor KeyPoster {
     }
 
     /// Polls every 5 ms until none of `heldMask` is down, at most `timeout`; false when it
-    /// timed out (the caller posts anyway, with explicit flags).
-    public func waitForModifierRelease(timeout: Duration = .seconds(1)) -> Bool {
+    /// timed out (the caller posts anyway, with explicit flags). Returns as soon as `proceed`
+    /// is false, so a cancel during the wait does not sit out the rest of the timeout.
+    public func waitForModifierRelease(
+        timeout: Duration = .seconds(1), proceed: @escaping @Sendable () -> Bool = { true }
+    ) -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !flags().intersection(Self.heldMask).isEmpty {
+            if !proceed() { return false }
             if ContinuousClock.now >= deadline { return false }
             usleep(Self.pollMicroseconds)
         }
         return true
     }
 
-    /// Command down, V down, V up, Command up, 4 ms apart, to `pid`.
-    public func postPaste(keyCode: CGKeyCode, to pid: pid_t) {
+    /// Command down, V down, V up, Command up, 4 ms apart, to `pid`. False, and nothing is
+    /// posted, when `proceed` is false at the start of this call (the chord is already awaited).
+    public func postPaste(
+        keyCode: CGKeyCode, to pid: pid_t, proceed: @escaping @Sendable () -> Bool = { true }
+    ) -> Bool {
+        guard proceed() else { return false }
         for (index, event) in Self.pasteEvents(keyCode: keyCode).enumerated() {
             if index > 0 { usleep(Self.gapMicroseconds) }
             post(event, pid)
         }
+        return true
     }
 
-    /// The text as Unicode key events in `UnicodeTyper` chunks, 4 ms apart, to `pid`.
-    public func type(_ text: String, to pid: pid_t) {
+    /// The text as Unicode key events in `UnicodeTyper` chunks, 4 ms apart, to `pid`. False,
+    /// and nothing is posted, when `proceed` is false at the start of this call.
+    public func type(_ text: String, to pid: pid_t, proceed: @escaping @Sendable () -> Bool = { true }) -> Bool {
+        guard proceed() else { return false }
         for (index, chunk) in UnicodeTyper.chunks(text).enumerated() {
             if index > 0 { usleep(Self.gapMicroseconds) }
             for event in Self.unicodeEvents(chunk) { post(event, pid) }
         }
+        return true
     }
 
     /// Pure: the four chord events. Only Command down, V down and V up carry a flag, Command.

@@ -119,21 +119,47 @@ import Testing
     }
 
     @Test func dictationAndAlwaysOnCanRunTogether() async throws {
-        defer { tearDown() }
+        let gate = Gate()
+        defer {
+            gate.open()
+            runner.appends.gate.withLock { $0 = nil }
+            tearDown()
+        }
         try await ultraReady()
+        runner.appends.gate.withLock { $0 = gate }
         let dictation = UUID()
         let alwaysOn = UUID()
         _ = try await client.beginSession(
             SpeechSessionRequest(sessionID: dictation, language: .en, kind: .dictation))
         _ = try await client.beginSession(
             SpeechSessionRequest(sessionID: alwaysOn, language: .en, kind: .alwaysOn))
-        let chunk = [Float](repeating: 0.25, count: 160)
-        await client.appendAudio(sessionID: dictation, samples: chunk)
+        // One sample past the 15 s batch limit (240,000), so each session opens a sliding window
+        // and the append is the call that would otherwise run streamAudio outside the scheduler.
+        let chunk = [Float](repeating: 0.25, count: 240_001)
+        let observed = runner
         await client.appendAudio(sessionID: alwaysOn, samples: chunk)
+        await eventually("always-on append is inside the scheduler") {
+            observed.appends.counts.withLock { $0.started } == 1
+        }
+        await client.appendAudio(sessionID: dictation, samples: chunk)
+        await eventually("dictation promoted while the always-on append still holds the runner") {
+            observed.calls.withLock { $0.slidingSessions.count } == 2
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let whileBlocked = runner.appends.counts.withLock { $0 }
+        #expect(whileBlocked.started == 1)
+        #expect(whileBlocked.current == 1)
+        #expect(whileBlocked.max == 1)
+        gate.open()
         let dictationText = try await client.finishSession(sessionID: dictation)
         let alwaysOnText = try await client.finishSession(sessionID: alwaysOn)
-        #expect(dictationText.text == Self.fakeText(chunk))
-        #expect(alwaysOnText.text == Self.fakeText(chunk))
+        #expect(dictationText.mode == .slidingWindow)
+        #expect(alwaysOnText.mode == .slidingWindow)
+        #expect(dictationText.text == "sliding 240001")
+        #expect(alwaysOnText.text == "sliding 240001")
+        let after = runner.appends.counts.withLock { $0 }
+        #expect(after.started == 2)
+        #expect(after.max == 1)
     }
 
     @Test func emptyAppleSessionReturnsEmptyTextWithoutFinishing() async throws {

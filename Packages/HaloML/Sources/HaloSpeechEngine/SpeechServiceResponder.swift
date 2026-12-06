@@ -5,7 +5,8 @@ import os
 /// The object `HaloSpeech.xpc` exports (add-speech-service D2). NSXPC delivers one connection's messages in order,
 /// one at a time, so session bookkeeping happens synchronously in each callback under a lock and only model work is
 /// asynchronous: appends reach the session in the order sent, and a finish sees every append sent before it.
-/// Dictation and always-on may be open together; each `SpeechSessionKind` holds at most one session.
+/// Dictation and always-on may be open together on one Parakeet runner; each `SpeechSessionKind` holds at most
+/// one session. Their model calls, including sliding appends, go through `AneScheduler`.
 public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Sendable {
     private typealias Opened = Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError>
 

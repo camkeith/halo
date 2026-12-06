@@ -35,7 +35,7 @@ struct MicrophoneStepBody: View {
                             .foregroundStyle(HaloTokens.Color.ink2.color)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    LevelMeterView(level: state.level)
+                    LevelMeterView(level: state.level, listening: true)
                     if let proof = state.proofLine {
                         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                             StatusGlyph(state.microphonePhase == .heard ? .ready : .attention)

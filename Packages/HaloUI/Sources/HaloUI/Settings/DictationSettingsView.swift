@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The Settings window's Dictation pane (add-dictation design.md D11, D14): Status first and only when something
 /// needs the user, then Shortcuts, Language and Microphone, in one grouped form that owns its scroll view and paints
-/// `ground` under the toolbar. System controls tinted by graphite; the meter is gold only because it shows while
-/// Halo captures. The recorders come from `recorder`, which the App injects, so `HaloUI` has no package dependency.
+/// `ground` under the toolbar. System controls tinted by graphite. The meter is an input level in ink, never gold:
+/// gold means Halo is listening. The recorders come from `recorder`, which the App injects, so `HaloUI` has no
+/// package dependency.
 public struct DictationSettingsView: View {
     private typealias S = DictationSettingsViewState
 
@@ -93,7 +94,7 @@ public struct DictationSettingsView: View {
                 SettingsLine(text: line)
             }
             if state.showsMeter {
-                LevelMeterView(level: state.level)
+                LevelMeterView(level: state.level, listening: state.meterListens)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } footer: {

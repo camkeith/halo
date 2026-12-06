@@ -70,6 +70,9 @@ final class LegalWindowController {
         window.setContentSize(size)
         window.contentMinSize = NSSize(width: 480, height: 360)
         window.titlebarAppearsTransparent = true
+        // A window created in code is released on close. Releasing the Privacy Policy window
+        // while AppKit finishes the close crashes, so Terms never opens in a snapshot run.
+        window.isReleasedWhenClosed = false
         window.center()
         return window
     }

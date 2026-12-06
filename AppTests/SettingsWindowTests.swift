@@ -58,6 +58,17 @@ import Testing
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
     private static let resign = Notification(name: NSWindow.didResignKeyNotification)
 
+    @Test func closingTheLegalWindowDoesNotReleaseIt() {
+        let window = LegalWindowController.makeWindow(
+            markdown: "# Terms of Service\n\nWords.", title: "Terms of Service")
+        window.animationBehavior = .none
+        window.makeKeyAndOrderFront(nil)
+        WindowSnapshot.dismiss(window)
+        #expect(!window.isReleasedWhenClosed)
+        #expect(!window.isVisible)
+        #expect(window.title == "Terms of Service")
+    }
+
     @Test func geometry() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }
