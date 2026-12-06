@@ -1,0 +1,414 @@
+# Spec Delta: dictation-history
+
+## Purpose
+
+Defines what Halo keeps for each system-wide dictation, how it journals audio while you speak so a crash never loses your words, how it recovers after a crash, the Dictations view (list, search, detail, hallmark, fineness, replay, retry, Undo AI Edit, delete), the no-field notice, the retention settings, and the privacy rules that cover all of it.
+
+## ADDED Requirements
+
+### Requirement: Every dictation is kept in the encrypted library
+Halo SHALL write each dictation session that captured audio into the encrypted library (`HaloData`), keyed by the session id, with its raw transcript, its cleaned text, the speech engine, language, mode, app name, bundle id, audio length, decode time, outcome and creation time. Until cleanup exists, the cleaned text SHALL equal the raw text and the cleanup model SHALL be empty.
+
+#### Scenario: A dictation that is inserted
+- **WHEN** the user holds Fn, says "send the report today", releases, and the words are inserted into a text field
+- **THEN** the library holds a dictation with that session's id, raw text and cleaned text both "send the report today", the engine that transcribed it, outcome `inserted` or `insertedUnverified`, and state `done`
+
+#### Scenario: A dictation with no text field
+- **WHEN** a dictation ends with no focused text field, history is on, and the words go to the clipboard
+- **THEN** the dictation is in the library with outcome `copied`, and the bar says "No text field. Saved to Dictations." with Open
+
+### Requirement: One terminal history event per session
+Every session that began a journal SHALL end with exactly one terminal history event: transcribed and settled, untranscribed, or discarded, so no session is left recording after it ends.
+
+#### Scenario: Early Esc
+- **WHEN** the user presses Esc within 300 ms of starting a dictation
+- **THEN** no dictation and no audio for that session remain in the library
+
+#### Scenario: Nothing heard
+- **WHEN** the speech service returns no words for a session
+- **THEN** that session's journal and dictation row are deleted
+
+#### Scenario: Esc after speaking
+- **WHEN** the user presses Esc while listening after 300 ms and the transcript is kept for Paste Last
+- **THEN** the dictation is kept with its text, outcome `cancelled` and state `done`, and it is not offered as recovered at the next launch
+
+#### Scenario: Held or focus changed
+- **WHEN** a dictation's words are held for Paste Last, or a hands-free dictation's focus changed before insertion
+- **THEN** the dictation is kept with its text, outcome `held` and state `done`
+
+#### Scenario: Speech service fails to start
+- **WHEN** the speech service cannot begin a session (no engine, or the service restarted) after the user spoke for two seconds
+- **THEN** the dictation is kept as untranscribed with its audio, ready to transcribe
+
+### Requirement: History never delays insertion
+The transcribed text SHALL be handed to history before insertion starts, and insertion SHALL NOT wait for the write.
+
+#### Scenario: Insertion does not wait for history
+- **WHEN** a dictation finishes
+- **THEN** every history hand-off returns without waiting for the store, performs no disk I/O on the main actor, and the words are inserted even while the store is busy
+
+### Requirement: Audio is journaled while recording
+While a dictation records, Halo SHALL append its audio to the dictation's encrypted recording from the first captured chunk, independent of the speech service, in AES-256-GCM frames of one second (16,000 samples, 16 kHz mono Float32), each sealed with that recording's own key, calling `fsync` after every frame and `F_FULLFSYNC` after every tenth frame, on the store's executor and never on the main thread or the audio thread.
+
+#### Scenario: Frames reach the disk each second
+- **WHEN** a dictation has recorded 3.5 seconds
+- **THEN** the recording file holds three complete sealed frames and the remaining half second is in memory
+
+#### Scenario: Journal runs while the speech session starts
+- **WHEN** the speech service takes two seconds to begin a session
+- **THEN** every chunk captured in those two seconds reaches the journal as it arrives
+
+### Requirement: Journal rows are durable
+The dictation and recording rows that hold the recording's wrapped key SHALL be committed durably (flushed with `F_FULLFSYNC`) when the journal begins and when it finishes.
+
+#### Scenario: Power loss keeps the dictation
+- **WHEN** the Mac loses power ten seconds into a dictation
+- **THEN** the dictation row and its key survive, and recovery offers the dictation with at most the last ten seconds of audio missing
+
+### Requirement: No plaintext audio on disk
+Plaintext audio SHALL NOT be written to disk at any point while journaling, recovering, replaying or retrying.
+
+#### Scenario: No plaintext on disk
+- **WHEN** a journal is written and finished in a test with a known sample pattern
+- **THEN** no file under the store root or the test's temporary directory contains that pattern's bytes in plaintext
+
+### Requirement: History failure never breaks dictation
+A failure to journal or store a dictation SHALL NOT change how the dictation is transcribed and inserted.
+
+#### Scenario: History failure never breaks dictation
+- **WHEN** the store is not open, or a frame write fails
+- **THEN** the dictation is transcribed and inserted exactly as without history, and a log line with a reason code is written
+
+### Requirement: Crash recovery
+On launch, Halo SHALL treat every dictation still marked `recording` as interrupted: keep every complete frame whose authentication tag verifies, drop a torn final frame, mark the dictation untranscribed and recovered, and delete it when no complete frame remains. Halo SHALL transcribe recovered audio in the background once a speech engine for its language is ready, SHALL NOT insert recovered text anywhere, and SHALL NOT make it the last transcript.
+
+#### Scenario: Force quit mid-dictation
+- **WHEN** Halo is killed with SIGKILL 6.4 seconds into a dictation and relaunched
+- **THEN** Dictations lists one item labelled "Recovered after Halo quit unexpectedly" with at least 6 seconds of audio, its text is transcribed in the background, and nothing is typed into any app
+
+#### Scenario: Torn last frame
+- **WHEN** a journal file ends in the middle of a frame
+- **THEN** recovery keeps every earlier frame, the samples equal the input up to the last complete frame, and the file is rewritten to exactly its header and complete frames
+
+#### Scenario: Corruption before the last frame
+- **WHEN** a frame other than the last fails authentication
+- **THEN** the dictation is kept as untranscribed and its detail says "Audio can't be read." with no Play, no Retry and no Transcribe
+
+#### Scenario: Crash before the first second
+- **WHEN** Halo is killed before the first frame was written
+- **THEN** the empty dictation is deleted and the launch log line counts it as empty
+
+#### Scenario: The user is told
+- **WHEN** a launch recovered at least one dictation and its background transcription finished
+- **THEN** the bar (or the island) shows "Recovered 1 dictation." once with Open, the status item menu shows "Recovered Dictations" until the Dictations section is next shown, both open Dictations with the newest recovered item selected, and no window opens without the user's action
+
+### Requirement: Dictations list
+The Dictations section SHALL list dictations newest first, grouped under day headers (Today, Yesterday, then the localized weekday and date), in rows 48 pt tall showing the start of the shown text, the localized time, the app and the duration, with one marker where it applies ("Recovered", "Not transcribed", "Copied", "Not inserted", "Cancelled", or the compact fineness when below 100%), never in gold.
+
+#### Scenario: Grouped by day
+- **WHEN** the library holds two dictations from today and one from yesterday
+- **THEN** the list shows "Today" with two rows and "Yesterday" with one row, newest first within each
+
+#### Scenario: Outcome visible in the row
+- **WHEN** a dictation was copied because there was no text field
+- **THEN** its row shows "Copied" without opening the detail
+
+### Requirement: Row context menu
+Each Dictations row SHALL have a context menu with Copy, Play, Retry, Undo AI Edit when it applies, and Delete, offering only actions that can act on that row.
+
+#### Scenario: Row menu
+- **WHEN** the user opens the context menu of a dictation whose audio has expired
+- **THEN** it offers Copy and Delete, and no Play or Retry
+
+### Requirement: Dictations search
+A search field SHALL filter the Dictations list through the library's full-text index over the raw and cleaned text.
+
+#### Scenario: Search
+- **WHEN** the user presses ⌘F and types a word from one dictation
+- **THEN** only the dictations containing that word are listed, and a word in none shows "No matches for 'word' in dictations."
+
+### Requirement: Localized dates and times
+Day headers, row times, the hallmark and the detail title SHALL follow the user's locale and 12 or 24 hour setting.
+
+#### Scenario: Locale formats
+- **WHEN** the user's Mac uses a 12-hour clock
+- **THEN** row times, the hallmark and the detail title use the 12-hour form
+
+### Requirement: Dictations keyboard
+The Dictations list SHALL support ↑ and ↓ to move, Return and ⌘C to copy, Space to play or pause, Delete to delete after confirmation and ⌘F to search. Space and Return SHALL act only while the list or the detail controls have focus, not while the reading text has focus.
+
+#### Scenario: Keyboard
+- **WHEN** the list has focus and the user presses ↓ then ⌘C
+- **THEN** the next dictation is selected and its shown text is on the clipboard
+
+#### Scenario: Delete asks first
+- **WHEN** the list has focus and the user presses Delete
+- **THEN** a confirmation is shown and nothing is deleted until it is confirmed
+
+### Requirement: Dictations states
+The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked, loading and no search matches.
+
+#### Scenario: Empty
+- **WHEN** the library holds no dictations and history is on
+- **THEN** the section shows "No dictations yet", one sentence naming the active dictation hotkey and the retention window, and "Open Privacy Settings", with no other control
+
+#### Scenario: History off
+- **WHEN** "Keep dictations" is "Don't keep" and no recovered or untranscribed dictation is kept
+- **THEN** the section shows "History is off" and "Open Privacy Settings"
+
+#### Scenario: History off with recovered items
+- **WHEN** "Keep dictations" is "Don't keep" and a recovered dictation is kept
+- **THEN** the list shows it under the line "History is off. Recovered dictations are kept for 24 hours."
+
+#### Scenario: Library locked
+- **WHEN** the encrypted library cannot be opened
+- **THEN** the section shows "The library is locked." with "Open Diagnostics"
+
+#### Scenario: Hostable
+- **WHEN** another change hosts the list view and the detail view in its own window columns
+- **THEN** both render from the same `DictationsViewState` and actions
+
+### Requirement: Dictations columns follow the window chrome rules
+The Dictations list and detail SHALL be the content and detail columns of the main window's `NavigationSplitView`, so the only divider between them is the system's. Each column SHALL own exactly one scroll view that fills it and paints `ground` under the floating sidebar and the toolbar, with its content inside the safe area and the content inset, and SHALL add no divider, band, toolbar background or blur of its own.
+
+#### Scenario: Whole-window snapshot
+- **WHEN** `make snapshots` renders the Dictations list and detail in light and dark
+- **THEN** the ground runs under the sidebar and the toolbar with no seam or band in every PNG
+
+#### Scenario: One scroll view in the detail
+- **WHEN** the detail is laid out with a long text
+- **THEN** its column contains exactly one scroll view, and the reading text is inside it
+
+### Requirement: Dictation detail
+The detail SHALL show the localized date and time as the title, the app, duration and language as the subtitle, the outcome when it was not a clean insertion, the shown text in a selectable TextKit 2 view within a 680 pt reading measure leading-aligned to the title, the hallmark "on this Mac · <engine> · <decode seconds> s · <time>", and the fineness line unless it is turned off.
+
+#### Scenario: Gold only in the hallmark
+- **WHEN** any dictation detail is rendered with no transcription running
+- **THEN** the only gold element is the hallmark
+
+### Requirement: Detail controls
+The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it applies, and Restore Previous Transcript only after a retry. A control that cannot act SHALL be absent, not disabled.
+
+#### Scenario: No dead control
+- **WHEN** a dictation has no audio
+- **THEN** Play and Retry are absent and Copy and Delete remain
+
+#### Scenario: A transcribed dictation
+- **WHEN** the user selects a dictation transcribed by Parakeet Ultra in 0.21 s at 14:02 on a Mac with a 24-hour clock
+- **THEN** the hallmark reads "on this Mac · Parakeet Ultra · 0.21 s · 14:02" and the fineness line reads "100% your words"
+
+#### Scenario: Long text
+- **WHEN** a dictation's text is 5 MB
+- **THEN** the detail opens and scrolls without the SwiftUI `TextEditor`, through an `NSTextView` that uses TextKit 2 and lays out only what is visible
+
+#### Scenario: Untranscribed
+- **WHEN** the selected dictation has readable audio but no text
+- **THEN** the detail says "Not transcribed yet. The audio is safe." and offers Transcribe and Play, with no hallmark and no fineness line
+
+#### Scenario: Audio expired
+- **WHEN** the dictation's audio was deleted by the audio retention setting
+- **THEN** Play and Retry are absent and a line states when and why the audio was deleted, and the text stays
+
+### Requirement: Dictations accessibility
+Every Dictations row, control and reading SHALL have an accessibility label or value computed from state: each row reads its time, app, duration, marker and preview; the fineness line is focusable and its value includes the per-mille reading; Play and Pause are labelled as verbs; the playback position value changes at most twice a second; a running transcription is announced as "Transcribing".
+
+#### Scenario: Fineness without hover
+- **WHEN** a VoiceOver or keyboard user focuses the fineness line of a dictation with fineness 962
+- **THEN** its value includes "fineness 962" and Return opens the popover
+
+#### Scenario: Row label
+- **WHEN** VoiceOver reads a row for a 12-second dictation into Notes at 14:02 that was copied
+- **THEN** it reads "14:02, Notes, 12 seconds, Copied" followed by the preview
+
+### Requirement: Fineness measure
+Halo SHALL compute fineness as the share of output words that came from the raw transcript unchanged, where words are runs of non-whitespace characters compared exactly and unchanged words are those a word-level diff of output against raw keeps, expressed per mille and rounded down. Identical word sequences SHALL measure 1000 without a diff. When the differing span on either side exceeds 2,000 words, fineness SHALL be unknown and no line SHALL be shown.
+
+#### Scenario: Unchanged
+- **WHEN** raw and output are both "send the report today"
+- **THEN** fineness is 1000
+
+#### Scenario: Cleaned
+- **WHEN** raw is "um send the the report today" and output is "Send the report today."
+- **THEN** unchanged words are "the" and "report" (2 of 4) and fineness is 500
+
+#### Scenario: Empty output
+- **WHEN** raw has words and output is empty
+- **THEN** fineness is 0
+
+#### Scenario: Too large to measure
+- **WHEN** raw and output differ in words spread across more than 2,000 words
+- **THEN** fineness is unknown and neither the line nor the popover is shown
+
+### Requirement: Fineness display
+The fineness line SHALL read "100% your words" only when every output word is unchanged and otherwise "N% your words, M% cleaned up" with N rounded down, at most 99, and M = 100 - N. A list row SHALL show the compact "N% your words" only when fineness is below 1000. The per-mille reading "fineness NNN" SHALL appear only in the popover and the line's accessibility value. Settings › Advanced "Show how much Halo changed" SHALL hide the line, the compact row figure and the popover.
+
+#### Scenario: Unchanged line
+- **WHEN** fineness is 1000
+- **THEN** the line is "100% your words" and the row shows no fineness
+
+#### Scenario: Cleaned line
+- **WHEN** fineness is 500
+- **THEN** the line is "50% your words, 50% cleaned up", the row shows "50% your words", and the popover reads "fineness 500"
+
+#### Scenario: Almost unchanged
+- **WHEN** 999 of 1,000 output words are unchanged
+- **THEN** the line reads "99% your words, 1% cleaned up", never 100%
+
+#### Scenario: Hidden
+- **WHEN** "Show how much Halo changed" is off
+- **THEN** no list row and no detail shows a fineness figure, line or popover
+
+### Requirement: Undo AI Edit
+When a dictation's cleaned text differs from its raw text, the detail SHALL offer "Undo AI Edit", which shows the raw text byte for byte and persists that choice, and then "Redo AI Edit", which shows the cleaned text again. When that dictation is the most recent transcript, Paste Last Transcript SHALL paste the text the user chose. When cleaned and raw are equal the control SHALL NOT appear.
+
+#### Scenario: Before cleanup exists
+- **WHEN** a dictation's cleaned text equals its raw text
+- **THEN** the detail shows no Undo AI Edit control
+
+#### Scenario: Undo restores the exact raw text
+- **WHEN** raw is "um, ship it" and cleaned is "Ship it." and the user chooses Undo AI Edit
+- **THEN** the detail text and Copy produce exactly "um, ship it", the choice survives a relaunch, and the fineness line reads "100% your words"
+
+#### Scenario: Paste Last follows the choice
+- **WHEN** the undone dictation is the most recent transcript and the user chooses Paste Last Transcript
+- **THEN** "um, ship it" is pasted
+
+### Requirement: Copy from Dictations
+Copy from Dictations (the button, ⌘C, Return and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses.
+
+#### Scenario: Deliberate copy
+- **WHEN** the user copies a dictation
+- **THEN** the pasteboard holds its shown text and no concealed or transient type
+
+### Requirement: Replay
+Halo SHALL play a dictation's audio from decrypted samples held in memory, through `AVAudioEngine`, without writing audio to any file. Playback SHALL stop when the selection changes, the window closes or a new dictation is about to start. The position SHALL be shown in Martian Mono and updated only while playing.
+
+#### Scenario: Play
+- **WHEN** the user selects a dictation with audio and presses Space
+- **THEN** the audio plays from the start and the position advances
+
+#### Scenario: A new dictation interrupts
+- **WHEN** audio is playing and the user starts a dictation with Fn
+- **THEN** playback stops before capture starts recording
+
+### Requirement: Retry with another model
+Halo SHALL let the user re-transcribe a dictation's stored audio with any ready speech engine other than the one that produced its current text and that can serve the dictation's language. When no other engine can serve it, Retry SHALL be absent. Retry SHALL work with no network.
+
+#### Scenario: Retry with Parakeet TDT v2
+- **WHEN** Parakeet TDT v2 is installed, the dictation is English, its text came from Parakeet Ultra, and the user chooses Retry › Parakeet TDT v2
+- **THEN** the text is replaced by v2's transcript, the hallmark names Parakeet TDT v2, and Restore Previous Transcript (or ⌘Z) restores the previous text and engine
+
+#### Scenario: Only other installed engines
+- **WHEN** only Parakeet Ultra and Apple Speech can serve English and the dictation's text came from Parakeet Ultra
+- **THEN** Retry offers only Apple Speech
+
+#### Scenario: Offline
+- **WHEN** the Mac has no network and the user retries
+- **THEN** the retry completes with a local engine
+
+#### Scenario: No other engine
+- **WHEN** only the engine that produced the text can serve the dictation's language
+- **THEN** the detail shows no Retry control
+
+### Requirement: Retry keeps the previous transcript
+A retry SHALL replace the text, engine and decode time and SHALL keep the previous text, engine and decode time so that Restore Previous Transcript, and Edit › Undo while the window is open, bring them back, including after the window closes or Halo relaunches.
+
+#### Scenario: Previous text survives
+- **WHEN** the user retries a dictation, closes the window and relaunches Halo
+- **THEN** Restore Previous Transcript still brings back the earlier text
+
+### Requirement: Retry progress and failure
+While a retry or a recovery transcription runs, the item SHALL show the Writing motion and keep its text; a failure SHALL leave the text unchanged and say so.
+
+#### Scenario: Retry fails
+- **WHEN** a retry with Parakeet TDT v2 fails
+- **THEN** the detail says "Couldn't transcribe with Parakeet TDT v2. The text is unchanged." and the stored text is unchanged
+
+### Requirement: Retry never interferes with dictation
+A retry SHALL run through a speech session of kind `history` whose Core ML work is scheduled after dictation finals and is never dropped, and SHALL NOT cancel, replace or precede a live dictation's session. Retry and recovery timings SHALL NOT be recorded as dictation latency (`endOfSpeechToText`).
+
+#### Scenario: Dictation during a retry
+- **WHEN** a retry is running and the user dictates into another app
+- **THEN** the live dictation is inserted, and the retry finishes after it
+
+#### Scenario: Not dictation latency
+- **WHEN** a retry finishes
+- **THEN** no `endOfSpeechToText` interval is recorded for it
+
+### Requirement: No-field notice tells the truth
+When a dictation finds no text field, the bar, the island and the status line SHALL say "No text field. Saved to Dictations." with an Open action only when the dictation is kept (history on and the library open), and "No text field. Copied instead." otherwise; the island's VoiceOver line SHALL match. Open SHALL bring up the main window on Dictations with that dictation selected.
+
+#### Scenario: Kept
+- **WHEN** history is on and a dictation finds no text field
+- **THEN** the bar says "No text field. Saved to Dictations." and Open shows that dictation selected
+
+#### Scenario: Not kept
+- **WHEN** "Keep dictations" is "Don't keep" and a dictation finds no text field
+- **THEN** the bar says "No text field. Copied instead." with no Open, and VoiceOver hears "Listening, no text field, copying instead"
+
+### Requirement: Delete
+Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its row (with its previous transcript), its index entries and its wrapped audio key in one transaction, truncate the WAL checkpoint, and only then unlink the audio file. "Delete All Dictations…" in Settings › Privacy SHALL do the same for every dictation.
+
+#### Scenario: Delete one
+- **WHEN** the user deletes a dictation and confirms
+- **THEN** a full-text search for its words returns nothing, its audio file is gone, and a copy of that audio file taken before deletion cannot be decrypted with any key left in the library
+
+#### Scenario: Delete all
+- **WHEN** the user chooses Delete All Dictations and confirms
+- **THEN** the library holds no dictation and no dictation audio, and meetings and notes are unchanged
+
+### Requirement: Retention choices
+Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, Forever, Don't keep; default 30 days) and "Keep dictation audio" (Until transcribed, 24 hours, 7 days, 30 days, Same as dictations; default Same as dictations), each ordered shortest to longest, where the audio picker shows only the choices shorter than the dictation window plus Until transcribed and Same as dictations. Audio SHALL never be kept longer than its dictation. Reset Settings SHALL restore the defaults.
+
+#### Scenario: Audio shorter than text
+- **WHEN** "Keep dictation audio" is 24 hours and a dictation is two days old
+- **THEN** its text stays and its audio is deleted
+
+#### Scenario: No dead option
+- **WHEN** "Keep dictations" is 24 hours
+- **THEN** "Keep dictation audio" offers only Until transcribed and Same as dictations
+
+#### Scenario: Until transcribed
+- **WHEN** "Keep dictation audio" is "Until transcribed" and a dictation finishes with text
+- **THEN** its audio is deleted, while an untranscribed dictation keeps its audio
+
+#### Scenario: Don't keep
+- **WHEN** "Keep dictations" is "Don't keep" and a dictation is inserted
+- **THEN** the dictation and its audio are deleted when the session settles, and the journal still protected the audio while recording
+
+#### Scenario: Forever
+- **WHEN** "Keep dictations" is Forever
+- **THEN** no sweep deletes a dictation, whatever its age
+
+### Requirement: Retention sweep
+Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at launch, after a settings change, on wake and every hour, and that never touches a dictation that is recording.
+
+#### Scenario: Default window
+- **WHEN** a dictation was created 30 days ago and the settings are the defaults
+- **THEN** the next sweep deletes it and its audio
+
+#### Scenario: Recording is never swept
+- **WHEN** a sweep runs while a dictation is recording under "Don't keep"
+- **THEN** the recording dictation and its journal are untouched
+
+### Requirement: Shortening retention asks first
+A settings change that would delete existing dictations or audio SHALL first state how many and ask, and Cancel SHALL restore the previous choice and delete nothing.
+
+#### Scenario: Shortening asks first
+- **WHEN** the user changes "Keep dictations" from 30 days to 7 days while 12 dictations are older than 7 days
+- **THEN** Halo asks "Delete 12 dictations older than 7 days now?", and Cancel restores 30 days and deletes nothing
+
+#### Scenario: Shortening audio asks first
+- **WHEN** the user changes "Keep dictation audio" to 24 hours while 12 dictations older than 24 hours have audio
+- **THEN** Halo asks "Delete the audio of 12 dictations older than 24 hours now? The text stays."
+
+### Requirement: Privacy of history
+Logs SHALL contain codes and counts only for every history operation (journal, recovery, retention, retry, playback) and SHALL NOT contain transcript text, its length, word counts, app names, bundle ids or audio. The Privacy Policy and the Terms bundled in Halo and published from `docs/legal/` SHALL state what this build keeps for dictations, for how long, and what deletion does.
+
+#### Scenario: Log content
+- **WHEN** an automated test runs a dictation sequence carrying a unique marker word through journaling, retention, a retry and deletion, and reads the unified log for its process
+- **THEN** no entry contains the marker, and every history and retention entry matches the documented code-and-count forms
+
+#### Scenario: Policy matches the build
+- **WHEN** the change is merged
+- **THEN** `docs/legal/privacy.md` and `docs/legal/terms.md` are byte-identical to their copies in `App/Resources/Legal/`, and neither says that dictation text is not written into the library
