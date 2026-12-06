@@ -306,6 +306,49 @@ public actor LocalStore {
         }
     }
 
+    /// Every tag, ordered by case-folded path. Counts exclude trashed notes. Parent tags are implied by paths.
+    public func tags() async throws -> [TagRow] {
+        try await exclusive {
+            try await self.read { db in try Tags.all(db) }
+        }
+    }
+
+    /// Tags the notes with `path` in one change, creating the tag when needed. A leading `#` is stripped and the
+    /// case of an existing tag wins. Throws `invalidTag` for a path that breaks the tag rules.
+    /// Provisional (add-library-views D11): the notes editor will store tags in note text and own this API.
+    @discardableResult
+    public func tagNotes(ids: [String], path: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.tag(db, noteIDs: ids, path: path, createdAt: stamp) }
+        }
+    }
+
+    /// Removes the tag from the notes in one change. Provisional (add-library-views D11).
+    @discardableResult
+    public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID) }
+        }
+    }
+
+    /// Renames the tag and its descendants. Throws `tagExists` when a new path is taken by another tag.
+    /// Provisional (add-library-views D11).
+    @discardableResult
+    public func renameTag(id: String, path: String, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Tags.rename(db, id: id, path: path) }
+        }
+    }
+
+    /// Deletes the tag and every membership it has. Provisional (add-library-views D11).
+    @discardableResult
+    public func deleteTag(id: String, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Tags.delete(db, id: id) }
+        }
+    }
+
     @discardableResult
     public func writeRecording(subject: SubjectKind, subjectID: String, samples: [Float], createdAt: Date) async throws
         -> String
