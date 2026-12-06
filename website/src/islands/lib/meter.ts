@@ -1,7 +1,7 @@
-// The level meter and the hourglass (add-website D10). The mark is three stacked copies: a ghost
-// and two lobes, each lobe revealed by a clip-path inset from the waist outward (K4). The level
-// is a scripted envelope passed through a one-pole follower (15 ms attack, 120 ms release),
-// sampled every 35 ms and baked into one keyframe track per lobe.
+// The level meter and the hourglass (add-website D10, D42). The hero mark is three stacked copies:
+// a ghost and two lobes. While the key is held, the gold rises from the bottom of the ribbon.
+// The level is a scripted envelope passed through a one-pole follower (15 ms attack, 120 ms
+// release), sampled every 35 ms and baked into one keyframe track per lobe.
 import type { Point, Timeline, Target } from './timeline';
 
 /** Where the gold sits inside the clipped box, as a percent from the top or bottom edge: 0 for
@@ -19,6 +19,28 @@ export const lower = (level: number, edge: Edge): string =>
 /** The lower lobe filling from the bottom (processing): 0 empty at the bottom, 1 full. */
 export const fill = (level: number, edge: Edge): string =>
   `inset(${(100 - edge - level * (50.2 - edge)).toFixed(2)}% 0% 0% 0%)`;
+
+/** Percent from the top where a bottom-up fill of the whole ribbon stops. 0 is empty at the
+ * gold's bottom edge, 1 reaches the gold's top edge. */
+function waterline(fillAmount: number, edge: Edge): number {
+  const clamped = Math.min(1, Math.max(0, fillAmount));
+  return 100 - edge - clamped * (100 - 2 * edge);
+}
+
+/** The upper lobe of a voice level that rises from the bottom. Empty until the level crosses
+ * the waist, then revealed upward. */
+export function risingUp(fillAmount: number, edge: Edge): string {
+  const line = waterline(fillAmount, edge);
+  if (line >= 50.2) return `inset(50.20% 0% ${WAIST}% 0%)`;
+  return `inset(${line.toFixed(2)}% 0% ${WAIST}% 0%)`;
+}
+
+/** The lower lobe of a voice level that rises from the bottom. Full once the level passes
+ * the waist. */
+export function risingLow(fillAmount: number, edge: Edge): string {
+  const line = Math.max(WAIST, waterline(fillAmount, edge));
+  return `inset(${line.toFixed(2)}% 0% 0% 0%)`;
+}
 
 const SAMPLE = 35;
 const ATTACK = 15;
@@ -45,19 +67,16 @@ export function levels(duration: number, band: 'low' | 'high', last: number): nu
   return out;
 }
 
-/** The points of one lobe's meter track from `ms` for `duration`. */
-export function meterPoints(ms: number, duration: number, band: 'low' | 'high', edge: Edge, last: number): Point[] {
-  const lobe = band === 'low' ? upper : lower;
-  return levels(duration, band, last).map((l, i): Point => [ms + Math.min(i * SAMPLE, duration), lobe(l, edge), 'linear']);
+/** One bottom-up voice level per sample: quiet speech stays in the lower lobe, loud speech
+ * crosses the waist. Ends at `last` (0 empty, 1 the top of the ribbon). */
+function voiceFills(duration: number, last: number): number[] {
+  const ys = levels(duration, 'low', 0);
+  return ys.map((y, i) => (i === ys.length - 1 ? last : 0.22 + 0.7 * y));
 }
 
-/** The level of the static stepped frame (Reduce Motion, the strip and step 1's rest frame). */
-export const STEP_UP = 0.56;
-export const STEP_LOW = 0.36;
-
-/** A whole push-to-talk cycle on a mark: draw on from the waist, the meter, then the release
- * (upper winds to full, lower drains to its ghost) and the truthful processing fill, which
- * starts 150 ms after release and runs for the rest of `latency` (D10, the hourglass).
+/** A whole push-to-talk cycle on a mark. While the key is held the gold rises from the bottom
+ * with the voice. On release the upper lobe finishes, the lower lobe drains, and the truthful
+ * processing fill runs from the bottom for the rest of `latency` (D10, the hourglass).
  * Returns the time the fill completes. */
 export function hourglass(
   t: Timeline,
@@ -70,23 +89,25 @@ export function hourglass(
   const drawn = from + t.m.drawOn;
   const listen = release - drawn;
   const before = o.before ?? [];
-  const meterUp = meterPoints(drawn, listen, 'low', edge, STEP_UP).slice(1);
-  const meterLow = meterPoints(drawn, listen, 'high', edge, STEP_LOW).slice(1);
+  const fills = voiceFills(listen, STEP_LEVEL);
+  const first = fills[0] ?? STEP_LEVEL;
+  const samples = fills.slice(1).map((level, i): [number, number] => [drawn + Math.min((i + 1) * SAMPLE, listen), level]);
+  const heard = samples.filter(([ms]) => ms < release);
   const done = release + latency;
   t.track(up, 'clipPath', [
-    ...before.map(([ms, v]): Point => [ms, upper(Number(v), edge)]),
-    [from, upper(0, edge)],
-    [drawn, upper(0.5, edge)],
-    ...meterUp.filter((p) => p[0] < release),
-    [release, upper(STEP_UP, edge)],
+    ...before.map(([ms, v]): Point => [ms, risingUp(Number(v), edge)]),
+    [from, risingUp(0, edge)],
+    [drawn, risingUp(first, edge)],
+    ...heard.map(([ms, level]): Point => [ms, risingUp(level, edge), 'linear']),
+    [release, risingUp(STEP_LEVEL, edge)],
     [release + t.m.stamp, upper(1, edge)],
   ]);
   t.track(low, 'clipPath', [
-    ...before.map(([ms, v]): Point => [ms, lower(Number(v), edge)]),
-    [from, lower(0, edge)],
-    [drawn, lower(0.4, edge)],
-    ...meterLow.filter((p) => p[0] < release),
-    [release, lower(STEP_LOW, edge)],
+    ...before.map(([ms, v]): Point => [ms, risingLow(Number(v), edge)]),
+    [from, risingLow(0, edge)],
+    [drawn, risingLow(first, edge)],
+    ...heard.map(([ms, level]): Point => [ms, risingLow(level, edge), 'linear']),
+    [release, risingLow(STEP_LEVEL, edge)],
     [release + t.m.quick, lower(0, edge)],
     [release + 150, fill(0, edge), 'linear'],
     [done, fill(1, edge), 'linear'],

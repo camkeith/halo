@@ -130,6 +130,9 @@ export default function Dictation() {
   const scene = useRef<MediaQueryList | null>(null);
   const demo = useDemo({
     name: 'dictation',
+    // The scroll-driven scene does not loop (useDemo skips loop while driven). The chained
+    // play below that width restarts from Hold.
+    loop: true,
     steps: 3,
     build: (t, step) => STEPS[step - 1](t),
     driven: () => (scene.current ??= window.matchMedia(SCENE)).matches,
