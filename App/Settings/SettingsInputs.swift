@@ -28,6 +28,9 @@ struct SettingsInputs: Equatable {
     var ultraDownloading = false
     /// The meter's level in dBFS.
     var level: Double = MicrophoneCapture.floor
+    var showHaloIn = "automatic"
+    var showLatency = true
+    var showLastDictation = true
 
     /// Reads the stored settings; the rest stays as given.
     init(
@@ -48,6 +51,9 @@ struct SettingsInputs: Equatable {
         keyBehavior = settings.keyBehavior
         controlOption = settings.controlOption
         keySpace = settings.keySpace
+        showHaloIn = settings.showHaloIn
+        showLatency = settings.showLatency
+        showLastDictation = settings.showLastDictation
         language = settings.language
         microphone = settings.microphone
         microphoneName = settings.microphoneName
@@ -93,7 +99,10 @@ struct SettingsInputs: Equatable {
             selectedDevice: selected,
             automaticDevice: automatic.device?.name,
             deviceNote: note(resolution, defaultInput: environment.defaultInput),
-            level: inputs.level
+            level: inputs.level,
+            showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
+            showLatency: inputs.showLatency,
+            showLastDictation: inputs.showLastDictation
         )
     }
 

@@ -20,6 +20,10 @@ public enum MicrophoneCaptureEvent: Sendable, Equatable {
 @MainActor public protocol MicrophoneCapturing: AnyObject {
     /// The smoothed input level in dBFS.
     var level: Double { get }
+    /// Dual-band meter, gate edge and digital silence (add-notch-island D3).
+    var meterReading: CaptureMeterReading { get }
+    /// Realtime-safe hook for the closed-to-open gate edge. The audio thread may call it.
+    func setGateOpenedHook(_ hook: (@Sendable () -> Void)?)
     /// Device changes and the loss of the input device.
     var events: AsyncStream<MicrophoneCaptureEvent> { get }
     /// The host time (mach ticks) of the first buffer since the last `start()`, nil until it arrives.
@@ -71,12 +75,18 @@ public final class MicrophoneCapture: Sendable {
         /// The device to pin (`kAudioDevicePropertyDeviceUID`); nil follows the system default input.
         var deviceUID: String?
         var level = MicrophoneCapture.floor
+        var meter = CaptureMeter()
+        var meterReading = CaptureMeterReading(
+            lowDBFS: MicrophoneCapture.floor, highDBFS: MicrophoneCapture.floor, gateOpened: false,
+            gateOpen: false, digitalSilence: false)
         var recording: AsyncStream<[Float]>.Continuation?
         var pending: [Float] = []
         var firstBufferHostTime: UInt64?
     }
 
     private let state = Mutex(State())
+    /// Invoked on the audio thread only on the gate-open edge (add-notch-island 12.3).
+    private let gateOpenedHook = Mutex<(@Sendable () -> Void)?>(nil)
     /// Device changes and the loss of the input device.
     public let events: AsyncStream<MicrophoneCaptureEvent>
     private let eventContinuation: AsyncStream<MicrophoneCaptureEvent>.Continuation
@@ -91,6 +101,14 @@ public final class MicrophoneCapture: Sendable {
 
     /// The smoothed input level in dBFS, `floor` when stopped.
     public var level: Double { state.withLock { $0.level } }
+
+    /// Dual-band meter, gate edge and digital silence from the latest tap buffer.
+    public var meterReading: CaptureMeterReading { state.withLock { $0.meterReading } }
+
+    /// Installs the gate-open wake. Pass nil to clear it. The hook must stay realtime-safe.
+    public func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {
+        gateOpenedHook.withLock { $0 = hook }
+    }
 
     /// The host time (mach ticks) of the first buffer since the last `start()`, nil until it arrives (D6
     /// `keyToAudioMs`).
@@ -149,6 +167,10 @@ public final class MicrophoneCapture: Sendable {
             let parts = state.parts.take()
             state.running = false
             state.level = Self.floor
+            state.meter.reset()
+            state.meterReading = CaptureMeterReading(
+                lowDBFS: Self.floor, highDBFS: Self.floor, gateOpened: false, gateOpen: false,
+                digitalSilence: false)
             if state.recording != nil, let converter = parts?.converter {
                 state.pending += Self.flush(converter)
             }
@@ -206,6 +228,10 @@ public final class MicrophoneCapture: Sendable {
             if stopping {
                 state.running = false
                 state.level = Self.floor
+                state.meter.reset()
+                state.meterReading = CaptureMeterReading(
+                    lowDBFS: Self.floor, highDBFS: Self.floor, gateOpened: false, gateOpen: false,
+                    digitalSilence: false)
             }
             return state.parts.take()
         }
@@ -305,15 +331,25 @@ public final class MicrophoneCapture: Sendable {
     /// The tap block (audio tap thread): update the level and, while recording, convert and yield.
     private func process(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) {
         let frames = Int(buffer.frameLength)
-        let rms = buffer.floatChannelData.map { Self.rms(UnsafeBufferPointer(start: $0[0], count: frames)) } ?? 0
+        let channel = buffer.floatChannelData.map { UnsafeBufferPointer(start: $0[0], count: frames) }
+        let rms = channel.map(Self.rms) ?? 0
         let seconds = Double(frames) / buffer.format.sampleRate
-        state.withLock { state in
+        let samples = channel.map(Array.init) ?? []
+        let opened = state.withLock { state -> Bool in
             // A block still in flight after `stop()` or `pauseInput()` took the engine away.
-            guard state.running, let converter = state.parts?.converter else { return }
+            guard state.running, let converter = state.parts?.converter else { return false }
             if state.firstBufferHostTime == nil { state.firstBufferHostTime = hostTime }
             state.level = Self.smooth(previous: state.level, target: Self.dBFS(rms: rms), dt: seconds)
-            guard state.recording != nil else { return }
-            Self.append(Self.convert(buffer, using: converter), to: &state)
+            let reading = state.meter.process(samples: samples, durationSeconds: seconds)
+            state.meterReading = reading
+            if state.recording != nil {
+                Self.append(Self.convert(buffer, using: converter), to: &state)
+            }
+            return reading.gateOpened
+        }
+        if opened {
+            let hook = gateOpenedHook.withLock { $0 }
+            hook?()
         }
     }
 

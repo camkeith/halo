@@ -50,6 +50,20 @@ The island needs these from the capture layer. Task group 1 checks each; any tha
 6. A processing time estimate (measured real-time factor times audio length).
 7. Meeting state with its start time; Hide and Hide-while-presenting state; the menu bar item's capture-dot API.
 
+**(apply, task 1.1 / 1.2)** Dependency check (2026-12-05): `origin/develop` contains the merges for `add-dictation` (PR #10) and `add-floating-bar` (PR #13). `make bootstrap`, `make build`, `make smoke` and `TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test` pass on `feature/add-notch-island` before island code. Main `openspec/specs/` is still empty (earlier changes are not archived); the capabilities live under `openspec/changes/*/specs` (`app-shell`, `dictation-session`, `dictation-hotkeys`, `floating-bar`).
+
+**D3 input symbols (task 1.2 inventory):**
+
+| # | Input | Symbol today | v1 gap |
+|---|---|---|---|
+| 1 | Capture state + mode + failures | `DictationController.state` (`DictationState`), `DictationMode`, `DictationFailure`; `DictationController.warming` (`WarmingFraction`) | No `always-on` mode; meeting-pause is F1 |
+| 2 | Low/high band levels + gate-open edge | `DictationController.meterReading` / `MicrophoneCapturing.meterReading` (`CaptureMeter` / `CaptureMeterReading`) | Realtime `AVAudioSinkNode` wake path still task 4.3; tap-fed dual-band + gate edge ship now |
+| 3 | Digital silence + nothing captured | `CaptureMeterReading.digitalSilence`; `DictationFailure.nothingHeard` on release | none for v1 |
+| 4 | Focused field / app / secure at hotkey | `DictationController.hotkeyFocus` (`HotkeyFocusSnapshot`) | none for v1 |
+| 5 | Paste dispatch, key release, text, AX read-back hook | `DictationController.insertionTiming` (`InsertionTiming`); `DictationSignal.settled` | AX read-back is F2 |
+| 6 | Processing estimate | `DictationController.processingEstimate` (`ProcessingEstimate`) | none for v1 |
+| 7 | Meeting / Hide / capture-dot | `DictationController.hideState` (`CaptureHideState`), `DictationController.captureDot` (`CaptureDotKind`); `FloatingBarHide` remains for the bar | Meeting start / meeting-pause is F1 |
+
 ### D4. Rendering: Core Animation for the hull and wings, SwiftUI only inside the dial
 
 The hull path, content mask, wing layers, meter masks, chamber, dot, timer and figure are `CALayer`s animated in the render server, so they keep moving through main-thread stalls at the hotkey and at paste (measured, T4). The dial, notice and drop content are SwiftUI in an `NSHostingView` hosted by the body panel (D6), where a stall only delays a fade. Alternatives: all SwiftUI (rejected: freezes for the full stall, measured); Metal or shaders (rejected: brand and energy, 13.3).

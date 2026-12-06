@@ -196,6 +196,44 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The capture's smoothed level in dBFS, for a display link; not observable at display rate (D10).
     public var level: Double { capture.level }
 
+    /// Dual-band levels, gate-open edge and digital silence (add-notch-island D3 inputs 2 and 3).
+    public var meterReading: CaptureMeterReading { capture.meterReading }
+
+    /// When the notch island is the surface, it posts the capture announcements and this controller stays quiet.
+    public var islandOwnsAnnouncements = false
+
+    /// Runs on the main actor at the start of `startCapture`, before the microphone starts (add-notch-island D4).
+    public var beforeCapturePaint: (@MainActor () -> Void)?
+
+    /// Forwards the gate-open edge to a realtime-safe wake (the island's paused meter link).
+    public func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {
+        capture.setGateOpenedHook(hook)
+    }
+
+    /// Focused field, app name and secure flag taken at the hotkey (D3 input 4).
+    public private(set) var hotkeyFocus: HotkeyFocusSnapshot?
+
+    /// Key-release and paste-dispatch times plus the inserted text (D3 input 5; AX read-back is F2).
+    public private(set) var insertionTiming = InsertionTiming()
+
+    /// Measured real-time factor times audio length for the processing wing (D3 input 6).
+    public private(set) var processingEstimate: ProcessingEstimate?
+
+    /// Warming progress 0...1 while the speech engine loads (D3 input 1).
+    public private(set) var warming = WarmingFraction(0)
+
+    /// Hide and presenting choice for the island and the floating bar (D3 input 7).
+    public private(set) var hideState: CaptureHideState = .shown
+
+    /// Menu bar capture-dot kind (D3 input 7).
+    public private(set) var captureDot: CaptureDotKind = .idle
+
+    /// Sets Hide / presenting for the active session (D3 input 7).
+    public func setHideState(_ state: CaptureHideState) {
+        hideState = state
+        refreshCaptureDot()
+    }
+
     // MARK: State
 
     @MainActor private final class Session {
@@ -288,6 +326,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var captureEventsTask: Task<Void, Never>?
     @ObservationIgnored private var subscribers: [UUID: AsyncStream<DictationSignal>.Continuation] = [:]
+    /// Last measured transcription real-time factor; seeds the processing estimate (D3 input 6).
+    @ObservationIgnored private var measuredRealtimeFactor = 0.4
 
     public init(_ dependencies: Dependencies) {
         source = dependencies.source
@@ -400,6 +440,11 @@ public struct InputEnvironment: Sendable, Equatable {
         pendingFrontmost = frontmost()
         feed(.toggle)
         pendingFrontmost = nil
+    }
+
+    /// Cancel dictation from the menu or the dial. Same path as Escape.
+    public func cancelFromMenu() {
+        feed(.escape)
     }
 
     /// Stop Dictation in the status item menu: ends a locked session and inserts.
@@ -596,21 +641,44 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             next = shownOutcome ?? .idle
         }
-        guard next != state else { return }
+        guard next != state else {
+            refreshCaptureDot()
+            return
+        }
         let previous = state
         state = next
+        switch next {
+        case .listening, .paused: warming = WarmingFraction(1)
+        case .idle, .inserted, .failed: warming = WarmingFraction(0)
+        case .finalizing: break
+        }
+        refreshCaptureDot()
         announce(from: previous, to: next)
     }
 
-    /// "Listening", "Paused", "Text inserted into <App>", "Couldn't type here. Copied instead." (D11, DESIGN.md
-    /// "Accessibility").
+    private func refreshCaptureDot() {
+        if hideState != .shown {
+            captureDot = .idle
+            return
+        }
+        switch state {
+        case .listening: captureDot = .listening
+        case .paused, .finalizing: captureDot = .attention
+        case .failed: captureDot = .attention
+        case .idle, .inserted: captureDot = .idle
+        }
+    }
+
+    /// "Listening", "Dictation paused", "Text inserted into <App>", "Couldn't type here. Copied instead." (D11,
+    /// DESIGN.md "Accessibility").
     private func announce(from previous: DictationState, to next: DictationState) {
+        if islandOwnsAnnouncements { return }
         switch next {
         case .listening:
             if case .listening = previous { return }
             announcer.announce("Listening")
         case .paused:
-            announcer.announce("Paused")
+            announcer.announce("Dictation paused")
         case .inserted(_, let appName):
             announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
         case .failed(.copiedInstead):
@@ -623,6 +691,7 @@ public struct InputEnvironment: Sendable, Equatable {
     // MARK: Session effects
 
     private func startCapture() {
+        beforeCapturePaint?()
         captureStarted = false
         guard microphoneAccess() == .granted else { return }
         // A default input that changed since the engine was prepared: rebuild on the newly resolved device.
@@ -713,6 +782,8 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func targetRead(_ read: InsertionTarget, for session: Session) {
         target = read
+        hotkeyFocus = HotkeyFocusSnapshot(
+            hasTextField: read.hasTextField, appName: read.app.name, isSecure: read.isSecure)
         if read.isSecure { feed(.secureFieldDetected(session.number)) }
     }
 
@@ -772,6 +843,10 @@ public struct InputEnvironment: Sendable, Equatable {
         guard let session = sessions[number] else { return }
         session.snapshotTimer?.cancel()
         session.stoppedAt = clock.now
+        insertionTiming.keyReleaseHostTime = mach_absolute_time()
+        let audioSeconds = Double(session.samples) / 16_000
+        processingEstimate = ProcessingEstimate.make(
+            audioSeconds: audioSeconds, realtimeFactor: measuredRealtimeFactor)
         let signposter = HaloLog.signposter
         session.endToInsert = signposter.beginInterval("endOfSpeechToInserted", id: signposter.makeSignpostID())
         stopCapture(session, tail: true)
@@ -843,6 +918,8 @@ public struct InputEnvironment: Sendable, Equatable {
                         outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
                     } else {
                         session.appName = now.app.name
+                        insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                        insertionTiming.insertedText = words
                         let allowed = session.insertionAllowed
                         let inserted = await inserter.insert(
                             words, into: now, snapshot: session.snapshot,
@@ -886,6 +963,15 @@ public struct InputEnvironment: Sendable, Equatable {
     /// wait.
     private func landed(_ session: Session, outcome: DictationOutcome) {
         session.landedAt = clock.now
+        if let stopped = session.stoppedAt, let landed = session.landedAt, session.samples > 0 {
+            let audioSeconds = Double(session.samples) / 16_000
+            let elapsed =
+                Double((landed - stopped).components.seconds)
+                + Double((landed - stopped).components.attoseconds) / 1e18
+            if audioSeconds > 0, elapsed > 0 {
+                measuredRealtimeFactor = elapsed / audioSeconds
+            }
+        }
         if let state = session.endToInsert {
             HaloLog.signposter.endInterval("endOfSpeechToInserted", state)
             session.endToInsert = nil

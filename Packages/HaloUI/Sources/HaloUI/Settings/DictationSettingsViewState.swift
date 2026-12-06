@@ -177,6 +177,25 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     /// The meter's level in dBFS.
     public var level: Double
 
+    /// Where capture is drawn. Raw values match the stored `dictation.showHaloIn` string.
+    public enum HaloIn: String, Sendable, Equatable, CaseIterable, Identifiable {
+        case automatic, notch, floatingBar
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .automatic: "Automatic"
+            case .notch: "Notch"
+            case .floatingBar: "Floating bar"
+            }
+        }
+    }
+
+    public var showHaloIn: HaloIn
+    public var showLatency: Bool
+    public var showLastDictation: Bool
+
     public init(
         hotkeyReady: Bool = true,
         listener: Listener = .listening,
@@ -199,7 +218,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         selectedDevice: String? = nil,
         automaticDevice: String? = nil,
         deviceNote: DeviceNote = .none,
-        level: Double = -.infinity
+        level: Double = -.infinity,
+        showHaloIn: HaloIn = .automatic,
+        showLatency: Bool = true,
+        showLastDictation: Bool = true
     ) {
         self.hotkeyReady = hotkeyReady
         self.listener = listener
@@ -223,6 +245,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.automaticDevice = automaticDevice
         self.deviceNote = deviceNote
         self.level = level
+        self.showHaloIn = showHaloIn
+        self.showLatency = showLatency
+        self.showLastDictation = showLastDictation
     }
 
     // MARK: Status
@@ -395,6 +420,9 @@ public struct DictationSettingsActions: Sendable {
     public var status: @MainActor @Sendable (DictationSettingsViewState.StatusAction) -> Void
     public var openKeyboardSettings: @MainActor @Sendable () -> Void
     public var downloadModels: @MainActor @Sendable () -> Void
+    public var setShowHaloIn: @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void
+    public var setShowLatency: @MainActor @Sendable (Bool) -> Void
+    public var setShowLastDictation: @MainActor @Sendable (Bool) -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -405,7 +433,10 @@ public struct DictationSettingsActions: Sendable {
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         status: @escaping @MainActor @Sendable (DictationSettingsViewState.StatusAction) -> Void = { _ in },
         openKeyboardSettings: @escaping @MainActor @Sendable () -> Void = {},
-        downloadModels: @escaping @MainActor @Sendable () -> Void = {}
+        downloadModels: @escaping @MainActor @Sendable () -> Void = {},
+        setShowHaloIn: @escaping @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void = { _ in },
+        setShowLatency: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setShowLastDictation: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -416,5 +447,8 @@ public struct DictationSettingsActions: Sendable {
         self.status = status
         self.openKeyboardSettings = openKeyboardSettings
         self.downloadModels = downloadModels
+        self.setShowHaloIn = setShowHaloIn
+        self.setShowLatency = setShowLatency
+        self.setShowLastDictation = setShowLastDictation
     }
 }

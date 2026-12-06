@@ -85,7 +85,16 @@ enum FloatingBarStateMap {
         }
     }
 
+    /// When the notch island is the active surface, the bar stays hidden (v1 meetings still use the bar).
+    private var yieldsToIsland = false
+
     func start() { observe() }
+
+    func setYieldsToIsland(_ yields: Bool) {
+        guard yieldsToIsland != yields else { return }
+        yieldsToIsland = yields
+        sync()
+    }
 
     private func observe() {
         withObservationTracking {
@@ -97,6 +106,10 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
+        if yieldsToIsland {
+            present(FloatingBarModel.hidden)
+            return
+        }
         let state = dictation.state
         let input = FloatingBarInput(
             kind: FloatingBarStateMap.inputKind(state),

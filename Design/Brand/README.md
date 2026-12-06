@@ -228,6 +228,8 @@ The glyph files are still frames and design references. The state is carried by 
 - **Idle:** static ink-3 mark, off by default, never animates.
 - **Reduce Motion:** no streak and no turn; transforms become 120 ms opacity changes; the live level still steps without easing; Writing is the static processing still plus "Writing".
 
+The Notch island (`add-notch-island`) reuses the same 18 pt small master (`halo-mark-small.svg`, `brand.py` `SMALL`) but diverges from `brand.py` `meter()` and from this bar path on purpose until the owner unifies them: each lobe draws waist-outward on both strands at once; the ghost is 45 percent (bar well 25 percent); the processing ribbon is mark-light 60 percent / mark-shadow 72 percent (bar is full gold); the chamber is solid (bar processing uses a 90 percent fill under a full ribbon).
+
 ## Typography in the logo
 
 The wordmark is "Halo" in **Archivo** (Omnibus-Type, SIL Open Font License 1.1, no Reserved Font Name): width 112, weight 520, tracking -1%, title case, outlined to paths. Converting an OFL font to outlines for a logo is permitted. The banner copy is Archivo at width 100, weight 400, in ink-2.

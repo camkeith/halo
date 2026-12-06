@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
     private var floatingBar: FloatingBarController?
+    /// The notch island; created with dictation, so a test host never orders its panels front.
+    private var island: IslandHost?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
     private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
@@ -234,6 +236,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
+    private static func chordName(_ key: DictationKey) -> String {
+        switch key {
+        case .fn: "Fn"
+        case .rightOption: "Right Option"
+        case .rightCommand: "Right Command"
+        }
+    }
+
     private static func stateName(_ state: SpeechEngineState) -> String {
         switch state {
         case .notInstalled: "notInstalled"
@@ -392,15 +402,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// D11).
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
+        let settings = wiring.settings
+        statusItemController?.menu.chord = Self.chordName(settings.key)
         statusItemController?.attach(
             StatusItemController.Actions(
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
-                copyLast: { controller.copyLast() }),
+                copyLast: { controller.copyLast() },
+                recordMeeting: {},
+                chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
+                hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
+                insertNow: { controller.stop() },
+                cancelDictation: { controller.cancelFromMenu() }),
             shortcuts: DictationShortcuts.live.lookup)
         let bar = FloatingBarController(dictation: controller)
         floatingBar = bar
+        let island = IslandHost(dictation: controller, settings: settings, bar: bar)
+        self.island = island
         bar.start()
+        island.start()
         observeDictation()
     }
 
@@ -414,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateDictationStatus() {
         guard let dictation else { return }
+        statusItemController?.menu.chord = Self.chordName(dictation.settings.key)
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(

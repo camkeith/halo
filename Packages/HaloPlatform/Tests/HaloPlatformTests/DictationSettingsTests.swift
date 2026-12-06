@@ -32,6 +32,9 @@ struct DictationSettingsTests {
         #expect(settings.microphoneName == nil)
         #expect(!settings.loginItemOffered)
         #expect(settings.speechPin == nil)
+        #expect(settings.showHaloIn == "automatic")
+        #expect(settings.showLatency)
+        #expect(settings.showLastDictation)
     }
 
     @Test func speechPinRoundTripsAndResetClearsDictation() {
@@ -49,6 +52,13 @@ struct DictationSettingsTests {
         let stored = DictationSettings(defaults: suite.defaults, globe: { .doNothing })
         #expect(stored.speechPin == nil)
         #expect(stored.language == .en)
+        settings.showHaloIn = "notch"
+        settings.showLatency = false
+        settings.showLastDictation = false
+        again.resetDictation()
+        #expect(again.showHaloIn == "automatic")
+        #expect(again.showLatency)
+        #expect(again.showLastDictation)
     }
 
     @Test(arguments: [GlobeKeyAction.changeInputSource, .emojiAndSymbols, .startDictation, .systemDefault])

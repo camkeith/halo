@@ -34,6 +34,7 @@ public enum HaloTokens {
         public static let ink = ColorToken(light: 0x141816, dark: 0xe6ebe8, lightHC: nil, darkHC: nil)
         public static let ink2 = ColorToken(light: 0x474d4a, dark: 0xacb3af, lightHC: nil, darkHC: nil)
         public static let ink3 = ColorToken(light: 0x5b625f, dark: 0x8c928f, lightHC: nil, darkHC: nil)
+        public static let islandHull = ColorToken(light: 0x000000, dark: 0x000000, lightHC: nil, darkHC: nil)
         public static let markLight = ColorToken(light: 0x9e763e, dark: 0xe4c98c, lightHC: 0x815923, darkHC: 0xe4c98c)
         public static let markShadow = ColorToken(light: 0x5f390d, dark: 0x9e763e, lightHC: 0x5f390d, darkHC: 0xcfb077)
         public static let onError = ColorToken(light: 0xffffff, dark: 0x101412, lightHC: nil, darkHC: nil)
@@ -102,15 +103,58 @@ public enum HaloTokens {
         public static let windowWidth: CGFloat = 760
     }
     public enum Motion {
+        public static let contentOut: Double = 0.1
+        public static let detent: Double = 0.16
         public static let drawOn: Double = 0.22
+        public static let hold: Double = 0.24
         public static let land: Double = 0.18
+        public static let lead: Double = 0.06
         public static let liveAttack: Double = 0.015
         public static let liveRelease: Double = 0.12
         public static let quick: Double = 0.14
         public static let reduceMotionFade: Double = 0.12
+        public static let retract: Double = 0.22
         public static let snap: Double = 0.22
         public static let stamp: Double = 0.09
         public static let turn: Double = 0.28
+        public static let wind: Double = 0.12
+        public static let wingsLead: Double = 0.24
+    }
+    public enum Island {
+        public static let axMessagingTimeoutSeconds: CGFloat = 0.1
+        public static let badge: CGFloat = 9
+        public static let bodyRadiusOpen: CGFloat = 12
+        public static let bodyRadiusRest: CGFloat = 8
+        public static let contentRise: CGFloat = 2
+        public static let cooldownMs: CGFloat = 400
+        public static let dwellMs: CGFloat = 300
+        public static let ear: CGFloat = 5
+        public static let gateMenuGuardDropPts: CGFloat = 24
+        public static let gateOpenDwellMs: CGFloat = 300
+        public static let gateOpenRestAfterPeekMs: CGFloat = 80
+        public static let gateOpenRestMs: CGFloat = 100
+        public static let gateOpenRestSpeedPts: CGFloat = 30
+        public static let gatePeekContinuousMs: CGFloat = 120
+        public static let gatePeekDwellMs: CGFloat = 40
+        public static let gatePeekSpeedEmaPts: CGFloat = 300
+        public static let gateSweepSpeedPts: CGFloat = 150
+        public static let gateSweepVxOverVy: CGFloat = 2
+        public static let gateSweepWindowMs: CGFloat = 50
+        public static let gateTopEdgePollMs: CGFloat = 80
+        public static let gateTopEdgeRetentionPts: CGFloat = 1.5
+        public static let ghostOpacity: CGFloat = 0.45
+        public static let openExitGraceMs: CGFloat = 240
+        public static let overdraw: CGFloat = 1
+        public static let peek: CGFloat = 4
+        public static let peekExitGraceMs: CGFloat = 100
+        public static let processingRibbonMarkLight: CGFloat = 0.6
+        public static let processingRibbonMarkShadow: CGFloat = 0.72
+        public static let shoulder: CGFloat = 6
+        public static let wingAlwaysOn: CGFloat = 40
+        public static let wingBadge: CGFloat = 24
+        public static let wingCapturing: CGFloat = 56
+        public static let wingMeeting: CGFloat = 72
+        public static let wingRadius: CGFloat = 10
     }
     public enum Typography {
         public static let body = TypeStyle(face: .sfPro, size: 13, lineHeight: 16, weight: .regular, wght: nil, wdth: nil, tracking: nil, textStyle: .body)

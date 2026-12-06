@@ -19,6 +19,10 @@ import Observation
         public static let loginItemOffered = "general.loginItemOffered"
         /// A `SpeechEngineID` raw value, or absent for Automatic.
         public static let speechPin = "dictation.speechPin"
+        /// `automatic`, `notch` or `floatingBar` (add-notch-island D15).
+        public static let showHaloIn = "dictation.showHaloIn"
+        public static let showLatency = "dictation.showLatency"
+        public static let showLastDictation = "dictation.showLastDictation"
     }
 
     /// The stored value of `dictation.microphone` for Automatic; any other value is a device UID.
@@ -88,6 +92,22 @@ import Observation
         didSet { defaults.set(loginItemOffered, forKey: Key.loginItemOffered) }
     }
 
+    /// Where Halo draws capture: `automatic`, `notch` or `floatingBar`. Stored as a string so this package
+    /// does not import HaloUI.
+    public var showHaloIn: String {
+        didSet { defaults.set(showHaloIn, forKey: Key.showHaloIn) }
+    }
+
+    /// Shows the struck latency figure. On by default.
+    public var showLatency: Bool {
+        didSet { defaults.set(showLatency, forKey: Key.showLatency) }
+    }
+
+    /// Shows the last dictation in the notch dial. On by default.
+    public var showLastDictation: Bool {
+        didSet { defaults.set(showLastDictation, forKey: Key.showLastDictation) }
+    }
+
     /// The speech engine to prefer, or nil for the automatic table. A pin the service cannot serve falls back.
     public var speechPin: SpeechEngineID? {
         didSet {
@@ -116,6 +136,9 @@ import Observation
         microphoneName = defaults.string(forKey: Key.microphoneName)
         loginItemOffered = defaults.object(forKey: Key.loginItemOffered) as? Bool ?? false
         speechPin = defaults.string(forKey: Key.speechPin).flatMap(SpeechEngineID.init(rawValue:))
+        showHaloIn = defaults.string(forKey: Key.showHaloIn) ?? "automatic"
+        showLatency = defaults.object(forKey: Key.showLatency) as? Bool ?? true
+        showLastDictation = defaults.object(forKey: Key.showLastDictation) as? Bool ?? true
     }
 
     /// Puts the dictation choices back to their defaults. The login item registration is left as it is.
@@ -129,5 +152,8 @@ import Observation
         microphone = .automatic
         microphoneName = nil
         speechPin = nil
+        showHaloIn = "automatic"
+        showLatency = true
+        showLastDictation = true
     }
 }

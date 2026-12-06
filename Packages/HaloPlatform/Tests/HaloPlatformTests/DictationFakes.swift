@@ -130,6 +130,8 @@ final class FakeHotkeys: HotkeyRegistering {
 @MainActor
 final class FakeMicrophone: MicrophoneCapturing {
     var level = -30.0
+    var meterReading = CaptureMeterReading(
+        lowDBFS: -30, highDBFS: -30, gateOpened: false, gateOpen: true, digitalSilence: false)
     let events: AsyncStream<MicrophoneCaptureEvent>
     private let eventContinuation: AsyncStream<MicrophoneCaptureEvent>.Continuation
     var firstBufferHostTime: UInt64?
@@ -152,6 +154,7 @@ final class FakeMicrophone: MicrophoneCapturing {
     var calls: Int { selected.count + prepares + starts + stops + pauses + recordings }
 
     func select(deviceUID: String?) { selected.append(deviceUID) }
+    func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {}
     func prepare() throws { prepares += 1 }
 
     func start() throws {

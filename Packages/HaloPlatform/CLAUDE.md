@@ -7,7 +7,7 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloPlatform`, targets `HaloPlatform` and `HaloPlatformTests`, plus the `insbench` executable target. Warnings are errors in all three targets.
 - Dependencies are local `HaloCore` and KeyboardShortcuts 3.1.0.
 
-`DictationSettings.speechPin` (`dictation.speechPin`) is nil for Automatic or a `SpeechEngineID`. `resetDictation()` restores the dictation defaults and leaves the login item registration alone (`add-app-settings`).
+`DictationSettings.speechPin` (`dictation.speechPin`) is nil for Automatic or a `SpeechEngineID`. `showHaloIn` (`dictation.showHaloIn`) is `automatic`, `notch` or `floatingBar`. `showLatency` (`dictation.showLatency`) and `showLastDictation` (`dictation.showLastDictation`) default on. `resetDictation()` restores the dictation defaults, including those three, and leaves the login item registration alone (`add-app-settings`, `add-notch-island`). `DictationController.cancelFromMenu()` feeds the same Escape path the dial's Cancel dictation uses.
 
 ## Public types that exist today
 
@@ -24,14 +24,15 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 | `SystemFacts` | `Sources/HaloPlatform/HealthReport.swift` | OS version, regime and signature kind, `read()` once per process (`SecCodeCopySigningInformation`) |
 | `HealthReport` | `Sources/HaloPlatform/HealthReport.swift` | `Sendable`, `Equatable`, `Codable`; `check(_:facts:)` (main actor) runs the probes once; `hotkeyReady(regime:scope:inputMonitoring:)` (the D5 rule); `logLine` (codes only: `health regime= mic= typing= hotkey= globe= secureInput= clipboard= signature=`) |
 | `InputDevice` | `Sources/HaloPlatform/InputDevice.swift` | the default input's name and `isBluetooth` from CoreAudio; `current()` (nil without a device), `isBluetooth(transportType:)` (D10) |
-| `MicrophoneCapture`, `MicrophoneCaptureError`, `MicrophoneCaptureEvent` | `Sources/HaloPlatform/MicrophoneCapture.swift` | `final class ... Sendable` with one `Mutex` state: `start()` (throws `noInputDevice`), `stop()`, the smoothed `level` in dBFS, `beginRecording()` (100 ms chunks of 16 kHz mono Float32, `chunkSize` 1,600) and `endRecording()`, `events` (`deviceChanged`, `noInputDevice`); pure helpers `validate(sampleRate:channelCount:)`, `rms`, `dBFS(rms:)`, `smooth`, `speechFormat`, `makeConverter(from:)`, `convert`, `flush` (D10) |
+| `MicrophoneCapture`, `MicrophoneCaptureError`, `MicrophoneCaptureEvent` | `Sources/HaloPlatform/MicrophoneCapture.swift` | `final class ... Sendable` with one `Mutex` state: `start()` (throws `noInputDevice`), `stop()`, the smoothed `level` in dBFS, `meterReading` (`CaptureMeterReading`: dual-band, gate edge, digital silence), `beginRecording()` (100 ms chunks of 16 kHz mono Float32, `chunkSize` 1,600) and `endRecording()`, `events` (`deviceChanged`, `noInputDevice`); pure helpers `validate(sampleRate:channelCount:)`, `rms`, `dBFS(rms:)`, `smooth`, `speechFormat`, `makeConverter(from:)`, `convert`, `flush` (D10) |
+| `CaptureMeter`, `CaptureMeterReading`, `HotkeyFocusSnapshot`, `InsertionTiming`, `ProcessingEstimate`, `CaptureHideState`, `CaptureDotKind`, `WarmingFraction`, `MeterLinkWake`, `MeterSinkReceiver`, `AXReader`, `AXReaderPolicy`, `AXReadResult`, `AXMessaging`, `AXPreparedChain`, `FullScreenRead`, `AXReaderClock` | `Dictation/CaptureMeter.swift`, `Dictation/CaptureSurfaceInputs.swift`, `Dictation/MeterLinkWake.swift`, `Dictation/MeterSinkReceiver.swift`, `Dictation/AXReader.swift` | Dual-band meter; island surface inputs; Mach-semaphore meter wake; nonisolated sink receiver; dedicated-thread AX reader with a 0.1 s per-element timeout (add-notch-island D3, D14, 12.3) |
 | `MicrophoneCheck` | `Sources/HaloPlatform/MicrophoneCheck.swift` | pure proof: `update(level:at:)` gives `listening`, `heard` (above -40 dBFS for 300 ms, then held) or `noSound` (5 s without a level above -60 dBFS) |
 
 ### Dictation API for later changes
 
 UI consumers render `DictationState`. `DictationOutcome` records how a session ended, including a `DictationFailure` when it failed. Subscribe to `DictationController.signals()` for `DictationSignal` events. Every keyDown has exactly one settled event for its session ID, including cancellation and discard. DictationGuard opens its protection interval at keyDown and closes it at settled. The controller's Announcer owns VoiceOver announcements. The bar and notch render state without announcing a second time.
 
-The controller exposes mode, session state, level and outcomes. Band levels, gate edges, processing estimate, meeting and Hide state belong to later changes. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
+The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`, `insertionTiming`, `processingEstimate`, `warming`, `hideState`, `captureDot` and outcomes. Meeting-pause events remain F1. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
 
 | Public API | Source under `Sources/HaloPlatform` |
 |---|---|
@@ -69,7 +70,7 @@ Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshott
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
 
-Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
+Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`, `CaptureMeterTests`, `MeterLinkWakeTests`, `AXReaderPolicyTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
 
 ## Rules
 

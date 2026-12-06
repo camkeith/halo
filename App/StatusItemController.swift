@@ -20,9 +20,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if !onboardingComplete {
                 return Layout(lead: "Finish Setting Up Halo…", showsOpenHalo: false, showsDiagnostics: true)
             }
-            if attention {
-                return Layout(lead: "Halo Needs Attention", showsOpenHalo: true, showsDiagnostics: false)
-            }
+            if attention { return Layout(lead: "Halo Needs Attention", showsOpenHalo: true, showsDiagnostics: false) }
             return Layout(lead: nil, showsOpenHalo: true, showsDiagnostics: true)
         }
     }
@@ -71,8 +69,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.accessibilityLabel = "Halo, paused"
                 content.sessionActive = true
                 content.pauseTitle = "Resume Dictation"
-            case .idle, .finalizing, .inserted, .failed:
-                break
+            case .idle, .finalizing, .inserted, .failed: break
             }
             if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
                 let outcome = dictation.lastOutcome
@@ -113,6 +110,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var togglePause: () -> Void
         var pasteLast: () -> Void
         var copyLast: () -> Void
+        var recordMeeting: () -> Void = {}
+        var chooseListening: () -> Void = {}
+        var hideHalo: () -> Void = {}
+        var insertNow: () -> Void = {}
+        var cancelDictation: () -> Void = {}
     }
 
     /// The menu itself, apart from the status bar so tests can build it (D11 order).
@@ -125,15 +127,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(recordMeeting), keyEquivalent: "")
+        let modeItem = NSMenuItem(
+            title: "Choose how Halo listens", action: #selector(chooseListening), keyEquivalent: "")
+        let hideItem = NSMenuItem(title: "Hide Halo", action: #selector(hideHalo), keyEquivalent: "")
+        let insertItem = NSMenuItem(title: "Insert now", action: #selector(insertNow), keyEquivalent: "")
+        let cancelItem = NSMenuItem(title: "Cancel dictation", action: #selector(cancelDictation), keyEquivalent: "")
         let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
         /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
-        let diagnosticsItem = NSMenuItem(
-            title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
+        let diagnosticsItem = NSMenuItem(title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
 
         var actions: Actions?
+        /// The dictation key's name, used for the Start dictation accessibility label.
+        var chord = "Fn"
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
@@ -142,7 +151,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         override init() {
             super.init()
-            let dictationItems = [dictationItem, pauseItem, noticeItem, pasteItem, copyItem, engineItem]
+            let dictationItems = [
+                dictationItem, pauseItem, noticeItem, pasteItem, copyItem, recordItem, modeItem, hideItem, insertItem,
+                cancelItem, engineItem,
+            ]
+            recordItem.setAccessibilityLabel(recordItem.title)
+            modeItem.setAccessibilityLabel(modeItem.title)
+            hideItem.setAccessibilityLabel(hideItem.title)
+            insertItem.setAccessibilityLabel(insertItem.title)
+            cancelItem.setAccessibilityLabel(cancelItem.title)
+            pasteItem.setAccessibilityLabel("Paste last dictation again")
+            copyItem.setAccessibilityLabel("Copy last dictation")
             for item in [leadItem] + dictationItems + [openItem, diagnosticsItem] where item.action != nil {
                 item.target = self
             }
@@ -171,6 +190,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             noticeItem.isHidden = !dictation || content.notice == nil
             pasteItem.isHidden = !dictation
             copyItem.isHidden = !dictation
+            dictationItem.setAccessibilityLabel(
+                content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
+            pauseItem.setAccessibilityLabel(
+                content.pauseTitle == "Resume Dictation" ? "Resume dictation" : "Pause dictation")
+            for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
             engineItem.title = content.engineLine
@@ -186,17 +210,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         /// Finish Setting Up Halo… opens onboarding; Halo Needs Attention opens Diagnostics.
-        @objc private func openLead() {
-            onboardingComplete ? openDiagnostics() : openOnboarding()
-        }
+        @objc private func openLead() { onboardingComplete ? openDiagnostics() : openOnboarding() }
 
-        @objc private func startOrStop() {
-            content.sessionActive ? actions?.stop() : actions?.start()
-        }
+        @objc private func startOrStop() { content.sessionActive ? actions?.stop() : actions?.start() }
 
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { actions?.copyLast() }
+        @objc private func recordMeeting() { actions?.recordMeeting() }
+        @objc private func chooseListening() { actions?.chooseListening() }
+        @objc private func hideHalo() { actions?.hideHalo() }
+        @objc private func insertNow() { actions?.insertNow() }
+        @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func openMain() { openWindow() }
         @objc private func showDiagnostics() { openDiagnostics() }
     }
@@ -212,8 +237,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// `menuWillShow` runs before the menu opens, so the caller can check health and call `update`.
     init(
-        openWindow: @escaping () -> Void, openOnboarding: @escaping () -> Void,
-        openDiagnostics: @escaping () -> Void, menuWillShow: @escaping () -> Void
+        openWindow: @escaping () -> Void, openOnboarding: @escaping () -> Void, openDiagnostics: @escaping () -> Void,
+        menuWillShow: @escaping () -> Void
     ) {
         self.menuWillShow = menuWillShow
         super.init()
@@ -243,9 +268,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menuWillShow()
-    }
+    func menuNeedsUpdate(_ menu: NSMenu) { menuWillShow() }
 
     private func render() {
         menu.update(layout: layout, onboardingComplete: onboardingComplete, content: content, shortcuts: shortcuts)

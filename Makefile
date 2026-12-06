@@ -28,7 +28,7 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 # Astro runs from website/ with its telemetry off, never through npx (add-website D29).
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
-.PHONY: bootstrap generate resolve build run clean test test-core lint format design docs-check smoke \
+.PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check
 
 bootstrap:
@@ -88,6 +88,16 @@ test:
 	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
 	set -x; rm -rf build/Test.xcresult; \
 	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
+
+# Same suite as `make test`, with ThreadSanitizer (add-notch-island task 4.3).
+test-tsan:
+	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
+	echo "signing: $${identity:-ad hoc}"; \
+	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
+	set -x; rm -rf build/TestTSan.xcresult; \
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 )xcodebuild test $(XCODEBUILD_FLAGS) -enableThreadSanitizer YES \
+		-resultBundlePath build/TestTSan.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
 		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).

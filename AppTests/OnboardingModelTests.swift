@@ -44,6 +44,9 @@ import Testing
     /// like a new `MicrophoneCapture`.
     @MainActor final class FakeCapture: MicrophoneCapturing {
         var level = -30.0
+        var meterReading = CaptureMeterReading(
+            lowDBFS: MicrophoneCapture.floor, highDBFS: MicrophoneCapture.floor, gateOpened: false,
+            gateOpen: false, digitalSilence: false)
         private(set) var events: AsyncStream<MicrophoneCaptureEvent>
         private var eventContinuation: AsyncStream<MicrophoneCaptureEvent>.Continuation
         var startError: (any Error)?
@@ -89,6 +92,8 @@ import Testing
         func select(deviceUID: String?) {
             selected.append(deviceUID)
         }
+
+        func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {}
 
         func emit(_ event: MicrophoneCaptureEvent) {
             eventContinuation.yield(event)
