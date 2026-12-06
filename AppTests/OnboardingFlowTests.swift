@@ -80,12 +80,15 @@ import Testing
             progress.step = .hotkey
             progress.skipped = [.typing, .microphone]
             progress.downloadConsent = true
+            progress.removedModels = ["parakeet-ultra-coreml"]
             let reread = OnboardingProgress(defaults: progress.defaults)
             #expect(reread.completed)
             #expect(reread.step == .hotkey)
             #expect(reread.skipped == [.typing, .microphone])
             #expect(reread.downloadConsent)
+            #expect(reread.removedModels == Set(["parakeet-ultra-coreml"]))
             #expect(progress.defaults.stringArray(forKey: "onboarding.skipped") == ["microphone", "typing"])
+            #expect(progress.defaults.stringArray(forKey: "onboarding.removedModels") == ["parakeet-ultra-coreml"])
             #expect(progress.defaults.string(forKey: "onboarding.step") == "hotkey")
         }
     }
