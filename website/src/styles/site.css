@@ -1132,6 +1132,8 @@ h2 {
 .specimen.is-selected .specimen-btn { box-shadow: inset 0 0 0 1px var(--border); }
 .spec-caption { font: var(--f-meta); color: var(--ink-2); }
 .stage-demo.is-preview .stage-inner { opacity: 0; pointer-events: none; }
+/* The preview fills the stage only. The specimen buttons stay below it, so choosing
+   Listening does not block Around the notch. The static list is the no-script strip. */
 .stage-preview {
   position: absolute;
   inset: 0;
@@ -1141,9 +1143,10 @@ h2 {
   align-items: center;
   justify-content: center;
   gap: var(--space-md);
-  padding: var(--space-lg);
+  padding: var(--space-lg) 0;
   background: var(--sunken);
 }
+.plate-figure:has(.stage-demo.is-hydrated) > .strip-ssr { display: none; }
 .preview-stage { display: flex; justify-content: center; }
 .preview-replay {
   margin: 0;

@@ -1,6 +1,6 @@
 // Hero island (add-website D11): "your voice draws the mark". The thick mark (the app icon's
 // ribbon) fades in turned 180 degrees and turns upright once per page load; the fn key is
-// pressed, the gold draws on from the waist and follows a scripted level; on release the truthful
+// pressed, the gold rises from the bottom with the voice; on release the truthful
 // processing fill runs, then the sentence lands in the field in one piece and the hallmark stamps.
 // Push-to-talk: nothing is typed until release.
 import { useDemo } from './lib/useDemo';
@@ -25,7 +25,7 @@ function build(t: Timeline, _step: number, { replay }: { replay: boolean }) {
     ]);
   }
   const press = turn ? 760 : 200;
-  const from = press + 120; // the mark drops to its ghost in 120 ms, then draws on from the waist
+  const from = press + 120; // the mark drops to its ghost in 120 ms, then the voice rises from the bottom
   const release = from + m.drawOn + 1400;
   const latency = latencyOf(t.root);
   const before: Point[] = [

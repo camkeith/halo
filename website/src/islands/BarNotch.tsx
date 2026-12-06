@@ -216,14 +216,14 @@ export default function BarNotch() {
   return (
     <div
       ref={demo.scope}
-      className={`demo stage-demo${preview ? ' is-preview' : ''}`}
+      className={`demo stage-demo${demo.hydrated ? ' is-hydrated' : ''}${preview ? ' is-preview' : ''}`}
       data-demo="bar"
       data-step="1"
       data-preview={preview ?? undefined}
     >
-      {demo.control}
-      <div className="stage" aria-hidden={preview ? true : undefined}>
-        <div className="stage-inner">
+      {preview ? null : demo.control}
+      <div className="stage">
+        <div className="stage-inner" aria-hidden={preview ? true : undefined}>
           <div className="island lydite">
             <span className="hull" />
             <span className="wings">
@@ -260,20 +260,20 @@ export default function BarNotch() {
             </span>
           </div>
         </div>
+        {preview && (
+          <div className="stage-preview" aria-live="polite">
+            <div className="preview-stage">
+              <SpecimenMark id={preview} markId={`lv-p-${preview}`} />
+            </div>
+            <button type="button" className="preview-replay" onClick={replay}>
+              Replay the demonstration
+            </button>
+          </div>
+        )}
       </div>
       <p className="stage-caption" aria-hidden="true">
         Around the notch
       </p>
-      {preview && (
-        <div className="stage-preview" aria-live="polite">
-          <div className="preview-stage">
-            <SpecimenMark id={preview} markId={`lv-p-${preview}`} />
-          </div>
-          <button type="button" className="preview-replay" onClick={replay}>
-            Replay the demonstration
-          </button>
-        </div>
-      )}
       {demo.hydrated && (
         <ul className="strip">
           {STRIP.map((item) => (

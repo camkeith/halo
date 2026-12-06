@@ -123,6 +123,7 @@ export default function SecondBrain() {
 
   const demo = useDemo({
     name: 'second brain',
+    loop: true,
     build,
     onStep: (k) => {
       setView(k === 0 ? { ...END, linked: false } : END);
