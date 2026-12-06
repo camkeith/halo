@@ -183,7 +183,8 @@ enum ChangeJournal {
     }
 
     /// Sets `trashed_at` and writes an owner `trashed-note` set. Versions stay.
-    static func trash(_ db: Database, noteID: String, createdAt: String) throws {
+    @discardableResult
+    static func trash(_ db: Database, noteID: String, createdAt: String) throws -> String {
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
@@ -194,7 +195,7 @@ enum ChangeJournal {
             sql: "UPDATE note SET trashed_at = ? WHERE id = ?",
             arguments: [createdAt, noteID]
         )
-        _ = try insertSet(
+        return try insertSet(
             db,
             refs: noteRefs(noteID),
             author: .owner,
@@ -206,7 +207,8 @@ enum ChangeJournal {
     }
 
     /// Clears `trashed_at` and writes an owner `restored-note` set. A missing note is not inserted.
-    static func restore(_ db: Database, noteID: String, createdAt: String) throws {
+    @discardableResult
+    static func restore(_ db: Database, noteID: String, createdAt: String) throws -> String {
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
@@ -214,7 +216,7 @@ enum ChangeJournal {
         let existing: String? = row["trashed_at"]
         guard let existing else { throw StoreError.invalidJournal }
         try db.execute(sql: "UPDATE note SET trashed_at = NULL WHERE id = ?", arguments: [noteID])
-        _ = try insertSet(
+        return try insertSet(
             db,
             refs: noteRefs(noteID),
             author: .owner,

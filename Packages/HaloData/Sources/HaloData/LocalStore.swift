@@ -68,6 +68,21 @@ public struct LibraryRow: Equatable, Sendable {
     }
 }
 
+/// One note in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention` applies.
+public struct TrashRow: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let trashedAt: Date
+    public let eraseAt: Date
+
+    public init(id: String, title: String, trashedAt: Date) {
+        self.id = id
+        self.title = title
+        self.trashedAt = trashedAt
+        self.eraseAt = trashedAt.addingTimeInterval(StoreTime.retentionSeconds)
+    }
+}
+
 /// The encrypted library. Only `Halo.app` constructs this. The database key stays in this actor.
 public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
@@ -186,15 +201,18 @@ public actor LocalStore {
         }
     }
 
-    /// Moves a note to Trash. Search hides it. The body stays readable until purge.
-    public func trashNote(id: String, at time: Date) async throws {
+    /// Moves a note to Trash and returns the change set id. Search hides it. The body stays readable until purge.
+    @discardableResult
+    public func trashNote(id: String, at time: Date) async throws -> String {
         try await exclusive {
             try await self.trashNoteNow(id: id, at: time)
         }
     }
 
-    /// Returns a trashed note to search. A missing note is not recreated.
-    public func restoreNote(id: String, at time: Date) async throws {
+    /// Returns a trashed note to search and returns the change set id. A missing note is not recreated. Only
+    /// `trashed_at` is cleared: the note's folder is a live folder or none, so it lands there.
+    @discardableResult
+    public func restoreNote(id: String, at time: Date) async throws -> String {
         try await exclusive {
             try await self.restoreNoteNow(id: id, at: time)
         }
@@ -204,6 +222,42 @@ public actor LocalStore {
     public func deleteNoteNow(id: String) async throws {
         try await exclusive {
             try await self.purgeNoteNow(id: id)
+            try await self.requireFullTruncate()
+        }
+    }
+
+    /// Trashed notes, newest trash first. An empty title is Note. The body is not read.
+    public func trashRows() async throws -> [TrashRow] {
+        try await exclusive {
+            try await self.read { db in
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, trashed_at,
+                          CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
+                        FROM note
+                        WHERE trashed_at IS NOT NULL
+                        ORDER BY trashed_at DESC, id DESC
+                        """)
+                return try rows.map { row in
+                    let stamp: String = row["trashed_at"]
+                    guard let trashedAt = StoreTime.date(from: stamp) else { throw StoreError.invalidJournal }
+                    return TrashRow(id: row["id"], title: row["title"], trashedAt: trashedAt)
+                }
+            }
+        }
+    }
+
+    /// Purges every trashed note now, then checks one full WAL truncate. Not undoable.
+    public func emptyTrash() async throws {
+        try await exclusive {
+            let ids = try await self.read { db in
+                try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
+            }
+            for id in ids {
+                try await self.purgeNoteNow(id: id)
+            }
+            try await self.requireFullTruncate()
         }
     }
 
@@ -611,26 +665,26 @@ public actor LocalStore {
         }
     }
 
-    private func trashNoteNow(id: String, at time: Date) async throws {
+    private func trashNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await write { db in
+        return try await write { db in
             try ChangeJournal.trash(db, noteID: id, createdAt: stamp)
         }
     }
 
-    private func restoreNoteNow(id: String, at time: Date) async throws {
+    private func restoreNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await write { db in
+        return try await write { db in
             try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
         }
     }
 
+    /// Purges one note. The caller checks the full WAL truncate once after its last purge.
     private func purgeNoteNow(id: String) async throws {
         let handlers = derivedHandlers
         try await write { db in
             try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
         }
-        try await requireFullTruncate()
     }
 
     private func removeNoteHistoryNow(id: String) async throws {
