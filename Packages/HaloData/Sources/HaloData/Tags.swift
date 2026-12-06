@@ -15,7 +15,8 @@ public struct TagRow: Equatable, Sendable {
     }
 }
 
-/// The tag index and note membership. Each write returns the id of its change set. The write API is provisional
+/// The tag index and note membership. Each write is one owner change set over every tag and note it touched, and
+/// returns that set's id. The write API is provisional
 /// (add-library-views D11): once the notes editor stores tags in note text, it rebuilds this index from text.
 enum Tags {
     static func all(_ db: Database) throws -> [TagRow] {
@@ -36,6 +37,7 @@ enum Tags {
         let path = try validPath(path)
         let ids = try existingNotes(db, noteIDs)
         let tagID: String
+        var fields: [ChangeJournal.Field] = []
         let existing = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [key(path)])
         if let existing {
             tagID = existing
@@ -44,29 +46,38 @@ enum Tags {
             try db.execute(
                 sql: "INSERT INTO tag (id, path, path_key, created_at) VALUES (?, ?, ?, ?)",
                 arguments: [tagID, path, key(path), createdAt])
+            fields.append(.init(kind: "tag", objectID: tagID, name: "path", afterValue: path))
         }
         for id in ids {
-            try db.execute(
-                sql: "INSERT OR IGNORE INTO note_tag (note_id, tag_id) VALUES (?, ?)", arguments: [id, tagID])
+            let current = try ChangeJournal.noteTags(db, noteID: id)
+            guard !current.contains(tagID) else { continue }
+            try db.execute(sql: "INSERT INTO note_tag (note_id, tag_id) VALUES (?, ?)", arguments: [id, tagID])
+            fields.append(try tagsField(id, from: current, to: current + [tagID]))
         }
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "tagged-notes", subject: ref(tagID), count: ids.count, fields: fields,
+            createdAt: createdAt)
     }
 
     /// Removes the tag from every note. The tag itself stays.
-    static func untag(_ db: Database, noteIDs: [String], tagID: String) throws -> String {
+    static func untag(_ db: Database, noteIDs: [String], tagID: String, createdAt: String) throws -> String {
         try requireTag(db, id: tagID)
         let ids = try existingNotes(db, noteIDs)
-        var arguments: [(any DatabaseValueConvertible)?] = [tagID]
-        arguments.append(contentsOf: ids)
-        try db.execute(
-            sql: "DELETE FROM note_tag WHERE tag_id = ? AND note_id IN (\(placeholders(ids.count)))",
-            arguments: StatementArguments(arguments))
-        return newID()
+        var fields: [ChangeJournal.Field] = []
+        for id in ids {
+            let current = try ChangeJournal.noteTags(db, noteID: id)
+            guard current.contains(tagID) else { continue }
+            try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ? AND tag_id = ?", arguments: [id, tagID])
+            fields.append(try tagsField(id, from: current, to: current.filter { $0 != tagID }))
+        }
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "untagged-notes", subject: ref(tagID), count: ids.count, fields: fields,
+            createdAt: createdAt)
     }
 
     /// Renames the tag and rewrites its descendants' paths (`project` to `work` turns `project/halo` into
     /// `work/halo`). Memberships are kept. A new key taken by a tag outside the renamed set throws `tagExists`.
-    static func rename(_ db: Database, id: String, path newPath: String) throws -> String {
+    static func rename(_ db: Database, id: String, path newPath: String, createdAt: String) throws -> String {
         let newPath = try validPath(newPath)
         guard let tag = try Row.fetchOne(db, sql: "SELECT path, path_key FROM tag WHERE id = ?", arguments: [id])
         else { throw StoreError.invalidTag }
@@ -80,10 +91,10 @@ enum Tags {
                 WHERE path_key = ?1 OR substr(path_key, 1, length(?1) + 1) = ?1 || '/'
                 """,
             arguments: [oldKey])
-        let updates: [(id: String, path: String)] = renamed.map { row in
+        let updates: [(id: String, previous: String, path: String)] = renamed.map { row in
             let path: String = row["path"]
             let rest = path.split(separator: "/").dropFirst(oldLevels).map(String.init)
-            return (row["id"], ([newPath] + rest).joined(separator: "/"))
+            return (row["id"], path, ([newPath] + rest).joined(separator: "/"))
         }
         let renamedIDs = Set(updates.map(\.id))
         for update in updates {
@@ -101,14 +112,27 @@ enum Tags {
                 sql: "UPDATE tag SET path = ?, path_key = ? WHERE id = ?",
                 arguments: [update.path, key(update.path), update.id])
         }
-        return newID()
+        let fields = updates.map { update in
+            ChangeJournal.Field(
+                kind: "tag", objectID: update.id, name: "path", beforeValue: update.previous, afterValue: update.path)
+        }
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "renamed-tag", subject: ref(id), count: 0, fields: fields, createdAt: createdAt)
     }
 
     /// Deletes the tag and, through the cascade, every membership. Descendant tags stay.
-    static func delete(_ db: Database, id: String) throws -> String {
-        try requireTag(db, id: id)
+    static func delete(_ db: Database, id: String, createdAt: String) throws -> String {
+        guard let path = try String.fetchOne(db, sql: "SELECT path FROM tag WHERE id = ?", arguments: [id])
+        else { throw StoreError.invalidTag }
+        let notes = try String.fetchAll(db, sql: "SELECT note_id FROM note_tag WHERE tag_id = ?", arguments: [id])
+        var fields = [ChangeJournal.Field(kind: "tag", objectID: id, name: "path", beforeValue: path)]
+        for note in notes {
+            let current = try ChangeJournal.noteTags(db, noteID: note)
+            fields.append(try tagsField(note, from: current, to: current.filter { $0 != id }))
+        }
         try db.execute(sql: "DELETE FROM tag WHERE id = ?", arguments: [id])
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "deleted-tag", subject: ref(id), count: notes.count, fields: fields, createdAt: createdAt)
     }
 
     /// The case-folded key that makes paths unique. SQLite `NOCASE` folds ASCII only.
@@ -153,4 +177,12 @@ enum Tags {
     }
 
     private static func newID() -> String { UUID().uuidString.lowercased() }
+
+    private static func ref(_ id: String) -> ChangeJournal.ObjectRef { .init(kind: "tag", id: id) }
+
+    private static func tagsField(_ noteID: String, from: [String], to: [String]) throws -> ChangeJournal.Field {
+        .init(
+            objectID: noteID, name: "tags", beforeValue: try ChangeJournal.encodeTags(from),
+            afterValue: try ChangeJournal.encodeTags(to))
+    }
 }

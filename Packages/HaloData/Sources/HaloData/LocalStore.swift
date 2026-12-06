@@ -170,7 +170,8 @@ public actor LocalStore {
         }
     }
 
-    /// Reverts one available change set against the current note. Expired, tombstone, and undone write nothing.
+    /// Reverts one available change set over every object it names. A field whose value changed since is kept and
+    /// reported. Expired, tombstone, and undone write nothing. Redo is undo of `recordedChangeSetID`.
     @discardableResult
     public func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
         try await exclusive {
@@ -219,7 +220,7 @@ public actor LocalStore {
         derivedHandlers.append(handler)
     }
 
-    /// The change set's sentence, from its template key and the note's live title.
+    /// The change set's sentence, from its template key and the live note title, folder name or tag path.
     public func changeMessage(id: String) async throws -> String {
         try await exclusive {
             try await self.read { db in
@@ -276,16 +277,18 @@ public actor LocalStore {
     /// Renames a folder under the same rules as `createFolder`.
     @discardableResult
     public func renameFolder(id: String, name: String, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Folders.rename(db, id: id, name: name) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
         }
     }
 
     /// Moves a folder under `parentID`, or to the top level when nil. A cycle throws `invalidFolder`.
     @discardableResult
     public func moveFolder(id: String, parentID: String?, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Folders.move(db, id: id, parentID: parentID) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Folders.move(db, id: id, parentID: parentID, createdAt: stamp) }
         }
     }
 
@@ -293,16 +296,20 @@ public actor LocalStore {
     /// trashed. Throws `invalidFolder`, writing nothing, when a child's name is taken in the parent.
     @discardableResult
     public func deleteFolder(id: String, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Folders.delete(db, id: id) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Folders.delete(db, id: id, createdAt: stamp) }
         }
     }
 
     /// Files the notes into `folderID`, or at the top level when nil, in one change.
     @discardableResult
     public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Folders.file(db, noteIDs: ids, folderID: folderID) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try Folders.file(db, noteIDs: ids, folderID: folderID, createdAt: stamp)
+            }
         }
     }
 
@@ -327,8 +334,9 @@ public actor LocalStore {
     /// Removes the tag from the notes in one change. Provisional (add-library-views D11).
     @discardableResult
     public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID, createdAt: stamp) }
         }
     }
 
@@ -336,16 +344,18 @@ public actor LocalStore {
     /// Provisional (add-library-views D11).
     @discardableResult
     public func renameTag(id: String, path: String, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Tags.rename(db, id: id, path: path) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.rename(db, id: id, path: path, createdAt: stamp) }
         }
     }
 
     /// Deletes the tag and every membership it has. Provisional (add-library-views D11).
     @discardableResult
     public func deleteTag(id: String, at time: Date) async throws -> String {
-        try await exclusive {
-            try await self.write { db in try Tags.delete(db, id: id) }
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.delete(db, id: id, createdAt: stamp) }
         }
     }
 
@@ -891,6 +901,7 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
+            try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             return paths
         }
         try await requireFullTruncate()

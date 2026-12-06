@@ -16,7 +16,8 @@ public struct FolderRow: Equatable, Sendable {
     }
 }
 
-/// Folder rows and note filing. Each write returns the id of its change set.
+/// Folder rows and note filing. Each write is one owner change set over every folder and note it touched, and
+/// returns that set's id.
 enum Folders {
     static let maxNameLength = 120
 
@@ -38,67 +39,113 @@ enum Folders {
         let name = try validName(name)
         try requireFolder(db, id: parentID)
         try requireFreeName(db, name: name, parentID: parentID, except: nil)
+        let id = newID()
         try db.execute(
             sql: "INSERT INTO folder (id, parent_id, name, name_key, created_at) VALUES (?, ?, ?, ?, ?)",
-            arguments: [newID(), parentID, name, key(name), createdAt])
-        return newID()
+            arguments: [id, parentID, name, key(name), createdAt])
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "created-folder", subject: ref(id), count: 0,
+            fields: [field(id, "name", nil, name), field(id, "parent", nil, parentID)], createdAt: createdAt)
     }
 
-    static func rename(_ db: Database, id: String, name: String) throws -> String {
+    static func rename(_ db: Database, id: String, name: String, createdAt: String) throws -> String {
         let name = try validName(name)
         let parentID = try parent(db, of: id)
         try requireFreeName(db, name: name, parentID: parentID, except: id)
+        let previous = try String.fetchOne(db, sql: "SELECT name FROM folder WHERE id = ?", arguments: [id])
         try db.execute(
             sql: "UPDATE folder SET name = ?, name_key = ? WHERE id = ?", arguments: [name, key(name), id])
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "renamed-folder", subject: ref(id), count: 0,
+            fields: [field(id, "name", previous, name)], createdAt: createdAt)
     }
 
     /// `parentID` nil moves the folder to the top level. A move into itself or a descendant throws.
-    static func move(_ db: Database, id: String, parentID: String?) throws -> String {
-        _ = try parent(db, of: id)
+    static func move(_ db: Database, id: String, parentID: String?, createdAt: String) throws -> String {
+        let previous = try parent(db, of: id)
         try requireFolder(db, id: parentID)
-        var ancestor = parentID
-        while let current = ancestor {
-            guard current != id else { throw StoreError.invalidFolder }
-            ancestor = try parent(db, of: current)
-        }
+        guard try !wouldCycle(db, id: id, parentID: parentID) else { throw StoreError.invalidFolder }
         guard let name = try String.fetchOne(db, sql: "SELECT name FROM folder WHERE id = ?", arguments: [id])
         else { throw StoreError.invalidFolder }
         try requireFreeName(db, name: name, parentID: parentID, except: id)
         try db.execute(sql: "UPDATE folder SET parent_id = ? WHERE id = ?", arguments: [parentID, id])
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "moved-folder", subject: ref(id), count: 0,
+            fields: [field(id, "parent", previous, parentID)], createdAt: createdAt)
     }
 
     /// Moves every note in the folder, trashed ones included, and every child folder to the folder's parent, then
     /// deletes the folder. No note is trashed. A child whose name is taken in the parent throws and nothing moves.
-    static func delete(_ db: Database, id: String) throws -> String {
+    static func delete(_ db: Database, id: String, createdAt: String) throws -> String {
         let parentID = try parent(db, of: id)
+        let name = try String.fetchOne(db, sql: "SELECT name FROM folder WHERE id = ?", arguments: [id])
         let children = try Row.fetchAll(db, sql: "SELECT id, name FROM folder WHERE parent_id = ?", arguments: [id])
         for child in children {
             try requireFreeName(db, name: child["name"], parentID: parentID, except: child["id"])
         }
+        let notes = try String.fetchAll(db, sql: "SELECT id FROM note WHERE folder_id = ?", arguments: [id])
+        var fields = [field(id, "name", name, nil), field(id, "parent", parentID, nil)]
+        for child in children {
+            fields.append(field(child["id"], "parent", id, parentID))
+        }
+        for note in notes {
+            fields.append(ChangeJournal.Field(objectID: note, name: "folder", beforeValue: id, afterValue: parentID))
+        }
         try db.execute(sql: "UPDATE note SET folder_id = ? WHERE folder_id = ?", arguments: [parentID, id])
         try db.execute(sql: "UPDATE folder SET parent_id = ? WHERE parent_id = ?", arguments: [parentID, id])
         try db.execute(sql: "DELETE FROM folder WHERE id = ?", arguments: [id])
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "deleted-folder", subject: ref(id), count: notes.count, fields: fields,
+            createdAt: createdAt)
     }
 
     /// `folderID` nil files the notes at the top level. Every note must exist; trashed notes may be filed.
-    static func file(_ db: Database, noteIDs: [String], folderID: String?) throws -> String {
+    static func file(_ db: Database, noteIDs: [String], folderID: String?, createdAt: String) throws -> String {
         let ids = Array(Set(noteIDs))
         guard !ids.isEmpty else { throw StoreError.invalidJournal }
         try requireFolder(db, id: folderID)
-        let found =
-            try Int.fetchOne(
-                db, sql: "SELECT count(*) FROM note WHERE id IN (\(placeholders(ids.count)))",
-                arguments: StatementArguments(ids)) ?? 0
-        guard found == ids.count else { throw StoreError.invalidJournal }
+        let rows = try Row.fetchAll(
+            db, sql: "SELECT id, folder_id FROM note WHERE id IN (\(placeholders(ids.count)))",
+            arguments: StatementArguments(ids))
+        guard rows.count == ids.count else { throw StoreError.invalidJournal }
+        var fields: [ChangeJournal.Field] = []
+        for row in rows {
+            let previous: String? = row["folder_id"]
+            guard previous != folderID else { continue }
+            fields.append(
+                ChangeJournal.Field(objectID: row["id"], name: "folder", beforeValue: previous, afterValue: folderID))
+        }
         var arguments: [(any DatabaseValueConvertible)?] = [folderID]
         arguments.append(contentsOf: ids)
         try db.execute(
             sql: "UPDATE note SET folder_id = ? WHERE id IN (\(placeholders(ids.count)))",
             arguments: StatementArguments(arguments))
-        return newID()
+        return try ChangeJournal.recordOrganization(
+            db, messageKey: "filed-notes", subject: folderID.map(ref), count: ids.count, fields: fields,
+            createdAt: createdAt)
+    }
+
+    /// True when another folder under `parentID` has this name in any case.
+    static func nameTaken(_ db: Database, name: String, parentID: String?, except id: String?) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM folder
+                  WHERE ifnull(parent_id, '') = ifnull(?, '') AND name_key = ? AND id IS NOT ?
+                )
+                """,
+            arguments: [parentID, key(name), id]) == true
+    }
+
+    /// True when `parentID` is the folder itself or one of its descendants.
+    static func wouldCycle(_ db: Database, id: String, parentID: String?) throws -> Bool {
+        var ancestor = parentID
+        while let current = ancestor {
+            if current == id { return true }
+            ancestor = try parent(db, of: current)
+        }
+        return false
     }
 
     /// The case-folded key that makes sibling names unique. SQLite `NOCASE` folds ASCII only.
@@ -127,16 +174,7 @@ enum Folders {
     }
 
     private static func requireFreeName(_ db: Database, name: String, parentID: String?, except id: String?) throws {
-        let taken = try Bool.fetchOne(
-            db,
-            sql: """
-                SELECT EXISTS (
-                  SELECT 1 FROM folder
-                  WHERE ifnull(parent_id, '') = ifnull(?, '') AND name_key = ? AND id IS NOT ?
-                )
-                """,
-            arguments: [parentID, key(name), id])
-        if taken == true { throw StoreError.invalidFolder }
+        if try nameTaken(db, name: name, parentID: parentID, except: id) { throw StoreError.invalidFolder }
     }
 
     private static func placeholders(_ count: Int) -> String {
@@ -144,4 +182,12 @@ enum Folders {
     }
 
     private static func newID() -> String { UUID().uuidString.lowercased() }
+
+    private static func ref(_ id: String) -> ChangeJournal.ObjectRef { .init(kind: "folder", id: id) }
+
+    private static func field(_ id: String, _ name: String, _ before: String?, _ after: String?)
+        -> ChangeJournal.Field
+    {
+        .init(kind: "folder", objectID: id, name: name, beforeValue: before, afterValue: after)
+    }
 }
