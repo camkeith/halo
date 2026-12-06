@@ -291,6 +291,17 @@ import Testing
         #expect(state(.microphone) { $0.ledger = queued }.ledgerDownloadTitle == nil)
     }
 
+    @Test func downloadedLedgerRowsOfferRemoval() {
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha")).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .loading).isDownloaded)
+        #expect(!LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).isDownloaded)
+        #expect(
+            !LedgerRow(
+                id: "s", name: "S1-mini",
+                phase: .downloading(completed: 1, total: 2, bytesPerSecond: nil, secondsLeft: nil)
+            ).isDownloaded)
+    }
+
     @Test func permissionValues() {
         #expect(state(.typing) { $0.permission = .granted }.permissionValue == "Allowed")
         #expect(state(.microphone) { $0.permission = .waiting }.permissionValue == "Waiting for macOS")

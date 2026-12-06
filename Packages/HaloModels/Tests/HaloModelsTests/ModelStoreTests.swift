@@ -193,6 +193,18 @@ import Testing
         #expect(await fixture.store.verifyInstalled(Self.spec) == .verified(fixture.installDirectory))
     }
 
+    @Test func removeDeletesOnlyThatModelsInstallAndStaging() async throws {
+        let fixture = Fixture()
+        _ = try await fixture.install()
+        let neighbor = fixture.root.appending(path: "keep.txt")
+        try Data("keep".utf8).write(to: neighbor)
+        try await fixture.store.remove(Self.spec)
+        #expect(!fixture.exists(fixture.installDirectory))
+        #expect(!fixture.exists(fixture.staging))
+        #expect(fixture.exists(neighbor))
+        #expect(await fixture.store.verifyInstalled(Self.spec) == .notInstalled)
+    }
+
     @Test func nothingInstalledCreatesNothing() async {
         let fixture = Fixture()
         #expect(await fixture.store.verifyInstalled(Self.spec) == .notInstalled)

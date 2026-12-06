@@ -113,6 +113,8 @@ import Testing
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
         var installed: [ModelSpec.ID] = []
         var log: [String] = []
+        /// A removal reports a file-system failure instead of deleting the model.
+        var failRemoval = false
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
 
@@ -127,6 +129,11 @@ import Testing
                 await withCheckedContinuation { self.gate = $0 }
                 self.log.append("end \(id)")
             }
+        }
+
+        func remove(_ id: ModelSpec.ID) async {
+            log.append("remove \(id)")
+            readiness[id] = failRemoval ? .failed(.fileSystem(description: "disk")) : .missing
         }
 
         func releaseUltra() {
@@ -303,13 +310,13 @@ import Testing
         ) {
             configure(system)
             capture.startError = captureError
-            installs = OnboardingInstalls(installer: installer)
             installer.readiness = readiness
             installer.holdUltra = holdUltra
             speech = FakeSpeech(clock: testClock)
             let defaults = UserDefaults(suiteName: suiteName)!
             progress = OnboardingProgress(defaults: defaults)
             progress.step = step
+            installs = OnboardingInstalls(installer: installer, progress: progress)
             settings = DictationSettings(defaults: defaults, globe: { .doNothing })
             configureDictation(dictation, settings)
             try? FileManager.default.createDirectory(at: noteFolder, withIntermediateDirectories: true)
@@ -509,6 +516,143 @@ import Testing
         harness.model.actions.downloadModels()
         #expect(harness.progress.downloadConsent)
         #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+    }
+
+    /// A confirmed removal deletes that model and shows it as not downloaded, including after consent, and leaves
+    /// the other row alone. Asking to download again installs the removed model.
+    @Test func confirmedRemovalReturnsTheRowToNotDownloaded() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(
+            step: .microphone,
+            readiness: [
+                ultra: .ready(URL(filePath: "/models/ultra")),
+                s1: .ready(URL(filePath: "/models/s1")),
+            ],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) })
+        defer { harness.cleanUp() }
+        harness.model.actions.downloadModels()
+        let ultraReady = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
+        let s1Ready = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.s1MiniQ4KM))
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ultraReady })
+        #expect(await eventually { harness.installer.installed.contains(ultra) })
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
+        #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
+        #expect(harness.model.state.ledger.last?.phase == s1Ready)
+        let before = harness.installer.installed.filter { $0 == ultra }.count
+        harness.model.actions.downloadModels()
+        #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
+    }
+
+    /// Removing a model the sequence has not reached keeps that install from starting.
+    @Test func removalSkipsTheModelInTheRunningSequence() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .welcome, holdUltra: true)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        harness.model.actions.removeModel(s1)
+        harness.installer.releaseUltra()
+        #expect(await eventually { harness.installer.log.contains("end \(ultra)") })
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(s1))
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.s1MiniQ4KM.totalBytes)
+        #expect(harness.model.state.ledger.last?.phase == notDownloaded)
+    }
+
+    /// A removal is stored with consent still on. The resume that follows `refresh()` leaves that model out, and
+    /// so does the next launch. Download Models asks for it again, after the install already running.
+    @Test func removalStaysOutUntilDownloadModels() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(
+            step: .microphone,
+            readiness: [ultra: .ready(URL(filePath: "/models/ultra"))])
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        #expect(harness.progress.downloadConsent)
+        #expect(harness.progress.removedModels == Set([ultra]))
+
+        harness.installs.start()
+        #expect(await eventually { harness.installer.installed.contains(s1) })
+        #expect(!harness.installer.installed.contains(ultra))
+
+        let resumed = OnboardingInstalls(installer: harness.installer, progress: harness.progress)
+        resumed.start()
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.installed.contains(ultra))
+
+        let before = harness.installer.installed.filter { $0 == ultra }.count
+        harness.model.actions.downloadModels()
+        #expect(harness.progress.removedModels.isEmpty)
+        #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
+    }
+
+    /// Download Models while a sequence is installing one model does not start the removed model beside it.
+    @Test func downloadWhileASequenceRunsStaysInOrder() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let s1 = ModelRegistry.s1MiniQ4KM.id
+        let harness = Harness(step: .welcome, holdUltra: true)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        harness.model.actions.removeModel(s1)
+        harness.model.actions.downloadModels()
+        for _ in 0..<30 { await Task.yield() }
+        #expect(!harness.installer.log.contains("start \(s1)"))
+        harness.installer.releaseUltra()
+        #expect(await eventually { harness.installer.log.contains("start \(s1)") })
+        let ended = harness.installer.log.firstIndex(of: "end \(ultra)")
+        let started = harness.installer.log.firstIndex(of: "start \(s1)")
+        #expect(ended != nil && started != nil && ended! < started!)
+    }
+
+    /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try
+    /// Again polls the engine again once the reinstall is ready.
+    @Test func removingUltraDoesNotStickOnLoading() async {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let url = URL(filePath: "/models/ultra")
+        let prepares = Mutex(0)
+        let harness = Harness(
+            step: .microphone,
+            readiness: [ultra: .ready(url)],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                return SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [])
+            })
+        defer { harness.cleanUp() }
+        let ready = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ready })
+        let baseline = prepares.withLock { $0 }
+        #expect(baseline > 0)
+
+        harness.model.actions.removeModel(ultra)
+        let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        #expect(await eventually { harness.installer.readiness[ultra] == .missing })
+
+        harness.model.actions.downloadModels()
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { prepares.withLock { $0 } > baseline })
+
+        harness.installer.failRemoval = true
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { harness.model.state.ledger.first?.phase == ready })
+        harness.model.actions.removeModel(ultra)
+        #expect(harness.model.state.ledger.first?.phase == notDownloaded)
+        let failed = LedgerRow.Phase.failed(message: "Couldn't save the model.")
+        #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+        let afterFailure = prepares.withLock { $0 }
+        harness.model.actions.retryModel(ultra)
+        #expect(!harness.progress.removedModels.contains(ultra))
+        harness.installer.readiness[ultra] = .ready(url)
+        #expect(await eventually { prepares.withLock { $0 } > afterFailure })
     }
 
     @Test func engineFailureShowsTheEngineRow() async {
