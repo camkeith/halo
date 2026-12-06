@@ -9,7 +9,7 @@ Halo is a native, local-first macOS app with two jobs:
 1. **System-wide dictation** with Wispr Flow parity (push-to-talk, hands-free lock, toggle, pause, cleanup, dictionary, snippets, history, Command Mode), with every step running on the Mac.
 2. **Meetings and notes**: bot-free two-track call capture, transcripts, summaries, action items, a searchable encrypted library, and a local agent with built-in and MCP tools.
 
-The source of truth for every decision below is [docs/research/00-synthesis.md](docs/research/00-synthesis.md) (decision table D1 to D25, conflicts resolved, budgets, risks, ordered change list). The design language is [DESIGN.md](DESIGN.md) ("Touchstone"). When this file and the synthesis disagree, the synthesis wins and this file must be fixed in the same change.
+The source of truth for every decision below is [docs/research/00-synthesis.md](docs/research/00-synthesis.md) (decision table D1 to D33, conflicts resolved, budgets, risks, ordered change list). The design language is [DESIGN.md](DESIGN.md) ("Touchstone"). When this file and the synthesis disagree, the synthesis wins and this file must be fixed in the same change.
 
 Background capture and time views are proposals in [report 15](docs/research/15-always-on-timeline.md). Capture is a separate Recording, Paused and Off source for the local library, not a dictation mode. Connected devices and local learning remain future research. Model selection for Settings, the LLM service, the model browser and Ask is proposed in [report 16](docs/research/16-model-selection.md). The existing model store supplies verified downloads.
 

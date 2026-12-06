@@ -284,7 +284,7 @@ The **timeline strip** is a 64 pt `sunken` control docked under the canvas: a Sw
 - **During:** nodes with evidence in the range; edges with an evidence event or validity interval overlapping it.
 - **As of:** the state at the end handle: edges with `valid_from <= t < valid_to`, links that existed then, notes opened as their version at t.
 
-**Play** (should, in the graph view change: stepping As of one bucket per 120 ms, with Strata y fixed at the Play window's end so positions never move during Play). Keyboard: `[` and `]` step a bucket, Shift a window. A shared **Lens** (`range, mode, kinds, sources, people, tags, query`) filters Graph, the Timeline view mode and Ask, so "Ask about selection" (⌘J) passes the selection plus the Lens, and every answer has "Show in graph"; that hand-off ships in its own change (19c) once both Ask and the graph view exist. Accessibility: **Graph as list** with the same Lens and selection; VoiceOver with up to about 200 elements ordered by salience and rotors per kind; the strip speaks "September 2 to November 30, 2026, 42 meetings, 18 notes"; Reduce Motion cuts camera moves.
+**Play** (should, in the graph view change: stepping As of one bucket per 120 ms, with Strata y fixed at the Play window's end so positions never move during Play). Keyboard: `[` and `]` step a bucket, Shift a window. A shared **Lens** filters Calendar, Timeline, Graph and Ask (shared range, mode, people, tags and query; kinds and sources per surface), so "Ask about selection" (⌘J) passes the selection plus the Lens, and every answer has "Show in graph"; that hand-off ships in its own change (19c) once both Ask and the graph view exist. Accessibility: **Graph as list** with the same Lens and selection; VoiceOver with up to about 200 elements ordered by salience and rotors per kind; the strip speaks "September 2 to November 30, 2026, 42 meetings, 18 notes"; Reduce Motion cuts camera moves.
 
 ### 7.4 Budgets
 
@@ -381,6 +381,7 @@ Wispr Flow has no memory; Obsidian, Mem and Reflect have no system-wide voice ca
 | P4 | versions, parsing, FTS, mentions, incremental layout | app CPU, `.utility`, queued while dictating |
 | P5 | embeddings, lazy summaries | `.background`; AC, or idle with battery at 40 % or more |
 | P6 | layer D, background re-layout, bulk import embeddings, thinning, git export | AC and idle only; never during capture |
+| P6b | always-on second-chance pass after the recall-tuned gate | must ship with always-on; `.background`, paced on battery, 36-hour deadline, bounded processing assertion on AC; may run while the owner works; no new ANE work under the `DictationGuard` |
 
 ### 9.2 The DictationGuard and gate G0 [M]
 
@@ -415,6 +416,7 @@ Apple gives the base M4 120 GB/s of memory bandwidth and a 10-core GPU, against 
 |---|---|---|
 | G0 | every change that adds background CPU or GPU work, before merge on the M4 Max; base chip before release | section 9.2 |
 | G1 | each default-on retrieval addition, including closed chunks | strict accuracy at least plain hybrid minus 1 point (paired, one-sided 95 % bound), no stratum down more than 3 |
+| G1-heard | heard chunks before `search_memory` or Ask auto-context | G1's pass condition, measured on heard chunks |
 | G2 | time windows applied from parsed text | stale answers at most 2 % on current-state questions; time-window stratum at least 10 points above hybrid |
 | G3 | known-item finding | Find@5 at least 0.90, MRR at least 0.75 on the real corpus **[L constants]** |
 | G4 | layer C as `accepted` per tier | audited precision at least 0.90 on 100 items |
