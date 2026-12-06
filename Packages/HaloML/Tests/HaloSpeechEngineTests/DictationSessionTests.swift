@@ -43,7 +43,15 @@ import Testing
         let session = DictationSession(
             runner: runner, scheduler: AneScheduler(), engine: .ultra, language: .en, jobKind: .alwaysOnLive,
             rewarm: {})
-        await session.append(ramp(0..<240_001))
+        // Detached low, like AneSchedulerTests.alwaysOnLiveRunsAtUtility: awaiting from the suite escalates
+        // the live job to the suite's priority, so the recorded priority would not be the job's own.
+        let samples = ramp(0..<240_001)
+        let finished = Mutex(false)
+        Task.detached(priority: .low) {
+            await session.append(samples)
+            finished.withLock { $0 = true }
+        }
+        await eventually("sliding append ran") { finished.withLock { $0 } }
         let priority = slidingSessions.first?.calls.withLock { $0.appendPriorities.last }
         #expect(priority == .utility)
         #expect(runner.calls.withLock { $0.batchInputs }.isEmpty)

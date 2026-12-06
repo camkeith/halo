@@ -7,7 +7,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 1. **Dictation everywhere.** Hold a key, speak, let go, and clean text appears in whatever app you are typing in. It is planned to match Wispr Flow's dictation features without sending your voice anywhere.
 2. **Meetings and notes.** Record any call without a bot joining it. Halo writes the transcript, the summary and the action items on your Mac, then lets you ask a local assistant about everything you have said and heard.
 
-> **Development preview.** Halo now includes local system-wide dictation, a floating bar that shows listening, writing, ready and paused, model downloads, guided setup and diagnostics. The notch island is still planned. Real-app insertion and latency checks are still in progress. See [the implementation checklist](openspec/changes/add-dictation/tasks.md) and [the product roadmap](docs/research/00-synthesis.md).
+> **Development preview.** Halo now includes local system-wide dictation, a floating bar, and a notch island for dictation on a notched Mac (Show Halo in: Automatic, Notch, or Floating bar). Meetings and always-on stay on the floating bar. Model downloads, guided setup and diagnostics are included. Real-app insertion and on-device notch checks are still in progress. See [the notch checklist](openspec/changes/add-notch-island/tasks.md) and [the product roadmap](docs/research/00-synthesis.md).
 
 ## What exists today
 
@@ -40,7 +40,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 ### Dictation (planned)
 
 - Always-on capture: the separate, opt-in background recording source proposed for the local library. It is not a dictation mode. See [always-on capture and time views](docs/research/15-always-on-timeline.md).
-- On Macs with a notch, a notch island in place of the floating bar for some states. Hide for an hour, until next launch, or while you present. Dragging the bar is still planned.
+- On a notched Mac, dictation can use the notch island instead of the floating bar. Settings calls this Show Halo in (Automatic, Notch, or Floating bar). The island shows listening, writing, paused, notices and a dial. Meetings and always-on keep the floating bar. Hide for an hour, until next launch, or while you present, and dragging into the notch, are still planned.
 - Cleanup that removes filler words, handles "scratch that" and "actually", formats spoken punctuation and lists, and matches casing and spacing to the text around the cursor. Terminals and code editors skip the cleanup model and get rule-based cleanup only.
 - A personal dictionary, corrections Halo learns from, and snippets.
 - History of every dictation, with the raw transcript, the cleaned text, audio replay and retry.
@@ -206,6 +206,7 @@ Other targets:
 | `make generate` | regenerate `Halo.xcodeproj` from `project.yml` |
 | `make resolve` | create or update the Swift package pins in `Package.resolved` |
 | `make test` | run the full test suite through `xcodebuild` |
+| `make test-tsan` | same suite with ThreadSanitizer enabled |
 | `make snapshots` | render every registered window in light and dark to `build/snapshots/` (Debug only) |
 | `make test-core` | run the `HaloCore` package tests with SwiftPM (fast, no Xcode project) |
 | `make smoke` | structural checks of the built app: embedded services, bundle ids, signatures, Hardened Runtime, fonts, icon, microphone entitlement and usage string (run it before `make test`) |

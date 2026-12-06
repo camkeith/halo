@@ -207,7 +207,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setMicrophone: { [weak self] uid in self?.choose(microphone: uid) },
             status: { [weak self] action in self?.perform(action) },
             openKeyboardSettings: { [weak self] in self?.sources.openPane(.keyboard) },
-            downloadModels: { [weak self] in self?.sources.downloadModels() })
+            downloadModels: { [weak self] in self?.sources.downloadModels() },
+            setShowHaloIn: { settings.showHaloIn = $0.rawValue },
+            setShowLatency: { settings.showLatency = $0 },
+            setShowLastDictation: { settings.showLastDictation = $0 })
     }
 
     private func choose(microphone uid: String?) {

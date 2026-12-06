@@ -150,12 +150,31 @@ def swift_source(tokens):
     motion = tokens["motion"]
     seconds = [(camel(k), v) for k, v in motion["durations"].items()]
     seconds += [("liveAttack", motion["live"]["attackMs"]), ("liveRelease", motion["live"]["releaseMs"])]
+    for spring_name in ("detent", "retract", "wingsLead"):
+        spring = motion["springs"].get(spring_name)
+        if not isinstance(spring, dict) or not is_number(spring.get("duration")):
+            fail("motion.springs.%s needs a numeric duration" % spring_name)
+        seconds.append((spring_name, spring["duration"] * 1000))
     out.append("    public enum Motion {")
     for key, ms in sorted(seconds):
         if not is_number(ms):
             fail("motion %s: not a number: %r" % (key, ms))
         out.append("        public static let %s: Double = %s" % (key, repr(ms / 1000)))
     out.append("    }")
+
+    island = tokens.get("island")
+    if not isinstance(island, dict):
+        fail("tokens.island object is required")
+    island_entries = []
+    for key, value in island.items():
+        if is_number(value):
+            island_entries.append((camel(key), value))
+        elif isinstance(value, dict):
+            for sub, subvalue in value.items():
+                if is_number(subvalue):
+                    island_entries.append((camel(key) + sub[:1].upper() + sub[1:], subvalue))
+    out += numeric_enum("Island", island_entries)
+    validate_island_contrast(tokens)
 
     out.append("    public enum Typography {")
     styles = tokens["typography"]["styles"]
@@ -165,6 +184,30 @@ def swift_source(tokens):
         out.append("        public static let %s = %s" % (camel(key), type_style(key, styles[key], faces)))
     out += ["    }", "}", ""]
     return "\n".join(out)
+
+
+def validate_island_contrast(tokens):
+    """Fail when island-hull (or dial hover fills) have no contrastTests coverage (add-notch-island 1.3)."""
+    colors = tokens["color"]
+    if "island-hull" not in colors:
+        fail("color island-hull is required")
+    tests = tokens.get("contrastTests") or {}
+    text = tests.get("text_on_island_hull_4.5") or {}
+    nontext = tests.get("nontext_on_island_hull_3") or {}
+    required_text = {"ink", "ink-2", "ink-3", "gold-ink", "warning", "error", "info"}
+    required_nontext = {"mark-light", "mark-shadow", "border", "graphite"}
+    if set(text.get("fg") or []) < required_text or "island-hull" not in (text.get("bg") or []):
+        fail("contrastTests.text_on_island_hull_4.5 must cover ink/ink-2/ink-3/gold-ink/warning/error/info on island-hull")
+    if set(nontext.get("fg") or []) < required_nontext or "island-hull" not in (nontext.get("bg") or []):
+        fail("contrastTests.nontext_on_island_hull_3 must cover mark-light/mark-shadow/border/graphite on island-hull")
+    if "island_ghost_and_processing" not in tests:
+        fail("contrastTests.island_ghost_and_processing is required")
+    hover = tests.get("dial_hover_ink_on_sidebar_selection_4.5") or {}
+    if "ink" not in (hover.get("fg") or []) or "sidebar-selection" not in (hover.get("bg") or []):
+        fail("contrastTests.dial_hover_ink_on_sidebar_selection_4.5 must pair ink on sidebar-selection")
+    step = tests.get("dial_hover_step_sidebar_vs_sunken") or {}
+    if set(step.get("pair") or []) != {"sidebar-selection", "sunken"}:
+        fail("contrastTests.dial_hover_step_sidebar_vs_sunken must pair sidebar-selection and sunken")
 
 
 def accent_source(tokens):

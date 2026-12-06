@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Settings window's Dictation pane (add-dictation design.md D11, D14): Status first and only when something
+/// The Settings window's Dictation pane (add-dictation design.md D11, D14, add-notch-island Show Halo in): Status first and only when something
 /// needs the user, then Shortcuts, Language and Microphone, in one grouped form that owns its scroll view and paints
 /// `ground` under the toolbar. System controls tinted by graphite. The meter is an input level in ink, never gold:
 /// gold means Halo is listening. The recorders come from `recorder`, which the App injects, so `HaloUI` has no
@@ -25,14 +25,25 @@ public struct DictationSettingsView: View {
         SettingsPane {
             if !state.statusRows.isEmpty {
                 Section(S.statusTitle) {
-                    ForEach(state.statusRows) { row in
-                        StatusRowView(row: row, perform: actions.status)
-                    }
+                    ForEach(state.statusRows) { row in StatusRowView(row: row, perform: actions.status) }
                 }
             }
             shortcuts
             language
             microphone
+            notch
+        }
+    }
+
+    private var notch: some View {
+        Section("Notch") {
+            Picker("Show Halo in", selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
+                ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
+            }
+            Toggle("Show the latency after each dictation", isOn: binding(state.showLatency, actions.setShowLatency))
+            Toggle(
+                "Show last dictation in the notch", isOn: binding(state.showLastDictation, actions.setShowLastDictation)
+            )
         }
     }
 
@@ -48,9 +59,7 @@ public struct DictationSettingsView: View {
                 Text(S.controlOptionTitle)
                 Text(S.controlOptionFootnote)
             }
-            if state.showsKeySpace {
-                Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace))
-            }
+            if state.showsKeySpace { Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace)) }
             if let globe = state.globeLine {
                 SettingsActionLine(
                     text: globe, title: S.openKeyboardSettingsTitle, action: actions.openKeyboardSettings)
@@ -71,9 +80,7 @@ public struct DictationSettingsView: View {
         Section {
             Picker(S.languageTitle, selection: binding(state.language, actions.setLanguage)) {
                 ForEach(state.fullLanguages) { Text($0.name).tag($0.id) }
-                Section(S.betaTitle) {
-                    ForEach(state.betaLanguages) { Text($0.name).tag($0.id) }
-                }
+                Section(S.betaTitle) { ForEach(state.betaLanguages) { Text($0.name).tag($0.id) } }
             }
             if let line = state.languageLine {
                 if state.showsDownloadModels {
@@ -110,22 +117,14 @@ private struct StatusRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            StatusGlyph(row.status)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-            Text(row.text)
-                .haloTextStyle(HaloTokens.Typography.body)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let action = row.action {
-                Button(action.title) { perform(action) }
-            }
+            StatusGlyph(row.status).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Text(row.text).haloTextStyle(HaloTokens.Typography.body).foregroundStyle(HaloTokens.Color.ink.color)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            if let action = row.action { Button(action.title) { perform(action) } }
         }
     }
 }
 
 /// A binding over a value state and its setter: the App writes the setting, and the next state carries it.
-@MainActor
-func binding<Value>(_ value: Value, _ set: @escaping @MainActor @Sendable (Value) -> Void) -> Binding<Value> {
-    Binding(get: { value }, set: { set($0) })
-}
+@MainActor func binding<Value>(_ value: Value, _ set: @escaping @MainActor @Sendable (Value) -> Void) -> Binding<Value>
+{ Binding(get: { value }, set: { set($0) }) }

@@ -16,6 +16,7 @@
   --ink: #141816;
   --ink-2: #474d4a;
   --ink-3: #5b625f;
+  --island-hull: #000000;
   --mark-light: #9e763e;
   --mark-shadow: #5f390d;
   --on-error: #ffffff;
@@ -46,6 +47,7 @@
     --ink: #e6ebe8;
     --ink-2: #acb3af;
     --ink-3: #8c928f;
+    --island-hull: #000000;
     --mark-light: #e4c98c;
     --mark-shadow: #9e763e;
     --on-error: #101412;
@@ -77,6 +79,7 @@
   --ink: #e6ebe8;
   --ink-2: #acb3af;
   --ink-3: #8c928f;
+  --island-hull: #000000;
   --mark-light: #e4c98c;
   --mark-shadow: #9e763e;
   --on-error: #101412;
@@ -122,13 +125,17 @@
   --icon-ground-top: #202522;
   --icon-ground-bottom: #101412;
   --icon-ground-deep: #0b0e0d;
+  --dur-content-out: 100ms;
   --dur-draw-on: 220ms;
+  --dur-hold: 240ms;
   --dur-land: 180ms;
+  --dur-lead: 60ms;
   --dur-quick: 140ms;
   --dur-reduce-motion-fade: 120ms;
   --dur-snap: 220ms;
   --dur-stamp: 90ms;
   --dur-turn: 280ms;
+  --dur-wind: 120ms;
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --live-attack: 15ms;

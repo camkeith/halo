@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HaloCore
 import HaloPlatform
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -46,8 +47,11 @@ import Testing
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
         #expect(
             Self.titles(menu)
-                == ["Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Parakeet Ultra · On this Mac"]
-                + Self.tail)
+                == [
+                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Record a meeting",
+                    "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
+                    "Parakeet Ultra · On this Mac",
+                ] + Self.tail)
         let content = Content.make(Dictation(), now: Self.now)
         #expect(content.imageName == "halo-menubar-18")
         #expect(content.accessibilityLabel == "Halo")
@@ -59,6 +63,7 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Stop Dictation", "Pause Dictation", "Paste Last Transcript", "Copy Last Transcript",
+                    "Record a meeting", "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
                     "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation, now: Self.now)
@@ -163,6 +168,19 @@ import Testing
         let none = Self.menu(Dictation(), shortcuts: .fixed())
         #expect(none.pasteItem.keyEquivalent == "")
         #expect(none.copyItem.keyEquivalentModifierMask == [])
+    }
+
+    @Test func dialActionsMatchMenuLabels() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        let labels = [
+            menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.recordItem, menu.modeItem,
+            menu.hideItem, menu.insertItem, menu.cancelItem,
+        ].compactMap { $0.accessibilityLabel() }
+        let helps = DialCatalog.all(chord: "Fn").map(\.help)
+        for help in helps {
+            #expect(labels.contains(help))
+            #expect(!help.isEmpty)
+        }
     }
 
     @Test func withoutDictationOnlyTheLayoutShows() {

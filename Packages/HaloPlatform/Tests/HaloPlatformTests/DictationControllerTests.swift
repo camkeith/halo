@@ -41,6 +41,14 @@ struct DictationControllerTests {
 
     // MARK: Signals and states
 
+    @Test func cancelFromMenuEndsTheSession() async {
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        controller.cancelFromMenu()
+        #expect(await eventually { controller.state == .idle || controller.lastOutcome == .cancelled })
+    }
+
     @Test func pushToTalkStatesAndOneSignalPair() async {
         let log = SignalLog(controller.signals())
         rig.speech.holdFinish()
@@ -492,7 +500,7 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
         #expect(
             rig.announcements == [
-                "Listening", "Listening", "Paused", "Text inserted into Notes", "Listening",
+                "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
                 "Couldn't type here. Copied instead.",
             ])
     }
