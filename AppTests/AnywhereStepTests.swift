@@ -234,7 +234,7 @@ import Testing
         let waiting = Harness(step: .anywhere, configure: { $0.listen = true })
         defer { waiting.cleanUp() }
         #expect(waiting.model.state.anywherePhase == .waitingForModel(.notDownloaded))
-        #expect(waiting.model.state.primaryTitle == "Download Models (1.1 GB)")
+        #expect(waiting.model.state.primaryTitle == "Download 2 models (1.1 GB)")
         #expect(waiting.model.state.secondaryButtons == [.skip])
     }
 

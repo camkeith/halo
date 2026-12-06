@@ -41,6 +41,10 @@ struct OnboardingInputs: Equatable {
     /// The chosen device's last known name, for the missing-device line.
     var microphoneName: String?
     var ledger: [LedgerRow] = []
+    /// Tier defaults among the models the registry can download. Empty hides the recommendation line.
+    var recommendedIDs: Set<String> = []
+    /// False when `hw.memsize` could not be read.
+    var memoryKnown = true
     var animateTurn = false
 }
 
@@ -74,6 +78,8 @@ extension OnboardingModel {
             dictationKey: inputs.dictationKey.displayName,
             microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
+            recommendedIDs: inputs.recommendedIDs,
+            memoryKnown: inputs.memoryKnown,
             completion: completion(inputs),
             guideLines: guideLines(inputs),
             animateTurn: inputs.animateTurn

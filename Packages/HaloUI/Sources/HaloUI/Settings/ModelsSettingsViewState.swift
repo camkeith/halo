@@ -41,6 +41,11 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         public var confirmRemove: String
         /// Set when Download replaces a copy already on this Mac.
         public var confirmDownload: String?
+        /// A not-yet-downloaded model. The row is a checkbox and has no download button of its own.
+        public var showsCheckbox: Bool
+        public var checked: Bool
+        /// Role and size for a checkbox row.
+        public var checkDetail: String
 
         public var inUseText: String { "In use" }
     }
@@ -59,6 +64,11 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     public var cleanupRows: [Row]
     public var storageLine: String
     public var storageItems: [StorageItem]
+    /// "Recommended for this Mac." while the not-yet-downloaded checks match the tier. Nil after a change.
+    public var recommendationLine: String?
+    /// The one button under the list. Nil when every model is already installed.
+    public var downloadTitle: String?
+    public var downloadEnabled: Bool
 
     public static let speechTitle = "Speech"
     public static let cleanupTitle = "Cleanup"
@@ -68,7 +78,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public init(
         macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
-        cleanupRows: [Row], storageLine: String, storageItems: [StorageItem]
+        cleanupRows: [Row], storageLine: String, storageItems: [StorageItem], recommendationLine: String?,
+        downloadTitle: String?, downloadEnabled: Bool
     ) {
         self.macLine = macLine
         self.speechChoice = speechChoice
@@ -78,6 +89,9 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.cleanupRows = cleanupRows
         self.storageLine = storageLine
         self.storageItems = storageItems
+        self.recommendationLine = recommendationLine
+        self.downloadTitle = downloadTitle
+        self.downloadEnabled = downloadEnabled
     }
 }
 
@@ -106,10 +120,14 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         public var requiredReason: String?
         public var inUse: Bool
         public var phase: Phase
+        /// The checklist default for this Mac. Ignored once the model is installed.
+        public var recommended: Bool
+        /// The persisted checklist value. Ignored once the model is installed.
+        public var checked: Bool
 
         public init(
             id: String, name: String, kind: Kind, role: String, bytes: Int64, revision: String, hallmark: String,
-            requiredReason: String?, inUse: Bool, phase: Phase
+            requiredReason: String?, inUse: Bool, phase: Phase, recommended: Bool = false, checked: Bool = true
         ) {
             self.id = id
             self.name = name
@@ -121,6 +139,8 @@ public struct ModelsSettingsInput: Sendable, Equatable {
             self.requiredReason = requiredReason
             self.inUse = inUse
             self.phase = phase
+            self.recommended = recommended
+            self.checked = checked
         }
     }
 
@@ -136,11 +156,13 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     public var routedName: String?
     public var appleLanguageNames: [String]
     public var models: [Model]
+    /// False when `hw.memsize` could not be read.
+    public var memoryKnown: Bool
 
     public init(
         chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
         pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
-        appleLanguageNames: [String], models: [Model]
+        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true
     ) {
         self.chip = chip
         self.memoryBytes = memoryBytes
@@ -152,6 +174,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         self.routedName = routedName
         self.appleLanguageNames = appleLanguageNames
         self.models = models
+        self.memoryKnown = memoryKnown
     }
 }
 
@@ -159,6 +182,12 @@ extension ModelsSettingsViewState {
     public static func make(_ input: ModelsSettingsInput) -> ModelsSettingsViewState {
         let rows = input.models.map { row($0, freeBytes: input.freeBytes) }
         let stored = rows.reduce(Int64(0)) { $0 + storedBytes($1, in: input) }
+        let boxes = rows.filter(\.showsCheckbox)
+        let chosen = boxes.filter(\.checked)
+        let checkedIDs = Set(chosen.map(\.id))
+        let recommendedIDs = Set(
+            input.models.filter { model in model.recommended && boxes.contains { $0.id == model.id } }.map(\.id))
+        let matches = checkedIDs == recommendedIDs && (!boxes.isEmpty || input.models.contains(where: \.recommended))
         return ModelsSettingsViewState(
             macLine: "\(input.chip) · \(ByteWords.memory(input.memoryBytes)) memory · "
                 + "\(ByteWords.gigabytes(input.freeBytes)) free",
@@ -169,8 +198,19 @@ extension ModelsSettingsViewState {
             cleanupRows: rows.filter { kind($0.id, in: input) == .cleanup },
             storageLine: "Models on this Mac: \(ByteWords.gigabytes(stored)). "
                 + "\(ByteWords.gigabytes(input.freeBytes)) free.",
-            storageItems: input.models.map { item($0) }
+            storageItems: input.models.map { item($0) },
+            recommendationLine: matches
+                ? (input.memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine) : nil,
+            downloadTitle: boxes.isEmpty
+                ? nil : ModelDownloadCopy.title(count: chosen.count, bytes: chosenBytes(chosen, in: input)),
+            downloadEnabled: !chosen.isEmpty
         )
+    }
+
+    private static func chosenBytes(_ rows: [Row], in input: ModelsSettingsInput) -> Int64 {
+        rows.reduce(0) { total, row in
+            total + (input.models.first { $0.id == row.id }?.bytes ?? 0)
+        }
     }
 
     /// Decimal gigabytes for model and disk figures (1 GB = 1,000,000,000 bytes), and marketed memory.
@@ -216,7 +256,8 @@ extension ModelsSettingsViewState {
     private static func row(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> Row {
         let ready = model.phase == .ready
         let running = isRunning(model.phase)
-        let downloadTitle = downloadTitle(model.phase)
+        let checkbox = showsCheckbox(model.phase)
+        let downloadTitle = checkbox ? nil : downloadTitle(model.phase)
         let removeTitle: String? =
             switch model.phase {
             case .partial: "Discard"
@@ -241,7 +282,10 @@ extension ModelsSettingsViewState {
             removeEnabled: model.requiredReason == nil,
             removeReason: model.requiredReason,
             confirmRemove: confirmRemove(model),
-            confirmDownload: downloadTitle == "Re-download" ? confirmDownload(model) : nil
+            confirmDownload: downloadTitle == "Re-download" ? confirmDownload(model) : nil,
+            showsCheckbox: showsCheckbox(model.phase),
+            checked: model.checked,
+            checkDetail: "\(model.role) · \(ModelDownloadCopy.size(model.bytes))"
         )
     }
 
@@ -280,6 +324,13 @@ extension ModelsSettingsViewState {
         case .partial: "Resume"
         case .ready, .failed: "Re-download"
         case .downloading, .verifying: nil
+        }
+    }
+
+    private static func showsCheckbox(_ phase: ModelsSettingsInput.Phase) -> Bool {
+        switch phase {
+        case .missing, .partial, .failed: true
+        case .downloading, .verifying, .ready: false
         }
     }
 
@@ -339,18 +390,24 @@ public struct ModelsSettingsActions: Sendable {
     public var verify: @MainActor @Sendable (String) -> Void
     public var showInFinder: @MainActor @Sendable (String) -> Void
     public var remove: @MainActor @Sendable (String) -> Void
+    public var toggle: @MainActor @Sendable (String) -> Void
+    public var downloadSelected: @MainActor @Sendable () -> Void
 
     public init(
         setChoice: @escaping @MainActor @Sendable (ModelsSettingsViewState.SpeechChoice) -> Void = { _ in },
         download: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         verify: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         showInFinder: @escaping @MainActor @Sendable (String) -> Void = { _ in },
-        remove: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+        remove: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        toggle: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        downloadSelected: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setChoice = setChoice
         self.download = download
         self.verify = verify
         self.showInFinder = showInFinder
         self.remove = remove
+        self.toggle = toggle
+        self.downloadSelected = downloadSelected
     }
 }

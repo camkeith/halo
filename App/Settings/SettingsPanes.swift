@@ -56,7 +56,8 @@ enum ModelsPaneBuilder {
     static func state(
         settings: DictationSettings, speech: SpeechServiceStatus?, coordinator: ResourceCoordinator?,
         locale: Locale = .current, chip: String = MacFacts.chipName(),
-        memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes()
+        memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes(),
+        choice: DownloadChoice
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
         let routed = speech?.engine(for: settings.language, preferred: pin)
@@ -71,7 +72,8 @@ enum ModelsPaneBuilder {
             languageIsEnglish: settings.language == .en,
             routedName: routed?.displayName,
             appleLanguageNames: names,
-            models: ModelRegistry.all.map { model($0, routed: routed, coordinator: coordinator) }
+            models: ModelRegistry.all.map { model($0, routed: routed, coordinator: coordinator, choice: choice) },
+            memoryKnown: choice.memoryKnown
         )
         return ModelsSettingsViewState.make(input)
     }
@@ -81,7 +83,7 @@ enum ModelsPaneBuilder {
     }
 
     private static func model(
-        _ spec: ModelSpec, routed: SpeechEngineID?, coordinator: ResourceCoordinator?
+        _ spec: ModelSpec, routed: SpeechEngineID?, coordinator: ResourceCoordinator?, choice: DownloadChoice
     ) -> ModelsSettingsInput.Model {
         let phase = phase(spec.id, coordinator: coordinator)
         let engine: SpeechEngineID? =
@@ -106,7 +108,8 @@ enum ModelsPaneBuilder {
         return ModelsSettingsInput.Model(
             id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
             revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
-            inUse: engine != nil && engine == routed, phase: phase)
+            inUse: engine != nil && engine == routed, phase: phase, recommended: choice.recommended.contains(spec.id),
+            checked: choice.contains(spec.id))
     }
 
     private static func phase(_ id: String, coordinator: ResourceCoordinator?) -> ModelsSettingsInput.Phase {

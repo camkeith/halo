@@ -27,6 +27,8 @@ struct OnboardingProgress {
     static let stepKey = "onboarding.step"
     static let skippedKey = "onboarding.skipped"
     static let downloadConsentKey = "onboarding.downloadConsent"
+    /// Present only after the user changes a check. The array is the checked model ids.
+    static let downloadSelectionKey = "onboarding.downloadSelection"
     /// Onboarding model ids the user removed. Consent stays stored; a later launch does not download these again.
     static let removedModelsKey = "onboarding.removedModels"
 
@@ -53,7 +55,22 @@ struct OnboardingProgress {
         nonmutating set { defaults.set(newValue, forKey: Self.downloadConsentKey) }
     }
 
-    /// Onboarding models a confirmed removal took out. Empty until the user removes one. Download Models clears it.
+    /// Nil until the user changes a check. Then the checked model ids, including an empty selection.
+    var downloadSelection: [String]? {
+        get {
+            guard defaults.object(forKey: Self.downloadSelectionKey) != nil else { return nil }
+            return defaults.stringArray(forKey: Self.downloadSelectionKey) ?? []
+        }
+        nonmutating set {
+            if let newValue {
+                defaults.set(newValue, forKey: Self.downloadSelectionKey)
+            } else {
+                defaults.removeObject(forKey: Self.downloadSelectionKey)
+            }
+        }
+    }
+
+    /// Onboarding models a confirmed removal took out. Empty until the user removes one.
     var removedModels: Set<String> {
         get { Set(defaults.stringArray(forKey: Self.removedModelsKey) ?? []) }
         nonmutating set { defaults.set(newValue.sorted(), forKey: Self.removedModelsKey) }

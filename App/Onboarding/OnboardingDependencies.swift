@@ -34,30 +34,33 @@ extension ResourceCoordinator: ModelInstalling {}
         skipped = progress?.removedModels ?? []
     }
 
-    /// Starts the sequence unless one is already running. A model in `skipped` stays out, including one removed
-    /// while `refresh()` was still checking another model. A ready model is left alone (`install` returns nil).
-    func start() {
-        guard task == nil else { return }
-        run(ModelRegistry.onboarding.map(\.id))
+    /// Starts the sequence unless one is already running. `ids` is the checked selection, in registry order.
+    /// A model in `skipped` stays out. A ready model is left alone (`install` returns nil). An empty selection
+    /// does not start.
+    func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
+        guard task == nil, !ids.isEmpty else { return }
+        run(ids)
     }
 
-    /// The user asked for the models again. Clears the removed set and, when a sequence is already running,
-    /// installs those models only after that sequence, so the disk-space checks stay one at a time.
-    func download() {
-        let removed = skipped
-        skipped.removeAll()
+    /// The user asked for these models again. Clears the removed mark for `ids` only. When a sequence is already
+    /// running, those models install after it, so the disk-space checks stay one at a time.
+    func download(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let asked = Set(ids)
+        let returning = skipped.intersection(asked)
+        skipped.subtract(asked)
         storeRemoved()
         guard let running = task else {
-            run(ModelRegistry.onboarding.map(\.id))
+            run(ids)
             return
         }
-        guard !removed.isEmpty else { return }
+        guard !returning.isEmpty else { return }
         pass += 1
         let token = pass
         task = Task { [weak self, installer] in
             await running.value
             guard let self else { return }
-            for id in ModelRegistry.onboarding.map(\.id) where removed.contains(id) {
+            for id in ids where returning.contains(id) {
                 if self.skipped.contains(id) { continue }
                 await installer.install(id)?.value
             }
@@ -71,7 +74,7 @@ extension ResourceCoordinator: ModelInstalling {}
         storeRemoved()
     }
 
-    /// Puts `id` back into the sequence after Try Again. Download Models clears the whole set through `download()`.
+    /// Puts `id` back into the sequence after Try Again.
     func unskip(_ id: ModelSpec.ID) {
         skipped.remove(id)
         storeRemoved()

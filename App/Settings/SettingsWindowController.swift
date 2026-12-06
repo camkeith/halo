@@ -36,6 +36,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
         var downloadModels: @MainActor () -> Void
+        var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
@@ -400,7 +401,8 @@ private struct ModelsHost: View {
     var body: some View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
-                settings: sources.settings, speech: live.speech, coordinator: sources.coordinator),
+                settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
+                choice: sources.downloadChoice),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
@@ -425,7 +427,9 @@ private struct ModelsHost: View {
                     guard id != ModelRegistry.parakeetUltra.id, id != ModelRegistry.s1MiniQ4KM.id else { return }
                     let coordinator = sources.coordinator
                     Task { await coordinator?.remove(id) }
-                }))
+                },
+                toggle: { sources.downloadChoice.toggle($0) },
+                downloadSelected: { sources.downloadModels() }))
     }
 }
 

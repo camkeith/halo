@@ -183,15 +183,35 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         case failed(message: String)
     }
 
-    /// The model id, passed back to `retryModel`.
+    /// The model id, passed back to `retryModel` and `toggleModel`.
     public var id: String
     public var name: String
     public var phase: Phase
+    /// A short job name ("Dictation", "Cleanup"). Empty on rows built before a role was known.
+    public var role: String
+    /// Whether this not-yet-downloaded model is in the checklist selection.
+    public var checked: Bool
 
-    public init(id: String, name: String, phase: Phase) {
+    public init(id: String, name: String, phase: Phase, role: String = "", checked: Bool = true) {
         self.id = id
         self.name = name
         self.phase = phase
+        self.role = role
+        self.checked = checked
+    }
+
+    /// A checkbox row: the model is not downloaded yet, so the list button is its only download control.
+    public var showsCheckbox: Bool {
+        if case .notDownloaded = phase { return true }
+        return false
+    }
+
+    /// Role and size for a checkbox row, in one ink-2 line.
+    public var checkDetail: String? {
+        guard case .notDownloaded(let total) = phase else { return nil }
+        let size = ModelDownloadCopy.size(total)
+        if role.isEmpty { return size }
+        return "\(role) · \(size)"
     }
 
     /// "632.1 MB" (decimal megabytes, one decimal).
@@ -364,6 +384,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
+    /// Ids that stay checked while the recommendation line is showing. Compared with the checkbox rows.
+    public var recommendedIDs: Set<String>
+    /// False when `hw.memsize` could not be read.
+    public var memoryKnown: Bool
     public var completion: [CompletionRow]
     /// The written path to the current step's pane (the Settings guide's lines), empty when none applies.
     public var guideLines: [String]
@@ -391,6 +415,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         dictationKey: String = "Fn",
         microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
+        recommendedIDs: Set<String> = [],
+        memoryKnown: Bool = true,
         completion: [CompletionRow] = [],
         guideLines: [String] = [],
         animateTurn: Bool = false
@@ -415,6 +441,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.dictationKey = dictationKey
         self.microphoneChoice = microphoneChoice
         self.ledger = ledger
+        self.recommendedIDs = recommendedIDs
+        self.memoryKnown = memoryKnown
         self.completion = completion
         self.guideLines = guideLines
         self.animateTurn = animateTurn
@@ -823,6 +851,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .ready, .listening: return true
             default: return false
             }
+        case .downloadModels: return ledgerDownloadEnabled
         default: return true
         }
     }
@@ -881,7 +910,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var primaryTitle: String? {
         switch primaryButton {
         case .holdToTalk: holdToTalkTitle
-        case .downloadModels: pendingDownloadTitle ?? OnboardingButton.downloadModels.title
+        case .downloadModels: selectedDownloadTitle
         default: primaryButton?.title
         }
     }
@@ -898,24 +927,39 @@ public struct OnboardingViewState: Sendable, Equatable {
         return nil
     }
 
-    /// The ledger's one download control after Download Later: "Download Models (1.1 GB)". Nil on Welcome, where
-    /// Get Started is the consent, on Try it when the primary already is that download, and when no model waits for
-    /// consent.
-    public var ledgerDownloadTitle: String? {
-        guard currentStep != .welcome, primaryButton != .downloadModels else { return nil }
-        return pendingDownloadTitle
+    /// "Recommended for this Mac." while the checkbox rows still match the tier. Nil after a check changes.
+    /// When memory could not be read, the same spot says the recommendation is unavailable.
+    public var recommendationLine: String? {
+        let boxes = ledger.filter(\.showsCheckbox)
+        let checked = Set(boxes.filter(\.checked).map(\.id))
+        let recommended = recommendedIDs.intersection(boxes.map(\.id))
+        guard checked == recommended else { return nil }
+        // Fixtures with no checklist and no tier ids do not invent a recommendation.
+        guard !boxes.isEmpty || !recommendedIDs.isEmpty else { return nil }
+        return memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine
     }
 
-    /// "Download Models (1.1 GB)" for the models that wait for consent; nil when none does.
-    private var pendingDownloadTitle: String? {
-        let totals = ledger.compactMap { row -> Int64? in
-            if case .notDownloaded(let total) = row.phase { return total }
-            return nil
+    /// The button under the checklist. Nil when nothing is waiting to be chosen, and on Try it when the primary
+    /// button is already that download. Welcome keeps it under the list; Get Started repeats the same selection.
+    public var ledgerDownloadTitle: String? {
+        guard primaryButton != .downloadModels else { return nil }
+        let boxes = ledger.filter(\.showsCheckbox)
+        guard !boxes.isEmpty else { return nil }
+        return selectedDownloadTitle
+    }
+
+    /// False when the title is "Select a model".
+    public var ledgerDownloadEnabled: Bool {
+        ledger.contains { $0.showsCheckbox && $0.checked }
+    }
+
+    private var selectedDownloadTitle: String {
+        let chosen = ledger.filter { $0.showsCheckbox && $0.checked }
+        let bytes = chosen.reduce(Int64(0)) { total, row in
+            guard case .notDownloaded(let size) = row.phase else { return total }
+            return total + size
         }
-        guard !totals.isEmpty else { return nil }
-        let bytes = totals.reduce(0, +)
-        let size = bytes >= 1_000_000_000 ? String(format: "%.1f GB", Double(bytes) / 1e9) : LedgerRow.megabytes(bytes)
-        return "\(totals.count == 1 ? "Download Model" : "Download Models") (\(size))"
+        return ModelDownloadCopy.title(count: chosen.count, bytes: bytes)
     }
 
     // MARK: Announcements (design.md D14)
@@ -988,8 +1032,10 @@ public struct OnboardingActions: Sendable {
     public var retryModel: @MainActor @Sendable (String) -> Void
     /// Confirmed removal of a downloaded model.
     public var removeModel: @MainActor @Sendable (String) -> Void
-    /// The ledger's Download Models control and Try it's Download Models primary.
+    /// The checklist and Try it's download primary. Downloads only the checked models.
     public var downloadModels: @MainActor @Sendable () -> Void
+    /// The whole checkbox row. Persists the selection.
+    public var toggleModel: @MainActor @Sendable (String) -> Void
     public var setLanguage: @MainActor @Sendable (String) -> Void
     /// The Microphone step's picker: a device UID, or nil for Automatic (add-dictation D12).
     public var setMicrophone: @MainActor @Sendable (String?) -> Void
@@ -1013,6 +1059,7 @@ public struct OnboardingActions: Sendable {
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         removeModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
+        toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
@@ -1033,6 +1080,7 @@ public struct OnboardingActions: Sendable {
         self.retryModel = retryModel
         self.removeModel = removeModel
         self.downloadModels = downloadModels
+        self.toggleModel = toggleModel
         self.setLanguage = setLanguage
         self.setMicrophone = setMicrophone
         self.openTerms = openTerms

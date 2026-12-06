@@ -333,7 +333,8 @@ import Testing
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
-                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval)
+                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval,
+                memoryBytes: 16 * HardwareModelTiers.gibibyte)
             model.windowDidShow()
         }
 
@@ -511,11 +512,31 @@ import Testing
         #expect(!harness.progress.downloadConsent)
         #expect(harness.model.state.currentStep == .microphone)
         let phases = harness.model.state.ledger.map(\.phase)
-        #expect(phases == ModelRegistry.onboarding.map { .notDownloaded(totalBytes: $0.totalBytes) })
+        #expect(phases == ModelRegistry.all.map { .notDownloaded(totalBytes: $0.totalBytes) })
+        #expect(harness.model.state.recommendationLine == "Recommended for this Mac.")
         // The ledger's Download stores consent and starts the same sequence.
         harness.model.actions.downloadModels()
         #expect(harness.progress.downloadConsent)
         #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+    }
+
+    @Test func anUncheckedModelIsLeftOutAndTheLineHides() async {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let ultra = ModelRegistry.parakeetUltra.id
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        #expect(harness.model.state.ledger.first { $0.id == ultra }?.checked == true)
+        #expect(harness.model.state.ledger.first { $0.id == cleanup }?.checked == true)
+        #expect(harness.model.state.recommendationLine == "Recommended for this Mac.")
+        harness.model.actions.toggleModel(cleanup)
+        #expect(harness.model.state.recommendationLine == nil)
+        #expect(harness.model.state.ledgerDownloadTitle == "Download 1 model (632.2 MB)")
+        harness.model.actions.primary()
+        #expect(await eventually { harness.installer.installed == [ultra] })
+        #expect(!harness.installer.installed.contains(cleanup))
+        #expect(harness.progress.downloadSelection == [ultra])
+        let again = DownloadChoice(progress: harness.progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(again.installOrder == [ultra])
     }
 
     /// A confirmed removal deletes that model and shows it as not downloaded, including after consent, and leaves
@@ -540,7 +561,7 @@ import Testing
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
         #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
         #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
-        #expect(harness.model.state.ledger.last?.phase == s1Ready)
+        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready)
         let before = harness.installer.installed.filter { $0 == ultra }.count
         harness.model.actions.downloadModels()
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
@@ -560,7 +581,7 @@ import Testing
         for _ in 0..<30 { await Task.yield() }
         #expect(!harness.installer.installed.contains(s1))
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.s1MiniQ4KM.totalBytes)
-        #expect(harness.model.state.ledger.last?.phase == notDownloaded)
+        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == notDownloaded)
     }
 
     /// A removal is stored with consent still on. The resume that follows `refresh()` leaves that model out, and
@@ -818,7 +839,7 @@ import Testing
         defer { harness.cleanUp() }
         #expect(harness.model.state.tryPhase == .waitingForModel(.notDownloaded))
         #expect(harness.model.state.primaryButton == .downloadModels)
-        #expect(harness.model.state.primaryTitle == "Download Models (1.1 GB)")
+        #expect(harness.model.state.primaryTitle == "Download 2 models (1.1 GB)")
         harness.model.actions.perform(.downloadModels, asPrimary: true)
         #expect(harness.progress.downloadConsent)
         #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })

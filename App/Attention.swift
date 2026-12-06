@@ -9,7 +9,7 @@ import HaloUI
 /// download consent.
 func needsAttention(
     report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness], skipped: Set<OnboardingStep>,
-    downloadConsent: Bool
+    downloadConsent: Bool, selectedModelIDs: [String] = ModelRegistry.onboarding.map(\.id)
 ) -> Bool {
     if report.microphone != .granted { return true }
     if report.scope == .notGranted && !skipped.contains(.typing) { return true }
@@ -17,8 +17,8 @@ func needsAttention(
     let hotkeyNeeded = report.regime == .protectionOverride || report.scope != .full
     if hotkeyNeeded && !report.hotkeyReady && !skipped.contains(.hotkey) { return true }
     guard downloadConsent else { return false }
-    return ModelRegistry.onboarding.contains { spec in
-        switch readiness[spec.id] ?? .missing {
+    return selectedModelIDs.contains { id in
+        switch readiness[id] ?? .missing {
         case .missing, .failed: true
         case .downloading, .verifying, .ready: false
         }

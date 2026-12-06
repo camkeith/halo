@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
+    private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
     private var localStore: LocalStore?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -90,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await coordinator.refresh()
             // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
             // resuming from the bytes kept in staging (D8). A model the user removed stays out.
-            if launch.resumeInstalls { installs.start() }
+            if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
             #if DEBUG
                 // Debug trigger: launch arguments only, so a persisted default never starts a download.
                 let arguments = ProcessInfo.processInfo.arguments
@@ -214,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { MicrophoneCapture() }, installs: installs,
             prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
-            practiceNote: PracticeNote())
+            practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
@@ -298,15 +299,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
                 downloadModels: { [weak self] in
                     guard let self else { return }
-                    // The open onboarding model also clears its removed set and arms Parakeet Ultra's engine poll.
-                    // After Open Halo only the installs object remains, and it still resumes those models in order.
+                    // The open onboarding model also clears a removed model that is checked and arms its engine poll.
+                    // After Open Halo only the installs object remains.
                     if let onboardingModel {
                         onboardingModel.downloadModels()
                         return
                     }
+                    let ids = downloadChoice.installOrder
+                    guard !ids.isEmpty else { return }
                     progress.downloadConsent = true
-                    onboardingInstalls?.download()
+                    onboardingInstalls?.download(ids)
                 },
+                downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: {
@@ -378,7 +382,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         healthMonitor.refresh()
         let attention = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
-            skipped: progress.skipped, downloadConsent: progress.downloadConsent)
+            skipped: progress.skipped, downloadConsent: progress.downloadConsent,
+            selectedModelIDs: downloadChoice.installOrder)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }

@@ -5,23 +5,25 @@ import Testing
     private func model(
         id: String = "speech", name: String = "Parakeet Ultra", kind: ModelsSettingsInput.Kind = .speech,
         role: String = "Dictation", bytes: Int64 = 632_000_000, required: String? = "Halo needs it.",
-        inUse: Bool = true, phase: ModelsSettingsInput.Phase = .ready
+        inUse: Bool = true, phase: ModelsSettingsInput.Phase = .ready, recommended: Bool = false,
+        checked: Bool = true
     ) -> ModelsSettingsInput.Model {
         ModelsSettingsInput.Model(
             id: id, name: name, kind: kind, role: role, bytes: bytes,
             revision: "95eaa59a39d4394f047a4dc5cce480388a60d1b6", hallmark: "on this Mac · SHA-256 315ba01f",
-            requiredReason: required, inUse: inUse, phase: phase)
+            requiredReason: required, inUse: inUse, phase: phase, recommended: recommended, checked: checked)
     }
 
     private func input(
         free: Int64 = 120_000_000_000, choice: ModelsSettingsViewState.SpeechChoice = .automatic,
         pinApplied: Bool = false, english: Bool = true, routed: String? = "Parakeet Ultra",
-        models: [ModelsSettingsInput.Model]
+        models: [ModelsSettingsInput.Model], memoryKnown: Bool = true
     ) -> ModelsSettingsInput {
         ModelsSettingsInput(
             chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: free, choice: choice,
             pinApplied: pinApplied, languageName: english ? "English" : "German", languageIsEnglish: english,
-            routedName: routed, appleLanguageNames: ["English", "German"], models: models)
+            routedName: routed, appleLanguageNames: ["English", "German"], models: models,
+            memoryKnown: memoryKnown)
     }
 
     @Test func memoryIsMarketedAndModelSizesAreDecimal() {
@@ -57,9 +59,46 @@ import Testing
         let missing = model(required: nil, inUse: false, phase: .missing)
         let state = ModelsSettingsViewState.make(input(free: 100_000_000, models: [missing]))
         #expect(state.speechRows[0].fit.contains("Needs"))
-        #expect(state.speechRows[0].downloadTitle == "Download")
+        #expect(state.speechRows[0].showsCheckbox)
+        #expect(state.speechRows[0].downloadTitle == nil)
         #expect(state.speechRows[0].hallmark == nil)
         #expect(state.speechRows[0].confirmDownload == nil)
+        #expect(state.downloadTitle == "Download 1 model (632.0 MB)")
+    }
+
+    @Test func defaultChecksNameTheRecommendationAndAnUncheckedModelDropsOut() {
+        let speech = model(
+            id: "parakeet-ultra-coreml", name: "Parakeet Ultra", bytes: 632_162_964, required: nil, inUse: false,
+            phase: .missing, recommended: true, checked: true)
+        let cleanup = model(
+            id: "s1-mini-q4km", name: "S1-mini", kind: .cleanup, role: "Cleanup", bytes: 484_232_348, required: nil,
+            inUse: false, phase: .missing, recommended: true, checked: true)
+        let matched = ModelsSettingsViewState.make(input(models: [speech, cleanup], memoryKnown: true))
+        #expect(matched.recommendationLine == "Recommended for this Mac.")
+        #expect(matched.downloadTitle == "Download 2 models (1.1 GB)")
+        #expect(matched.downloadEnabled)
+        #expect(matched.speechRows[0].showsCheckbox)
+        #expect(matched.speechRows[0].checked)
+        #expect(matched.speechRows[0].downloadTitle == nil)
+        #expect(matched.cleanupRows[0].checkDetail == "Cleanup · 484.2 MB")
+
+        let cleared = model(
+            id: "s1-mini-q4km", name: "S1-mini", kind: .cleanup, role: "Cleanup", bytes: 484_232_348, required: nil,
+            inUse: false, phase: .missing, recommended: true, checked: false)
+        let changed = ModelsSettingsViewState.make(input(models: [speech, cleared], memoryKnown: true))
+        #expect(changed.recommendationLine == nil)
+        #expect(changed.downloadTitle == "Download 1 model (632.2 MB)")
+        #expect(!changed.cleanupRows[0].checked)
+
+        let empty = ModelsSettingsViewState.make(
+            input(models: [
+                model(
+                    id: "parakeet-ultra-coreml", bytes: 632_162_964, required: nil, inUse: false, phase: .missing,
+                    recommended: true, checked: false)
+            ]))
+        #expect(empty.downloadTitle == "Select a model")
+        #expect(!empty.downloadEnabled)
+        #expect(empty.recommendationLine == nil)
     }
 
     @Test func v2PinOnGermanSaysEnglishOnly() {

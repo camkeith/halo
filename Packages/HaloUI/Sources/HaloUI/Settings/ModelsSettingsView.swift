@@ -16,6 +16,11 @@ public struct ModelsSettingsView: View {
 
     public var body: some View {
         SettingsPane {
+            if let line = state.recommendationLine {
+                Section {
+                    SettingsLine(text: line)
+                }
+            }
             Section {
                 SettingsLine(text: state.macLine)
             }
@@ -41,6 +46,13 @@ public struct ModelsSettingsView: View {
                 Text(S.cleanupTitle)
             } footer: {
                 SettingsLine(text: S.leavesMac)
+            }
+            if let title = state.downloadTitle {
+                Section {
+                    Button(title) { actions.downloadSelected() }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        .disabled(!state.downloadEnabled)
+                }
             }
             Section {
                 SettingsLine(text: state.storageLine)
@@ -75,6 +87,16 @@ private struct ModelRowView: View {
     @Binding var pending: Pending?
 
     var body: some View {
+        if row.showsCheckbox {
+            ModelCheckRow(name: row.name, detail: row.checkDetail, checked: row.checked) {
+                actions.toggle(row.id)
+            }
+        } else {
+            installedBody
+        }
+    }
+
+    private var installedBody: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.name)

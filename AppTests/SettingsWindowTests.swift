@@ -47,6 +47,9 @@ import Testing
             requestMicrophone: {},
             showDiagnostics: {},
             downloadModels: {},
+            downloadChoice: DownloadChoice(
+                progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
+                memoryBytes: 16 * HardwareModelTiers.gibibyte),
             coordinator: nil,
             resetOnboarding: {},
             resetSettings: {},
