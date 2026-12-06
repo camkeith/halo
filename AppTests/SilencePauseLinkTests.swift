@@ -38,8 +38,9 @@ import Testing
 
         let edge = ContinuousClock.now
         receiver.deliver(Array(repeating: 0.2, count: 480))
+        // Sleep returns to the main run loop so the wake can clear isPaused. A yield does not.
         while meter.isPaused, edge.duration(to: .now) < .milliseconds(16) {
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(!meter.isPaused)
         #expect(edge.duration(to: .now) < .milliseconds(16))
