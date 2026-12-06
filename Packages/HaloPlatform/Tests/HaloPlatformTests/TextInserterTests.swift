@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import HaloPlatform
+import Synchronization
 import Testing
 
 @MainActor
@@ -80,6 +81,90 @@ struct TextInserterTests {
         #expect(result.restore == .kept)
         #expect(world.snapshot.restores == 0)
         #expect(world.snapshot.clip != .restored)
+    }
+
+    @Test func escDuringTheAxWriteLeavesTheFieldUnchanged() async {
+        let allowed = Mutex(true)
+        world.holdWrites()
+        let insertion = Task {
+            await inserter().insert(Self.text, into: fakeTarget(.native), proceed: { allowed.withLock { $0 } })
+        }
+        #expect(await eventually { world.writesWaiting == 1 })
+        allowed.withLock { $0 = false }
+        world.releaseWrites()
+        let result = await insertion.value
+        #expect(result.outcome == .cancelled)
+        #expect(world.snapshot.axWrites == 0)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.value.value == "Hi ")
+    }
+
+    @Test func escDuringThePasteWaitDoesNotWrite() async {
+        let allowed = Mutex(true)
+        world.setModifierPoll { allowed.withLock { $0 = false } }
+        world.update { $0.heldPolls = 1 }
+        var landed: [DictationOutcome] = []
+        let result = await inserter().insert(
+            Self.text, into: fakeTarget(.web), onLanded: { landed.append($0) },
+            proceed: { allowed.withLock { $0 } })
+        #expect(result.outcome == .cancelled)
+        #expect(landed.isEmpty)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.axWrites == 0)
+        #expect(world.snapshot.value.value == "Hi ")
+    }
+
+    @Test func aPasteChordAlreadyAwaitedDoesNotPostWhenCancelled() async {
+        let posted = await world.makePoster().postPaste(keyCode: 9, to: 1, proceed: { false })
+        #expect(posted == false)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    /// Esc while the snapshot read is still unfinished resumes it with nil. The paste must not
+    /// run, and the previous clipboard stays where it is.
+    @Test func escWhileTheSnapshotIsUnreadLeavesTheClipboard() async {
+        let snapshotter = FakeSnapshotter(world: world, mode: .slow)
+        defer { snapshotter.release() }
+        let pending = snapshotter.start()
+        pending.cancel()
+        var landed: [DictationOutcome] = []
+        let result = await inserter(snapshotter: snapshotter).insert(
+            Self.text, into: fakeTarget(.web), snapshot: pending, onLanded: { landed.append($0) },
+            proceed: { false })
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .none)
+        #expect(landed.isEmpty)
+        #expect(pending.isCancelled)
+        #expect(world.snapshot.clip == .user)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.restores == 0)
+        #expect(world.snapshot.value.value == "Hi ")
+    }
+
+    /// The promise is written, then Esc wins on the poster queue before the chord. The previous
+    /// clipboard comes back and nothing is posted.
+    @Test func escAfterThePromiseRestoresThePreviousClipboard() async {
+        let checks = Mutex(0)
+        var landed: [DictationOutcome] = []
+        let result = await inserter().insert(
+            Self.text, into: fakeTarget(.web),
+            onLanded: { landed.append($0) },
+            proceed: {
+                checks.withLock { count in
+                    count += 1
+                    // The three checks before writePromise still proceed. The chord's check does not.
+                    return count < 4
+                }
+            })
+        #expect(result.outcome == .cancelled)
+        #expect(result.restore == .restored)
+        #expect(landed.isEmpty)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(world.snapshot.clip == .restored)
+        #expect(world.snapshot.restores == 1)
+        #expect(world.snapshot.value.value == "Hi ")
     }
 
     @Test func axChangedButWrongIsUnverifiedWithoutPaste() async {

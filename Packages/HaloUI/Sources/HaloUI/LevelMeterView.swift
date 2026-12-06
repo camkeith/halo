@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The input level as an instrument scale (design.md D10): 40 ticks, 2 pt wide on a 4 pt pitch, from -60 to
-/// 0 dBFS. Lit ticks are `goldInk`, because the meter shows only while Halo captures (gold means listening); the
-/// highest tick of the last second stays lit. Scale labels in Martian Mono. The timeline pauses once the level
-/// has been below -90 dBFS for 1 s, and the meter steps without easing (also under Reduce Motion).
+/// 0 dBFS. Lit ticks are `goldInk` only while Halo is listening. A level that is not listening, such as the
+/// Dictation settings meter, uses `ink`. The highest tick of the last second stays lit. Scale labels in Martian
+/// Mono. The timeline pauses once the level has been below -90 dBFS for 1 s, and the meter steps without easing
+/// (also under Reduce Motion).
 public struct LevelMeterView: View {
     nonisolated public static let tickCount = 40
     nonisolated public static let floorDBFS = -60.0
@@ -16,6 +17,7 @@ public struct LevelMeterView: View {
     private static let height = tickHeight + labelGap + HaloTokens.Typography.monoMeta.lineHeight
 
     private let level: Double
+    private let listening: Bool
 
     @State private var peak = -Double.infinity
     @State private var peakAt = Date.distantPast
@@ -24,10 +26,16 @@ public struct LevelMeterView: View {
     @State private var spokenValue: String
     @State private var spokenAt = Date.distantPast
 
-    /// `level` in dBFS; anything at or below -60 lights nothing.
-    public init(level: Double) {
+    /// `level` in dBFS; anything at or below -60 lights nothing. `listening` paints lit ticks in gold.
+    public init(level: Double, listening: Bool) {
         self.level = level
+        self.listening = listening
         _spokenValue = State(initialValue: Self.accessibilityValue(for: level))
+    }
+
+    /// Gold while Halo is listening, otherwise ink. Settings uses ink so the pane stays free of gold.
+    nonisolated public static func litColor(listening: Bool) -> ColorToken {
+        listening ? HaloTokens.Color.goldInk : HaloTokens.Color.ink
     }
 
     /// The level rounded to 5 dB, as VoiceOver reads it: -18.4 dBFS is "-20 dB".
@@ -88,7 +96,7 @@ public struct LevelMeterView: View {
     private func draw(in canvas: inout GraphicsContext, now: Date) {
         let lit = Self.litTicks(for: level)
         let peakTick = now.timeIntervalSince(peakAt) <= 1 ? Self.litTicks(for: peak) - 1 : -1
-        let litColor = HaloTokens.Color.goldInk.color
+        let litColor = Self.litColor(listening: listening).color
         let unlitColor = HaloTokens.Color.rule.color
         for index in 0..<Self.tickCount {
             let rect = CGRect(x: CGFloat(index) * Self.pitch, y: 0, width: Self.tickWidth, height: Self.tickHeight)

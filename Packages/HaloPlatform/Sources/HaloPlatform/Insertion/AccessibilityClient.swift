@@ -68,8 +68,10 @@ public struct TextState: Sendable, Equatable {
 public protocol AccessibilityClient: Sendable {
     /// The focused element of the app with this pid, read from the app's element.
     func focusedTarget(pid: pid_t) async -> FocusRead
-    /// Sets `kAXSelectedTextAttribute`; false when the call failed or the token is unknown.
-    func write(_ text: String, to token: ElementToken) async -> Bool
+    /// Sets `kAXSelectedTextAttribute` when `proceed` is still true. False when it is not, the call
+    /// failed, or the token is unknown. The AX queue reads `proceed` before it sets the attribute,
+    /// so a cancel that arrives while this call is already awaited does not write.
+    func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool
     /// The element's string value and caret; nil when it exposes no readable string value.
     func readBack(token: ElementToken) async -> TextState?
     /// Reads the app element's `AXRole` once, which makes Chromium and Electron build their
@@ -119,7 +121,10 @@ public actor LiveAccessibilityClient: AccessibilityClient {
                 hasWebAreaAncestor: hasWebAreaAncestor(element)))
     }
 
-    public func write(_ text: String, to token: ElementToken) -> Bool {
+    public func write(
+        _ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool = { true }
+    ) -> Bool {
+        guard proceed() else { return false }
         guard let element = element(for: token) else { return false }
         return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }

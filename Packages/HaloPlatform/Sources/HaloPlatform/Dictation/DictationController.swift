@@ -217,6 +217,9 @@ public struct InputEnvironment: Sendable, Equatable {
         var pauses = 0
         /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
         var cancelled = false
+        /// Read from the AX queue and the poster queue. False as soon as Esc cancels, including
+        /// while an insert is already awaited, so that call does not write.
+        let insertionAllowed = OSAllocatedUnfairLock(initialState: true)
         /// Its result goes through the insertion queue, which logs the done line.
         var delivering = false
         var appName: String?
@@ -751,6 +754,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func cancelKeepingTranscript(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
         session.cancelled = true
+        session.insertionAllowed.withLock { $0 = false }
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()
         stopCapture(session, tail: false)
@@ -839,9 +843,11 @@ public struct InputEnvironment: Sendable, Equatable {
                         outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
                     } else {
                         session.appName = now.app.name
-                        let inserted = await inserter.insert(words, into: now, snapshot: session.snapshot) {
-                            landed(session, outcome: $0)
-                        }
+                        let allowed = session.insertionAllowed
+                        let inserted = await inserter.insert(
+                            words, into: now, snapshot: session.snapshot,
+                            onLanded: { landed(session, outcome: $0) },
+                            proceed: { allowed.withLock { $0 } })
                         insertion = inserted
                         outcome = inserted.outcome
                     }
@@ -851,9 +857,15 @@ public struct InputEnvironment: Sendable, Equatable {
             }
         }
         if insertion == nil { session.snapshot?.cancel() }
-        // A late Esc must not relabel an insertion that already landed as cancelled.
-        // A cancel that skipped insertion still flags the kept transcript.
-        if session.cancelled, insertion == nil {
+        // A late Esc must not relabel an insertion that already landed. A cancel that never wrote,
+        // including one that arrived inside the AX or paste call, still flags the kept transcript.
+        let insertedWords: Bool
+        if case .inserted = insertion?.outcome {
+            insertedWords = true
+        } else {
+            insertedWords = false
+        }
+        if session.cancelled, !insertedWords {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
                     text: current.text, language: current.language, time: current.time, cancelled: true)

@@ -58,7 +58,7 @@ struct TryItStepBody: View {
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
-                LevelMeterView(level: level)
+                LevelMeterView(level: level, listening: true)
                 if handsFree {
                     Text("Click the button or press Return to stop. Esc cancels.")
                         .haloTextStyle(HaloTokens.Typography.callout)

@@ -212,6 +212,32 @@ struct DictationControllerTests {
         #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
     }
 
+    @Test func escWhileTheAxWriteIsAwaitedDoesNotInsert() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.holdFinish()
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(\.isFinalizing))
+        #expect(await eventually { rig.speech.count("finishStart") == 1 })
+        rig.world.holdWrites()
+        rig.speech.releaseFinish()
+        #expect(await eventually { rig.world.writesWaiting == 1 })
+        rig.escape()
+        #expect(controller.state == .idle)
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled] })
+        rig.world.releaseWrites()
+        #expect(await eventually { controller.lastTranscript?.cancelled == true })
+        #expect(controller.lastTranscript?.text == "hello there")
+        #expect(controller.lastOutcome == .cancelled)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.axWrites == 0)
+        #expect(rig.world.snapshot.clip == .user)
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(log.settled.map(\.outcome) == [.cancelled])
+    }
+
     @Test func escAtOneHundredMillisecondsKeepsNothing() async {
         controller.startListening()
         controller.shortcutPressed(.toggleDictation)

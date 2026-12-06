@@ -1,7 +1,9 @@
 import HaloCore
 
 /// A Parakeet session (add-speech-service D5): buffers up to 15 s for one batch pass at the end, and promotes itself
-/// to a sliding-window session when the audio grows past that. Apple sessions do not use this type (D8).
+/// to a sliding-window session when the audio grows past that. Sliding appends and `finish()` both run through
+/// `AneScheduler` as `jobKind`, so dictation and always-on can share one runner without overlapping a model call.
+/// Apple sessions do not use this type (D8).
 actor DictationSession: TranscriptionSession {
     /// Equals FluidAudio's `ASRConstants.maxModelSamples` (15 s at 16 kHz): the batch path's single encoder window.
     static let batchLimitSamples = 240_000
@@ -10,7 +12,8 @@ actor DictationSession: TranscriptionSession {
     private let scheduler: AneScheduler
     private let engine: SpeechEngineID
     private let language: DictationLanguage
-    /// Dictation finals use `.dictationFinal`; always-on hops and stretch finals use `.alwaysOnLive` (D32).
+    /// Dictation finals and dictation sliding appends use `.dictationFinal`. Always-on hops, including each
+    /// sliding append, and the stretch final use `.alwaysOnLive` (D32).
     private let jobKind: AneJobKind
     private let rewarm: @Sendable () async -> Void
     private var buffer: [Float] = []
@@ -35,7 +38,9 @@ actor DictationSession: TranscriptionSession {
         guard failure == nil else { return }
         do {
             if let sliding {
-                try await sliding.append(samples)
+                // streamAudio runs the encoder. It has to take the scheduler slot, or a dictation final
+                // on the same runner overlaps it.
+                try await scheduler.run(jobKind, engine: engine) { try await sliding.append(samples) }
             } else if buffer.count + samples.count <= Self.batchLimitSamples {
                 buffer += samples
                 await rewarm()
@@ -44,8 +49,10 @@ actor DictationSession: TranscriptionSession {
                 sliding = session
                 let buffered = buffer
                 buffer = []
-                if !buffered.isEmpty { try await session.append(buffered) }
-                try await session.append(samples)
+                try await scheduler.run(jobKind, engine: engine) {
+                    if !buffered.isEmpty { try await session.append(buffered) }
+                    try await session.append(samples)
+                }
             }
         } catch {
             failure = error

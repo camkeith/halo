@@ -71,10 +71,17 @@ final class World: AccessibilityClient {
         var heldPolls = 0
         var flagCalls = 0
         var flagCallsAtFirstPost: Int?
+        var onModifierPoll: (@Sendable () -> Void)?
+    }
+
+    private struct WriteHold: Sendable {
+        var held = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
     }
 
     let clock = FakeClock()
     let state = Mutex(State())
+    private let writeHold = Mutex(WriteHold())
 
     func update<T: Sendable>(_ body: (inout State) -> T) -> T { state.withLock { body(&$0) } }
     var snapshot: State { state.withLock { $0 } }
@@ -84,7 +91,9 @@ final class World: AccessibilityClient {
     func makePoster() -> KeyPoster {
         KeyPoster(
             flags: { [self] in
-                update { state in
+                let poll = state.withLock { $0.onModifierPoll }
+                poll?()
+                return update { state in
                     state.flagCalls += 1
                     return state.flagCalls <= state.heldPolls ? .maskAlternate : []
                 }
@@ -119,7 +128,31 @@ final class World: AccessibilityClient {
 
     func focusedTarget(pid: pid_t) async -> FocusRead { .unreadable }
 
-    func write(_ text: String, to token: ElementToken) async -> Bool {
+    /// The next `write` waits until `releaseWrites()`, so a test can cancel while the call is awaited.
+    func holdWrites() { writeHold.withLock { $0.held = true } }
+    var writesWaiting: Int { writeHold.withLock { $0.waiting.count } }
+
+    func releaseWrites() {
+        let waiting = writeHold.withLock { hold -> [CheckedContinuation<Void, Never>] in
+            hold.held = false
+            defer { hold.waiting = [] }
+            return hold.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    func setModifierPoll(_ poll: (@Sendable () -> Void)?) { state.withLock { $0.onModifierPoll = poll } }
+
+    func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let held = writeHold.withLock { hold -> Bool in
+                guard hold.held else { return false }
+                hold.waiting.append(continuation)
+                return true
+            }
+            if !held { continuation.resume() }
+        }
+        guard proceed() else { return false }
         update { state in
             state.axWrites += 1
             switch state.writeLanding {

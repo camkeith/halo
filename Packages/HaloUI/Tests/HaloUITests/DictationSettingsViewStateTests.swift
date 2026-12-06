@@ -232,6 +232,9 @@ import Testing
         #expect(automatic.otherDevices.map(\.id) == ["krisp"])
         #expect(automatic.microphoneLine == nil)
         #expect(automatic.showsMeter)
+        #expect(!automatic.meterListens)
+        #expect(LevelMeterView.litColor(listening: automatic.meterListens) == HaloTokens.Color.ink)
+        #expect(LevelMeterView.litColor(listening: true) == HaloTokens.Color.goldInk)
         #expect(
             state {
                 $0.devices = devices
