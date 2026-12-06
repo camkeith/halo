@@ -1,0 +1,359 @@
+# Spec Delta: library-navigation
+
+## Purpose
+
+The main window's information architecture: which sections exist and when they appear, how the keyboard reaches them, how a collection is viewed (Timeline, List, Calendar) through the shared Lens, how an item opens and who may supply its view, the load and empty states, keyboard and VoiceOver access, the command palette and quick switcher, the shortcut collision check, and the whole-window chrome and snapshots.
+
+## ADDED Requirements
+
+### Requirement: Section registry and visibility
+
+The sidebar SHALL list sections in this fixed order: Home, Ask, Notes, Meetings, Dictations, People, Graph, Action items, Inbox; then a Library group with Folders, Tags and Trash; then Sources. A section SHALL be drawn only when the registry marks it shipped. The shipping registry for this change SHALL contain exactly Home and Dictations. There SHALL be no Timeline section.
+
+#### Scenario: Shipping sidebar
+- **WHEN** the main window is built with the shipping registry
+- **THEN** the sidebar shows Home and Dictations, in that order, and no Ask, Notes, Meetings, People, Graph, Action items, Inbox, Library or Sources row
+
+#### Scenario: Fixture registry with notes
+- **WHEN** the window is built with a registry containing Home, Notes, Dictations, Folders, Tags and Trash
+- **THEN** the sidebar shows Home, Notes, Dictations, then a Library group with Folders, Tags and Trash
+
+### Requirement: Visible kinds
+
+Home, search, the palette and the switcher SHALL show only items whose kind belongs to a visible section. Home SHALL be hidden when no item kind is visible.
+
+#### Scenario: Hidden kind does not leak
+- **WHEN** the store holds a note and the shipping registry is used
+- **THEN** Home, search results, palette results and the switcher contain no note
+
+#### Scenario: No visible kind
+- **WHEN** the registry contains Home and no section with an item kind
+- **THEN** the sidebar shows no Home row
+
+### Requirement: Controls follow the registry
+
+A control that cannot act on any visible kind SHALL be omitted rather than shown disabled. Disabled controls SHALL be used only for transient states.
+
+#### Scenario: Shipping build controls
+- **WHEN** the window is built with the shipping registry
+- **THEN** there is no Organize menu, no Move to Folder, Tags or Move to Trash entry in any context menu, no Folder or Tags column in List, no Lens tag control, and no Home kinds menu
+
+#### Scenario: Search Everything only when wider
+- **WHEN** a search in Dictations returns nothing with the shipping registry
+- **THEN** no Search Everything action is shown, because Home covers the same kinds
+
+### Requirement: Section shortcuts by position
+
+Command-1 to Command-9 SHALL select the visible primary sections by their position in the fixed order. Library and Sources rows SHALL have no digit. Each shortcut SHALL appear in the View menu and in the row's help tag, and never as text inside the row.
+
+#### Scenario: Shipping digits
+- **WHEN** the View menu is built with the shipping registry
+- **THEN** Command-1 selects Home, Command-2 selects Dictations, and Command-3 to Command-9 are not bound
+
+#### Scenario: All sections shipped
+- **WHEN** the registry contains all nine primary sections
+- **THEN** Command-1 is Home and Command-9 is Inbox, in the synthesis 5.5 order
+
+#### Scenario: Window closed
+- **WHEN** the main window is closed and the user chooses Home from the View menu
+- **THEN** the main window opens with Home selected
+
+### Requirement: Sidebar footer
+
+The sidebar SHALL end with a footer row showing the installed dictation model's display name in Martian Mono and the line "On this Mac". Activating the footer SHALL open Settings on the Models pane. With no speech model installed, the footer SHALL read "Download a speech model" and open the same pane.
+
+#### Scenario: Model installed
+- **WHEN** Parakeet Ultra is installed
+- **THEN** the footer shows "Parakeet Ultra" and "On this Mac", and activating it opens Settings on Models
+
+#### Scenario: No model
+- **WHEN** no speech model is installed
+- **THEN** the footer reads "Download a speech model" and activating it opens Settings on Models
+
+### Requirement: Library load states
+
+The window SHALL distinguish loading, ready and unavailable. While loading it SHALL draw nothing for 300 ms and skeleton rows after that. When the store cannot be opened or read, it SHALL show "Couldn't open your library", the sentence "Your dictations are still on this Mac." (naming the visible kinds), and one action, Try Again, which re-opens the store and reloads. The library-empty copy SHALL be shown only after a load that succeeded with no items.
+
+#### Scenario: Store error
+- **WHEN** the store open or a list read fails with a storage error
+- **THEN** the window shows "Couldn't open your library" with Try Again, and never "No dictations yet"
+
+#### Scenario: Try Again
+- **WHEN** Try Again is chosen and the store now opens
+- **THEN** the library loads and shows its rows
+
+### Requirement: Empty states
+
+Empty-state copy SHALL name only visible kinds. Home and Dictations SHALL each offer one action, "Dictation Settings…", which opens Settings on the Dictation tab. The Dictations sentence SHALL name the configured dictation key.
+
+#### Scenario: Shipping Home empty
+- **WHEN** Home is empty with the shipping registry
+- **THEN** the sentence reads "Dictations you make on this Mac appear here." and mentions neither meetings nor notes
+
+#### Scenario: Configured key
+- **WHEN** the dictation key is Right Option and Dictations is empty
+- **THEN** the sentence names Right Option rather than Fn
+
+### Requirement: Detail navigation stack
+
+The detail column SHALL be a navigation stack whose root is the selected section's collection at full width. Opening an item with Return or a double click SHALL push the item. The toolbar back button and the View menu item Back (Command-[) SHALL return to the collection with the same selection and scroll position. Back SHALL be disabled at the root.
+
+#### Scenario: Push and back
+- **WHEN** an item is opened and View › Back is chosen with Command-[
+- **THEN** the collection shows again at full width with the same item selected
+
+#### Scenario: Back at the root
+- **WHEN** no item is pushed
+- **THEN** the Back menu item is disabled
+
+### Requirement: Owner views
+
+The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection; while it does, the view-mode picker and the Lens bar SHALL be hidden, the toolbar search field SHALL stay, and an active query SHALL show the shared search results.
+
+#### Scenario: Owner item view wins
+- **WHEN** the App returns its own view for a dictation item
+- **THEN** that view is shown instead of the read-only item view
+
+#### Scenario: Owner section root
+- **WHEN** the App returns a view for the Dictations section root
+- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field shows the search results
+
+### Requirement: Read-only dictation view
+
+When the App returns no item view for a dictation, the window SHALL show a read-only view with the preview as title, a metadata line (kind, date and time), the cleaned text (or the raw text when there is none) in the human reading style inside the 680 pt measure, leading-aligned and selectable, and a Copy button. Notes and meetings SHALL have no built-in item view.
+
+#### Scenario: Open a dictation
+- **WHEN** a dictation is selected in Timeline and Return is pressed
+- **THEN** the detail shows that dictation's cleaned text, or its raw text when no cleaned text exists, and the toolbar shows a back button
+
+### Requirement: Dictation previews
+
+A dictation row SHALL be titled with the first line of its cleaned text, or its raw text when there is none, trimmed and cut to 120 characters, in Timeline, List, Calendar cells, search results and the item view. The library row query SHALL still select no transcript text; previews SHALL be read separately for the rows shown.
+
+#### Scenario: Distinct rows
+- **WHEN** two dictations with different text are shown on Home
+- **THEN** their rows have different titles, each the start of its own text
+
+### Requirement: Copy dictations
+
+Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their text (cleaned, else raw) joined by one blank line, in row order, to the general pasteboard as a normal copy. The rows SHALL confirm by motion and SHALL NOT show a toast.
+
+#### Scenario: Copy two rows
+- **WHEN** two dictation rows are selected in Timeline and Command-C is pressed
+- **THEN** the pasteboard holds both texts in row order separated by a blank line
+
+### Requirement: View modes per section
+
+Each section SHALL offer only the view modes that apply to it: Home offers Timeline, List and Calendar; Notes and Dictations offer Timeline and List; a folder, a tag and Trash offer List. The toolbar picker SHALL be hidden when a section has one mode. Board and Graph SHALL NOT appear in the picker or the View menu in this change.
+
+#### Scenario: Home modes
+- **WHEN** Home is selected
+- **THEN** the picker shows Timeline, List and Calendar and no Board or Graph
+
+### Requirement: View mode chords and memory
+
+Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. The last mode SHALL be remembered per section. The default SHALL be Timeline where it applies, otherwise List.
+
+#### Scenario: Remembered mode
+- **WHEN** Home is switched to Calendar, the user goes to Dictations and back to Home
+- **THEN** Home shows Calendar and Dictations shows its own last mode
+
+#### Scenario: Not applicable
+- **WHEN** Dictations is selected
+- **THEN** the picker shows Timeline and List, and the View menu item "as Calendar" is disabled
+
+#### Scenario: Single mode
+- **WHEN** Trash is selected in a fixture registry
+- **THEN** no view-mode picker is shown
+
+### Requirement: Timeline day ledger
+
+Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the date in Martian Mono. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle, the title, and a second line with the kind; while a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
+
+#### Scenario: Daylight-saving day
+- **WHEN** items are created at 00:30 and 23:30 local time on 2026-11-01 in America/New_York
+- **THEN** both items are under the same day header
+
+#### Scenario: Search rows carry the excerpt
+- **WHEN** the query is `pricing` in Home Timeline
+- **THEN** each hit row's second line is its excerpt with "pricing" marked
+
+### Requirement: Shared Lens
+
+The Lens SHALL be one window-wide value of range, tags and query. Its range and tags SHALL filter Timeline, List, Calendar and search results in every section. Kinds SHALL be chosen per section, and Home SHALL offer "All kinds" as its default when two or more kinds are visible. The range menu SHALL offer All time, Today, This week, This month and Custom…; Custom… SHALL open a popover with From and To dates, an inline error when To is before From, and Cancel and Apply.
+
+#### Scenario: Shared range
+- **WHEN** the Lens range is set to This week in Timeline and the mode is switched to Calendar
+- **THEN** Calendar shows that week and the Lens range is unchanged
+
+#### Scenario: Range in List
+- **WHEN** the Lens range is Today and the mode is switched to List
+- **THEN** List shows only today's items and the Lens bar shows the range
+
+#### Scenario: Kinds per section
+- **WHEN** Home's kinds are set to dictations only in a fixture registry with notes, and the user goes to another section and back
+- **THEN** Home still shows dictations only, and the other section's kinds were not changed
+
+#### Scenario: Tag in the Lens
+- **WHEN** the Lens holds the tag `project`
+- **THEN** Timeline shows only notes tagged `project` or a descendant such as `project/halo`
+
+#### Scenario: Filtered empty
+- **WHEN** the library has items and the Lens range is a day with none
+- **THEN** the collection shows "Nothing in this range", a sentence naming the day, and one action Show All Time, and not the library-empty copy
+
+#### Scenario: Custom range error
+- **WHEN** Custom… is opened and To is set before From
+- **THEN** the popover shows "The end date is before the start date." and Apply is disabled
+
+### Requirement: List mode
+
+List SHALL be a sortable table with the columns Title, Kind and Created, plus Folder and Tags when Notes is visible, sortable by Title and Created, with multiple selection. When Notes is visible, note actions (Move to Folder, Tags, Move to Trash) SHALL be disabled for a selection that holds no note.
+
+#### Scenario: Sort by created
+- **WHEN** the Created column is sorted ascending
+- **THEN** the oldest item is first
+
+#### Scenario: Dictation selection
+- **WHEN** Notes is visible and only dictations are selected
+- **THEN** Move to Folder, Tags and Move to Trash are disabled and Copy is enabled
+
+### Requirement: Calendar Week and Month
+
+Calendar SHALL show the Lens range as a week of seven columns or a month of six rows of seven days, starting on the calendar's first weekday, with Today, Previous and Next controls. A month day cell SHALL list at most three items and then "+N more". Choosing "+N more" or a day number SHALL switch to Timeline with the Lens range set to that day. Navigating SHALL set the Lens range to the visible period.
+
+#### Scenario: Month grid shape
+- **WHEN** December 2026 is shown with Sunday as the first weekday
+- **THEN** the grid has 42 days starting Sunday 2026-11-29
+
+#### Scenario: Monday start
+- **WHEN** the calendar's first weekday is Monday and the week containing 2026-12-06 is shown
+- **THEN** the columns run from Monday 2026-11-30 to Sunday 2026-12-06
+
+#### Scenario: Overflow
+- **WHEN** a day holds five items in Month
+- **THEN** the cell lists three and "+2 more", and choosing it shows Timeline with the Lens range set to that day
+
+### Requirement: Calendar keyboard
+
+Calendar day cells SHALL be focusable; arrow keys SHALL move the focused day and Return SHALL open it in Timeline. Command-Left and Command-Right SHALL NOT be bound in this change; the palette SHALL offer Previous Period, Next Period and Today.
+
+#### Scenario: Arrow keys
+- **WHEN** Thursday 2026-12-31 is focused in Month and Right Arrow is pressed
+- **THEN** Friday 2027-01-01 is focused and the Lens range is January 2027
+
+### Requirement: Keyboard and VoiceOver
+
+Each Timeline and List row SHALL be one accessibility element labeled with its time, title or preview, and kind. Each Calendar day cell SHALL be one element labeled with its date and item count. Search excerpt matches SHALL carry an accessibility attribute so VoiceOver can announce them. Every collection action SHALL be reachable from the keyboard.
+
+#### Scenario: Row label
+- **WHEN** VoiceOver reads a dictation row made at 15:42 with the preview "Send the pricing deck"
+- **THEN** it reads one element "3:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale
+
+#### Scenario: Day cell label
+- **WHEN** VoiceOver reads the cell for Friday 4 December holding three dictations
+- **THEN** it reads one element "Friday 4 December, 3 dictations"
+
+### Requirement: Command palette contents
+
+Command-K SHALL open an overlay that lists the commands available now (go to each visible section, the applicable view modes, Search Library, the Calendar period commands in Calendar, Open Settings, Halo Diagnostics, and Show Trash and New Folder when Notes is visible), then item titles of visible kinds other than dictations, then "Search for '<text>'".
+
+#### Scenario: Run a command
+- **WHEN** the palette is open, "dict" is typed and Return is pressed
+- **THEN** the Dictations section is selected and the palette is closed
+
+#### Scenario: No unavailable command
+- **WHEN** the palette is opened with the shipping registry
+- **THEN** it lists no Ask, Notes, Meetings, Board, Graph, Show Trash or New Folder command
+
+#### Scenario: Search hand-off
+- **WHEN** "pricing" is typed and the last row is chosen
+- **THEN** the toolbar search field holds "pricing" and the results are shown
+
+### Requirement: Transcript commands in the palette
+
+The palette SHALL list Copy Last Transcript only while a last transcript exists, with a hint showing the user's recorded chord, and SHALL NOT list Paste Last Transcript.
+
+#### Scenario: No last transcript
+- **WHEN** no last transcript is stored and the palette is opened
+- **THEN** it lists no Copy Last Transcript command
+
+### Requirement: Overlay behavior
+
+In the overlay, Up and Down SHALL move, Return SHALL run, and Escape SHALL close and return focus, while the overlay's text field has focus. The overlay SHALL use an opaque surface fill, the popover radius and shadow, and no glass. Under Reduce Motion it SHALL appear and disappear as an opacity change only.
+
+#### Scenario: Arrow keys in the field
+- **WHEN** the overlay's field has focus and Down Arrow is pressed twice
+- **THEN** the third row is selected
+
+#### Scenario: Escape
+- **WHEN** the overlay is open and Escape is pressed
+- **THEN** it closes and focus returns to the view that had it
+
+#### Scenario: Reduce Motion
+- **WHEN** Reduce Motion is on and the palette opens
+- **THEN** it fades in over 120 ms with no movement
+
+### Requirement: Quick switcher
+
+When Notes is visible, Command-O SHALL open the overlay in switcher mode, listing notes, folders and tags ranked by the title matcher, and Return SHALL open the chosen one. With the shipping registry, there SHALL be no Open Quickly menu item and Command-O SHALL be unbound.
+
+#### Scenario: Shipping build
+- **WHEN** the main menu is built with the shipping registry
+- **THEN** no item has the key equivalent Command-O
+
+#### Scenario: Ranking
+- **WHEN** the titles are "Q1 planning", "Quarterly plan" and "Plan" and the query is "plan"
+- **THEN** the order is "Plan", "Q1 planning", "Quarterly plan"
+
+### Requirement: Move to Trash and text editing
+
+When Notes is visible, the Move to Trash menu item (Command-Delete) SHALL be disabled while a text field or text view in the key window is first responder or the overlay is open, so Command-Delete edits the text.
+
+#### Scenario: Search field focused
+- **WHEN** a note is selected and the toolbar search field is being edited
+- **THEN** Move to Trash is disabled and the selected note stays out of Trash after Command-Delete
+
+### Requirement: Shortcut collision check
+
+A single shortcut table SHALL list every in-app chord and every Halo global hotkey default with its status (bound, reserved, system, global) and owner, including the reserved chords of later changes. A test SHALL fail when two menu items share a chord, when a reserved or global chord is bound by any menu item, or when a bound menu chord in the table has no menu item.
+
+#### Scenario: Reserved rows
+- **WHEN** the shortcut table is read
+- **THEN** Control-Command-G, Command-Left, Command-Right, Command-Plus and Command-Minus are reserved for add-time-views, Option-Command-4 and Option-Command-5 are reserved, and the synthesis 5.5 chords of later changes are reserved with their owners
+
+#### Scenario: Reserved chord bound
+- **WHEN** a menu item is given Control-Command-G
+- **THEN** the collision test fails, naming the chord and its owner add-time-views
+
+#### Scenario: Global rows
+- **WHEN** the shortcut table is compared with HaloPlatform's dictation defaults
+- **THEN** its global rows are Control-Shift-Space, Control-Command-V and Control-Command-C for add-dictation and Option-Command-R for add-meeting-capture, equal to those defaults
+
+#### Scenario: Global chord bound
+- **WHEN** a menu item is given Control-Command-V
+- **THEN** the collision test fails, naming Paste Last Transcript
+
+#### Scenario: Clean build
+- **WHEN** the collision test runs on the shipping menu and on the fixture menu with Notes
+- **THEN** it passes
+
+### Requirement: Recorded dictation shortcuts
+
+Recording a dictation shortcut equal to a bound or reserved in-app chord SHALL be refused with "Halo uses this shortcut for <meaning>."
+
+#### Scenario: Recording an in-app chord
+- **WHEN** the user records Command-K for Toggle dictation
+- **THEN** the recorder refuses it with "Halo uses this shortcut for Command Palette."
+
+### Requirement: Window chrome and snapshots
+
+Every new column view SHALL own one scroll view that fills the column, SHALL paint `ground` under the floating sidebar and the toolbar, and SHALL keep its content inside the safe area with the content inset. No new view SHALL use titlebar-separator, toolbar-background or custom blur code. Each new screen, sheet and state SHALL be registered in the Debug window snapshot list with fixed fixture data and rendered in light and dark, including the shipping registry's screens.
+
+#### Scenario: Timeline chrome
+- **WHEN** the chrome capture test renders Home in Timeline in light and dark
+- **THEN** the toolbar region matches the detail ground with no band
+
+#### Scenario: Snapshot list
+- **WHEN** the snapshot list is read
+- **THEN** it contains an entry for each library screen named in design.md D15
