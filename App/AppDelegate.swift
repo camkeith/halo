@@ -145,8 +145,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             #if DEBUG
                 try await seedStoreIfRequested(store)
             #endif
+            await refreshLibrary()
         } catch {
             // LocalStore.open logs the case name.
+        }
+    }
+
+    /// Loads the library list when a store is open. A test host and a snapshot run have no store, so the window
+    /// keeps the empty snapshot and the real library is never opened.
+    private func refreshLibrary() async {
+        guard let store = localStore else { return }
+        let snapshot: LibrarySnapshot
+        do {
+            snapshot = LibrarySnapshot(
+                meetings: try await Self.libraryItems(store, .meeting),
+                notes: try await Self.libraryItems(store, .note),
+                dictations: try await Self.libraryItems(store, .dictation)
+            )
+        } catch StoreError.notOpen {
+            return
+        } catch {
+            HaloLog.store.notice("library list failed")
+            return
+        }
+        mainWindowController?.apply(snapshot)
+    }
+
+    private static func libraryItems(_ store: LocalStore, _ scope: SearchScope) async throws -> [HaloUI.LibraryItem] {
+        try await store.libraryRows(scope).map { row in
+            HaloUI.LibraryItem(id: row.id, title: row.title, createdAt: row.createdAt)
         }
     }
 
@@ -409,5 +436,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController = controller
         controller.show()
         NSApp.activate()
+        Task { await refreshLibrary() }
     }
 }
