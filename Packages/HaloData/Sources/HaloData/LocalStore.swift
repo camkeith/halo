@@ -749,15 +749,18 @@ public actor LocalStore {
         return outcome.report
     }
 
-    private func retainNow(at instant: Date) async throws {
+    /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of meetings (the
+    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A `recording` dictation and
+    /// its journal are never touched.
+    func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
         let handlers = derivedHandlers
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
-        let paths = try await write { db -> [String] in
+        let (paths, deleted, shredded) = try await write { db -> ([String], Int, Int) in
             let dictationIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
@@ -774,8 +777,27 @@ public actor LocalStore {
                     sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
                     arguments: arguments
                 )
-                try db.execute(sql: "DELETE FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+                try db.execute(
+                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
             }
+            let dictationAudio = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT relative_path FROM recording
+                    WHERE subject_kind = 'dictation' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                      AND subject_id IN (SELECT id FROM dictation WHERE state = 'done')
+                    """,
+                arguments: [stamp]
+            )
+            try db.execute(
+                sql: """
+                    DELETE FROM recording
+                    WHERE subject_kind = 'dictation' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                      AND subject_id IN (SELECT id FROM dictation WHERE state = 'done')
+                    """,
+                arguments: [stamp]
+            )
+            paths += dictationAudio
             paths += try String.fetchAll(
                 db,
                 sql: """
@@ -799,12 +821,13 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
-            return paths
+            return (paths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
 
     private func openNow() async throws {

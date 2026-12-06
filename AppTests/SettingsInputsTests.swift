@@ -255,6 +255,30 @@ import Testing
             SettingsInputs.shortcutText(.toggleDictation, lookup: SettingsFixtures.customShortcuts) == "⌃⌥D")
     }
 
+    // MARK: Reset Settings
+
+    @Test func resetSettingsRestoresTheHistoryDefaults() {
+        let name = "halo.settings.reset.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = UserDefaults(suiteName: name)!
+        let dictation = DictationSettings(defaults: defaults, globe: { .doNothing })
+        let alwaysOn = AlwaysOnSettings(defaults: defaults)
+        let history = DictationHistorySettings(defaults: defaults)
+        history.keep = .forever
+        history.audio = .sevenDays
+        history.showFineness = false
+        alwaysOn.audioRetention = .sevenDays
+        AppDelegate.resetSettings(dictation: dictation, alwaysOn: alwaysOn, history: history)
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sameAsDictations)
+        #expect(history.showFineness)
+        #expect(alwaysOn.audioRetention == .oneDay)
+        let stored = DictationHistorySettings(defaults: defaults)
+        #expect(stored.keep == .thirtyDays)
+        #expect(stored.audio == .sameAsDictations)
+        #expect(stored.showFineness)
+    }
+
     // MARK: Inactive time
 
     @Test func inactiveTimeSumsOnlyInactiveStretches() {

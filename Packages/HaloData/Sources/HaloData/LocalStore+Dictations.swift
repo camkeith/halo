@@ -197,7 +197,8 @@ extension LocalStore {
         }
     }
 
-    /// Dictations, not recording, created at or before `date` that still have audio.
+    /// Transcribed dictations created at or before `date` that still have audio: what an audio window ending there
+    /// deletes. Untranscribed audio stays with its dictation.
     public func dictationAudioCount(createdBefore date: Date) async throws -> Int {
         let stamp = StoreTime.string(from: date)
         return try await exclusive {
@@ -207,10 +208,49 @@ extension LocalStore {
                     sql: """
                         SELECT COUNT(DISTINCT d.id) FROM dictation d
                         JOIN recording r ON r.subject_kind = 'dictation' AND r.subject_id = d.id
-                        WHERE d.state != 'recording' AND d.created_at <= ?
+                        WHERE d.state = 'done' AND d.created_at <= ?
                         """,
                     arguments: [stamp]) ?? 0
             }
+        }
+    }
+
+    // MARK: Retention
+
+    /// Recomputes every settled dictation's windows from its `created_at`, then runs the sweep. A nil `keepSeconds`
+    /// keeps dictations forever. `audioSeconds` is the audio window of transcribed dictations (nil keeps audio with
+    /// the dictation); with `untilTranscribed` their audio is deleted now instead. Untranscribed audio always stays
+    /// with its dictation so it can still be transcribed. A `recording` dictation is never touched.
+    public func applyDictationRetention(
+        keepSeconds: TimeInterval?, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
+    ) async throws {
+        let keep = keepSeconds.map { "+\(Int($0.rounded())) seconds" }
+        let audio = untilTranscribed ? nil : audioSeconds.map { "+\(Int($0.rounded())) seconds" }
+        let stamp = StoreTime.string(from: instant)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET expires_at = CASE
+                          WHEN ? IS NULL THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END
+                        WHERE state != 'recording'
+                        """,
+                    arguments: [keep, StoreTime.forever, keep])
+                try db.execute(
+                    sql: """
+                        UPDATE recording SET audio_expires_at = (
+                          SELECT CASE
+                            WHEN d.state != 'done' THEN NULL
+                            WHEN ? THEN ?
+                            WHEN ? IS NULL THEN NULL
+                            ELSE strftime('%Y-%m-%dT%H:%M:%SZ', d.created_at, ?) END
+                          FROM dictation d WHERE d.id = recording.subject_id)
+                        WHERE subject_kind = 'dictation'
+                          AND subject_id IN (SELECT id FROM dictation WHERE state != 'recording')
+                        """,
+                    arguments: [untilTranscribed, stamp, audio, audio])
+            }
+            try await self.retainNow(at: instant)
         }
     }
 

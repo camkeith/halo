@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let progress = OnboardingProgress(defaults: .standard)
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
     private var localStore: LocalStore?
+    /// The dictation history windows and fineness line (add-dictation-history D5).
+    private let historySettings = DictationHistorySettings(defaults: .standard)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -275,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
         let alwaysOn = AlwaysOnSettings(defaults: .standard)
+        let history = historySettings
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
@@ -324,12 +327,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: {
-                    dictation.settings.resetDictation()
-                    alwaysOn.reset()
+                    Self.resetSettings(dictation: dictation.settings, alwaysOn: alwaysOn, history: history)
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) }))
+    }
+
+    /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults.
+    static func resetSettings(
+        dictation: DictationSettings, alwaysOn: AlwaysOnSettings, history: DictationHistorySettings
+    ) {
+        dictation.resetDictation()
+        alwaysOn.reset()
+        history.reset()
     }
 
     private func diagnosticsController() -> DiagnosticsWindowController? {
