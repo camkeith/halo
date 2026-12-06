@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 
@@ -65,4 +66,70 @@ enum RawKeyLiteral {
         if quoted { buffer[66] = UInt8(ascii: "'") }
         return buffer
     }
+}
+
+/// A 440 Hz tone at 16 kHz. Float32 values round-trip exactly through the frame format.
+func sineSamples(_ count: Int) -> [Float] {
+    (0..<count).map { Float(sin(Double($0) * 2 * Double.pi * 440 / 16_000)) * 0.5 }
+}
+
+func fileSize(_ url: URL) -> Int {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+    return (attributes?[.size] as? NSNumber)?.intValue ?? -1
+}
+
+/// Every regular file under `directory`, recursively.
+func regularFiles(under directory: URL) -> [URL] {
+    let keys: [URLResourceKey] = [.isRegularFileKey]
+    guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys) else {
+        return []
+    }
+    return enumerator.compactMap { $0 as? URL }.filter {
+        (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+}
+
+/// Opens a recording's wrapped file key with the audio key, as `LocalStore` does.
+func unwrapFileKey(_ wrapped: Data, audioKey: Data) throws -> SymmetricKey {
+    guard wrapped.first == 1 else { throw StoreError.invalidAudio }
+    let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())
+    return SymmetricKey(data: try AES.GCM.open(box, using: SymmetricKey(data: audioKey)))
+}
+
+func wrappedKey(_ store: LocalStore, recordingID: String) async throws -> Data? {
+    try await store.withDatabase { db in
+        try Data.fetchOne(db, sql: "SELECT wrapped_file_key FROM recording WHERE id = ?", arguments: [recordingID])
+    }
+}
+
+func appendInChunks(_ store: LocalStore, id: UUID, samples: [Float], chunk: Int = 1_600) async throws {
+    var offset = 0
+    while offset < samples.count {
+        let end = min(offset + chunk, samples.count)
+        try await store.appendJournal(id: id, samples: Array(samples[offset..<end]))
+        offset = end
+    }
+}
+
+func beginJournal(_ store: LocalStore, id: UUID, at date: Date = Date()) async throws {
+    try await store.beginDictationJournal(
+        id: id, createdAt: date, language: "en", mode: "pushToTalk", appName: "Notes", bundleID: "com.apple.Notes",
+        expiresAt: date.addingTimeInterval(30 * 86_400), audioExpiresAt: nil)
+}
+
+func textFields(_ raw: String, engine: String = "parakeetUltra") -> DictationTextFields {
+    DictationTextFields(
+        rawText: raw, engine: engine, language: "en", audioMilliseconds: nil, decodeMilliseconds: 120)
+}
+
+func flipByte(_ url: URL, at offset: Int) throws {
+    var data = try Data(contentsOf: url)
+    data[offset] ^= 0xFF
+    try data.write(to: url)
+}
+
+func truncateFile(_ url: URL, to length: Int) throws {
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.truncate(atOffset: UInt64(length))
+    try handle.close()
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import HaloCore
 import Testing
@@ -86,6 +87,61 @@ import Testing
         }
         #expect(path == "Audio/\(id).haloaudio")
     }
+
+    @Test(arguments: [1, 12, 100])
+    func aTornFourthFrameKeepsTheFirstThree(bytesIntoFrame: Int) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let (url, key, samples) = try await fourFrameFile(fixture)
+        let fourth = AudioFile.headerLength + 3 * AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+        try truncateFile(url, to: fourth + bytesIntoFrame)
+        let read = try AudioFile.readCompleteFrames(from: url, fileKey: key)
+        #expect(read.samples == Array(samples.prefix(3 * AudioFile.samplesPerFrame)))
+        #expect(read.tornTail)
+        #expect(!read.corrupt)
+        #expect(read.validLength == fourth)
+        #expect(throws: (any Error).self) {
+            try AudioFile.readSamples(from: url, fileKey: key)
+        }
+    }
+
+    @Test func aFlippedByteInFrameTwoIsCorrupt() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let (url, key, _) = try await fourFrameFile(fixture)
+        let second = AudioFile.headerLength + AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+        try flipByte(url, at: second + 12 + 50)
+        let read = try AudioFile.readCompleteFrames(from: url, fileKey: key)
+        #expect(read.corrupt)
+        #expect(!read.tornTail)
+    }
+
+    @Test func anIntactFileReadsWhole() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let (url, key, samples) = try await fourFrameFile(fixture)
+        let read = try AudioFile.readCompleteFrames(from: url, fileKey: key)
+        #expect(read.samples == samples)
+        #expect(!read.tornTail)
+        #expect(!read.corrupt)
+        #expect(read.validLength == fileSize(url))
+    }
+}
+
+/// A finished recording of exactly four full frames, its file key and its samples.
+private func fourFrameFile(_ fixture: StoreFixture) async throws -> (URL, SymmetricKey, [Float]) {
+    let store = fixture.store()
+    try await store.open()
+    let dictation = try await store.insertDictation(
+        rawText: "frames", cleanedText: nil, bundleID: nil, createdAt: Date())
+    let samples = sineSamples(4 * AudioFile.samplesPerFrame)
+    let id = try await store.writeRecording(
+        subject: .dictation, subjectID: dictation, samples: samples, createdAt: Date())
+    let wrapped = try #require(try await wrappedKey(store, recordingID: id))
+    let audioKey = try #require(await fixture.keys.audioKey())
+    let key = try unwrapFileKey(wrapped, audioKey: audioKey)
+    await store.close()
+    return (audioFile(fixture.root, id: id), key, samples)
 }
 
 private func audioFile(_ root: URL, id: String) -> URL {

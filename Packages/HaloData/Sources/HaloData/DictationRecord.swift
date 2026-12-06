@@ -1,0 +1,156 @@
+import Foundation
+
+/// Where a dictation is in its life. `recording` while the journal is open, `untranscribed` when audio is kept
+/// without text (a failed transcription or a crash), `done` once it has text.
+public enum DictationState: String, Sendable {
+    case recording
+    case untranscribed
+    case done
+}
+
+/// The stored code for how a dictation settled. `recovered` is written only by crash recovery.
+public enum DictationOutcomeCode: String, Sendable, CaseIterable {
+    case inserted
+    case insertedUnverified
+    case copied
+    case held
+    case cancelled
+    case failed
+    case recovered
+}
+
+/// One Dictations list row. The preview is at most 200 characters of the shown text, never the whole text.
+public struct DictationSummary: Equatable, Sendable {
+    public let id: String
+    public let createdAt: Date
+    public let preview: String
+    public let appName: String?
+    public let audioMilliseconds: Int?
+    public let state: DictationState
+    public let outcome: DictationOutcomeCode?
+    public let recovered: Bool
+    /// True when the shown text is the raw text (no cleanup, or the AI edit was undone), so no fineness line shows.
+    public let shownEqualsRaw: Bool
+
+    public init(
+        id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
+        state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.preview = preview
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.state = state
+        self.outcome = outcome
+        self.recovered = recovered
+        self.shownEqualsRaw = shownEqualsRaw
+    }
+}
+
+/// One dictation with every stored field. `cleanedText` equals `rawText` when no cleaned text was stored.
+public struct DictationRecord: Equatable, Sendable {
+    public var id: String
+    public var createdAt: Date
+    public var expiresAt: Date
+    public var bundleID: String?
+    public var rawText: String
+    public var cleanedText: String
+    public var state: DictationState
+    public var language: String?
+    public var mode: String?
+    public var appName: String?
+    public var engine: String?
+    public var audioMilliseconds: Int?
+    public var decodeMilliseconds: Int?
+    public var outcome: DictationOutcomeCode?
+    public var cleanupModel: String?
+    public var cleanupMilliseconds: Int?
+    public var aiEditUndone: Bool
+    public var recovered: Bool
+    public var previousText: String?
+    public var previousEngine: String?
+    public var previousDecodeMilliseconds: Int?
+    public var recordingID: String?
+    public var audioExpiresAt: Date?
+    /// True when a readable recording exists.
+    public var hasAudio: Bool
+    /// True when recovery found a corrupt frame before the last one and kept the file as it was.
+    public var audioUnreadable: Bool
+
+    /// The text the user sees: the cleaned text unless the AI edit was undone.
+    public var shownText: String { aiEditUndone ? rawText : cleanedText }
+
+    public init(
+        id: String, createdAt: Date, expiresAt: Date, bundleID: String?, rawText: String, cleanedText: String,
+        state: DictationState, language: String?, mode: String?, appName: String?, engine: String?,
+        audioMilliseconds: Int?, decodeMilliseconds: Int?, outcome: DictationOutcomeCode?, cleanupModel: String?,
+        cleanupMilliseconds: Int?, aiEditUndone: Bool, recovered: Bool, previousText: String?,
+        previousEngine: String?, previousDecodeMilliseconds: Int?, recordingID: String?, audioExpiresAt: Date?,
+        hasAudio: Bool, audioUnreadable: Bool
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.bundleID = bundleID
+        self.rawText = rawText
+        self.cleanedText = cleanedText
+        self.state = state
+        self.language = language
+        self.mode = mode
+        self.appName = appName
+        self.engine = engine
+        self.audioMilliseconds = audioMilliseconds
+        self.decodeMilliseconds = decodeMilliseconds
+        self.outcome = outcome
+        self.cleanupModel = cleanupModel
+        self.cleanupMilliseconds = cleanupMilliseconds
+        self.aiEditUndone = aiEditUndone
+        self.recovered = recovered
+        self.previousText = previousText
+        self.previousEngine = previousEngine
+        self.previousDecodeMilliseconds = previousDecodeMilliseconds
+        self.recordingID = recordingID
+        self.audioExpiresAt = audioExpiresAt
+        self.hasAudio = hasAudio
+        self.audioUnreadable = audioUnreadable
+    }
+}
+
+/// The words of one transcription and where they came from. A nil `cleanedText` stores the raw text as cleaned.
+/// Engine and language are the raw values of `SpeechEngineID` and the session language.
+public struct DictationTextFields: Equatable, Sendable {
+    public var rawText: String
+    public var cleanedText: String?
+    public var cleanupModel: String?
+    public var cleanupMilliseconds: Int?
+    public var engine: String?
+    public var language: String?
+    public var audioMilliseconds: Int?
+    public var decodeMilliseconds: Int?
+
+    public init(
+        rawText: String, cleanedText: String? = nil, cleanupModel: String? = nil, cleanupMilliseconds: Int? = nil,
+        engine: String?, language: String?, audioMilliseconds: Int?, decodeMilliseconds: Int?
+    ) {
+        self.rawText = rawText
+        self.cleanedText = cleanedText
+        self.cleanupModel = cleanupModel
+        self.cleanupMilliseconds = cleanupMilliseconds
+        self.engine = engine
+        self.language = language
+        self.audioMilliseconds = audioMilliseconds
+        self.decodeMilliseconds = decodeMilliseconds
+    }
+}
+
+/// What crash recovery found at open: dictations kept for transcription, and journals with no complete frame.
+public struct DictationRecoveryCounts: Equatable, Sendable {
+    public let recovered: Int
+    public let empty: Int
+
+    public init(recovered: Int, empty: Int) {
+        self.recovered = recovered
+        self.empty = empty
+    }
+}
