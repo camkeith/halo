@@ -334,4 +334,4 @@ No dependency is added. FTS5, `snippet()` and `bm25()` are part of the SQLite in
 | SQLCipher (vendored amalgamation) | 4.20.0 | latest release `v4.21.0`, published 2026-12-01. Not adopted here. An upgrade is its own change with the vendor script and binding checks | BSD-3-Clause | https://github.com/sqlcipher/sqlcipher/releases/tag/v4.21.0 |
 | GRDB.swift (fork in `Vendor/GRDB`) | 7.12.1 | latest release `v7.12.1`, published 2026-11-30, so the pin is current | MIT | https://github.com/groue/GRDB.swift/releases/tag/v7.12.1 |
 
-The migration digest for `v3-library-views.sql` is recorded here by task 2.1.
+The migration digest for `v3-library-views.sql` (task 2.1): SHA-256 `3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65`, pinned as `migrationV3Digest` in `LocalStore` and asserted by `MigrationTests`.

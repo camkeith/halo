@@ -69,6 +69,7 @@ public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
     private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
+    private static let migrationV3Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -910,9 +911,14 @@ public actor LocalStore {
         guard let pool else { throw StoreError.notOpen }
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
+        let v3 = try migrationSQL(name: "v3-library-views")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest else {
+        let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard
+            v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
+            v3Digest == Self.migrationV3Digest
+        else {
             throw StoreError.cipherMismatch
         }
         var migrator = DatabaseMigrator()
@@ -922,6 +928,9 @@ public actor LocalStore {
         migrator.registerMigration("v2") { db in
             try db.execute(sql: v2)
             try SectionManifest.backfill(db)
+        }
+        migrator.registerMigration("v3-library-views") { db in
+            try db.execute(sql: v3)
         }
         try migrator.migrate(pool)
     }
