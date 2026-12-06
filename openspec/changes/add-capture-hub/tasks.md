@@ -39,7 +39,7 @@ Conventions for every task:
 
 ## 4. Protocol
 
-- [ ] 4.1 Add `finishRecording(through hostTime: UInt64) async` to `MicrophoneCapturing` (`MicrophoneCapture.swift`); the legacy `MicrophoneCapture` implements it as `try? await Task.sleep(for: .milliseconds(100))` then `endRecording()` (D7, D11). Update every conformer found by `grep -rln 'MicrophoneCapturing' $R/App $R/AppTests $R/Packages`: `FakeMicrophone` (`DictationFakes.swift`, records the host time and ends at once), `FakeCapture` (`AppTests/OnboardingModelTests.swift`, records the host time it was given in a `finishedThrough` property and then ends the stream exactly as its `endRecording()` does) and any other. Verify: `cd $R && PT --filter MicrophoneCaptureTests` passes with a new test that a legacy recording finished through now ends no earlier than 100 ms later (and within 1 s, K9) with its pending samples.
+- [x] 4.1 Add `finishRecording(through hostTime: UInt64) async` to `MicrophoneCapturing` (`MicrophoneCapture.swift`); the legacy `MicrophoneCapture` implements it as `try? await Task.sleep(for: .milliseconds(100))` then `endRecording()` (D7, D11). Update every conformer found by `grep -rln 'MicrophoneCapturing' $R/App $R/AppTests $R/Packages`: `FakeMicrophone` (`DictationFakes.swift`, records the host time and ends at once), `FakeCapture` (`AppTests/OnboardingModelTests.swift`, records the host time it was given in a `finishedThrough` property and then ends the stream exactly as its `endRecording()` does) and any other. Verify: `cd $R && PT --filter MicrophoneCaptureTests` passes with a new test that a legacy recording finished through now ends no earlier than 100 ms later (and within 1 s, K9) with its pending samples.
 
 ## 5. CaptureHub and CaptureClient
 

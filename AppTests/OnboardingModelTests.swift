@@ -111,6 +111,15 @@ import Testing
             recording?.finish()
             recording = nil
         }
+
+        /// The host time the last `finishRecording(through:)` was given, nil until one is called.
+        var finishedThrough: UInt64?
+
+        /// Records the instant, then ends the stream exactly as `endRecording()` does.
+        func finishRecording(through hostTime: UInt64) async {
+            finishedThrough = hostTime
+            endRecording()
+        }
     }
 
     /// Records each install's start and end; with `holdUltra`, Parakeet Ultra's install waits for `releaseUltra`.

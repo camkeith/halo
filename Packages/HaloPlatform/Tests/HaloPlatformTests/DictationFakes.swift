@@ -189,6 +189,15 @@ final class FakeMicrophone: MicrophoneCapturing {
         recording = nil
     }
 
+    /// The host time of each `finishRecording(through:)` call, in order.
+    private(set) var finishedThrough: [UInt64] = []
+
+    /// Records the instant and ends the stream at once.
+    func finishRecording(through hostTime: UInt64) async {
+        finishedThrough.append(hostTime)
+        endRecording()
+    }
+
     func emit(_ event: MicrophoneCaptureEvent) {
         running = false
         eventContinuation.yield(event)
