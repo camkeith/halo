@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreAudio
 import Foundation
 import Testing
@@ -94,6 +95,45 @@ import Testing
         ring.read(into: &batch)
         #expect(batch.samples.isEmpty)
         #expect(batch.cycles.isEmpty)
+    }
+
+    @Test func receiverStagesCyclesInOrderAndSignals() throws {
+        var semaphore: semaphore_t = 0
+        try #require(semaphore_create(mach_task_self_, &semaphore, SYNC_POLICY_FIFO, 0) == KERN_SUCCESS)
+        defer { semaphore_destroy(mach_task_self_, semaphore) }
+        let ring = StagingRing(sampleRate: 48_000)
+        let receiver = StagingRing.receiver(writingInto: ring, signalling: semaphore)
+        let before = mach_absolute_time()
+        for cycle in 0..<5 {
+            let samples = (0..<512).map { Float(cycle * 512 + $0) }
+            let status = withBufferList([samples, samples]) { list, frames in
+                var stamp = AudioTimeStamp()
+                // Cycle 3 carries no valid host time, so the receiver stamps it with the current time.
+                if cycle != 3 {
+                    stamp.mHostTime = UInt64(1_000 + cycle)
+                    stamp.mFlags = .hostTimeValid
+                }
+                return receiver(&stamp, AVAudioFrameCount(frames), list)
+            }
+            #expect(status == noErr)
+        }
+        #expect(
+            withBufferList([[]]) { list, _ in
+                var stamp = AudioTimeStamp()
+                return receiver(&stamp, 0, list)
+            } == noErr)
+
+        var batch = StagedBatch()
+        ring.read(into: &batch)
+        #expect(batch.samples == (0..<2_560).map { Float($0) })
+        #expect(batch.cycles.map(\.frameCount) == [512, 512, 512, 512, 512])
+        #expect(batch.cycles.map(\.hostTime)[0..<3] == [1_000, 1_001, 1_002])
+        #expect(batch.cycles[3].hostTime >= before)
+        #expect(batch.cycles[4].hostTime == 1_004)
+        // One signal per non-empty cycle, none for the empty call.
+        let zero = mach_timespec_t(tv_sec: 0, tv_nsec: 0)
+        for _ in 0..<5 { #expect(semaphore_timedwait(semaphore, zero) == KERN_SUCCESS) }
+        #expect(semaphore_timedwait(semaphore, zero) == KERN_OPERATION_TIMED_OUT)
     }
 }
 
