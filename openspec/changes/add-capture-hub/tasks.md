@@ -23,8 +23,8 @@ Conventions for every task:
 
 ## 1. Baseline
 
-- [ ] 1.1 Record the baseline before any code change. Run `cd $R && PT 2>&1 | tail -3`. Verify: the last lines report the run passed with 0 failures; record the test count in Records.
-- [ ] 1.2 Confirm the consumers this change moves. Run `cd $R && grep -rn --include='*.swift' -e 'MicrophoneCapture()' -e 'captureTail' App Packages/HaloPlatform/Sources`. Verify: matches only in `App/AppDelegate.swift` (2), `App/Dictation/DictationWiring.swift` (1), `Packages/HaloPlatform/Sources/insbench/Capture.swift` (1) and `Dictation/DictationController.swift` (`captureTail`); record any other match in Records and include it in section 7.
+- [x] 1.1 Record the baseline before any code change. Run `cd $R && PT 2>&1 | tail -3`. Verify: the last lines report the run passed with 0 failures; record the test count in Records.
+- [x] 1.2 Confirm the consumers this change moves. Run `cd $R && grep -rn --include='*.swift' -e 'MicrophoneCapture()' -e 'captureTail' App Packages/HaloPlatform/Sources`. Verify: matches only in `App/AppDelegate.swift` (2), `App/Dictation/DictationWiring.swift` (1), `Packages/HaloPlatform/Sources/insbench/Capture.swift` (1) and `Dictation/DictationController.swift` (`captureTail`); record any other match in Records and include it in section 7.
 
 ## 2. Staging ring and history (pure)
 
