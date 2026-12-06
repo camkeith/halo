@@ -51,16 +51,20 @@ public enum SubjectKind: String, Sendable {
 }
 
 /// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
-/// that title is empty. It never carries transcript text.
+/// that title is empty. It never carries transcript text. `folderID` and `tagIDs` (sorted) are filled for notes only.
 public struct LibraryRow: Equatable, Sendable {
     public let id: String
     public let createdAt: Date
     public let title: String
+    public let folderID: String?
+    public let tagIDs: [String]
 
-    public init(id: String, createdAt: Date, title: String) {
+    public init(id: String, createdAt: Date, title: String, folderID: String? = nil, tagIDs: [String] = []) {
         self.id = id
         self.createdAt = createdAt
         self.title = title
+        self.folderID = folderID
+        self.tagIDs = tagIDs
     }
 }
 
@@ -247,6 +251,58 @@ public actor LocalStore {
     public func libraryRows(_ scope: SearchScope) async throws -> [LibraryRow] {
         try await exclusive {
             try await self.libraryRowsNow(scope)
+        }
+    }
+
+    /// Every folder, ordered by case-folded name. Counts exclude trashed notes.
+    public func folders() async throws -> [FolderRow] {
+        try await exclusive {
+            try await self.read { db in try Folders.all(db) }
+        }
+    }
+
+    /// Creates a folder under `parentID`, or at the top level when nil. Throws `invalidFolder` for a name that is
+    /// empty after trimming, longer than 120 characters, contains `/`, or is taken by a sibling in any case.
+    @discardableResult
+    public func createFolder(name: String, parentID: String?, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try Folders.create(db, name: name, parentID: parentID, createdAt: stamp)
+            }
+        }
+    }
+
+    /// Renames a folder under the same rules as `createFolder`.
+    @discardableResult
+    public func renameFolder(id: String, name: String, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Folders.rename(db, id: id, name: name) }
+        }
+    }
+
+    /// Moves a folder under `parentID`, or to the top level when nil. A cycle throws `invalidFolder`.
+    @discardableResult
+    public func moveFolder(id: String, parentID: String?, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Folders.move(db, id: id, parentID: parentID) }
+        }
+    }
+
+    /// Deletes a folder. Its notes, trashed ones included, and its child folders move to its parent. No note is
+    /// trashed. Throws `invalidFolder`, writing nothing, when a child's name is taken in the parent.
+    @discardableResult
+    public func deleteFolder(id: String, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Folders.delete(db, id: id) }
+        }
+    }
+
+    /// Files the notes into `folderID`, or at the top level when nil, in one change.
+    @discardableResult
+    public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String {
+        try await exclusive {
+            try await self.write { db in try Folders.file(db, noteIDs: ids, folderID: folderID) }
         }
     }
 
@@ -604,7 +660,11 @@ public actor LocalStore {
         case .note:
             sql = """
                 SELECT id, created_at,
-                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title,
+                  folder_id,
+                  (SELECT group_concat(tag_id, ',') FROM (
+                    SELECT tag_id FROM note_tag WHERE note_tag.note_id = note.id ORDER BY tag_id
+                  )) AS tag_ids
                 FROM note
                 WHERE trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
@@ -619,7 +679,15 @@ public actor LocalStore {
                 let stamp: String = row["created_at"]
                 let title: String = row["title"]
                 guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
-                items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+                guard scope == .note else {
+                    items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+                    continue
+                }
+                let tagIDs: String? = row["tag_ids"]
+                items.append(
+                    LibraryRow(
+                        id: id, createdAt: createdAt, title: title, folderID: row["folder_id"],
+                        tagIDs: tagIDs.map { $0.split(separator: ",").map(String.init) } ?? []))
             }
             return items
         }
