@@ -4,13 +4,13 @@
 
 ## Capture and forgetting
 
-One microphone input would feed separate readers for dictation, background transcription and the microphone track of a meeting. Dictation has priority. A recorded meeting takes ownership of its interval so the library can link the meeting once. Sleep, device loss and permission loss create visible gaps. Quiet audio and a disconnected microphone have different meanings in the coverage record.
+One microphone input would feed separate readers for dictation, background transcription and the microphone track of a meeting. Dictation has priority. While a meeting records, that session replaces the standing capture for the interval. A lock, display sleep, or an away pause leaves a classed gap, and a crash leaves an Off span. Every covered span has a reason, including Not kept.
 
-The owner can pause immediately or select a time range to forget. The confirmation shows the exact interval. Recent material settles in `Staging/alwayson.db`, a SQLCipher file under the same key hierarchy as `halo.db`, excluded from Time Machine until it settles. Settled heard text is backed up unless the owner turns that off. Audio frames and their minute keys stay excluded from Time Machine. Forget must remove the recording keys, transcript, search entries, derived titles, summaries and cached answers that cite the interval. Existing exports and backups need an explicit explanation of what Halo can still erase. A speaker label expresses uncertainty. Even a confident label cannot authorize an action. Background speech may supply cited evidence when the owner asks a question.
+The owner can pause immediately or select a time range to forget. The confirmation shows the exact interval. Recent material settles in `Staging/alwayson.db`, a SQLCipher file under the same key hierarchy as `halo.db`, excluded from Time Machine until it settles. Settled heard text is backed up unless the owner turns that off. Audio frames and their minute keys stay excluded from Time Machine. Forget must remove the recording keys, transcript, search entries, derived titles, summaries and cached answers that cite the interval. Existing exports and backups need an explicit explanation of what Halo can still erase. A speaker label expresses uncertainty. Even a confident label cannot authorize an action. Heard chunks supply cited evidence in search and Ask auto-context only after G1-heard.
 
 ## Reading a day
 
-Home's Timeline presents a chronological ledger. Calendar opens at Year, Month, Week or Day. Higher levels use aggregates. Selecting a day opens its coverage, episodes, meetings and dictations. Selecting a moment shows its source and timestamp. Recording time measures coverage, speech heard measures detected speech, and "You spoke" depends on an optional speaker profile. A gap cannot count as silence. Calendar, Timeline, Graph and Ask share the Lens range, mode, people, tags and query. Kinds and sources stay per surface, so a person can follow the same question between views.
+Home's Timeline presents cue rows and folds the rest of the day. Calendar opens at Year, Month, Week or Day, and shows everything recorded or done, with one label per kind. Selecting a day opens the day ledger, including a coverage lane on days always-on was on. Selecting an item opens its Moment. Recording time measures coverage, speech heard measures detected speech, and "You spoke" depends on the optional owner voice profile and stays hidden until the speaker-label acceptance passes. A classed gap, including Not kept, Asleep or Off, does not count as silence. Calendar, Timeline, Graph and Ask share the Lens range, mode, people, tags and query. Kinds and sources stay per surface, so a person can follow the same question between views.
 
 ## Delivery and verification
 
@@ -21,7 +21,7 @@ Home's Timeline presents a chronological ledger. Calendar opens at Year, Month, 
 | Always-on source | Verify visible recording state, actual microphone release on pause when no other reader is active, explicit gaps and crash-safe forgetting across derived stores. Measure sustained power on base hardware. |
 | Optional speaker labels | Measure attribution on mixed voices and media. Preserve uncertain labels and test that attributed speech cannot initiate tool actions. |
 
-The research used synthetic deletion and calendar workloads and a sleep-assertion probe. These exercises do not establish production deletion guarantees, microphone power consumption or diarization accuracy. The original audit ledger records rounds one and two. Its stated third round lacks a complete reconciliation record. Verify unresolved claims before promoting this design into implementation requirements.
+Production deletion guarantees, microphone power consumption and diarization accuracy remain unmeasured. D32, D33 and proposed changes 7a and 16a to 16c record the product shape. The acceptance rows above are required before those changes become implementation requirements.
 
 ## Future connected devices and local learning
 
