@@ -50,6 +50,20 @@ public enum SubjectKind: String, Sendable {
     case meeting
 }
 
+/// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
+/// that title is empty. It never carries transcript text.
+public struct LibraryRow: Equatable, Sendable {
+    public let id: String
+    public let createdAt: Date
+    public let title: String
+
+    public init(id: String, createdAt: Date, title: String) {
+        self.id = id
+        self.createdAt = createdAt
+        self.title = title
+    }
+}
+
 /// The encrypted library. Only `Halo.app` constructs this. The database key stays in this actor.
 public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
@@ -224,6 +238,14 @@ public actor LocalStore {
     public func search(_ scope: SearchScope, query: String) async throws -> [String] {
         try await exclusive {
             try await self.searchNow(scope, query: query)
+        }
+    }
+
+    /// Library list rows, newest first. A dictation title is the word Dictation. An empty meeting title is Meeting
+    /// and an empty note title is Note. Trashed notes are omitted. Transcript text is not read.
+    public func libraryRows(_ scope: SearchScope) async throws -> [LibraryRow] {
+        try await exclusive {
+            try await self.libraryRowsNow(scope)
         }
     }
 
@@ -558,6 +580,47 @@ public actor LocalStore {
             throw error
         } catch let error as DatabaseError where error.resultCode == .SQLITE_ERROR {
             throw StoreError.invalidQuery
+        }
+    }
+
+    private func libraryRowsNow(_ scope: SearchScope) async throws -> [LibraryRow] {
+        let sql: String
+        switch scope {
+        case .dictation:
+            // The title is a literal. The transcript columns are not selected.
+            sql = """
+                SELECT id, created_at, 'Dictation' AS title
+                FROM dictation
+                ORDER BY created_at DESC, id DESC
+                """
+        case .meeting:
+            sql = """
+                SELECT id, created_at,
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
+                FROM meeting
+                ORDER BY created_at DESC, id DESC
+                """
+        case .note:
+            sql = """
+                SELECT id, created_at,
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
+                FROM note
+                WHERE trashed_at IS NULL
+                ORDER BY created_at DESC, id DESC
+                """
+        }
+        return try await read { db in
+            let rows = try Row.fetchAll(db, sql: sql)
+            var items: [LibraryRow] = []
+            items.reserveCapacity(rows.count)
+            for row in rows {
+                let id: String = row["id"]
+                let stamp: String = row["created_at"]
+                let title: String = row["title"]
+                guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+                items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+            }
+            return items
         }
     }
 

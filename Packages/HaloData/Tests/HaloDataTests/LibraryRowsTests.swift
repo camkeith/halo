@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+
+@testable import HaloData
+
+@Suite struct LibraryRowsTests {
+    @Test func listsNothingWhenEmpty() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.libraryRows(.dictation).isEmpty)
+        #expect(try await store.libraryRows(.meeting).isEmpty)
+        #expect(try await store.libraryRows(.note).isEmpty)
+    }
+
+    @Test func listsOneRow() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let later = Date(timeIntervalSince1970: 1_700_000_300)
+        let earlier = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let meeting = try await store.insertMeeting(title: "Standup", createdAt: later)
+        let meetings = try await store.libraryRows(.meeting)
+        #expect(meetings.count == 1)
+        #expect(meetings[0].id == meeting)
+        #expect(meetings[0].title == "Standup")
+        #expect(meetings[0].createdAt == later)
+
+        let note = try await store.insertNote(title: "Shopping", body: "milk", createdAt: later)
+        let notes = try await store.libraryRows(.note)
+        #expect(notes.count == 1)
+        #expect(notes[0].id == note)
+        #expect(notes[0].title == "Shopping")
+        #expect(notes[0].createdAt == later)
+
+        let blankMeeting = try await store.insertMeeting(title: "   ", createdAt: earlier)
+        let orderedMeetings = try await store.libraryRows(.meeting)
+        #expect(orderedMeetings.map(\.id) == [meeting, blankMeeting])
+        #expect(orderedMeetings.map(\.title) == ["Standup", "Meeting"])
+        #expect(orderedMeetings.map(\.createdAt) == [later, earlier])
+
+        let blankNote = try await store.insertNote(
+            title: "", body: "body that stays out of the title", createdAt: earlier)
+        let orderedNotes = try await store.libraryRows(.note)
+        #expect(orderedNotes.map(\.id) == [note, blankNote])
+        #expect(orderedNotes.map(\.title) == ["Shopping", "Note"])
+        #expect(!orderedNotes[1].title.contains("body that stays out of the title"))
+
+        let untitled = try await store.insertNote(title: nil, body: "also kept", createdAt: earlier)
+        #expect(try await store.libraryRows(.note).contains { $0.id == untitled && $0.title == "Note" })
+
+        try await store.trashNote(id: note, at: later)
+        let remaining = try await store.libraryRows(.note)
+        #expect(!remaining.contains { $0.id == note })
+        #expect(remaining.contains { $0.id == blankNote })
+    }
+
+    @Test func dictationTitleOmitsTheTranscript() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let secret = "spoken words that must not appear in the row"
+        let cleaned = "cleaned words that must not appear in the row"
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        let id = try await store.insertDictation(
+            rawText: secret, cleanedText: cleaned, bundleID: "example.app", createdAt: when)
+        let rows = try await store.libraryRows(.dictation)
+        #expect(rows.count == 1)
+        #expect(rows[0].id == id)
+        #expect(rows[0].createdAt == when)
+        #expect(rows[0].title == "Dictation")
+        #expect(!rows[0].title.contains(secret))
+        #expect(!rows[0].title.contains(cleaned))
+    }
+}
