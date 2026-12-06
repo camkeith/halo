@@ -162,11 +162,19 @@ public struct ModelStore: Sendable {
     /// Other models are left in place. An install directory is removed, never edited.
     @concurrent public func remove(_ spec: ModelSpec) async throws {
         let manager = FileManager.default
-        let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
-        let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
+        let rootPath = root.standardizedFileURL.path
+        let directories = [
+            ModelStoreLocation.installDirectory(for: spec, root: root),
+            ModelStoreLocation.stagingDirectory(for: spec, root: root),
+        ]
         try fileSystem {
-            if manager.fileExists(atPath: installDirectory.path) { try manager.removeItem(at: installDirectory) }
-            if manager.fileExists(atPath: staging.path) { try manager.removeItem(at: staging) }
+            for directory in directories {
+                let path = directory.standardizedFileURL.path
+                guard path != rootPath, path.hasPrefix(rootPath + "/") else {
+                    throw ModelStoreFailure.fileSystem(description: "the model directory is outside the store")
+                }
+                if manager.fileExists(atPath: path) { try manager.removeItem(at: directory) }
+            }
         }
         try source.discardPartialData(repo: spec.repo)
     }

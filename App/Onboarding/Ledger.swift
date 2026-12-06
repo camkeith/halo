@@ -10,12 +10,17 @@ enum EngineReadiness: Equatable {
 
 extension LedgerRow {
     /// One onboarding model's ledger row (design.md D8). A missing model is queued once the user consented to
-    /// the download, else not downloaded. Parakeet Ultra reads "loading" after its install until its engine is
-    /// ready; a model without an engine in this change goes straight to its hallmark.
+    /// the download, else not downloaded. A removed model reads as not downloaded while its files are still
+    /// ready; a failed removal keeps the failure sentence. Parakeet Ultra reads "loading" after its install
+    /// until its engine is ready; a model without an engine in this change goes straight to its hallmark.
     static func make(
         spec: ModelSpec, readiness: ModelReadiness?, consent: Bool, meter: DownloadMeter?, engine: EngineReadiness,
-        checked: Bool = true
+        checked: Bool = true, withheld: Bool = false
     ) -> LedgerRow {
+        if withheld, !isFailed(readiness) {
+            return LedgerRow(
+                id: spec.id, name: spec.displayName, phase: .notDownloaded(totalBytes: spec.totalBytes))
+        }
         let phase: Phase =
             switch readiness ?? .missing {
             case .missing:
@@ -47,6 +52,11 @@ extension LedgerRow {
         case ModelRegistry.parakeetV2.id: "English fallback"
         default: "Assistant"
         }
+    }
+
+    private static func isFailed(_ readiness: ModelReadiness?) -> Bool {
+        if case .failed = readiness { return true }
+        return false
     }
 
     /// "on this Mac · SHA-256 315ba01f": the first 8 hex of the largest file's pinned digest, which the store

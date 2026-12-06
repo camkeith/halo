@@ -265,6 +265,14 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// The files are on this Mac: verified, or the engine is starting from those files.
+    public var isDownloaded: Bool {
+        switch phase {
+        case .ready, .loading: true
+        default: false
+        }
+    }
+
     /// Posted when the row changes to it: download completion and failures.
     public var announcement: String? {
         switch phase {
@@ -1022,6 +1030,8 @@ public struct OnboardingActions: Sendable {
     public var cancelRecording: @MainActor @Sendable () -> Void
     public var tryAgain: @MainActor @Sendable () -> Void
     public var retryModel: @MainActor @Sendable (String) -> Void
+    /// Confirmed removal of a downloaded model.
+    public var removeModel: @MainActor @Sendable (String) -> Void
     /// The checklist and Try it's download primary. Downloads only the checked models.
     public var downloadModels: @MainActor @Sendable () -> Void
     /// The whole checkbox row. Persists the selection.
@@ -1047,6 +1057,7 @@ public struct OnboardingActions: Sendable {
         cancelRecording: @escaping @MainActor @Sendable () -> Void = {},
         tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         retryModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        removeModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
         toggleModel: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -1067,6 +1078,7 @@ public struct OnboardingActions: Sendable {
         self.cancelRecording = cancelRecording
         self.tryAgain = tryAgain
         self.retryModel = retryModel
+        self.removeModel = removeModel
         self.downloadModels = downloadModels
         self.toggleModel = toggleModel
         self.setLanguage = setLanguage

@@ -9,28 +9,90 @@ protocol ModelInstalling: AnyObject {
     var readiness: [ModelSpec.ID: ModelReadiness] { get }
     /// Starts installing `id` and returns the install's task, nil when there is nothing to install.
     @discardableResult func install(_ id: ModelSpec.ID) -> Task<Void, Never>?
+    /// Deletes the install and any staging for `id`, then sets `.missing`.
+    func remove(_ id: ModelSpec.ID) async
 }
 
 extension ResourceCoordinator: ModelInstalling {}
 
 /// Installs the onboarding models one at a time, in order, so each install's disk space check sees the one before
 /// it (design.md D8). The app delegate owns it, so a sequence started during onboarding keeps running after Open
-/// Halo, and a launch with download consent resumes it whether or not onboarding is complete.
+/// Halo, and a launch with download consent resumes it whether or not onboarding is complete. A model the user
+/// removed stays out of that resume until Download Models asks for it again.
 @MainActor final class OnboardingInstalls {
     let installer: any ModelInstalling
     private var task: Task<Void, Never>?
+    /// Bumped each time the sequence task is replaced, so an older pass cannot clear the newer task.
+    private var pass = 0
+    /// Models a confirmed removal took out of the sequence. Stored on `progress` when one was given.
+    private var skipped: Set<ModelSpec.ID>
+    private let progress: OnboardingProgress?
 
-    init(installer: any ModelInstalling) {
+    init(installer: any ModelInstalling, progress: OnboardingProgress? = nil) {
         self.installer = installer
+        self.progress = progress
+        skipped = progress?.removedModels ?? []
     }
 
-    /// Starts the sequence unless it runs. `ids` is the checked selection, in registry order. A ready model is
-    /// skipped (its `install` returns nil). An empty selection does not start.
-    func start(_ ids: [String]) {
+    /// Starts the sequence unless one is already running. `ids` is the checked selection, in registry order.
+    /// A model in `skipped` stays out. A ready model is left alone (`install` returns nil). An empty selection
+    /// does not start.
+    func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
         guard task == nil, !ids.isEmpty else { return }
+        run(ids)
+    }
+
+    /// The user asked for these models again. Clears the removed mark for `ids` only. When a sequence is already
+    /// running, those models install after it, so the disk-space checks stay one at a time.
+    func download(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let asked = Set(ids)
+        let returning = skipped.intersection(asked)
+        skipped.subtract(asked)
+        storeRemoved()
+        guard let running = task else {
+            run(ids)
+            return
+        }
+        guard !returning.isEmpty else { return }
+        pass += 1
+        let token = pass
         task = Task { [weak self, installer] in
-            for id in ids { await installer.install(id)?.value }
-            self?.task = nil
+            await running.value
+            guard let self else { return }
+            for id in ids where returning.contains(id) {
+                if self.skipped.contains(id) { continue }
+                await installer.install(id)?.value
+            }
+            if self.pass == token { self.task = nil }
+        }
+    }
+
+    /// Leaves `id` out of the running sequence and out of the next launch. The coordinator still deletes the files.
+    func skip(_ id: ModelSpec.ID) {
+        skipped.insert(id)
+        storeRemoved()
+    }
+
+    /// Puts `id` back into the sequence after Try Again.
+    func unskip(_ id: ModelSpec.ID) {
+        skipped.remove(id)
+        storeRemoved()
+    }
+
+    private func storeRemoved() {
+        progress?.removedModels = skipped
+    }
+
+    private func run(_ ids: [ModelSpec.ID]) {
+        pass += 1
+        let token = pass
+        task = Task { [weak self, installer] in
+            for id in ids {
+                if self?.skipped.contains(id) == true { continue }
+                await installer.install(id)?.value
+            }
+            if self?.pass == token { self?.task = nil }
         }
     }
 }

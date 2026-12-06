@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
         let coordinator = ResourceCoordinator(store: .live())
         resourceCoordinator = coordinator
-        let installs = OnboardingInstalls(installer: coordinator)
+        let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await coordinator.refresh()
             // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
-            // resuming from the bytes kept in staging (D8).
+            // resuming from the bytes kept in staging (D8). A model the user removed stays out.
             if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
             #if DEBUG
                 // Debug trigger: launch arguments only, so a persisted default never starts a download.
@@ -272,10 +272,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
                 downloadModels: { [weak self] in
                     guard let self else { return }
+                    // The open onboarding model also clears a removed model that is checked and arms its engine poll.
+                    // After Open Halo only the installs object remains.
+                    if let onboardingModel {
+                        onboardingModel.downloadModels()
+                        return
+                    }
                     let ids = downloadChoice.installOrder
                     guard !ids.isEmpty else { return }
                     progress.downloadConsent = true
-                    onboardingInstalls?.start(ids)
+                    onboardingInstalls?.download(ids)
                 },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,

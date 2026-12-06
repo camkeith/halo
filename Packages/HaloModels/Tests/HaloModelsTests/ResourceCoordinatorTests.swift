@@ -178,6 +178,58 @@ import Testing
         #expect(Array(fixture.source.requestedPaths[firstCount...]) == [held])
     }
 
+    // MARK: - remove
+
+    @Test func removeDeletesTheInstallAndStagingAndLeavesANeighbor() async throws {
+        let fixture = Fixture()
+        try fixture.write([0, 1, 2], into: fixture.installDirectory)
+        try fixture.write([0], into: fixture.staging)
+        let neighbor = fixture.root.appending(path: "keep.txt")
+        try Data("keep".utf8).write(to: neighbor)
+        let coordinator = fixture.coordinator()
+        await coordinator.refresh()
+        #expect(coordinator.readiness[Self.id] == .ready(fixture.installDirectory))
+
+        await coordinator.remove(Self.id)
+        #expect(coordinator.readiness[Self.id] == .missing)
+        #expect(!FileManager.default.fileExists(atPath: fixture.installDirectory.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.staging.path))
+        #expect(FileManager.default.fileExists(atPath: neighbor.path))
+        #expect(fixture.source.requests.isEmpty)
+    }
+
+    @Test func removeCancelsARunningInstall() async throws {
+        let fixture = Fixture()
+        let held = Self.paths[2]
+        fixture.source.suspend(held)
+        let coordinator = fixture.coordinator()
+        coordinator.install(Self.id)
+        try await fixture.source.waitUntilSuspended(held)
+        #expect(
+            try await eventually(coordinator) {
+                if case .downloading = $0 { true } else { false }
+            })
+
+        await coordinator.remove(Self.id)
+        #expect(coordinator.readiness[Self.id] == .missing)
+        #expect(!FileManager.default.fileExists(atPath: fixture.installDirectory.path))
+        fixture.source.release(held)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(coordinator.readiness[Self.id] == .missing)
+    }
+
+    @Test func removeDuringRefreshDoesNotRestoreReady() async throws {
+        let fixture = Fixture(contents: Self.slowContents)
+        try fixture.write([0, 1, 2], into: fixture.installDirectory)
+        let coordinator = fixture.coordinator()
+        let refreshing = Task { await coordinator.refresh() }
+        while coordinator.readiness[Self.id] != .verifying { await Task.yield() }
+        await coordinator.remove(Self.id)
+        await refreshing.value
+        #expect(coordinator.readiness[Self.id] == .missing)
+        #expect(!FileManager.default.fileExists(atPath: fixture.installDirectory.path))
+    }
+
     // MARK: - refresh
 
     @Test func refreshReportsReadyForAnIntactInstall() async throws {

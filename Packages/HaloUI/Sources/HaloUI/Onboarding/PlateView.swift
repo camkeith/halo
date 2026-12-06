@@ -177,6 +177,7 @@ private struct LedgerView: View {
 private struct LedgerRowView: View {
     let row: LedgerRow
     let actions: OnboardingActions
+    @State private var confirmingRemoval = false
 
     var body: some View {
         if row.showsCheckbox {
@@ -232,6 +233,7 @@ private struct LedgerRowView: View {
         .onChange(of: row.announcement) { _, announcement in
             if let announcement { AccessibilityNotification.Announcement(announcement).post() }
         }
+        .onChange(of: row.phase) { _, _ in confirmingRemoval = false }
     }
 
     @ViewBuilder private var button: some View {
@@ -239,8 +241,31 @@ private struct LedgerRowView: View {
         case .failed:
             Button(OnboardingButton.tryAgain.title) { actions.retryModel(row.id) }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        case .ready, .loading:
+            removal
         default:
             EmptyView()
+        }
+    }
+
+    /// A downloaded model shows a check and a remove control. The first click asks once; the second deletes.
+    private var removal: some View {
+        HStack(spacing: HaloTokens.Spacing.xs) {
+            StatusGlyph(.ready)
+            if confirmingRemoval {
+                Button("Remove") { actions.removeModel(row.id) }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .accessibilityLabel("Confirm remove \(row.name)")
+            } else {
+                Button {
+                    confirmingRemoval = true
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .accessibilityLabel("Remove \(row.name)")
+            }
         }
     }
 }

@@ -21,11 +21,16 @@ import Observation
     private var level = MicrophoneCapture.floor
     /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
     private var consent: Bool
+    /// Models the user removed. They read as not downloaded until a download starts them again.
+    private var removedModels: Set<ModelSpec.ID> = []
     /// One rate meter per downloading model (D8).
     private var meters: [ModelSpec.ID: DownloadMeter] = [:]
     private var ultraEngine = EngineReadiness.loading
     /// The speech service's latest `prepare()` answer; nil until it answers.
     private var speechStatus: SpeechServiceStatus?
+    /// A removed Parakeet Ultra was asked for again while its files were still ready. Polling waits until
+    /// readiness leaves `.ready`, so the row does not flip to loading over the copy being deleted.
+    @ObservationIgnored private var pollUltraAfterRemoval = false
     /// The local transcription test (D10); created at the end of `init` because it reads the model.
     @ObservationIgnored private(set) var tryIt: TryItSession!
     /// The Any app step (add-dictation D12); created at the end of `init` because it reads the model.
@@ -135,6 +140,7 @@ import Observation
         uptime = clock.stopwatch()
         skipped = progress.skipped
         consent = progress.downloadConsent
+        removedModels = progress.removedModels
         step = .welcome
         step = resolve(progress.step ?? .welcome)
         tryIt = TryItSession(
@@ -190,8 +196,9 @@ import Observation
         _ = selectionTick
         return ModelRegistry.all.map { spec in
             LedgerRow.make(
-                spec: spec, readiness: installer.readiness[spec.id], consent: consent, meter: meters[spec.id],
-                engine: ultraEngine, checked: choice.contains(spec.id))
+                spec: spec, readiness: installer.readiness[spec.id], consent: consented(spec.id),
+                meter: meters[spec.id], engine: ultraEngine, checked: choice.contains(spec.id),
+                withheld: removedModels.contains(spec.id))
         }
     }
 
@@ -200,7 +207,8 @@ import Observation
         TryItConditions(
             microphone: monitor.report.microphone, status: speechStatus,
             wait: WaitReason.from(
-                ultra: installer.readiness[ModelRegistry.parakeetUltra.id], consent: consent, engine: ultraEngine))
+                ultra: installer.readiness[ModelRegistry.parakeetUltra.id],
+                consent: consented(ModelRegistry.parakeetUltra.id), engine: ultraEngine))
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }
@@ -220,6 +228,7 @@ import Observation
             cancelRecording: { [weak self] in self?.tryIt.cancel() },
             tryAgain: { [weak self] in self?.tryAgain() },
             retryModel: { [weak self] in self?.retryModel($0) },
+            removeModel: { [weak self] in self?.removeModel($0) },
             downloadModels: { [weak self] in self?.downloadModels() },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
@@ -271,13 +280,17 @@ import Observation
         windowDidClose()
     }
 
-    /// Download in the ledger after Download Later (or on Try it): stores consent and starts the sequence (D8).
-    private func downloadModels() {
+    /// Download in the ledger after Download Later (or on Try it), and Settings' Download Models. Stores consent
+    /// and installs the checked models. A removed model that is still checked comes back (D8).
+    func downloadModels() {
         let ids = choice.installOrder
         guard !ids.isEmpty else { return }
         consent = true
         progress.downloadConsent = true
-        installs.start(ids)
+        let ultra = ModelRegistry.parakeetUltra.id
+        if ids.contains(ultra), removedModels.contains(ultra) { noteUltraWillReturn() }
+        removedModels.subtract(ids)
+        installs.download(ids)
     }
 
     private func toggleModel(_ id: String) {
@@ -285,10 +298,40 @@ import Observation
         selectionTick += 1
     }
 
+    /// Confirmed removal of a downloaded model. The files go and the row returns to not downloaded, including
+    /// while those files are still ready. Parakeet Ultra's engine poll stops without switching the row to loading.
+    private func removeModel(_ id: ModelSpec.ID) {
+        removedModels.insert(id)
+        installs.skip(id)
+        if id == ModelRegistry.parakeetUltra.id {
+            enginePoll?.cancel()
+            enginePoll = nil
+        }
+        Task { await installer.remove(id) }
+    }
+
+    /// The next ready copy of Parakeet Ultra should be polled. Setting `.loading` while the old files are still
+    /// ready would show "loading" until the deletion finishes, with no poll running.
+    private func noteUltraWillReturn() {
+        let ultra = ModelRegistry.parakeetUltra.id
+        if case .ready = installer.readiness[ultra] {
+            pollUltraAfterRemoval = true
+            return
+        }
+        ultraEngine = .loading
+    }
+
+    /// Consent for `id`, unless the user removed it and has not asked for it again.
+    private func consented(_ id: ModelSpec.ID) -> Bool {
+        consent && !removedModels.contains(id)
+    }
+
     /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
     /// Parakeet Ultra couldn't start (D8).
     private func retryModel(_ id: ModelSpec.ID) {
         if case .failed = installer.readiness[id] {
+            if removedModels.remove(id) != nil, id == ModelRegistry.parakeetUltra.id { noteUltraWillReturn() }
+            installs.unskip(id)
             installer.install(id)
         } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
             pollEngine()
@@ -334,7 +377,14 @@ import Observation
                 meters[spec.id] = nil
             }
         }
-        if case .ready = readiness[ModelRegistry.parakeetUltra.id], ultraEngine == .loading, enginePoll == nil {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let ultraReady: Bool
+        if case .ready = readiness[ultra] { ultraReady = true } else { ultraReady = false }
+        if pollUltraAfterRemoval, !removedModels.contains(ultra), !ultraReady {
+            pollUltraAfterRemoval = false
+            ultraEngine = .loading
+        }
+        if ultraReady, ultraEngine == .loading, enginePoll == nil, !removedModels.contains(ultra) {
             pollEngine()
         }
     }
