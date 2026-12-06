@@ -36,14 +36,21 @@ import Testing
         meter.ingest(reading: closed, timestamp: origin + SilencePause.silenceDuration)
         #expect(meter.isPaused)
 
+        let mark = WakeMark()
+        meter.onWake = { mark.instant = ContinuousClock.now }
         let edge = ContinuousClock.now
         receiver.deliver(Array(repeating: 0.2, count: 480))
         // Sleep returns to the main run loop so the wake can clear isPaused. A yield does not.
-        while meter.isPaused, edge.duration(to: .now) < .milliseconds(16) {
+        let deadline = edge + .milliseconds(200)
+        while mark.instant == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(!meter.isPaused)
-        #expect(edge.duration(to: .now) < .milliseconds(16))
+        let woke = mark.instant
+        #expect(woke != nil)
+        if let woke {
+            #expect(edge.duration(to: woke) < .milliseconds(16))
+        }
         window.orderOut(nil)
     }
 }
@@ -55,4 +62,9 @@ private nonisolated func makeSink(wake: MeterLinkWake) -> MeterSinkReceiver {
 
 private final class LinkTicks: NSObject {
     @objc func tick(_ link: CADisplayLink) {}
+}
+
+/// Written on the main actor when the link actually resumes.
+private final class WakeMark: @unchecked Sendable {
+    var instant: ContinuousClock.Instant?
 }
