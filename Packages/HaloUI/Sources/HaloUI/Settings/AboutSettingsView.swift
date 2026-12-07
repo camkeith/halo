@@ -79,6 +79,7 @@ public struct AboutSettingsView: View {
     public static let issuesTitle = "Open Halo issues"
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
+    public static let copyrightLine = "Copyright 2026 CSK Venture Holdings, Inc."
     public static let licenseLine =
         "Halo is licensed by CSK Venture Holdings, Inc. under the PolyForm Small Business License 1.0.0. It is free for organizations with "
         + "fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms "
@@ -105,6 +106,7 @@ public struct AboutSettingsView: View {
                 BrowserButton(Self.issuesTitle) { actions.openIssues() }
             }
             Section {
+                SettingsLine(text: Self.copyrightLine)
                 SettingsLine(text: Self.licenseLine)
                 BrowserButton(Self.licenseTitle) { actions.openLicense() }
                 BrowserButton(Self.licensingTitle) { actions.openLicensing() }

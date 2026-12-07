@@ -20,3 +20,10 @@ The Terms of Service SHALL cover what Halo is; eligibility; a personal, revocabl
 #### Scenario: No stale licensing claim
 - **WHEN** `docs/legal/terms.md` is searched
 - **THEN** it contains neither "until a license" nor "notices are included with the app"
+
+### Requirement: Publisher, contact and no placeholders
+Both documents SHALL name CSK Venture Holdings, Inc. as the publisher, the contracting party ("we", "us") in the Terms and the responsible party in the Privacy Policy, in place of "the Halo project", SHALL give the repository's issues page as the contact with a note that issues are public, SHALL contain no personal name, email address or postal address, and SHALL contain no bracketed placeholder, TODO or draft marker. Both SHALL open by saying Halo is not yet available and that they describe the app as designed and the website as it works today. Both SHALL name the model "S1-mini" with that exact casing wherever it is named.
+
+#### Scenario: Parties named
+- **WHEN** `docs/legal/terms.md` and `docs/legal/privacy.md` are searched
+- **THEN** both name CSK Venture Holdings, Inc. and neither contains "the Halo project"

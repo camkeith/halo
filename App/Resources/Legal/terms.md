@@ -5,7 +5,7 @@ These terms cover this build of Halo and this website. This build keeps your dic
 
 ## Agreement and scope
 
-These terms are an agreement between you and the Halo project ("we", "us"), which publishes Halo. They cover the Halo app for Mac and this website. By installing or using Halo, or by using this website, you agree to them. If you do not agree, do not use Halo or this website.
+These terms are an agreement between you and CSK Venture Holdings, Inc. ("we", "us"), which publishes Halo. They cover the Halo app for Mac and this website. By installing or using Halo, or by using this website, you agree to them. If you do not agree, do not use Halo or this website.
 
 How Halo handles your data is described in the [Privacy Policy](privacy.md), which is part of these terms.
 
@@ -70,7 +70,7 @@ To the extent the law allows, Halo and this website are provided "as is" and "as
 
 ## Limitation of liability
 
-To the extent the law allows, the Halo project is not liable for any indirect, incidental, special or consequential losses, for lost or damaged data, or for lost profits, arising from your use of Halo or this website. Some places do not allow these limits, so they may not apply to you.
+To the extent the law allows, CSK Venture Holdings, Inc. is not liable for any indirect, incidental, special or consequential losses, for lost or damaged data, or for lost profits, arising from your use of Halo or this website. Some places do not allow these limits, so they may not apply to you.
 
 ## Termination
 

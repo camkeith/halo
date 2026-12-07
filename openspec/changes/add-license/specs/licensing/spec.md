@@ -7,7 +7,7 @@ Defines how Halo's own code is licensed, how that is stated in the repository (`
 ## ADDED Requirements
 
 ### Requirement: License file
-The repository root SHALL contain `LICENSE` whose first 4,389 bytes are the official plain text of PolyForm Small Business License 1.0.0 as served at `https://polyformproject.org/licenses/small-business/1.0.0.txt`, unmodified (SHA-256 `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6`), followed by one empty line and the line `Required Notice: Copyright 2026 camkeith (https://github.com/camkeith)`. The file SHALL NOT contain a personal name, email or postal address.
+The repository root SHALL contain `LICENSE` whose first 4,389 bytes are the official plain text of PolyForm Small Business License 1.0.0 as served at `https://polyformproject.org/licenses/small-business/1.0.0.txt`, unmodified (SHA-256 `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6`), followed by one empty line and the line `Required Notice: Copyright 2026 CSK Venture Holdings, Inc. (https://github.com/camkeith/halo)`. The file SHALL NOT contain a personal name, email or postal address.
 
 #### Scenario: License text is the official text
 - **WHEN** a reviewer hashes the first 4,389 bytes of `LICENSE`
@@ -15,7 +15,7 @@ The repository root SHALL contain `LICENSE` whose first 4,389 bytes are the offi
 
 #### Scenario: Required notice present
 - **WHEN** a reviewer reads the last line of `LICENSE`
-- **THEN** it is exactly `Required Notice: Copyright 2026 camkeith (https://github.com/camkeith)`
+- **THEN** it is exactly `Required Notice: Copyright 2026 CSK Venture Holdings, Inc. (https://github.com/camkeith/halo)`
 
 ### Requirement: Licensing page
 The repository root SHALL contain `LICENSING.md` that states in plain words that Halo's own code is licensed under PolyForm Small Business License 1.0.0, that Halo is source-available and not open source, who may use Halo free, who needs a commercial license and how to ask for one, the contribution rule, and that it is a summary and not legal advice.

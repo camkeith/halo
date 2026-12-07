@@ -37,7 +37,7 @@ To ask for one, open an issue on the [Halo issues page](https://github.com/camke
 
 ## Contributions
 
-Pull requests are accepted only under a contributor license agreement that the owner provides. It lets the owner offer the commercial license over contributed code. Until that agreement is published, the project accepts issues only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Pull requests are accepted only under a contributor license agreement that the owner provides. It lets CSK Venture Holdings, Inc. offer the commercial license over contributed code. Until that agreement is published, the project accepts issues only. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Third-party components
 
