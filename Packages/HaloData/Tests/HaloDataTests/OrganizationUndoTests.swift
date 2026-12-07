@@ -31,24 +31,18 @@ import Testing
         }
     }
 
-    /// Filing notes into the folder they are in, or tagging notes that have the tag, changes nothing and records
-    /// nothing, so there is nothing to undo.
-    @Test func aFilingOrTaggingThatChangesNothingRecordsNothing() async throws {
+    /// Filing notes into the folder they are in changes nothing and records nothing, so there is nothing to undo.
+    @Test func aFilingThatChangesNothingRecordsNothing() async throws {
         try await withStore { store in
             let clients = try await folder(store, "Clients", parent: nil, at: now)
             let note = try await store.insertNote(title: "a", body: "a", createdAt: now)
             let sets = try await changeSetCount(store)
             #expect(try await store.fileNotes(ids: [note], folderID: nil, at: now) == nil)
             try await store.fileNotes(ids: [note], folderID: clients, at: now)
-            try await store.tagNotes(ids: [note], path: "review", at: now)
-            let review = try #require(try await store.tags().first).id
             let after = try await changeSetCount(store)
-            #expect(after == sets + 2)
+            #expect(after == sets + 1)
             #expect(try await store.fileNotes(ids: [note], folderID: clients, at: now) == nil)
-            #expect(try await store.tagNotes(ids: [note], path: "Review", at: now) == nil)
-            let other = try await store.insertNote(title: "b", body: "b", createdAt: now)
-            #expect(try await store.untagNotes(ids: [other], tagID: review, at: now) == nil)
-            #expect(try await changeSetCount(store) == after + 1)
+            #expect(try await changeSetCount(store) == after)
         }
     }
 
@@ -117,76 +111,6 @@ import Testing
             let kept = try #require(try await store.folders().first { $0.id == nested })
             #expect(kept.name == "B")
             #expect(kept.parentID == work)
-        }
-    }
-
-    @Test func undoOfAFortyEightNoteTagRemovesItFromAll() async throws {
-        try await withStore { store in
-            var notes: [String] = []
-            for index in 0..<48 {
-                notes.append(try await store.insertNote(title: "n\(index)", body: "b", createdAt: now))
-            }
-            let sets = try await changeSetCount(store)
-            let tagging = try #require(try await store.tagNotes(ids: notes, path: "review", at: now))
-            #expect(try await changeSetCount(store) == sets + 1)
-            #expect(try await store.tags().first?.noteCount == 48)
-            #expect(try await store.changeMessage(id: tagging) == "Tagged 48 notes with #review")
-
-            let result = try await store.undoChangeSet(id: tagging, at: now)
-            #expect(result.keptFields.isEmpty)
-            #expect(try await membershipCount(store) == 0)
-            #expect(try await store.tags().isEmpty)
-        }
-    }
-
-    @Test func aPurgedMemberTombstonesTheSet() async throws {
-        try await withStore { store in
-            let first = try await store.insertNote(title: "a", body: "a", createdAt: now)
-            let second = try await store.insertNote(title: "b", body: "b", createdAt: now)
-            let third = try await store.insertNote(title: "c", body: "c", createdAt: now)
-            let tagging = try #require(try await store.tagNotes(ids: [first, second, third], path: "review", at: now))
-            try await store.deleteNoteNow(id: third)
-
-            let result = try await store.undoChangeSet(id: tagging, at: now)
-            #expect(result.state == .tombstone)
-            #expect(result.recordedChangeSetID == nil)
-            #expect(result.unavailableReason == "This change can't be undone because a note in it was erased.")
-            let tag = try #require(try await store.tags().first)
-            #expect(tag.path == "review")
-            #expect(tag.noteCount == 2)
-        }
-    }
-
-    @Test func undoOfATagRenameRestoresBothPaths() async throws {
-        try await withStore { store in
-            let first = try await store.insertNote(title: "a", body: "a", createdAt: now)
-            let second = try await store.insertNote(title: "b", body: "b", createdAt: now)
-            try await store.tagNotes(ids: [first], path: "project", at: now)
-            try await store.tagNotes(ids: [second], path: "project/halo", at: now)
-            let project = try #require(try await store.tags().first { $0.path == "project" })
-            let rename = try await store.renameTag(id: project.id, path: "work", at: now)
-            #expect(try await store.tags().map(\.path) == ["work", "work/halo"])
-            #expect(try await store.changeMessage(id: rename) == "Renamed a tag to #work")
-
-            let result = try await store.undoChangeSet(id: rename, at: now)
-            #expect(result.keptFields.isEmpty)
-            #expect(try await store.tags().map(\.path) == ["project", "project/halo"])
-            #expect(try await store.tags().map(\.noteCount) == [1, 1])
-        }
-    }
-
-    @Test func undoOfATagDeletionRestoresItsMemberships() async throws {
-        try await withStore { store in
-            let first = try await store.insertNote(title: "a", body: "a", createdAt: now)
-            let second = try await store.insertNote(title: "b", body: "b", createdAt: now)
-            try await store.tagNotes(ids: [first, second], path: "review", at: now)
-            let review = try #require(try await store.tags().first)
-            let deletion = try await store.deleteTag(id: review.id, at: now)
-            #expect(try await membershipCount(store) == 0)
-            #expect(try await store.changeMessage(id: deletion) == "Deleted a tag")
-
-            _ = try await store.undoChangeSet(id: deletion, at: now)
-            #expect(try await store.tags() == [TagRow(id: review.id, path: "review", noteCount: 2)])
         }
     }
 
@@ -276,10 +200,6 @@ private func isTrashed(_ store: LocalStore, _ id: String) async throws -> Bool {
 
 private func changeSetCount(_ store: LocalStore) async throws -> Int {
     try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM change_set") ?? 0 }
-}
-
-private func membershipCount(_ store: LocalStore) async throws -> Int {
-    try await store.withDatabase { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM note_tag") ?? 0 }
 }
 
 private func messageRefs(_ store: LocalStore, id: String) async throws -> String {

@@ -9,6 +9,9 @@ import Testing
 /// The main menu against the shortcut table (add-library-views D14, synthesis R38): no chord twice, no reserved or
 /// global chord bound by a menu item, every bound menu chord has its item and every item chord is in the table.
 @Suite @MainActor struct ShortcutCollisionTests {
+    /// A build without Notes, as before add-notes-editor shipped it (D18).
+    private static let withoutNotes = LibrarySectionRegistry(shipped: [.home, .dictations])
+
     /// The shipping registry and the fixture registry with Notes (LibraryFixtures, D15).
     @Test(arguments: [
         LibrarySectionRegistry.shipping,
@@ -22,21 +25,21 @@ import Testing
     }
 
     @Test func notesBindTheirChordsOnlyWithNotes() {
-        let shipping = Set(menuItems(registry: LibraryFixtures.shipping).compactMap(ShortcutCollisions.chord))
+        let withoutNotes = Set(menuItems(registry: Self.withoutNotes).compactMap(ShortcutCollisions.chord))
         let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
         for chord in [LibraryShortcuts.openQuickly, LibraryShortcuts.moveToTrash] {
-            #expect(!shipping.contains(chord), "\(chord) is bound without Notes")
+            #expect(!withoutNotes.contains(chord), "\(chord) is bound without Notes")
             #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
         }
         // Command-digits follow the visible primary sections: Home and Dictations, then Notes in between.
-        #expect(shipping.contains(LibraryShortcuts.section(digit: 2)))
-        #expect(!shipping.contains(LibraryShortcuts.section(digit: 3)))
+        #expect(withoutNotes.contains(LibraryShortcuts.section(digit: 2)))
+        #expect(!withoutNotes.contains(LibraryShortcuts.section(digit: 3)))
         #expect(fixture.contains(LibraryShortcuts.section(digit: 3)))
     }
 
     /// The note editor's chords (add-notes-editor D11, D14, D16, D18) bind only with Notes, never a global hotkey.
     @Test func noteChordsBindOnlyWithNotes() {
-        let shipping = Set(menuItems(registry: LibraryFixtures.shipping).compactMap(ShortcutCollisions.chord))
+        let withoutNotes = Set(menuItems(registry: Self.withoutNotes).compactMap(ShortcutCollisions.chord))
         let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
         let chords = [
             NoteShortcuts.newNote, NoteShortcuts.today, NoteShortcuts.saveVersion, NoteShortcuts.matchStyle,
@@ -48,7 +51,7 @@ import Testing
         #expect(Set(chords).count == chords.count)
         for chord in chords {
             #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
-            #expect(!shipping.contains(chord), "\(chord) is bound without Notes")
+            #expect(!withoutNotes.contains(chord), "\(chord) is bound without Notes")
         }
         let table = LibraryShortcuts.table(registry: LibraryFixtures.registry)
         let globals = Set(table.filter { $0.status == .global }.map(\.chord))

@@ -455,7 +455,7 @@ enum ChangeJournal {
             try reversal.deleteFolder(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == "tag" {
-            try reversal.deleteTag(id: group.id, fields: group.fields)
+            try reversal.undoTagCreation(id: group.id, fields: group.fields)
         }
         if reversal.inverse.isEmpty {
             reversal.inverse.append(try placeholder(db, fields: fields))
@@ -1010,7 +1010,7 @@ extension ChangeJournal {
                     keep("path")
                     continue
                 }
-                // A creation: `deleteTag` removes the tag once no note has it.
+                // A creation: `undoTagCreation` removes the tag once no note has it.
                 guard let target = field.beforeValue else { continue }
                 if let current {
                     if current != target { renames.append((id, current, target)) }
@@ -1038,7 +1038,7 @@ extension ChangeJournal {
                 }
                 renames = applied
             }
-            // Two passes, as in `Tags.rename`, so a key that moves within the set never trips the unique index.
+            // Two passes, so a key that moves within the set never trips the unique index.
             for rename in renames {
                 try db.execute(sql: "UPDATE tag SET path_key = '#' || id WHERE id = ?", arguments: [rename.id])
             }
@@ -1054,7 +1054,7 @@ extension ChangeJournal {
         }
 
         /// Undoes a tag creation once no note has the tag.
-        mutating func deleteTag(id: String, fields: [Field]) throws {
+        mutating func undoTagCreation(id: String, fields: [Field]) throws {
             guard let field = fields.first(where: { $0.name == "path" }), field.beforeValue == nil,
                 let current = try String.fetchOne(db, sql: "SELECT path FROM tag WHERE id = ?", arguments: [id]),
                 current == field.afterValue

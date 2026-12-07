@@ -233,11 +233,14 @@ public struct EmptyStateCopy: Equatable, Sendable {
         case dictationSettings
         /// Opens the store again and reloads.
         case tryAgain
+        /// Creates "Untitled" and opens it with its title selected (add-notes-editor D18).
+        case newNote
 
         public var title: String {
             switch self {
             case .dictationSettings: "Dictation Settings…"
             case .tryAgain: "Try Again"
+            case .newNote: "New Note"
             }
         }
     }
@@ -261,7 +264,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.", action: nil)
         case .notes:
             return EmptyStateCopy(
-                title: "No notes yet", sentence: "Notes you keep on this Mac appear here.", action: nil)
+                title: "No notes yet", sentence: "Notes you write stay on this Mac, encrypted, with their history.",
+                action: .newNote)
         case .trash:
             return EmptyStateCopy(
                 title: "Trash is empty", sentence: "Notes you delete stay here for 30 days, then Halo erases them.",

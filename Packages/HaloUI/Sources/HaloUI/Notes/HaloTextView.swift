@@ -403,9 +403,18 @@ public final class HaloTextView: NSTextView {
         super.quickLookPreviewItems(sender)
     }
 
+    /// The note's own context menu items (Mark as My Own Writing, Open As Of…, Move to Trash), after the text
+    /// items (add-notes-editor D8, D14, D18). Nil outside a note.
+    public var noteMenuItems: (@MainActor () -> [NSMenuItem])?
+
     public override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = super.menu(for: event) else { return nil }
-        return textServicesPolicy.allowed ? menu : Self.privateMenu(menu)
+        guard let base = super.menu(for: event) else { return nil }
+        let menu = textServicesPolicy.allowed ? base : Self.privateMenu(base)
+        if let items = noteMenuItems?(), !items.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            for item in items { menu.addItem(item) }
+        }
+        return menu
     }
 
     /// The menu without Look Up, Translate, Writing Tools, Search With, Share and Services.
@@ -490,14 +499,21 @@ public final class HaloTextView: NSTextView {
         return index > start && screen.x < caret.minX ? index - 1 : index
     }
 
-    /// ⌘⏎ with the caret inside a link follows it.
+    /// ⌘⏎ with the caret inside a link follows it. ⌘K with a selection in an editable note is Link…, ahead of the
+    /// menu's Command Palette, which keeps ⌘K everywhere else (design D11, D18).
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
-            event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+        let commandOnly = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, commandOnly,
             window?.firstResponder === self, readingRenderer == nil, let followLink,
             let link = link(at: selectedRange().location, includingEnd: true)
         {
             followLink(link)
+            return true
+        }
+        if event.type == .keyDown, commandOnly, event.charactersIgnoringModifiers?.lowercased() == "k",
+            window?.firstResponder === self, readingRenderer == nil, isEditable, selectedRange().length > 0
+        {
+            formatLink(nil)
             return true
         }
         return super.performKeyEquivalent(with: event)

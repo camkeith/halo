@@ -115,7 +115,7 @@ import Testing
         #expect(selection.kinds(in: .notes, registry: registry) == [.note])
         #expect(selection.kinds(in: .home, registry: registry) == [.dictation])
         #expect(selection.option(in: .home, registry: registry) == .kind(.dictation))
-        #expect(KindSelection.options(registry: .shipping).isEmpty)
+        #expect(KindSelection.options(registry: LibraryTestSupport.dictationsOnly).isEmpty)
     }
 
     @Test func filteredEmptyNamesTheRange() {
@@ -203,8 +203,8 @@ import Testing
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Hidden note", local(2026, 12, 4, 6))],
             dictations: [dictation("d", local(2026, 12, 4, 5), "Shown")])
-        let days = state(.home, snapshot).timeline(
-            lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
+        let hidden = LibraryViewState(section: .home, snapshot: snapshot, registry: LibraryTestSupport.dictationsOnly)
+        let days = hidden.timeline(lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
         #expect(days.flatMap(\.rows).map(\.title) == ["Shown"])
     }
 

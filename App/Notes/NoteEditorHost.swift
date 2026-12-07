@@ -184,6 +184,31 @@ import Observation
         view.followLink = { [weak self] link in self?.follow(link) }
         view.onCreateNote = { [weak self] title in _ = self?.coordinator.createFromLink(title) }
         editor.renderer.actions = readingActions
+        for textView in [editor.sourceView, editor.readingView] {
+            textView.noteMenuItems = { [weak self] in self?.contextMenuItems() ?? [] }
+        }
+    }
+
+    /// The note's items in the editor's context menu, sent along the responder chain to the window (D8, D14, D18).
+    /// Mark as My Own Writing is listed only over text from outside Halo.
+    func contextMenuItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if MainWindowController.foreignSelection(in: self) != nil {
+            items.append(
+                NSMenuItem(
+                    title: MainWindowController.markAsOwnTitle,
+                    action: #selector(MainWindowController.markAsOwnWriting(_:)), keyEquivalent: ""))
+        }
+        items.append(
+            NSMenuItem(
+                title: NoteInspectorCopy.openAsOf, action: #selector(MainWindowController.openNoteAsOf(_:)),
+                keyEquivalent: ""))
+        items.append(.separator())
+        items.append(
+            NSMenuItem(
+                title: NoteInspectorCopy.moveToTrash, action: #selector(MainWindowController.moveNoteToTrash(_:)),
+                keyEquivalent: ""))
+        return items
     }
 
     private var readingActions: ReadingActions {

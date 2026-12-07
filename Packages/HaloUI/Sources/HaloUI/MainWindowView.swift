@@ -297,6 +297,8 @@ private struct LibraryDetailRoot: View {
         switch action {
         case .dictationSettings: actions.openDictationSettings()
         case .tryAgain: actions.tryAgain()
+        case .newNote:
+            if case .folder(let id) = state.destination { actions.newNote(id) } else { actions.newNote(nil) }
         }
     }
 

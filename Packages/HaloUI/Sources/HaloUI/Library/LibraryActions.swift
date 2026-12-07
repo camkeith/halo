@@ -13,6 +13,8 @@ public struct LibraryActions {
     public var openDictationSettings: @MainActor () -> Void
     /// A palette command only the App can carry out.
     public var command: @MainActor (LibraryAppCommand) -> Void
+    /// New Note: "Untitled" in the folder, opened with its title selected (add-notes-editor D18).
+    public var newNote: @MainActor (_ folderID: String?) -> Void
     /// Organization, Notes only (D6, D12).
     public var moveToTrash: @MainActor ([String]) -> Void
     public var fileNotes: @MainActor (_ noteIDs: [String], _ folderID: String?) -> Void
@@ -34,6 +36,7 @@ public struct LibraryActions {
         openModelSettings: @escaping @MainActor () -> Void = {},
         openDictationSettings: @escaping @MainActor () -> Void = {},
         command: @escaping @MainActor (LibraryAppCommand) -> Void = { _ in },
+        newNote: @escaping @MainActor (String?) -> Void = { _ in },
         moveToTrash: @escaping @MainActor ([String]) -> Void = { _ in },
         fileNotes: @escaping @MainActor ([String], String?) -> Void = { _, _ in },
         tagNotes: @escaping @MainActor ([String], String) -> Void = { _, _ in },
@@ -52,6 +55,7 @@ public struct LibraryActions {
         self.openModelSettings = openModelSettings
         self.openDictationSettings = openDictationSettings
         self.command = command
+        self.newNote = newNote
         self.moveToTrash = moveToTrash
         self.fileNotes = fileNotes
         self.tagNotes = tagNotes

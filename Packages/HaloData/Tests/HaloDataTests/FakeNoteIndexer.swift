@@ -144,3 +144,20 @@ func rowCount(_ store: LocalStore, _ sql: String, _ arguments: [String] = []) as
         try Int.fetchOne(db, sql: sql, arguments: StatementArguments(arguments)) ?? 0
     }
 }
+
+/// Puts `noteID` under the tag `path` in the index, as the indexer does for a `#path` token in its text
+/// (add-notes-editor D13), without changing the text. For search and purge tests that only need the index rows.
+func indexTag(_ store: LocalStore, noteID: String, path: String) async throws {
+    try await store.withWrite { db in
+        let key = Tags.key(path)
+        var id = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [key])
+        if id == nil {
+            id = UUID().uuidString.lowercased()
+            try db.execute(
+                sql: "INSERT INTO tag (id, path, path_key, created_at) VALUES (?, ?, ?, '2026-01-01T00:00:00Z')",
+                arguments: [id, path, key])
+        }
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO note_tag (note_id, tag_id) VALUES (?, ?)", arguments: [noteID, id])
+    }
+}

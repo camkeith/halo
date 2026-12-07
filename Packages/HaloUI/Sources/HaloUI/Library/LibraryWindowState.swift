@@ -113,6 +113,8 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// The switcher's create row: the note with this title, created when missing, opened (add-notes-editor D18).
+    case createNote(title: String)
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -492,6 +494,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         case .search(let text):
             path = []
             lens.query = text
+        case .createNote(let title):
+            return .createNote(title: title)
         }
         return nil
     }

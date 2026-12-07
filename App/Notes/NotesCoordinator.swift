@@ -20,6 +20,9 @@ import HaloUI
     var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A note's text, title or links changed in the store (the library list, the inspector).
     var notesChanged: @MainActor () -> Void = {}
+    /// An Undo or Redo that could not revert all of its change: a note in it was erased, the change is too old, or
+    /// part of it changed again since. The library window says so (add-library-views D12).
+    var undoNotice: @MainActor (LibraryAlert) -> Void = { _ in }
 
     private let clock: any Clock<Duration>
     private var sessions: [String: NoteSession] = [:]
@@ -363,6 +366,7 @@ import HaloUI
 
     /// Tag…: adds `path` to each note's front matter `tags`.
     func tag(noteIDs: [String], path: String) async throws {
+        guard TagEditor.isValidPath(path) else { throw StoreError.invalidTag }
         try await tagEdit("Tag", key: "tagged-notes", path: path, noteIDs: noteIDs) {
             TagEditor.adding(path: path, in: $0).text
         }
@@ -378,6 +382,14 @@ import HaloUI
     /// Rename Tag: rewrites `old` and the paths below it in every note that has them.
     func renameTag(from old: String, to new: String) async throws {
         guard TagEditor.isValidPath(new) else { throw StoreError.invalidTag }
+        // A path another tag took since the sheet checked it is refused, never merged (library-views D11).
+        let tags = try await store.tags().map { LibraryTag(id: $0.id, path: $0.path, noteCount: $0.noteCount) }
+        let key = old.folding(options: [.caseInsensitive], locale: nil)
+        if let renamed = tags.first(where: { $0.path.folding(options: [.caseInsensitive], locale: nil) == key }),
+            OrganizationRules.renameTagError(new, tags: tags, except: renamed.id) != nil
+        {
+            throw StoreError.tagExists
+        }
         let ids = try await store.noteIDs(taggedWith: old, includingDescendants: true)
         try await tagEdit("Rename Tag", key: "renamed-tag", path: new, noteIDs: ids) {
             TagEditor.renaming(from: old, to: new, in: $0).text
@@ -467,22 +479,28 @@ import HaloUI
     private func revert(
         name: String, notes: [String], _ pending: @escaping @MainActor () async throws -> [String]
     ) {
-        let task = Task { () async throws -> [String] in
+        let task = Task { () async throws -> (recorded: [String], notice: LibraryAlert?) in
             let sets = try await pending()
             return try await self.held(notes) {
                 var recorded: [String] = []
+                var notice: LibraryAlert?
+                var kept = false
                 for id in sets.reversed() {
                     let result = try await self.store.undoChangeSet(id: id, at: self.now())
                     if let next = result.recordedChangeSetID { recorded.append(next) }
+                    if let reason = result.unavailableReason { notice = .undoUnavailable(reason) }
+                    if !result.keptFields.isEmpty { kept = true }
                 }
-                return recorded
+                if notice == nil, kept { notice = .undoKeptLaterChange }
+                return (recorded, notice)
             }
         }
-        let redo = registerUndo(name: name, notes: notes) { try await task.value }
+        let redo = registerUndo(name: name, notes: notes) { try await task.value.recorded }
         Task {
             do {
-                let recorded = try await task.value
-                if recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
+                let outcome = try await task.value
+                if outcome.recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
+                if let notice = outcome.notice { undoNotice(notice) }
             } catch {
                 if let redo { undoManager()?.removeAllActions(withTarget: redo) }
                 HaloLog.notes.notice("notes undo failed reason=\(DictationHistory.reason(error), privacy: .public)")

@@ -187,7 +187,7 @@ import Testing
     }
 
     @Test func subtitleCountsShownItems() {
-        var state = state(.shipping)
+        var state = state(LibraryTestSupport.dictationsOnly)
         #expect(state.subtitle == "2 dictations")
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
@@ -239,7 +239,7 @@ import Testing
     /// An owner's section root draws its own view: no mode applies there, from the menu or the palette, and a range
     /// set on Home does not narrow its count (D3).
     @Test func anOwnedSectionRootHasNoModesAndNoRange() {
-        var state = state(.shipping)
+        var state = state(LibraryTestSupport.dictationsOnly)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.subtitle == "1 dictation")

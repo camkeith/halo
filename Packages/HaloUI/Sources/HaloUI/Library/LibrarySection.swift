@@ -122,8 +122,8 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home and Dictations. `add-notes-editor` adds Notes, Folders, Tags and Trash.
-    public static let shipping = LibrarySectionRegistry(shipped: [.home, .dictations])
+    /// This build: Home, Notes, Dictations, Folders, Tags and Trash (add-notes-editor D18).
+    public static let shipping = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash])
 
     /// Item kinds whose section is shipped. Home, search, the palette and the switcher show only these.
     public var visibleKinds: Set<ItemKind> {

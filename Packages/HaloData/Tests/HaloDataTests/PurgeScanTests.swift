@@ -52,8 +52,8 @@ import Testing
             try await store.createFolder(name: "Clients", parentID: nil, at: when)
             let clients = try #require(try await store.folders().first).id
             try await store.fileNotes(ids: [note], folderID: clients, at: when)
-            try await store.tagNotes(ids: [note], path: "review", at: when)
-            try await store.tagNotes(ids: [note], path: "project/halo", at: when)
+            try await indexTag(store, noteID: note, path: "review")
+            try await indexTag(store, noteID: note, path: "project/halo")
             #expect(try await tagRowCount(store, noteID: note) == 2)
             #expect(contains(Data(token.utf8), in: try await decryptedPages(store)))
 
@@ -109,22 +109,6 @@ import Testing
 
             try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
             #expect(try await tokensRemain(store, [name]) == false)
-        }
-    }
-
-    /// Undoing a tagging that created its tag deletes the tag, and its path expires like a deleted tag's.
-    @Test func undoneTagCreatePathExpires() async throws {
-        try await withStore { store in
-            let path = purgeToken()
-            let when = try at("2026-01-01T00:00:00Z")
-            let note = try await store.insertNote(title: "Plan", body: "Goals", createdAt: when)
-            let tagging = try #require(try await store.tagNotes(ids: [note], path: path, at: when))
-            _ = try await store.undoChangeSet(id: tagging, at: when)
-            #expect(try await store.tags().isEmpty)
-            #expect(try await tokensRemain(store, [path]))
-
-            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
-            #expect(try await tokensRemain(store, [path]) == false)
         }
     }
 

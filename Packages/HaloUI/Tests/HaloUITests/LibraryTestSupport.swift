@@ -9,6 +9,9 @@ enum LibraryTestSupport {
 
     static let fixtureRegistry = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash])
 
+    /// Home and Dictations only, as builds before add-notes-editor shipped: the rules for a kind that is not shown.
+    static let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+
     static func calendar(_ zone: String, locale: String = "en_US", firstWeekday: Int? = nil) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: zone)!

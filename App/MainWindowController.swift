@@ -145,6 +145,25 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         }
     }
 
+    static let markAsOwnTitle = "Mark as My Own Writing"
+
+    /// The note's context menu › Open As Of… (D14).
+    @objc func openNoteAsOf(_ sender: Any?) {
+        activeNote?.choosingAsOf = true
+    }
+
+    /// The note's context menu › Move to Trash (D18): the note's pending text is saved, the note leaves the window's
+    /// stack and goes to Trash, with the library's Undo.
+    @objc func moveNoteToTrash(_ sender: Any?) {
+        guard let note = activeNote else { return }
+        let id = note.noteID
+        Task {
+            await note.coordinator.session(noteID: id)?.flush()
+            model.state.path.removeAll { $0 == .item(.note, id) }
+            model.moveToTrash([id])
+        }
+    }
+
     /// Edit › Mark as My Own Writing: the selected text from outside Halo becomes first-party (D8).
     @objc func markAsOwnWriting(_ sender: Any?) {
         guard let note = activeNote, let range = Self.foreignSelection(in: note) else { return }
@@ -191,6 +210,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
             return menuItem.action != #selector(insertNoteTemplate(_:)) || note.mode == .source
         case #selector(markAsOwnWriting(_:)):
             return activeNote.flatMap(Self.foreignSelection(in:)) != nil
+        case #selector(openNoteAsOf(_:)), #selector(moveNoteToTrash(_:)):
+            guard let note = activeNote else { return false }
+            return note.diff == nil && note.asOf == nil
         case #selector(toggleReadingView(_:)):
             guard let note = activeNote, note.diff == nil, note.asOf == nil else { return false }
             menuItem.state = note.mode == .reading ? .on : .off

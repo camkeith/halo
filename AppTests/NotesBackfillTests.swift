@@ -8,14 +8,17 @@ import Testing
 /// The launch backfill (add-notes-editor D6, D13): notes from before this change are indexed, and tag index rows
 /// their text lacks move into front matter.
 @Suite @MainActor struct NotesBackfillTests {
-    /// Notes written with no indexer, one tagged through the library's provisional index.
+    /// Notes last written with no indexer, as before this change: index rows a note's text lacks (a tag the
+    /// library's provisional index held, here left from an earlier text) and text the index never read (a link).
     private func olderLibrary(_ rig: NotesRig) async throws -> (tagged: String, plain: String) {
+        let tagged = try await rig.store.insertNote(
+            title: "Q1 plan", body: "Goals #review", createdAt: NotesRig.day(1, 9, 0))
+        let plain = try await rig.store.insertNote(title: "Links", body: "See #idea", createdAt: NotesRig.day(2, 9, 0))
         await rig.store.setNoteIndexer(nil)
-        let tagged = try await rig.store.insertNote(title: "Q1 plan", body: "Goals", createdAt: NotesRig.day(1, 9, 0))
-        let plain = try await rig.store.insertNote(
-            title: "Links", body: "See [[Q1 plan]] #idea", createdAt: NotesRig.day(2, 9, 0))
-        try await rig.store.tagNotes(ids: [tagged], path: "review", at: NotesRig.day(3, 9, 0))
-        try await rig.store.tagNotes(ids: [plain], path: "idea", at: NotesRig.day(3, 9, 1))
+        try await rig.store.commitNote(
+            id: tagged, title: "Q1 plan", body: "Goals", author: .owner, at: NotesRig.day(3, 9, 0))
+        try await rig.store.commitNote(
+            id: plain, title: "Links", body: "See [[Q1 plan]] #idea", author: .owner, at: NotesRig.day(3, 9, 1))
         await rig.store.setNoteIndexer(NoteIndexAdapter())
         return (tagged, plain)
     }

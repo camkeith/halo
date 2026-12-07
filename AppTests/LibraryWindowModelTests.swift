@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import HaloPlatform
 import HaloUI
 import Testing
 
@@ -283,16 +284,17 @@ import Testing
         #expect(try await store.store.tags().first?.noteCount == 1)
     }
 
-    /// A refusal the sheet could not predict (here a tag renamed in the store since the snapshot loaded) is shown in
+    /// A refusal the sheet could not predict (here a tag added in the store since the snapshot loaded) is shown in
     /// a notice, never swallowed, and registers no Undo.
     @Test func aRefusedWriteShowsANotice() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }
-        let note = try await store.store.insertNote(title: "Plan", body: "a", createdAt: LibraryFixtures.now)
-        try await store.store.tagNotes(ids: [note], path: "project/halo", at: LibraryFixtures.now)
+        await store.store.setNoteIndexer(NoteIndexAdapter())
+        let note = try await store.store.createNote(title: "Plan", body: "#project/halo", at: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
-        try await store.store.tagNotes(ids: [note], path: "work/halo", at: LibraryFixtures.now)
-        let project = try #require(try await store.store.tags().first { $0.path == "project/halo" }).id
+        try await store.store.commitNote(
+            id: note, title: "Plan", body: "#project/halo #work/halo", author: .owner, at: LibraryFixtures.now)
+        let project = try #require(model.state.snapshot.tags.first { $0.path == "project/halo" }).id
 
         model.makeActions().renameTag(project, "work/halo")
         try await waitUntil { model.state.alert != nil }
@@ -323,7 +325,7 @@ import Testing
             return
         }
         #expect(copy.title == "Couldn't open your library")
-        #expect(copy.sentence == "Your dictations are still on this Mac.")
+        #expect(copy.sentence == "Your notes and dictations are still on this Mac.")
 
         // A query typed into the window still shows why, with Try Again, never a blank column.
         model.state.lens.query = "pricing"
@@ -352,11 +354,24 @@ import Testing
     }
 
     /// A model on the fixture registry (Notes, Trash) over `store`, loaded, with a test undo manager.
+    /// The window model over `store` with the notes coordinator the App attaches once the library opens, so the
+    /// tag actions run as indexed body edits (add-notes-editor D13).
     private func notesModel(_ store: LibraryTestStore) async -> (LibraryWindowModel, UndoManager) {
-        let model = LibraryWindowModel(
-            store: store.store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        await store.store.setNoteIndexer(NoteIndexAdapter())
+        let defaults = LibraryTestStore.defaults()
+        let model = LibraryWindowModel(store: store.store, registry: LibraryFixtures.registry, defaults: defaults)
         let undo = UndoManager()
         model.undoManager = { undo }
+        let settings = NotesSettings(defaults: defaults, history: DictationHistorySettings(defaults: defaults))
+        let coordinator = NotesCoordinator(store: store.store, settings: settings, gate: NotesWorkGate())
+        coordinator.undoManager = { undo }
+        coordinator.notesChanged = { [weak model] in Task { await model?.reload() } }
+        model.attachNotes(
+            NoteViewContext(
+                coordinator: coordinator, readingStyle: ReadingStyle(defaults: defaults),
+                paste: NotePasteSupport(
+                    settings: settings, attachments: NoteAttachments(store: store.store) { _ in nil }),
+                links: .inert))
         await model.storeOpened()
         return (model, undo)
     }

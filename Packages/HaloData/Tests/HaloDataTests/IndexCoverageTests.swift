@@ -23,6 +23,9 @@ import Testing
         case restoreNote
         case commitNotes
         case restoreNoteVersion
+        /// A library tag action (Remove Tag) as `NotesCoordinator` commits it: `TagEditor`'s body edit, one change
+        /// set with the tag subject (D13).
+        case tagAction
     }
 
     @Test(arguments: BodyWrite.allCases)
@@ -79,6 +82,21 @@ import Testing
                     id: note, title: "N", body: "two", author: .owner, at: try storeInstant("2026-12-01T08:45:00Z"))
                 try await clearIndexed(store, note)
                 try await store.restoreNoteVersion(id: note, versionID: first.versionID, at: later)
+            case .tagAction:
+                note = try await store.createNote(
+                    title: "N", body: "please #review [[Target]]", at: try storeInstant("2026-12-01T08:30:00Z"))
+                #expect(try await store.noteTagPaths(id: note) == ["review"])
+                try await clearIndexed(store, note)
+                let edit = NoteEdit(
+                    id: note, expectedVersionID: try await store.noteVersionID(id: note), title: "N",
+                    body: "please review [[Target]]")
+                let set = try await store.commitNotes(
+                    [edit], messageKey: "untagged-notes", refs: .tag(path: "review", count: 1), author: .owner,
+                    at: later)
+                #expect(try await store.noteTagPaths(id: note).isEmpty)
+                #expect(try await store.tags().isEmpty)
+                // Messages name tags by their live rows; no note uses `review` any more, so its row is gone.
+                #expect(try await store.changeMessage(id: set) == "Removed a tag from 1 note")
             case .restoreNote:
                 note = try await existing(store)
                 try await store.trashNote(id: note, at: try storeInstant("2026-12-01T08:45:00Z"))

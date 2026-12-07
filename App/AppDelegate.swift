@@ -231,7 +231,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await self.libraryModel.reload() }
         }
         notesCoordinator = coordinator
-        noteViews = makeNoteViews(coordinator)
+        let noteViews = makeNoteViews(coordinator)
+        self.noteViews = noteViews
+        libraryModel.attachNotes(noteViews)
         if LibrarySectionRegistry.shipping.showsNoteActions {
             statusItemController?.menu.openToday = { [weak self] in self?.openToday() }
         }
@@ -891,11 +893,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// File › New Note (⌘N): "Untitled" in the folder the window shows, if any, opened with its title selected.
     @objc func newNote(_ sender: Any?) {
-        guard let context = noteViews else { return }
+        guard noteViews != nil else { return }
         showMainWindow()
-        let folderID: String? =
-            if case .folder(let id) = libraryModel.state.destination { id } else { nil }
-        Task { await context.newNote(folderID: folderID) }
+        libraryModel.newNote()
     }
 
     /// File › Today (⌘T).

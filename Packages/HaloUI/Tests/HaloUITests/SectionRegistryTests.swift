@@ -17,15 +17,28 @@ import Testing
         #expect(!LibrarySection.allCases.map(\.title).contains("Timeline"))
     }
 
+    /// Notes ships with its library group (add-notes-editor D18).
     @Test func shippingOrderAndDigits() {
         let shipping = LibrarySectionRegistry.shipping
-        #expect(shipping.visibleSections == [.home, .dictations])
+        #expect(shipping == fixture)
+        #expect(shipping.visibleSections == [.home, .notes, .dictations, .folders, .tags, .trash])
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
-        #expect(shipping.primaryShortcutDigit(for: .dictations) == 2)
+        #expect(shipping.primaryShortcutDigit(for: .notes) == 2)
+        #expect(shipping.primaryShortcutDigit(for: .dictations) == 3)
         #expect(shipping.section(forDigit: 1) == .home)
-        #expect(shipping.section(forDigit: 2) == .dictations)
-        for digit in 3...9 { #expect(shipping.section(forDigit: digit) == nil) }
-        #expect(shipping.primaryShortcutDigit(for: .notes) == nil)
+        #expect(shipping.section(forDigit: 2) == .notes)
+        #expect(shipping.section(forDigit: 3) == .dictations)
+        for digit in 4...9 { #expect(shipping.section(forDigit: digit) == nil) }
+        #expect(shipping.primaryShortcutDigit(for: .trash) == nil)
+    }
+
+    @Test func dictationsOnlyOrderAndDigits() {
+        let registry = LibraryTestSupport.dictationsOnly
+        #expect(registry.visibleSections == [.home, .dictations])
+        #expect(registry.primaryShortcutDigit(for: .dictations) == 2)
+        #expect(registry.section(forDigit: 2) == .dictations)
+        for digit in 3...9 { #expect(registry.section(forDigit: digit) == nil) }
+        #expect(registry.primaryShortcutDigit(for: .notes) == nil)
     }
 
     @Test func allNineFollowSynthesis55() {
@@ -49,11 +62,13 @@ import Testing
         }
     }
 
-    @Test func noNoteKindUnderShipping() {
-        #expect(LibrarySectionRegistry.shipping.visibleKinds == [.dictation])
-        #expect(LibrarySectionRegistry.shipping.kinds(in: .home) == [.dictation])
-        #expect(LibrarySectionRegistry.shipping.kinds(in: .notes).isEmpty)
-        #expect(fixture.visibleKinds == [.note, .dictation])
+    @Test func noteKindOnlyWithNotes() {
+        #expect(LibrarySectionRegistry.shipping.visibleKinds == [.note, .dictation])
+        #expect(LibrarySectionRegistry.shipping.kinds(in: .notes) == [.note])
+        let dictationsOnly = LibraryTestSupport.dictationsOnly
+        #expect(dictationsOnly.visibleKinds == [.dictation])
+        #expect(dictationsOnly.kinds(in: .home) == [.dictation])
+        #expect(dictationsOnly.kinds(in: .notes).isEmpty)
     }
 
     @Test func homeWithNoVisibleKindIsHidden() {
@@ -62,12 +77,12 @@ import Testing
     }
 
     @Test func controlFlagsFollowTheRegistry() {
-        let shipping = LibrarySectionRegistry.shipping
-        #expect(!shipping.showsNoteActions)
-        #expect(!shipping.showsTagLens(hasTags: true))
-        #expect(!shipping.showsKindsMenu)
-        #expect(!shipping.widerScopeAddsKinds(from: .dictations))
-        #expect(!shipping.widerScopeAddsKinds(from: .home))
+        let dictationsOnly = LibraryTestSupport.dictationsOnly
+        #expect(!dictationsOnly.showsNoteActions)
+        #expect(!dictationsOnly.showsTagLens(hasTags: true))
+        #expect(!dictationsOnly.showsKindsMenu)
+        #expect(!dictationsOnly.widerScopeAddsKinds(from: .dictations))
+        #expect(!dictationsOnly.widerScopeAddsKinds(from: .home))
 
         #expect(fixture.showsNoteActions)
         #expect(fixture.showsTagLens(hasTags: true))

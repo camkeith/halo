@@ -5,9 +5,11 @@ import Testing
 @Suite struct LibraryShortcutsTests {
     private let shipping = LibraryShortcuts.table(registry: .shipping)
     private let fixture = LibraryShortcuts.table(registry: LibraryTestSupport.fixtureRegistry)
+    /// The table of a build without Notes, where the note chords are reserved for add-notes-editor.
+    private let dictationsOnly = LibraryShortcuts.table(registry: LibraryTestSupport.dictationsOnly)
 
     @Test func noChordAppearsTwice() {
-        for table in [shipping, fixture] {
+        for table in [shipping, fixture, dictationsOnly] {
             var seen: Set<KeyChord> = []
             for row in table {
                 #expect(!seen.contains(row.chord), "\(row.chord) is listed twice")
@@ -42,9 +44,12 @@ import Testing
             (KeyChord("j", .command), "add-agent"),
         ]
         for (chord, owner) in expected {
-            let row = shipping.first { $0.chord == chord }
+            let row = dictationsOnly.first { $0.chord == chord }
             #expect(row?.status == .reserved, "\(chord)")
             #expect(row?.owner == owner, "\(chord)")
+            // With Notes shipped the editor's chords are bound; the other owners' stay reserved.
+            let shipped = shipping.first { $0.chord == chord }
+            #expect(shipped?.status == (owner == "add-notes-editor" ? .bound : .reserved), "\(chord)")
         }
         #expect(shipping.first { $0.chord == KeyChord("g", [.control, .command]) }?.chord.display == "⌃⌘G")
     }
@@ -61,8 +66,8 @@ import Testing
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 
-    @Test func boundSetUnderShipping() {
-        let bound = Set(shipping.filter { $0.status == .bound && $0.scope == .menu }.map(\.chord))
+    @Test func boundSetWithoutNotes() {
+        let bound = Set(dictationsOnly.filter { $0.status == .bound && $0.scope == .menu }.map(\.chord))
         let expected: [KeyChord] = [
             KeyChord("1", .command), KeyChord("2", .command), KeyChord("1", [.option, .command]),
             KeyChord("2", [.option, .command]), KeyChord("3", [.option, .command]), KeyChord("[", .command),
@@ -72,16 +77,18 @@ import Testing
         #expect(!bound.contains(KeyChord("o", .command)))
         #expect(!bound.contains(KeyChord(KeyChord.deleteKey, .command)))
         #expect(!bound.contains(KeyChord("3", .command)))
-        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.status == .reserved)
-        #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
+        #expect(dictationsOnly.first { $0.chord == KeyChord("3", .command) }?.status == .reserved)
+        #expect(dictationsOnly.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
     }
 
-    @Test func noteChordsBindWithNotes() {
-        let bound = Set(fixture.filter { $0.status == .bound }.map(\.chord))
+    @Test func noteChordsBindUnderShipping() {
+        let bound = Set(shipping.filter { $0.status == .bound }.map(\.chord))
         #expect(bound.contains(KeyChord("o", .command)))
         #expect(bound.contains(KeyChord(KeyChord.deleteKey, .command)))
         #expect(bound.contains(KeyChord("3", .command)))
-        #expect(fixture.first { $0.chord == KeyChord("3", .command) }?.meaning == "Dictations")
+        #expect(bound.contains(KeyChord("n", .command)))
+        #expect(shipping.first { $0.chord == KeyChord("2", .command) }?.meaning == "Notes")
+        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.meaning == "Dictations")
         #expect(LibraryShortcuts.moveToTrash.display == "⌘⌫")
     }
 

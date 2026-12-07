@@ -77,7 +77,7 @@ enum MainMenu {
             items += [
                 .separator(),
                 item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
-                item("Mark as My Own Writing", #selector(MainWindowController.markAsOwnWriting(_:))),
+                item(MainWindowController.markAsOwnTitle, #selector(MainWindowController.markAsOwnWriting(_:))),
             ]
         }
         items += notes ? [.separator(), findItem(), .separator()] : [.separator()]
