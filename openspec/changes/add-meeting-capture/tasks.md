@@ -22,9 +22,9 @@ Conventions for every task:
 
 ## 1. Baseline and pins
 
-- [ ] 1.1 Record the baseline. Run `cd $R && make build && make test` and `PT 2>&1 | tail -2`, `DT 2>&1 | tail -2`. Verify: all pass; record the test counts and `git rev-parse HEAD` in Records.
-- [ ] 1.2 Re-check the pins of design.md "Dependency pins": `curl -s https://huggingface.co/api/models/FluidInference/silero-vad-coreml` and `.../localvqe-coreml` (`sha`), their `tree/<revision>?recursive=true` (sizes and `lfs.oid`), and `curl -s https://api.github.com/repos/FluidInference/FluidAudio/releases/latest` (`tag_name`). Verify: revisions, sizes and hashes equal the design's list and the tag is `v0.18.5`; if anything moved, record it and keep the design's pins unless the lead says otherwise.
-- [ ] 1.3 Inspect the in-flight seams named in design.md "Integration with in-flight changes": `git -C $R log --oneline -1 develop`, `ls $R/App/Library/LibraryOwnerViews.swift $R/App/G0/G0Load.swift 2>&1`. Verify: record which of the two files exist on this branch; tasks 10.6, 10.7 and 11.3 branch on that record.
+- [x] 1.1 Record the baseline. Run `cd $R && make build && make test` and `PT 2>&1 | tail -2`, `DT 2>&1 | tail -2`. Verify: all pass; record the test counts and `git rev-parse HEAD` in Records.
+- [x] 1.2 Re-check the pins of design.md "Dependency pins": `curl -s https://huggingface.co/api/models/FluidInference/silero-vad-coreml` and `.../localvqe-coreml` (`sha`), their `tree/<revision>?recursive=true` (sizes and `lfs.oid`), and `curl -s https://api.github.com/repos/FluidInference/FluidAudio/releases/latest` (`tag_name`). Verify: revisions, sizes and hashes equal the design's list and the tag is `v0.18.5`; if anything moved, record it and keep the design's pins unless the lead says otherwise.
+- [x] 1.3 Inspect the in-flight seams named in design.md "Integration with in-flight changes": `git -C $R log --oneline -1 develop`, `ls $R/App/Library/LibraryOwnerViews.swift $R/App/G0/G0Load.swift 2>&1`. Verify: record which of the two files exist on this branch; tasks 10.6, 10.7 and 11.3 branch on that record.
 
 ## 2. Bundle, entitlements, guards, smoke and shared types
 
