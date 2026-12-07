@@ -26,6 +26,22 @@ public enum SnippetFold {
         return key
     }
 
+    /// An expansion as the store keeps it: line breaks become `\n`, and every other control character (C0 apart from
+    /// tab, DEL and C1) is removed, so an imported or edited expansion cannot carry a terminal control sequence.
+    public static func cleanExpansion(_ text: String) -> String {
+        let unified = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var cleaned = String.UnicodeScalarView()
+        for scalar in unified.unicodeScalars where scalar == "\n" || scalar == "\t" || !isControl(scalar) {
+            cleaned.append(scalar)
+        }
+        return String(cleaned)
+    }
+
+    /// C0, DEL and C1 control characters.
+    public static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)
+    }
+
     /// Letters, digits and emoji.
     static func isKept(_ character: Character) -> Bool {
         character.isLetter || character.isNumber

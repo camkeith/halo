@@ -246,7 +246,11 @@ import Observation
     /// The journal's Undo of one change set (Edit › Undo in the Settings window).
     func undo(_ changeSetID: String) {
         undoWork = Task {
-            await environment.store()?.undo(changeSetID)
+            if let store = environment.store() {
+                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+            } else {
+                failure = Self.lockedFailure
+            }
             await reload()
         }
     }
@@ -287,6 +291,7 @@ import Observation
     static let lockedFailure = "Your library isn't open, so Halo can't change your dictionary right now."
     static let tooLongFailure = "A word needs a letter or digit and can be up to 60 characters."
     static let writeFailure = "Halo couldn't save that change. Your dictionary is as it was."
+    static let undoFailure = "Halo couldn't undo that change. Your dictionary is as it was."
 
     // MARK: Boosting
 

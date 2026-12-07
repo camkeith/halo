@@ -76,17 +76,21 @@ public enum VocabularyImport {
             records = table
         }
 
+        // The cap counts new rows only, so importing the same file again adds the rows the first import left out.
         var result = ImportResult()
-        result.overLimit = max(0, records.count - maximumRows)
         var seen = existing
-        for record in records.prefix(maximumRows) {
+        for record in records {
             switch row(record, kind: kind) {
             case .success(let row):
                 guard seen.insert(key(of: row)).inserted else {
                     result.skipped[.duplicate, default: 0] += 1
                     continue
                 }
-                result.rows.append(row)
+                if result.rows.count < maximumRows {
+                    result.rows.append(row)
+                } else {
+                    result.overLimit += 1
+                }
             case .failure(let skip):
                 result.skipped[skip.reason, default: 0] += 1
             }

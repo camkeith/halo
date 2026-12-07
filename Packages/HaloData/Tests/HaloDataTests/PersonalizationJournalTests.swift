@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -128,6 +129,41 @@ import Testing
                 try String.fetchOne(db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [set])
             }
             #expect(state == "available")
+        }
+    }
+
+    /// A cleared candidate, tombstone and learned alias that come back before Undo (dictation records candidates and
+    /// tombstones on its own) do not block it: the rows that exist stand, the candidate keeps the higher count.
+    @Test func undoingAClearAfterThePairsCameBackSucceeds() async throws {
+        try await withJournalStore { store in
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+            _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction)
+            let set = try #require(try await store.clearLearned())
+            _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
+            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+
+            #expect(try await store.undoChangeSet(id: set, at: Date()).state == .undone)
+            let candidates = try await store.learnCandidates()
+            #expect(candidates.map(\.rightText) == ["Mairéad"])
+            #expect(candidates.first?.count == 2)
+            #expect(try await store.tombstones().count == 1)
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Eoin"])
+        }
+    }
+
+    /// An alias whose entry was removed since is dropped on Undo; one the entry already has again is kept once.
+    @Test func undoingAnAliasRemovalSkipsAnAliasThatExistsAgain() async throws {
+        try await withJournalStore { store in
+            try await store.withWrite { db in
+                try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan")
+            }
+            _ = try await store.editWord(id: "e1", term: "Siobhan", aliases: ["Shivon"])
+            let removed = try #require(try await store.editWord(id: "e1", term: "Siobhan", aliases: []))
+            _ = try await store.editWord(id: "e1", term: "Siobhan", aliases: ["Shivon"])
+            #expect(try await store.undoChangeSet(id: removed, at: Date()).state == .undone)
+            #expect(try await store.aliases(entryID: "e1").map(\.text) == ["Shivon"])
         }
     }
 

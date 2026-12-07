@@ -107,6 +107,8 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let pasteboard: any PasteboardWriting
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
+    /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
+    @ObservationIgnored private let cleanup: DictationRetryCleanup?
     @ObservationIgnored private var changes: Task<Void, Never>?
     /// Bumped by each load, so an older load that ends late does not overwrite a newer one.
     @ObservationIgnored private var loadGeneration = 0
@@ -114,7 +116,8 @@ extension LocalStore: DictationsStore {}
 
     init(
         retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
-        settings: DictationHistorySettings, environment: Environment = Environment()
+        settings: DictationHistorySettings, environment: Environment = Environment(),
+        cleanup: DictationRetryCleanup? = nil
     ) {
         self.retry = retry
         self.player = player
@@ -122,6 +125,7 @@ extension LocalStore: DictationsStore {}
         self.pasteboard = pasteboard
         self.settings = settings
         self.environment = environment
+        self.cleanup = cleanup
     }
 
     isolated deinit {
@@ -715,12 +719,11 @@ extension LocalStore: DictationsStore {}
             return
         }
         // The current dictionary and snippets apply, with no names on screen and no boosting (D23).
-        let personalized = await personalize(transcript)
-        let fields = DictationTextFields(
-            rawText: personalized.rawText, cleanedText: personalized.text, engine: transcript.engine.rawValue,
-            language: transcript.language.rawValue, audioMilliseconds: nil,
-            decodeMilliseconds: transcript.decodeMilliseconds,
-            replacements: DictationHistory.stored(personalized.replacements))
+        let fields = await DictationRetryCleanup.fields(
+            transcript, bundleID: found.bundleID, cleanup: cleanup,
+            vocabulary: RetryVocabulary(
+                glossary: environment.glossary(), snippets: environment.snippets(),
+                commonWords: environment.commonWords))
         do {
             if found.state == .done {
                 try await store.retryDictation(id: id, fields: fields)
@@ -742,27 +745,6 @@ extension LocalStore: DictationsStore {}
         environment.announce(DictationsCopy.transcribed)
         await history?.post(.changed(id: id))
         await refresh(id: id)
-    }
-
-    /// Retry and first transcription through `DictationPersonalization` with the app glossary and snippets as dictation
-    /// last copied them: no screen names, no context read, no boost vocabulary, and no clipboard read (D23).
-    private func personalize(_ transcript: Transcript) async -> PersonalizedText {
-        await Self.personalize(
-            transcript, glossary: environment.glossary(), snippets: environment.snippets(),
-            commonWords: environment.commonWords)
-    }
-
-    /// The pass of a transcription made outside a dictation (Retry, Transcribe, launch recovery; D23).
-    static func personalize(
-        _ transcript: Transcript, glossary: AppGlossary, snippets: SnippetSet,
-        commonWords: @MainActor (Set<String>, DictationLanguage) -> CommonWords
-    ) async -> PersonalizedText {
-        let lookups =
-            glossary.glossary.isEmpty
-            ? CommonWords() : commonWords(SnapPass.lookupWords(transcript.text), transcript.language)
-        return await DictationPersonalization.run(
-            transcript: transcript, glossary: glossary.glossary, commonWords: glossary.termWords.merging(lookups),
-            snippets: snippets, variables: SnippetVariables(date: Date(), clipboard: nil))
     }
 
     /// Swaps the current and previous transcripts in the store. False when there was nothing to swap.

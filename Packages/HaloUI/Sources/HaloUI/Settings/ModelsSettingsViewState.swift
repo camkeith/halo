@@ -306,7 +306,7 @@ extension ModelsSettingsViewState {
         }
         switch model.kind {
         case .speech: return "Fits this Mac. It runs on this Mac's processors."
-        case .cleanup: return "Fits this Mac. Cleans up dictation once that step ships."
+        case .cleanup: return "Fits this Mac. Cleans up English dictation."
         }
     }
 

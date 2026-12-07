@@ -56,7 +56,7 @@ import Testing
         await old.close()
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers() == ["v1", "v2", "v3", "v4"])
+        #expect(try await store.migrationIdentifiers() == ["v1", "v2", "v3", "v4-personalization"])
         let tables = personalizationTables
         let (corrected, counts) = try await store.withDatabase { db -> (String?, [Int]) in
             let corrected = try String.fetchOne(
@@ -106,7 +106,7 @@ import Testing
         await old.close()
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers() == ["v1", "v2", "v3", "v4"])
+        #expect(try await store.migrationIdentifiers() == ["v1", "v2", "v3", "v4-personalization"])
         let fetched = try await store.withDatabase { db -> [String?] in
             guard
                 let row = try Row.fetchOne(
@@ -130,13 +130,13 @@ import Testing
         defer { fixture.remove() }
         let first = fixture.store()
         try await first.open()
-        #expect(try await first.migrationIdentifiers() == ["v1", "v2", "v3", "v4"])
+        #expect(try await first.migrationIdentifiers() == ["v1", "v2", "v3", "v4-personalization"])
         let id = try await first.insertDictation(
             rawText: "once", cleanedText: nil, bundleID: nil, createdAt: Date())
         await first.close()
         let second = fixture.store()
         try await second.open()
-        #expect(try await second.migrationIdentifiers() == ["v1", "v2", "v3", "v4"])
+        #expect(try await second.migrationIdentifiers() == ["v1", "v2", "v3", "v4-personalization"])
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")

@@ -149,39 +149,6 @@ extension LocalStore {
         }
     }
 
-    /// Adds a manual alias. An alias with the same key on this entry throws `duplicate` naming the entry.
-    public func addAlias(
-        entryID: String, text: String, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
-    ) async throws -> String {
-        let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
-            guard
-                let term = try String.fetchOne(
-                    db, sql: "SELECT term FROM dictionary_entry WHERE id = ?", arguments: [entryID])
-            else { throw StoreError.invalidJournal }
-            let key = try Self.termKey(text)
-            let taken = try Bool.fetchOne(
-                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND folded = ?)",
-                arguments: [entryID, key])
-            if taken == true { throw StoreError.duplicate(existingTerm: term) }
-            var journal = PersonalizationJournal()
-            _ = try Self.upsertAlias(
-                db, &journal, entryID: entryID, text: text, source: .manual, via: nil, stamp: stamp)
-            return try journal.commit(db, messageKey: "edited-word", author: author, turnID: turnID, createdAt: stamp)
-        }
-    }
-
-    public func removeAlias(
-        id: String, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
-    ) async throws -> String? {
-        let stamp = StoreTime.string(from: time)
-        return try await withWrite { db in
-            var journal = PersonalizationJournal()
-            try journal.delete(db, .dictionaryAlias, id: id)
-            return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
-        }
-    }
-
     /// Applies learned pairs (auto-learn A, B; D11, D12): the right side becomes (or stays) an entry, with source
     /// `learned` when new, and the wrong side a learned alias with `learned_via`, or one more sighting of it. A pair
     /// whose sides share a key (a casing or accent fix) needs only the entry. Matching candidates are removed.
@@ -333,6 +300,7 @@ extension LocalStore {
         at time: Date = Date()
     ) async throws -> String? {
         let stamp = StoreTime.string(from: time)
+        let expansion = SnippetFold.cleanExpansion(expansion)
         return try await withWrite { db in
             let key = try Self.snippetKey(trigger, expansion: expansion)
             if let existing = try String.fetchOne(
@@ -408,14 +376,6 @@ extension LocalStore {
             for id in ids {
                 try db.execute(sql: "UPDATE snippet SET use_count = use_count + 1 WHERE id = ?", arguments: [id])
             }
-        }
-    }
-
-    /// Records that the user undid replacing `span` by `term` (D10). Both sides are stored as `TermFold.key`.
-    public func addTombstone(span: String, term: String, at time: Date = Date()) async throws {
-        let stamp = StoreTime.string(from: time)
-        try await withWrite { db in
-            try Self.insertTombstone(db, span: span, term: term, stamp: stamp)
         }
     }
 
@@ -573,6 +533,8 @@ extension LocalStore {
     private static func insertSnippet(
         _ db: Database, _ journal: inout PersonalizationJournal, trigger: String, expansion: String, stamp: String
     ) throws {
+        // Control characters never reach the library, from the editor or an import (D14).
+        let expansion = SnippetFold.cleanExpansion(expansion)
         let key = try snippetKey(trigger, expansion: expansion)
         if let existing = try String.fetchOne(
             db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ?", arguments: [key])

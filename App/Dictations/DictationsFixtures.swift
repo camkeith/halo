@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloPlatform
     import HaloUI
     import SwiftUI
 
@@ -224,12 +225,18 @@
             "fixture-messages", day: 2, hour: 17, minute: 30, app: "Messages", seconds: 4,
             text: "Running ten minutes late, start without me.")
 
+        /// A model-route cleanup, handed to history through `historyFields` as the controller does
+        /// (add-dictation-cleanup D11, task 11.2).
+        private static let cleanedTranscript = CleanedTranscript(
+            transcript: "um I think we should move the launch to Monday. The release notes are gonna need another "
+                + "pass, and the screenshots show the old icon.",
+            text: "I think we should move the launch to Monday. The release notes are going to need another pass, "
+                + "and the screenshots show the old icon.",
+            route: .model, reason: .none, trip: nil, modelID: ModelRegistry.s1MiniQ4KM.id, milliseconds: 180)
+
         private static let cleaned = item(
             "fixture-cleaned", day: 2, hour: 10, minute: 5, app: "TextEdit", seconds: 9,
-            text: "um I think we should move the launch to Monday. The release notes are gonna need another pass, "
-                + "and the screenshots show the old icon.",
-            cleaned: "I think we should move the launch to Monday. The release notes are going to need another "
-                + "pass, and the screenshots show the old icon.")
+            text: cleanedTranscript.transcript, cleaned: cleanedTranscript.historyFields.cleanedText)
 
         private static let recoveredItem = item(
             "fixture-recovered", day: 1, hour: 16, minute: 20, app: "Notes", seconds: 22, outcome: .recovered,

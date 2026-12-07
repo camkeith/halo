@@ -20,11 +20,13 @@ import Testing
         var running = false
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
+        var downloads: [String] = []
     }
 
-    private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
+    static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
+            cleanup: SettingsFixtures.cleanup(),
             personalization: PersonalizationSettings(
                 defaults: UserDefaults(suiteName: "halo.settings.personal.\(UUID().uuidString)")!),
             personalStore: { nil },
@@ -52,6 +54,7 @@ import Testing
             requestMicrophone: {},
             showDiagnostics: {},
             downloadModels: {},
+            downloadModel: { world.downloads.append($0) },
             downloadChoice: DownloadChoice(
                 progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
                 memoryBytes: 16 * HardwareModelTiers.gibibyte),
@@ -60,7 +63,9 @@ import Testing
             resetSettings: {},
             copyReport: {},
             openLegal: { _ in },
-            openBrowser: { _ in })
+            openBrowser: { _ in },
+            apps: SettingsFixtures.apps,
+            lowPower: LowPowerState(center: NotificationCenter(), read: { false }))
     }
 
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
@@ -143,6 +148,47 @@ import Testing
                 "About",
             ])
         #expect(window.undoManager === controller.undoManager)
+    }
+
+    /// AppKit would tint the selected tab with the graphite accent, dimmer than the others in dark (13.2 defect 5), so
+    /// each toolbar item shows Halo's own tab view and the toolbar no label of its own; the view's selection follows
+    /// the tab, and a tab's action selects it.
+    @Test func tabsDrawTheirOwnGlyphAndLabel() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        try await show(window)
+        let tabs = try #require(window.contentViewController as? SettingsTabViewController)
+        let toolbar = try #require(window.toolbar)
+        #expect(toolbar.displayMode == .iconOnly)
+        #expect(toolbar.items.count == 9)
+        #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
+        #expect(tabs.selection.label == "Dictation")
+
+        tabs.selectedTabViewItemIndex = 6
+        #expect(tabs.selection.label == "Privacy")
+        #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
+
+        // The tab's button runs `select`; SwiftUI builds no accessibility tree in tests, so the test calls it.
+        let general = try #require(
+            toolbar.items.first { $0.itemIdentifier.rawValue == "General" }?.view as? NSHostingView<SettingsTab>)
+        general.rootView.select()
+        #expect(tabs.selectedTabViewItemIndex == 0)
+        #expect(tabs.selection.label == "General")
+        #expect(toolbar.selectedItemIdentifier?.rawValue == "General")
+
+        // A click on a tab, sent to the window, selects it.
+        let models = try #require(toolbar.items.first { $0.itemIdentifier.rawValue == "Models" }?.view)
+        let point = models.convert(NSPoint(x: models.bounds.midX, y: models.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 5 }
+        #expect(tabs.selection.label == "Models")
     }
 
     @Test func oneWindowAfterTwoOpens() throws {

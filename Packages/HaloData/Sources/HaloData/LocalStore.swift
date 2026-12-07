@@ -987,7 +987,7 @@ public actor LocalStore {
         migrator.registerMigration("v3") { db in
             try db.execute(sql: v3)
         }
-        migrator.registerMigration("v4") { db in
+        migrator.registerMigration("v4-personalization") { db in
             try db.execute(sql: v4)
         }
         if let migrationTarget {

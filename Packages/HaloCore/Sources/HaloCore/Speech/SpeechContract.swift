@@ -54,15 +54,18 @@ public enum SpeechEngineState: Codable, Sendable, Equatable {
 public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var engines: [SpeechEngineID: SpeechEngineState]
     public var appleLanguages: [DictationLanguage]
+    /// The s1-mini cleanup model's load in the service (add-dictation-cleanup D2, D7).
+    public var cleanup: SpeechEngineState
     /// The word-boosting model (add-personalization D6); an older payload without it decodes as `notInstalled`.
     public var boosting: SpeechEngineState
 
     public init(
         engines: [SpeechEngineID: SpeechEngineState], appleLanguages: [DictationLanguage],
-        boosting: SpeechEngineState = .notInstalled
+        cleanup: SpeechEngineState = .notInstalled, boosting: SpeechEngineState = .notInstalled
     ) {
         self.engines = engines
         self.appleLanguages = appleLanguages
+        self.cleanup = cleanup
         self.boosting = boosting
     }
 
@@ -70,6 +73,7 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         engines = try container.decode([SpeechEngineID: SpeechEngineState].self, forKey: .engines)
         appleLanguages = try container.decode([DictationLanguage].self, forKey: .appleLanguages)
+        cleanup = try container.decodeIfPresent(SpeechEngineState.self, forKey: .cleanup) ?? .notInstalled
         boosting = try container.decodeIfPresent(SpeechEngineState.self, forKey: .boosting) ?? .notInstalled
     }
 
@@ -289,4 +293,6 @@ extension BoostVocabularyRequest: SpeechJSONMessage {}
     func setVocabulary(_ request: Data)
     /// One way: loads the boosting model when `enabled` (the user has a dictionary), unloads it otherwise.
     func prepareBoosting(enabled: Bool)
+    /// `request` is a `CleanupModelRequest`; replies `CleanupModelReply` (add-dictation-cleanup D2).
+    func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
 }

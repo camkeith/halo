@@ -119,6 +119,11 @@ public struct Glossary: Sendable {
 
     public var isEmpty: Bool { entries.isEmpty }
 
+    /// The `TermFold.key` of every word of every term, which the casing pass never lowercases (D7).
+    public var casingWords: Set<String> {
+        Set(entries.flatMap { $0.canonical.split(whereSeparator: \.isWhitespace).map { TermFold.key(String($0)) } })
+    }
+
     /// Entries whose match fold equals `fold`.
     public func entries(forFold fold: String) -> [GlossaryEntry] {
         (exactIndex[fold] ?? []).map { entries[$0] }

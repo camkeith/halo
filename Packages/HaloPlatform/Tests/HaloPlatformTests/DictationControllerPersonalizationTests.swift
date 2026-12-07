@@ -6,8 +6,6 @@ import Testing
 
 /// Personalization through the whole controller (add-personalization D1, D6, D8, D9), in the controller's suite.
 extension DictationControllerTests {
-    static let terminal = FrontmostApp(pid: 503, bundleID: "com.apple.Terminal", name: "Terminal", bundleURL: nil)
-
     static let siobhan = AppGlossary(
         glossary: Glossary(entries: [
             GlossaryEntry(canonical: "Siobhan", aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
@@ -34,14 +32,19 @@ extension DictationControllerTests {
         return rig
     }
 
-    @Test func anUntrustedTargetMakesNoContextRead() async {
+    /// An untrusted target gets only cleanup's caret context (D5's conditions), and no read with cleanup off.
+    @Test func anUntrustedTargetReadsOnlyTheCaretContext() async {
         let rig = Self.started { $0.trusted = false }
         await Self.dictate(rig)
         #expect(await eventually { rig.controller.lastPersonalization != nil })
-        #expect(rig.ax.contextReads.isEmpty)
-        #expect(rig.controller.lastPersonalization?.contextRead == false)
-        #expect(rig.controller.lastPersonalization?.doneFields.contains("axReads=0") == true)
+        #expect(rig.ax.contextReads.map(\.options) == [ContextReadOptions(caret: true)])
         #expect(rig.world.snapshot.value.value == "Hi hello there")
+
+        rig.cleanupSettings.enabled = false
+        await Self.dictate(rig)
+        #expect(await eventually { rig.controller.lastPersonalization?.contextRead == false })
+        #expect(rig.ax.contextReads.count == 1)
+        #expect(rig.controller.lastPersonalization?.doneFields.contains("axReads=0") == true)
     }
 
     @Test func aSecureFieldMakesNoContextRead() async {
@@ -64,6 +67,22 @@ extension DictationControllerTests {
         #expect(rig.ax.contextReads.isEmpty)
     }
 
+    /// A browser's own fields (the address bar, outside any web page) are never read; its web fields are.
+    @Test func aBrowserAddressBarMakesNoContextRead() async {
+        let safari = FrontmostApp(pid: 505, bundleID: "com.apple.Safari", name: "Safari", bundleURL: nil)
+        let rig = Self.started { rig in
+            rig.frontmost = safari
+            rig.ax.setFocus(focus(.native, token: 11, window: 500), pid: safari.pid)
+        }
+        await Self.dictate(rig)
+        #expect(await eventually { rig.controller.lastPersonalization != nil })
+        #expect(rig.ax.contextReads.isEmpty)
+
+        rig.ax.setFocus(focus(.web, token: 12, window: 500), pid: safari.pid)
+        await Self.dictate(rig)
+        #expect(await eventually { rig.ax.contextReads.count == 1 })
+    }
+
     @Test func aTrustedTargetMakesOneContextReadPerSession() async {
         let rig = Self.started()
         await Self.dictate(rig)
@@ -76,7 +95,7 @@ extension DictationControllerTests {
         #expect(read.token == ElementToken(rawValue: 1))
         #expect(read.window == ElementToken(rawValue: 100))
         // Notes is not a messaging app: no thread walk.
-        #expect(read.options == ContextReadOptions(around: true, screenNames: true))
+        #expect(read.options == ContextReadOptions(caret: true, around: true, screenNames: true))
     }
 
     @Test func screenNamesOffRequestsNoTitleOrThread() async {
@@ -86,12 +105,13 @@ extension DictationControllerTests {
         }
         await Self.dictate(rig)
         #expect(await eventually { rig.ax.contextReads.count == 1 })
-        #expect(rig.ax.contextReads.first?.options == ContextReadOptions(around: true))
+        #expect(rig.ax.contextReads.first?.options == ContextReadOptions(caret: true, around: true))
 
+        // With both learning switches off only cleanup's caret context is read.
         rig.personalization.learn = false
         await Self.dictate(rig)
-        #expect(await eventually { rig.controller.lastPersonalization?.contextRead == false })
-        #expect(rig.ax.contextReads.count == 1)
+        #expect(await eventually { rig.ax.contextReads.count == 2 })
+        #expect(rig.ax.contextReads.last?.options == ContextReadOptions(caret: true))
     }
 
     @Test func theVocabularyIsSentBeforeFinish() async throws {
@@ -152,7 +172,9 @@ extension DictationControllerTests {
         }
         await Self.dictate(rig)
         #expect(await eventually { rig.world.snapshot.value.value == "Hi thanks Oluwaseun" })
-        #expect(rig.ax.contextReads.first?.options == ContextReadOptions(around: true, screenNames: true, thread: true))
+        #expect(
+            rig.ax.contextReads.first?.options
+                == ContextReadOptions(caret: true, around: true, screenNames: true, thread: true))
         // The name is used for this dictation only: nothing is written and the next key-down starts from the app
         // glossary again.
         #expect(rig.appGlossary.glossary.isEmpty)
@@ -168,7 +190,7 @@ extension DictationControllerTests {
         await Self.dictate(rig)
         #expect(await eventually { recorder.texts.count == 1 })
         let text = recorder.texts.first
-        #expect(text?.transcript.text == "send it to Siobhan")
+        #expect(text?.transcript.text == "send it to Shivon")
         #expect(text?.rawText == "send it to Siobhan")
         #expect(
             text?.replacements == [

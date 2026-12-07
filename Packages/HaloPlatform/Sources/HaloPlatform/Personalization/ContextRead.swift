@@ -4,7 +4,7 @@ import Foundation
 /// Which fields one context read asks for (add-personalization D8). Each is set only when a setting that uses it is
 /// on; a read with every field off is not made.
 public struct ContextReadOptions: Sendable, Equatable {
-    /// 16 UTF-16 units before and 8 after the caret (cleanup's caret context).
+    /// 16 UTF-16 units before and 8 after the caret (cleanup's caret context), only for an empty selection.
     public var caret: Bool
     /// 1,500 units before and 500 after the caret: screen names, and the anchors of the learning record (D12).
     public var around: Bool
@@ -121,19 +121,22 @@ public enum ContextReadWalker {
         }
         func expired() -> Bool { clock.now() >= deadline }
 
+        // The selection must lie inside the field: an app's range is not trusted (NSNotFound, past the end), and
+        // the arithmetic below never adds to a bound before it is clamped to the field's length.
         if options.caret || options.around || options.learn,
-            let selection = message(target, before: deadline, { target.selectedRange() })
+            let selection = message(target, before: deadline, { target.selectedRange() }),
+            let count = message(target, before: deadline, { target.characterCount() }),
+            selection.lowerBound >= 0, selection.upperBound <= count
         {
-            let count = message(target, before: deadline) { target.characterCount() }
             func text(before: Int, after: Int) -> (text: String, caret: Int)? {
-                let start = max(0, selection.lowerBound - before)
-                var end = selection.upperBound + after
-                if let count { end = min(end, count) }
+                let start = selection.lowerBound - min(before, selection.lowerBound)
+                let end = selection.upperBound + min(after, count - selection.upperBound)
                 guard end > start, let units = message(target, before: deadline, { target.units(in: start..<end) })
                 else { return nil }
                 return whole(units, caretAt: selection.lowerBound - start)
             }
-            if options.caret, let caret = text(before: caretBefore, after: caretAfter) {
+            // Cleanup's caret context is never read over a selection (CLAUDE.md section 8).
+            if options.caret, selection.isEmpty, let caret = text(before: caretBefore, after: caretAfter) {
                 let units = Array(caret.text.utf16)
                 read.caret = ContextCaret(
                     before: String(decoding: units[..<caret.caret], as: UTF16.self),
@@ -236,9 +239,9 @@ struct AXContextNode: ContextNode {
             let value, CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
         var range = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else {
-            return nil
-        }
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
+            range.location <= Int.max - range.length
+        else { return nil }
         return range.location..<(range.location + range.length)
     }
 

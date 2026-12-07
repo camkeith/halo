@@ -128,6 +128,7 @@ struct PersonalizationJournal {
             guard let before = change.before else { continue }
             let values = try decode(before)
             try requireFreeKey(db, change.kind, values: values, id: change.id)
+            guard try !mergedIntoExisting(db, change.kind, values: values) else { continue }
             let columns = values.keys.sorted()
             let names = columns.map(quote).joined(separator: ", ")
             let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
@@ -178,6 +179,53 @@ struct PersonalizationJournal {
             db, sql: "SELECT \(column) FROM \(kind.table) WHERE folded = ? AND id != ?", arguments: [folded, id])
         {
             throw StoreError.duplicate(existingTerm: existing)
+        }
+    }
+
+    /// A removed alias, tombstone or candidate whose unique pair was recreated since (dictation records candidates
+    /// and tombstones on its own) is not inserted again: the row that exists stands, a candidate keeps the higher
+    /// count and stays dismissed if either was, and an alias whose entry is gone is dropped. True when the row is
+    /// not to be inserted.
+    private static func mergedIntoExisting(
+        _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue]
+    ) throws -> Bool {
+        func text(_ column: String) -> String? {
+            if case .text(let value) = values[column] { value } else { nil }
+        }
+        func integer(_ column: String) -> Int64 {
+            if case .integer(let value) = values[column] { value } else { 0 }
+        }
+        switch kind {
+        case .dictionaryEntry, .snippet:
+            return false
+        case .dictionaryAlias:
+            guard let entry = text("entry_id"), let folded = text("folded") else { return false }
+            let entryExists = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_entry WHERE id = ?)", arguments: [entry]) ?? false
+            let pairExists = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND folded = ?)",
+                arguments: [entry, folded]) ?? false
+            return !entryExists || pairExists
+        case .vocabularyTombstone:
+            guard let span = text("span_folded"), let term = text("term_folded") else { return false }
+            return try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+                arguments: [span, term]) ?? false
+        case .learnCandidate:
+            guard let wrong = text("wrong_folded"), let right = text("right_text"),
+                try Bool.fetchOne(
+                    db,
+                    sql: "SELECT EXISTS (SELECT 1 FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?)",
+                    arguments: [wrong, right]) ?? false
+            else { return false }
+            try db.execute(
+                sql: """
+                    UPDATE learn_candidate SET count = max(count, ?), dismissed = max(dismissed, ?)
+                    WHERE wrong_folded = ? AND right_text = ?
+                    """,
+                arguments: [integer("count"), integer("dismissed"), wrong, right])
+            return true
         }
     }
 

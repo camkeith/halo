@@ -242,4 +242,40 @@ for name in privacy terms; do
 done
 report 16 legal "$p"
 
+# 17. llama.cpp is CPU only and static in HaloSpeech (add-dictation-cleanup D6): no ggml Metal symbol in any
+#     Mach-O, llama_process and ggml_init not defined in the app, its Debug dylib or HaloLLM, no shared ggml or
+#     llama file anywhere, llama.cpp's MIT notice is in HaloSpeech's resources, and in Debug the Q4_K dot product
+#     uses sdot (skipped when the symbol is stripped). The HaloSpeech image is chosen as check 15 chooses the app's.
+p=""
+cmp -s "$SPEECH/Contents/Resources/LICENSE" "$ROOT/Packages/HaloML/Vendor/LlamaCPU/LICENSE" \
+    || p+="HaloSpeech lacks llama.cpp's LICENSE; "
+while IFS= read -r -d '' f; do
+    file -b "$f" 2>/dev/null | grep -q '^Mach-O' || continue
+    if nm -j "$f" 2>/dev/null | grep -q 'ggml_metal'; then p+="ggml_metal symbol in ${f#"$APP"/}; "; fi
+done < <(find "$APP" -type f -print0 2>/dev/null)
+llama_bins=("$(executable "$APP")" "$(executable "$LLM")")
+[ -f "$APP/Contents/MacOS/Halo.debug.dylib" ] && llama_bins+=("$APP/Contents/MacOS/Halo.debug.dylib")
+for b in "${llama_bins[@]}"; do
+    if [ ! -f "$b" ]; then
+        p+="missing ${b#"$APP"/}; "
+        continue
+    fi
+    defined=$(nm -U -j "$b" 2>/dev/null | grep -xE '_(llama_process|ggml_init)' | tr '\n' ' ' || true)
+    [ -z "$defined" ] || p+="$(basename "$b") defines ${defined% }; "
+done
+for f in $(find "$APP" \( -name '*.so' -o -name 'libggml*' -o -name 'libllama*' \) 2>/dev/null); do
+    p+="unexpected ${f#"$APP"/}; "
+done
+if [ "$CONFIG" = Debug ]; then
+    speech_macho="$SPEECH/Contents/MacOS/HaloSpeech.debug.dylib"
+    [ -f "$speech_macho" ] || speech_macho=$(executable "$SPEECH")
+    if [ ! -f "$speech_macho" ]; then
+        p+="missing HaloSpeech image; "
+    elif nm -j "$speech_macho" 2>/dev/null | grep -qx '_ggml_vec_dot_q4_K_q8_K'; then
+        sdot=$(xcrun objdump --disassemble-symbols=_ggml_vec_dot_q4_K_q8_K "$speech_macho" 2>/dev/null | grep -c sdot)
+        [ "$sdot" -gt 0 ] || p+="_ggml_vec_dot_q4_K_q8_K has no sdot in $(basename "$speech_macho"); "
+    fi
+fi
+report 17 llama-confinement "$p"
+
 exit "$failed"

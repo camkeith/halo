@@ -208,6 +208,17 @@ import Testing
         }
     }
 
+    /// The store keeps no control character in an expansion, whether added, edited or imported (D14).
+    @Test func snippetExpansionsLoseControlCharacters() async throws {
+        try await withPersonalStore { store in
+            _ = try await store.addSnippet(trigger: "deploy", expansion: "make deploy\u{0F}")
+            let snippet = try #require(try await store.snippets().first)
+            #expect(snippet.expansion == "make deploy")
+            _ = try await store.editSnippet(id: snippet.id, trigger: "deploy", expansion: "make\u{1B}[201~ ship")
+            #expect(try await store.snippets().first?.expansion == "make[201~ ship")
+        }
+    }
+
     @Test func usageIsRecordedWithoutAChangeSet() async throws {
         try await withPersonalStore { store in
             _ = try await store.addWord(term: "Siobhan")
@@ -217,8 +228,8 @@ import Testing
             let used = try #require(try await store.dictionaryEntries().first)
             #expect(used.hitCount == 1)
             #expect(used.lastUsedAt == Date(timeIntervalSince1970: 1_800_000_000))
-            try await store.addTombstone(span: "Shivon", term: "Siobhan")
-            try await store.addTombstone(span: "shivon", term: "SIOBHAN")
+            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+            try await addTombstone(store, span: "shivon", term: "SIOBHAN")
             #expect(
                 try await store.tombstones().map(\.pair) == [TombstonePair(spanFold: "shivon", termFold: "siobhan")])
             #expect(try await setCount(store) == sets)
@@ -274,7 +285,14 @@ private func seedMixed(_ store: LocalStore) async throws {
     _ = try await store.learn(pairs: [LearnedPair(wrong: "Chevonne", right: "Siobhan")], via: .field)
     _ = try await store.learn(pairs: [LearnedPair(wrong: "Owen", right: "Eoin")], via: .correction)
     _ = try await store.recordCandidate(wrong: "Marid", right: "Mairéad")
-    try await store.addTombstone(span: "Neve whether", term: "Bellwether")
+    try await addTombstone(store, span: "Neve whether", term: "Bellwether")
+}
+
+/// A tombstone as the store writes one when a replacement is undone (D10), without a dictation to undo it in.
+func addTombstone(_ store: LocalStore, span: String, term: String) async throws {
+    try await store.withWrite { db in
+        try LocalStore.insertTombstone(db, span: span, term: term, stamp: StoreTime.string(from: Date()))
+    }
 }
 
 private func setCount(_ store: LocalStore) async throws -> Int {

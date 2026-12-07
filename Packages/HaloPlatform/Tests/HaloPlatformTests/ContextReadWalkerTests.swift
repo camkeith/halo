@@ -191,6 +191,49 @@ final class FakeNode: ContextNode {
         #expect(target.ranges == [0..<5])
     }
 
+    @Test func aSelectionGivesNoCaretButStillTheAround() {
+        let clock = StepClock()
+        let target = FakeNode(clock: clock, role: "AXTextArea", value: "hello there", selection: 2..<5)
+        let read = ContextReadWalker.read(
+            target: target, window: nil, options: ContextReadOptions(caret: true, around: true), clock: clock)
+        #expect(read.caret == nil)
+        #expect(read.around == "hello there")
+    }
+
+    @Test func aSelectionOutsideTheFieldReadsNoText() {
+        // NSNotFound, a range ending past the field, and Int.max: none may trap or read text.
+        for selection in [Int.max..<Int.max, 3..<40, (Int.max - 1)..<Int.max] {
+            let clock = StepClock()
+            let target = FakeNode(clock: clock, role: "AXTextArea", value: "hello there", selection: selection)
+            let read = ContextReadWalker.read(
+                target: target, window: nil, options: ContextReadOptions(caret: true, around: true, learn: true),
+                clock: clock)
+            #expect(read == .empty)
+            #expect(target.ranges.isEmpty)
+        }
+    }
+
+    @Test func anUnknownFieldLengthReadsNoText() {
+        let clock = StepClock()
+        let target = FakeNode(clock: clock, role: "AXTextArea", value: nil, selection: 0..<0)
+        let read = ContextReadWalker.read(
+            target: target, window: nil, options: ContextReadOptions(caret: true, around: true), clock: clock)
+        #expect(read == .empty)
+        #expect(target.ranges.isEmpty)
+    }
+
+    @Test func aCaretAtEitherEndOfTheFieldIsRead() {
+        let clock = StepClock()
+        let start = FakeNode(clock: clock, role: "AXTextField", value: "hello there", selection: 0..<0)
+        #expect(
+            ContextReadWalker.read(target: start, window: nil, options: ContextReadOptions(caret: true), clock: clock)
+                .caret == ContextCaret(before: "", after: "hello th"))
+        let end = FakeNode(clock: clock, role: "AXTextField", value: "hello there", selection: 11..<11)
+        #expect(
+            ContextReadWalker.read(target: end, window: nil, options: ContextReadOptions(caret: true), clock: clock)
+                .caret == ContextCaret(before: "hello there", after: ""))
+    }
+
     @Test func rangeMathNeverSplitsASurrogatePair() {
         let clock = StepClock()
         // "😀" is two UTF-16 units; 16 units before the caret start inside the first, 8 after end inside the second.

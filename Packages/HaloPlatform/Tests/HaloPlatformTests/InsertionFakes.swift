@@ -2,6 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Dispatch
 import Foundation
+import HaloCore
 import HaloPlatform
 import Synchronization
 

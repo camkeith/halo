@@ -4,8 +4,9 @@ import XPC
 import os
 
 /// The speech service's state (add-speech-service D3, D4, D6): which Parakeet models are loaded, which Apple languages
-/// are installed, the one ANE scheduler and word boosting (add-personalization D6). Nothing loads in `init`; loading
-/// starts on the first speech request, and the boosting model on `prepareBoosting`.
+/// are installed, the one ANE scheduler, the cleanup model host (add-dictation-cleanup D7) and word boosting
+/// (add-personalization D6). Nothing loads in `init`; loading starts on the first speech request, and the boosting
+/// model on `prepareBoosting`.
 public actor SpeechEngine {
     private static let parakeetEngines: [SpeechEngineID] = [.ultra, .parakeetV2]
 
@@ -22,6 +23,10 @@ public actor SpeechEngine {
     /// The word-boosting model; the responder calls it directly for `prepareBoosting` and `setVocabulary`.
     public nonisolated let boosting: WordBoosting
     private var keptAlive = false
+    /// The s1-mini host; the responder asks it for cleanup.
+    public let cleanup: CleanupEngine
+    /// The cleanup load's state as this actor last saw it, so `status` stays synchronous.
+    private var cleanupState: SpeechEngineState = .notInstalled
     private var loadsStarted = false
     /// The running load sequence; a new one waits for it, so models load one at a time.
     private var loads: Task<Void, Never>?
@@ -37,10 +42,12 @@ public actor SpeechEngine {
             .ultra: HaloCore.ModelRegistry.parakeetUltra, .parakeetV2: HaloCore.ModelRegistry.parakeetV2,
         ],
         keepAlive: @escaping @Sendable () -> Void = { xpc_transaction_begin() },
+        cleanup: CleanupEngine = CleanupEngine(),
         boostBackend: any BoostBackend = CtcBoostBackend(),
         boostSpec: ModelSpec = HaloCore.ModelRegistry.parakeetCtc110m,
         boostDeadline: BoostDeadline? = nil
     ) {
+        self.cleanup = cleanup
         self.scheduler = AneScheduler(clock: clock)
         self.boosting = WordBoosting(backend: boostBackend, spec: boostSpec, root: root)
         self.boostDeadline = boostDeadline ?? DictationSession.liveBoostDeadline
@@ -55,7 +62,7 @@ public actor SpeechEngine {
         get async {
             SpeechServiceStatus(
                 engines: states, appleLanguages: DictationLanguage.allCases.filter { appleLanguages.contains($0) },
-                boosting: await boosting.state)
+                cleanup: cleanupState, boosting: await boosting.state)
         }
     }
 
@@ -151,22 +158,56 @@ public actor SpeechEngine {
         }
     }
 
-    /// Marks each model that is not installed or failed as loading and loads them in order, Ultra first, after any
-    /// sequence already running.
+    /// Marks each model that is not installed or failed as loading and loads them in order, Ultra first and s1-mini
+    /// last (never in parallel with an ANE compile), after any sequence already running.
     private func startLoads() {
         loadsStarted = true
-        let pending = Self.parakeetEngines.filter {
-            switch states[$0] {
-            case .notInstalled, .failed, nil: true
-            case .loading, .ready: false
-            }
-        }
-        guard !pending.isEmpty else { return }
+        let pending = Self.parakeetEngines.filter { Self.needsLoad(states[$0]) }
+        let cleanupPending = Self.needsLoad(cleanupState)
+        guard !pending.isEmpty || cleanupPending else { return }
         for engine in pending { transition(engine, to: .loading, reason: "prepare") }
+        if cleanupPending { cleanupState = .loading }
         let previous = loads
         loads = Task {
             await previous?.value
             for engine in pending { await load(engine) }
+            if cleanupPending { await loadCleanup() }
+        }
+    }
+
+    private static func needsLoad(_ state: SpeechEngineState?) -> Bool {
+        switch state {
+        case .notInstalled, .failed, nil: true
+        case .loading, .ready: false
+        }
+    }
+
+    /// The s1-mini load, inside a `modelLoad` signpost interval; logs its state code and milliseconds only.
+    private func loadCleanup() async {
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("modelLoad", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("modelLoad", interval) }
+        let start = ContinuousClock.now
+        let state = await cleanup.load(root: root)
+        cleanupState = state
+        let ms = Int((ContinuousClock.now - start) / .milliseconds(1))
+        HaloLog.speech.notice(
+            "cleanup load state=\(Self.code(state), privacy: .public) ms=\(ms, privacy: .public)")
+        if case .failed(let description) = state {
+            HaloLog.speech.notice("cleanup load failure=\(description, privacy: .private)")
+        }
+        if state == .ready, !keptAlive {
+            keptAlive = true
+            keepAlive()
+        }
+    }
+
+    private static func code(_ state: SpeechEngineState) -> String {
+        switch state {
+        case .notInstalled: "notInstalled"
+        case .loading: "loading"
+        case .ready: "ready"
+        case .failed: "failed"
         }
     }
 
@@ -211,13 +252,7 @@ public actor SpeechEngine {
     /// privately.
     private func transition(_ engine: SpeechEngineID, to state: SpeechEngineState, reason: String) {
         states[engine] = state
-        let name =
-            switch state {
-            case .notInstalled: "notInstalled"
-            case .loading: "loading"
-            case .ready: "ready"
-            case .failed: "failed"
-            }
+        let name = Self.code(state)
         let id = specs[engine]?.id ?? "none"
         HaloLog.speech.notice(
             "model \(engine.rawValue, privacy: .public) id=\(id, privacy: .public) state=\(name, privacy: .public) reason=\(reason, privacy: .public)"

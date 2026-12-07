@@ -95,6 +95,32 @@ import Testing
         #expect(rig.ax.contextReads.map(\.options.learn) == [false, false, false])
     }
 
+    /// Another app coming to the front drops the record, even with no dictation there (the app calls
+    /// `dropInsertionRecord(unlessIn:)` on every activation); the same app coming back keeps it.
+    @Test func anAppChangeWithoutDictatingDropsTheRecord() async {
+        let rig = Self.rig()
+        await Self.dictate(rig)
+        rig.controller.dropInsertionRecord(unlessIn: DictationRig.notes.pid)
+        await Self.dictate(rig)
+        #expect(await eventually { rig.ax.contextReads.count == 2 })
+        #expect(rig.ax.contextReads[1].options.learn)
+
+        rig.controller.dropInsertionRecord(unlessIn: DictationRig.mail.pid)
+        await Self.dictate(rig)
+        #expect(await eventually { rig.ax.contextReads.count == 3 })
+        #expect(rig.ax.contextReads[2].options.learn == false)
+    }
+
+    @Test func aScreenLockDropsTheRecord() async {
+        let rig = Self.rig()
+        await Self.dictate(rig)
+        rig.controller.dropInsertionRecord()
+        await Self.dictate(rig)
+        #expect(await eventually { rig.ax.contextReads.count == 2 })
+        #expect(rig.ax.contextReads[1].options.learn == false)
+        #expect(rig.learnedPairs.isEmpty)
+    }
+
     @Test func aSecureFieldIsNeverRead() async {
         let rig = Self.rig()
         await Self.dictate(rig)

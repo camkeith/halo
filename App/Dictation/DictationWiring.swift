@@ -21,6 +21,10 @@ final class DictationWiring {
     /// The app's one microphone input, shared with onboarding and the Settings meter (add-capture-hub D1).
     let hub: CaptureHub
     let settings: DictationSettings
+    /// The cleanup settings the controller reads and Settings writes (add-dictation-cleanup D10).
+    let cleanupSettings: CleanupSettings
+    /// The speech service's cleanup model host, shared by the controller, Try it and the Debug transcribe run (D9).
+    let cleaner: DictationCleaner
     /// Use names on screen and Learn from my corrections (add-personalization D16).
     let personalization: PersonalizationSettings
     /// The dictionary and snippets dictation copies at key-down, and the way back to the store (D3, D12).
@@ -61,6 +65,10 @@ final class DictationWiring {
         let settings = DictationSettings(
             defaults: .standard, globe: { [weak monitor] in monitor?.report.globe ?? .doNothing })
         self.settings = settings
+        let cleanupSettings = CleanupSettings(defaults: .standard)
+        self.cleanupSettings = cleanupSettings
+        let cleaner = DictationCleaner.live(speech)
+        self.cleaner = cleaner
         let personalization = PersonalizationSettings(defaults: .standard)
         self.personalization = personalization
         let commonWords = SpellCheckerCommonWords()
@@ -84,6 +92,9 @@ final class DictationWiring {
                 microphoneAccess: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
                 inputs: { InputEnvironment.current() },
                 transcriber: .live(speech),
+                cleaner: cleaner,
+                cleanupSettings: cleanupSettings,
+                lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
                 inserter: inserter,
                 accessibility: accessibility,
                 scope: ControlPermission.liveScope,
@@ -114,6 +125,14 @@ final class DictationWiring {
             wiring.hub.systemDidWake()
             wiring.controller.prepareCapture()
         }
+        // The learning record lives only while its app stays in front, the screen stays unlocked and learning stays on
+        // (add-personalization D12).
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { wiring in
+            wiring.controller.dropInsertionRecord(unlessIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        }
+        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
+            wiring.controller.dropInsertionRecord()
+        }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
             wiring.tap.recreate(reason: .session)
         }
@@ -137,6 +156,14 @@ final class DictationWiring {
         healthChanged()
         observeHealth()
         observeMicrophoneSetting()
+        observeLearning()
+    }
+
+    /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
+    var retryCleanup: DictationRetryCleanup {
+        DictationRetryCleanup(
+            settings: cleanupSettings, cleaner: cleaner,
+            lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, clock: SystemInsertionClock())
     }
 
     isolated deinit {
@@ -222,6 +249,18 @@ final class DictationWiring {
             Task { @MainActor in
                 self?.controller.prepareCapture()
                 self?.observeMicrophoneSetting()
+            }
+        }
+    }
+
+    private func observeLearning() {
+        withObservationTracking {
+            _ = personalization.learn
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if !self.personalization.learn { self.controller.dropInsertionRecord() }
+                self.observeLearning()
             }
         }
     }

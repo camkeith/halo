@@ -36,8 +36,8 @@ import Testing
     }
 
     func makeRecovery(
-        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory,
-        glossary: AppGlossary? = nil
+        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory, glossary: AppGlossary? = nil,
+        cleanup: DictationRetryCleanup? = nil
     ) -> DictationRecovery {
         let readiness = readiness
         let retry = DictationRetry(
@@ -46,16 +46,9 @@ import Testing
                 SpeechServiceStatus(
                     engines: [.ultra: readiness.ready.withLock { $0 } ? .ready : .loading], appleLanguages: [])
             })
-        guard let glossary else {
-            return DictationRecovery(
-                store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock)
-        }
         return DictationRecovery(
             store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock,
-            personalize: {
-                await DictationsModel.personalize(
-                    $0, glossary: glossary, snippets: .empty, commonWords: { _, _ in CommonWords() })
-            })
+            cleanup: cleanup, vocabulary: { RetryVocabulary(glossary: glossary ?? .empty) })
     }
 
     /// add-personalization D23: the first transcription of a recovered dictation applies the current dictionary.
@@ -138,6 +131,23 @@ import Testing
         #expect(NSPasteboard.general.changeCount == pasteboard)
         recovery.markSeen()
         #expect(!recovery.hasUnseenRecovered)
+    }
+
+    /// A recovered dictation is cleaned as dictation cleans it (add-dictation-cleanup D11).
+    @Test func aRecoveredDictationIsCleaned() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        readiness.ready.withLock { $0 = true }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = makeRecovery(
+            store, speech: ScriptedSpeech([.success("um first words")]), history: history,
+            cleanup: rulesRetryCleanup())
+        await recovery.run()
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "um first words")
+        #expect(record.cleanedText == "first words")
+        #expect(record.cleanupModel == "rules")
     }
 
     @Test func aFailureLeavesTheItemUntranscribed() async throws {

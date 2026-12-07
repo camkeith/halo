@@ -108,6 +108,11 @@ public struct InputEnvironment: Sendable, Equatable {
         public var microphoneAccess: @MainActor () -> MicrophoneAccess
         public var inputs: @MainActor () -> InputEnvironment
         public var transcriber: DictationTranscriber
+        /// The speech service's model host (add-dictation-cleanup D9); `.passThrough` where cleanup is not used.
+        public var cleaner: DictationCleaner
+        public var cleanupSettings: CleanupSettings
+        /// Low Power Mode is on (`ProcessInfo.isLowPowerModeEnabled`); cleanup then takes the rules.
+        public var lowPower: @MainActor () -> Bool
         public var inserter: TextInserter
         public var accessibility: any AccessibilityClient
         public var scope: @MainActor () -> ControlScope
@@ -117,6 +122,7 @@ public struct InputEnvironment: Sendable, Equatable {
         public var isActive: @MainActor () -> Bool
         public var voiceOverRunning: @MainActor () -> Bool
         public var announcer: Announcer
+        /// Timers, the outcome display and the cleanup deadline (add-dictation-cleanup D9).
         public var clock: any InsertionClock
         public var timebase: MachTimebase
         /// The hand-off to dictation history (add-dictation-history D3).
@@ -144,6 +150,9 @@ public struct InputEnvironment: Sendable, Equatable {
             microphoneAccess: @escaping @MainActor () -> MicrophoneAccess,
             inputs: @escaping @MainActor () -> InputEnvironment,
             transcriber: DictationTranscriber,
+            cleaner: DictationCleaner,
+            cleanupSettings: CleanupSettings,
+            lowPower: @escaping @MainActor () -> Bool,
             inserter: TextInserter,
             accessibility: any AccessibilityClient,
             scope: @escaping @MainActor () -> ControlScope,
@@ -170,6 +179,9 @@ public struct InputEnvironment: Sendable, Equatable {
             self.microphoneAccess = microphoneAccess
             self.inputs = inputs
             self.transcriber = transcriber
+            self.cleaner = cleaner
+            self.cleanupSettings = cleanupSettings
+            self.lowPower = lowPower
             self.inserter = inserter
             self.accessibility = accessibility
             self.scope = scope
@@ -196,6 +208,15 @@ public struct InputEnvironment: Sendable, Equatable {
     static let anchorLength = 40
 
     /// The messaging apps whose conversation the context read walks for names (add-personalization D8).
+    /// Browsers whose own text fields (address and search bars, outside any web page) the context read skips, so
+    /// it never reads a page address (add-personalization D8).
+    public static let browserBundleIDs: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.beta",
+        "com.google.Chrome.canary", "company.thebrowser.Browser", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+        "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
+        "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
+    ]
+
     public static let threadApps: Set<String> = [
         "com.apple.mail", "com.apple.MobileSMS", "com.tinyspeck.slackmacgap", "com.microsoft.teams2",
     ]
@@ -279,6 +300,8 @@ public struct InputEnvironment: Sendable, Equatable {
         let language: DictationLanguage
         let keyMachTime: UInt64
         var targetRead: Task<InsertionTarget?, Never>?
+        /// The cleaned transcript, for the done line's cleanup codes.
+        var cleaned: CleanedTranscript?
         var forward: Task<Bool, Never>?
         var beginError: (any Error)?
         var engine: SpeechEngineID?
@@ -348,6 +371,9 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let microphoneAccess: @MainActor () -> MicrophoneAccess
     @ObservationIgnored private let inputs: @MainActor () -> InputEnvironment
     @ObservationIgnored private let transcriber: DictationTranscriber
+    @ObservationIgnored private let cleaner: DictationCleaner
+    @ObservationIgnored private let cleanupSettings: CleanupSettings
+    @ObservationIgnored private let lowPower: @MainActor () -> Bool
     @ObservationIgnored private let inserter: TextInserter
     @ObservationIgnored private let accessibility: any AccessibilityClient
     @ObservationIgnored private let scope: @MainActor () -> ControlScope
@@ -408,6 +434,9 @@ public struct InputEnvironment: Sendable, Equatable {
         microphoneAccess = dependencies.microphoneAccess
         inputs = dependencies.inputs
         transcriber = dependencies.transcriber
+        cleaner = dependencies.cleaner
+        cleanupSettings = dependencies.cleanupSettings
+        lowPower = dependencies.lowPower
         inserter = dependencies.inserter
         accessibility = dependencies.accessibility
         scope = dependencies.scope
@@ -495,6 +524,14 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.sleep)
     }
 
+    /// Drops the learning record (add-personalization D12) unless it was kept for the app with `pid`: the app calls
+    /// it with the newly active app's pid on every app change, and with nil when the screen locks or learning is
+    /// turned off.
+    public func dropInsertionRecord(unlessIn pid: pid_t? = nil) {
+        guard let record = insertionRecord, record.pid != pid else { return }
+        insertionRecord = nil
+    }
+
     // MARK: Signals
 
     /// A new stream per subscriber: every `keyDown` is followed by exactly one `settled` for the same session id,
@@ -549,9 +586,11 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
-    /// (D9). Does nothing when none is stored.
-    public func pasteLast() {
-        guard let text = lastTranscript?.text, let app = frontmost() else { return }
+    /// (D9). Does nothing when none is stored. `asSpoken` inserts the raw words instead of the cleaned text (the
+    /// status menu's Option alternate, add-dictation-cleanup D9).
+    public func pasteLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript, let app = frontmost() else { return }
+        let text = asSpoken ? last.rawText : last.text
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
@@ -563,9 +602,10 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    public func copyLast() {
-        guard let text = lastTranscript?.text else { return }
-        inserter.copy(text)
+    /// `asSpoken` copies the raw words instead of the cleaned text.
+    public func copyLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript else { return }
+        inserter.copy(asSpoken ? last.rawText : last.text)
     }
 
     // MARK: Events
@@ -956,12 +996,13 @@ public struct InputEnvironment: Sendable, Equatable {
             guard let self else { return }
             switch result {
             case .transcript(let transcript):
-                guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    return historyEnded(session, keepingAudio: false)
-                }
-                let personalized = await personalize(session, transcript)
-                historyTranscribed(session, transcript, personalized)
-                keep(personalized.text, language: transcript.language, session: session, cancelled: true)
+                let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
+                let start = await session.targetRead?.value
+                let personalized = await personalize(
+                    session, transcript, bundleID: start?.app.bundleID, context: nil)
+                historyTranscribed(session, transcript, words: words, personalized: personalized)
+                keep(personalized, language: transcript.language, session: session, cancelled: true)
                 historySettled(session, .cancelled)
             case .failure:
                 historyEnded(session, keepingAudio: true)
@@ -1031,53 +1072,73 @@ public struct InputEnvironment: Sendable, Equatable {
             outcome = .failed(failure)
         case .transcript(let transcript):
             session.engine = transcript.engine
-            var words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            // History gets the words before the insertion target and AX awaits and every cancelled, holding or focus
-            // check; personalization first waits for the session's context read (add-personalization D1).
+            let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if words.isEmpty {
                 historyEnded(session, keepingAudio: false)
-            } else {
-                let personalized = await personalize(session, transcript)
-                words = personalized.text
-                historyTranscribed(session, transcript, personalized)
-            }
-            let language = transcript.language
-            if words.isEmpty {
                 outcome = .failed(.nothingHeard)
-            } else if session.cancelled {
-                keep(words, language: language, session: session, cancelled: true)
-                outcome = .cancelled
             } else {
-                keep(words, language: language, session: session, cancelled: false)
                 let start = await session.targetRead?.value
-                if session.cancelled {
-                    keep(words, language: language, session: session, cancelled: true)
-                    outcome = .cancelled
-                } else if let holding {
-                    outcome = .failed(.notInserted(holding, appName: start?.app.name))
-                } else if let app = frontmost() ?? start?.app {
-                    let now = await InsertionTarget.capture(
+                // The insertion target is read before cleanup, so the caret context is checked against it.
+                var now: InsertionTarget?
+                if !session.cancelled, holding == nil, let app = frontmost() ?? start?.app {
+                    now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-                    if session.cancelled {
-                        keep(words, language: language, session: session, cancelled: true)
-                        outcome = .cancelled
-                    } else if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
-                        outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
-                    } else {
-                        session.appName = now.app.name
-                        insertionTiming.pasteDispatchHostTime = mach_absolute_time()
-                        insertionTiming.insertedText = words
-                        let allowed = session.insertionAllowed
-                        let inserted = await inserter.insert(
-                            words, into: now, snapshot: session.snapshot,
-                            onLanded: { landed(session, outcome: $0) },
-                            proceed: { allowed.withLock { $0 } })
-                        insertion = inserted
-                        outcome = inserted.outcome
-                        remember(session, words: words, target: now, outcome: inserted.outcome)
+                }
+                // Personalization waits for the session's one context read, so names on screen apply and the caret
+                // context comes from the same read (add-personalization D1, D21).
+                let context = await caretContext(of: session, insertingInto: now)
+                var personalized = await personalize(
+                    session, transcript, bundleID: (now ?? start)?.app.bundleID, context: context)
+                // A model request can take the deadline and its grace, so the target is read again after it. When
+                // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
+                // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
+                // rebuilt in the same window is the same target and is not cleaned twice.
+                if let before = now, !session.cancelled, let cleaned = session.cleaned, Self.askedTheModel(cleaned),
+                    let app = frontmost() ?? start?.app
+                {
+                    let fresh = await InsertionTarget.capture(
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                    if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
+                        now = fresh
+                        if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
+                            personalized = await personalize(
+                                session, transcript, bundleID: fresh.app.bundleID, context: nil)
+                        }
                     }
+                }
+                // History gets the raw and cleaned words just after cleanup, before insertion and every cancelled,
+                // holding or focus check (add-dictation-cleanup D11, add-personalization D23).
+                historyTranscribed(session, transcript, words: words, personalized: personalized)
+                let text = personalized.text
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // A filler-only dictation: nothing to insert; history keeps the raw words.
+                    outcome = .failed(.nothingHeard)
+                } else if session.cancelled {
+                    keep(personalized, language: transcript.language, session: session, cancelled: true)
+                    outcome = .cancelled
                 } else {
-                    outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                    keep(personalized, language: transcript.language, session: session, cancelled: false)
+                    if let holding {
+                        outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                    } else if let now {
+                        if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                            outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
+                        } else {
+                            session.appName = now.app.name
+                            insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                            insertionTiming.insertedText = text
+                            let allowed = session.insertionAllowed
+                            let inserted = await inserter.insert(
+                                text, into: now, snapshot: session.snapshot,
+                                onLanded: { landed(session, outcome: $0) },
+                                proceed: { allowed.withLock { $0 } })
+                            insertion = inserted
+                            outcome = inserted.outcome
+                            remember(session, words: text, target: now, outcome: inserted.outcome)
+                        }
+                    } else {
+                        outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                    }
                 }
             }
         }
@@ -1093,8 +1154,8 @@ public struct InputEnvironment: Sendable, Equatable {
         if session.cancelled, !insertedWords {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
-                    text: current.text, language: current.language, time: current.time, cancelled: true,
-                    sessionID: current.sessionID)
+                    text: current.text, rawText: current.rawText, language: current.language, time: current.time,
+                    cancelled: true, sessionID: current.sessionID)
             }
             outcome = .cancelled
         }
@@ -1103,10 +1164,53 @@ public struct InputEnvironment: Sendable, Equatable {
         logDone(session, outcome: outcome, insertion: insertion)
     }
 
-    private func keep(_ words: String, language: DictationLanguage, session: Session, cancelled: Bool) {
-        guard !words.isEmpty else { return }
+    /// Whether cleanup sent a model request, the only step long enough for the focus to move before insertion.
+    static func askedTheModel(_ cleaned: CleanedTranscript) -> Bool {
+        cleaned.route == .model
+            || [.guardTripped, .deadline, .modelFailed, .serviceUnavailable].contains(cleaned.reason)
+    }
+
+    /// Keeps the text Halo inserts and the raw words for Paste Last and the "as Spoken" alternates.
+    private func keep(
+        _ personalized: PersonalizedText, language: DictationLanguage, session: Session, cancelled: Bool
+    ) {
+        let text = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
         lastTranscript = LastTranscript(
-            text: words, language: language, time: Date(), cancelled: cancelled, sessionID: session.id)
+            text: text, rawText: personalized.rawText, language: language, time: Date(), cancelled: cancelled,
+            sessionID: session.id)
+    }
+
+    /// Cleans the snapped text for the app it goes to (add-dictation-cleanup D9) with the session's glossary for
+    /// snap 2, the glossary lock and the casing pass (add-personalization D7), and keeps the result for the done line.
+    private func clean(
+        _ text: String, language: DictationLanguage, session: Session, bundleID: String?, context: CaretContext?,
+        glossary: Glossary, commonWords: CommonWords
+    ) async -> CleanedTranscript {
+        let cleaned = await DictationCleanup.run(
+            text: text, language: language, bundleID: bundleID, context: context, settings: cleanupSettings,
+            cleaner: cleaner, lowPower: lowPower(), clock: clock, glossary: glossary, commonWords: commonWords)
+        session.cleaned = cleaned
+        return cleaned
+    }
+
+    /// The D5 conditions for the caret context in the one context read: cleanup and Match the text around the cursor
+    /// are on, typing is allowed for the target, the field is not secure, and the target is neither a terminal nor a
+    /// rules-only app.
+    private func readsCaretContext(_ target: InsertionTarget) -> Bool {
+        guard cleanupSettings.enabled, cleanupSettings.matchContext, typingAllowed(target.app),
+            let element = target.element, !element.isSecure, target.appClass != .terminal
+        else { return false }
+        return !CleanupRouting.isRulesOnly(
+            bundleID: target.app.bundleID, effectiveList: cleanupSettings.effectiveRulesOnly)
+    }
+
+    /// The caret context of the session's context read, only when it was read from the element the text goes to.
+    private func caretContext(of session: Session, insertingInto target: InsertionTarget?) async -> CaretContext? {
+        guard let token = target?.element?.token, let read = await session.contextRead?.value, let caret = read.caret,
+            session.readToken == token
+        else { return nil }
+        return CaretContext(before: caret.before, after: caret.after, elementToken: String(token.rawValue))
     }
 
     /// Swaps the last transcript's text when it came from session `id`, so Paste Last pastes the text the user chose
@@ -1192,16 +1296,20 @@ public struct InputEnvironment: Sendable, Equatable {
             text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
     }
 
-    /// D8's gates: a trusted target where typing is allowed, not a password field, a terminal or Halo, and the
-    /// fields whose settings are on.
+    /// D8's gates: typing is allowed, not a password field, a terminal, Halo or a browser's own fields (its address
+    /// and search bars, outside any web page). Cleanup's caret context follows D5's conditions; the other fields need
+    /// a trusted target and their settings on.
     private func contextOptions(for target: InsertionTarget) -> ContextReadOptions {
         let app = target.app
-        guard let bundleID = app.bundleID, trusted(bundleID), typingAllowed(app), !target.isSecure,
-            target.appClass != .terminal, app.pid != ProcessInfo.processInfo.processIdentifier
+        guard let bundleID = app.bundleID, typingAllowed(app), !target.isSecure, target.appClass != .terminal,
+            app.pid != ProcessInfo.processInfo.processIdentifier,
+            !Self.browserBundleIDs.contains(bundleID) || target.element?.hasWebAreaAncestor == true
         else { return ContextReadOptions() }
+        let caret = readsCaretContext(target)
+        guard trusted(bundleID) else { return ContextReadOptions(caret: caret) }
         let names = personalization.screenNames
         return ContextReadOptions(
-            around: names || personalization.learn, screenNames: names,
+            caret: caret, around: names || personalization.learn, screenNames: names,
             thread: names && Self.threadApps.contains(bundleID))
     }
 
@@ -1218,9 +1326,12 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// D1 steps 3 to 7 on the main actor: waits for the context read so names on screen apply, looks up the
-    /// transcript's words, then reverts tombstoned CTC changes, snaps, and expands snippets. Cleanup is the identity
-    /// until it is wired in (D21).
-    private func personalize(_ session: Session, _ transcript: Transcript) async -> PersonalizedText {
+    /// transcript's words, then reverts tombstoned CTC changes, snaps, cleans for `bundleID` with the caret context
+    /// and the session glossary (D7, D21), and expands snippets. The `snap` interval spans all of it; cleanup has its
+    /// own `cleanup` interval inside.
+    private func personalize(
+        _ session: Session, _ transcript: Transcript, bundleID: String?, context: CaretContext?
+    ) async -> PersonalizedText {
         _ = await session.contextRead?.value
         let signposter = HaloLog.signposter
         let interval = signposter.beginInterval("snap", id: signposter.makeSignpostID())
@@ -1228,10 +1339,17 @@ public struct InputEnvironment: Sendable, Equatable {
             session.glossary.isEmpty
             ? CommonWords()
             : commonWords.answers(for: SnapPass.lookupWords(transcript.text), language: session.language)
+        let (glossary, words, language) = (session.glossary, session.commonWords.merging(lookups), transcript.language)
         let result = await DictationPersonalization.run(
-            transcript: transcript, glossary: session.glossary, commonWords: session.commonWords.merging(lookups),
-            snippets: session.snippets, variables: SnippetVariables(date: Date(), clipboard: nil),
-            clipboard: snippetClipboard)
+            transcript: transcript, glossary: glossary, commonWords: words, snippets: session.snippets,
+            variables: SnippetVariables(date: Date(), clipboard: nil), clipboard: snippetClipboard
+        ) { [weak self] text in
+            guard let self else { return CleanStep.identity(text) }
+            let cleaned = await clean(
+                text, language: language, session: session, bundleID: bundleID, context: context,
+                glossary: glossary, commonWords: words)
+            return CleanStep(text: cleaned.text, ruleText: cleaned.ruleText, modelRan: cleaned.route == .model)
+        }
         signposter.endInterval("snap", interval)
         session.counts.ctcHits = result.ctcHits
         session.counts.snapHits = result.snapHits
@@ -1242,17 +1360,24 @@ public struct InputEnvironment: Sendable, Equatable {
 
     // MARK: History hand-off (add-dictation-history D3)
 
-    /// The session's non-empty words, before insertion; the text is the personalized text Halo inserts, with the
-    /// raw text and the replacement log (add-personalization D10, D23).
-    private func historyTranscribed(_ session: Session, _ transcript: Transcript, _ personalized: PersonalizedText) {
+    /// The session's non-empty raw words and their cleanup, before insertion (add-dictation-cleanup D11): the cleaned
+    /// text is the text Halo inserts, with the raw text and the replacement log (add-personalization D10, D23). A
+    /// dictation that cleans to nothing keeps its raw words as the text.
+    private func historyTranscribed(
+        _ session: Session, _ transcript: Transcript, words: String, personalized: PersonalizedText
+    ) {
         guard session.journal == .recording else { return }
         session.journal = .transcribed
         var kept = transcript
-        kept.text = personalized.text
+        kept.text = words
+        let fields = session.cleaned?.historyFields
+        let shown = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
         history.transcribed(
             session.id,
             DictationHistoryText(
-                transcript: kept, rawText: personalized.rawText, replacements: personalized.replacements))
+                transcript: kept, cleanedText: shown.isEmpty ? personalized.rawText : shown,
+                cleanupModel: fields?.cleanupModel, cleanupMilliseconds: fields?.cleanupMilliseconds,
+                rawText: personalized.rawText, replacements: personalized.replacements))
     }
 
     /// How a transcribed session ended.
@@ -1306,6 +1431,16 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
+    /// Whether the target moved during a model request: another app, or (by D7's rule) another window for web and
+    /// Chromium, whose leaf elements are rebuilt in place, and another element elsewhere.
+    static func targetMoved(from before: InsertionTarget, to fresh: InsertionTarget) -> Bool {
+        guard before.app.pid == fresh.app.pid else { return true }
+        switch before.appClass {
+        case .web, .chromium: return before.element?.window != fresh.element?.window
+        case .native, .terminal, .other: return before.element?.token != fresh.element?.token
+        }
+    }
+
     /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
     private func typingAllowed(_ app: FrontmostApp) -> Bool {
         switch scope() {
@@ -1330,7 +1465,8 @@ public struct InputEnvironment: Sendable, Equatable {
         let endToInsert = endToInsertMilliseconds(session)
         publish(
             .settled(
-                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine))
+                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
+                cleanupModel: session.cleaned?.modelID))
         lastOutcome = outcome
         lastOutcomeDate = Date()
         switch outcome {
@@ -1379,23 +1515,26 @@ public struct InputEnvironment: Sendable, Equatable {
         let line = Self.doneLine(
             mode: session.mode, outcome: Self.codes(outcome), insertion: insertion, engine: session.engine,
             audioMilliseconds: session.samples / 16, endToInsertMilliseconds: endToInsertMilliseconds(session),
-            pauses: session.pauses, personalization: session.counts)
+            pauses: session.pauses, cleanup: session.cleaned, personalization: session.counts)
         HaloLog.app.notice("\(line, privacy: .public)")
     }
 
     /// The D15 `dictation done` line from codes and numbers only; the Debug insert-after-transcribe run
-    /// (`SpeechDebugTrigger`) logs the same line.
+    /// (`SpeechDebugTrigger`) logs the same line. The cleanup codes are `none` when no transcript was cleaned
+    /// (add-dictation-cleanup D9).
     public static func doneLine(
         mode: DictationMode, outcome: (outcome: String, reason: String), insertion: InsertionResult?,
         engine: SpeechEngineID?, audioMilliseconds: Int, endToInsertMilliseconds: Int?, pauses: Int,
-        personalization: PersonalizationCounts = PersonalizationCounts()
+        cleanup: CleanedTranscript? = nil, personalization: PersonalizationCounts = PersonalizationCounts()
     ) -> String {
         "dictation done mode=\(mode.rawValue) outcome=\(outcome.outcome) reason=\(outcome.reason)"
             + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
             + " verify=\(insertion?.verify.rawValue ?? "none") restore=\(insertion?.restore.rawValue ?? "none")"
             + " receipt=\(insertion?.receipt == true ? "yes" : "no") engine=\(engine?.rawValue ?? "none")"
             + " audioMs=\(audioMilliseconds) endToInsertMs=\(endToInsertMilliseconds.map(String.init) ?? "none")"
-            + " pauses=\(pauses) " + personalization.doneFields
+            + " pauses=\(pauses) cleanup=\(cleanup?.route.rawValue ?? "none")"
+            + " cleanupReason=\(cleanup?.reason.rawValue ?? "none") cleanupTrip=\(cleanup?.trip?.rawValue ?? "none")"
+            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none") " + personalization.doneFields
     }
 
     /// The `outcome=` and `reason=` codes.

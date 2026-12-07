@@ -41,11 +41,16 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
 
     private let ping: PingResponder
     private let engine: SpeechEngine
+    private let cleanupModel: any CleanupModel
+    private let cleanupThreads: Int
     private let open = OSAllocatedUnfairLock<Table>(initialState: Table())
 
-    public init(ping: PingResponder, engine: SpeechEngine) {
+    /// `cleanup` defaults to the engine's s1-mini host; tests pass a fake.
+    public init(ping: PingResponder, engine: SpeechEngine, cleanup: (any CleanupModel)? = nil) {
         self.ping = ping
         self.engine = engine
+        self.cleanupModel = cleanup ?? engine.cleanup
+        self.cleanupThreads = CleanupEngine.machineParameters().threads
     }
 
     /// Never starts a load (D3): the launch diagnostic and a test host only ping.
@@ -241,6 +246,28 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
     static func boostReplacements(_ outcome: BoostOutcome?) -> [BoostReplacement]? {
         if case .rescored(let replacements, _)? = outcome { return replacements }
         return nil
+    }
+
+    /// Runs the cleanup model (add-dictation-cleanup D7). A request that does not decode gets `modelFailed`.
+    public func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let (model, threads) = (cleanupModel, cleanupThreads)
+        Task(priority: .userInitiated) {
+            let answer: CleanupModelReply
+            if let request = try? CleanupModelRequest(jsonData: request) {
+                answer = await model.generate(request)
+            } else {
+                answer = CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil)
+            }
+            HaloLog.speech.notice("\(Self.cleanupLine(reply: answer, threads: threads), privacy: .public)")
+            Self.send(answer, to: reply)
+        }
+    }
+
+    /// The one log line per cleanup request: codes and milliseconds only, never the text, its length or tokens.
+    public static func cleanupLine(reply: CleanupModelReply, threads: Int) -> String {
+        let result = reply.failure?.rawValue ?? (reply.text == nil ? CleanupModelFailure.modelFailed.rawValue : "ok")
+        let ms = reply.modelMilliseconds.map(String.init) ?? "none"
+        return "cleanup model result=\(result) modelMs=\(ms) threads=\(threads)"
     }
 
     private static func send(_ message: some SpeechJSONMessage, to reply: @Sendable (Data) -> Void) {

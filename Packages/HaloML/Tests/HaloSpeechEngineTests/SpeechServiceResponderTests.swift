@@ -22,6 +22,8 @@ import Testing
     let boostModel = FakeBoostModel(session: FakeBoostSession(result: SpeechServiceResponderTests.rescored))
     /// Never opened before tear-down: a batch finish waits for a building vocabulary until it is built.
     let deadline = Gate()
+    let cleanupModel = FakeCleanupModel(
+        reply: CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
     let responder: SpeechServiceResponder
     let delegate: ServiceListenerDelegate
     let listener: NSXPCListener
@@ -37,7 +39,7 @@ import Testing
             boostBackend: FakeBoostBackend(makeModel: { boostModel }), boostSpec: store.boostSpec,
             boostDeadline: { await deadline.wait() })
         responder = SpeechServiceResponder(
-            ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine)
+            ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine, cleanup: cleanupModel)
         delegate = ServiceListenerDelegate(
             responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
         listener = NSXPCListener.anonymous()
@@ -298,5 +300,43 @@ import Testing
             #expect(ContinuousClock.now < deadline, "boosting never unloaded")
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    // MARK: Cleanup (add-dictation-cleanup D7)
+
+    @Test func cleanupRequestGetsTheModelsReply() async throws {
+        defer { tearDown() }
+        let request = CleanupModelRequest(
+            text: "send it thursday", control: CleanupControl(style: .casual, lists: false, email: true),
+            deadlineMilliseconds: 250)
+        let reply = try await client.cleanup(request)
+        #expect(reply == CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
+        #expect(cleanupModel.requests.withLock { $0 } == [request])
+    }
+
+    @Test func malformedCleanupRequestIsModelFailed() async throws {
+        defer { tearDown() }
+        let data = await withCheckedContinuation { continuation in
+            responder.cleanup(Data("not json".utf8)) { continuation.resume(returning: $0) }
+        }
+        let reply = try CleanupModelReply(jsonData: data)
+        #expect(reply.failure == .modelFailed)
+        #expect(reply.text == nil)
+        #expect(cleanupModel.requests.withLock { $0.isEmpty })
+    }
+
+    @Test func cleanupLineHasCodesAndMillisecondsOnly() {
+        let deadline = CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil)
+        #expect(
+            SpeechServiceResponder.cleanupLine(reply: deadline, threads: 8)
+                == "cleanup model result=deadline modelMs=none threads=8")
+        let text = "Send the quarterly numbers to Priya"
+        let ok = CleanupModelReply(text: text, failure: nil, modelMilliseconds: 42)
+        let line = SpeechServiceResponder.cleanupLine(reply: ok, threads: 8)
+        #expect(line == "cleanup model result=ok modelMs=42 threads=8")
+        for word in text.split(separator: " ") where word.count > 2 {
+            #expect(!line.contains(word))
+        }
+        #expect(!line.contains(String(text.count)))
     }
 }

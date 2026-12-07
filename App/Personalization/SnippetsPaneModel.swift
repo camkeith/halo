@@ -142,7 +142,11 @@ import Observation
 
     func undo(_ changeSetID: String) {
         undoWork = Task {
-            await environment.store()?.undo(changeSetID)
+            if let store = environment.store() {
+                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+            } else {
+                failure = Self.lockedFailure
+            }
             await reload()
         }
     }
@@ -175,4 +179,5 @@ import Observation
     static let lockedFailure = "Your library isn't open, so Halo can't change your snippets right now."
     static let invalidFailure = "A snippet needs a trigger of up to 60 characters and up to 4,000 characters of text."
     static let writeFailure = "Halo couldn't save that change. Your snippets are as they were."
+    static let undoFailure = "Halo couldn't undo that change. Your snippets are as they were."
 }

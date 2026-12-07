@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Settings window's Dictation pane (add-dictation design.md D11, D14, add-notch-island Show Halo in): Status first and only when something
-/// needs the user, then Shortcuts, Language and Microphone, in one grouped form that owns its scroll view and paints
+/// needs the user, then Shortcuts, Language, Cleanup and Microphone, in one grouped form that owns its scroll view and paints
 /// `ground` under the toolbar. System controls tinted by graphite. The meter is an input level in ink, never gold:
 /// gold means Halo is listening. The recorders come from `recorder`, which the App injects, so `HaloUI` has no
 /// package dependency.
@@ -11,28 +11,46 @@ public struct DictationSettingsView: View {
     private let state: DictationSettingsViewState
     private let actions: DictationSettingsActions
     private let recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
+    private let appIcon: @MainActor (String) -> Image
+    private let scrollTarget: String?
 
+    /// `appIcon` draws a "Keep my wording in" row's icon from its `iconKey`. `scrollTarget` names a section id
+    /// (`CleanupRowsState.sectionID`) whose top the pane scrolls to once its rows are measured.
     public init(
         state: DictationSettingsViewState, actions: DictationSettingsActions,
-        recorder: @escaping @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
+        recorder: @escaping @MainActor (DictationSettingsViewState.Shortcut) -> AnyView,
+        appIcon: @escaping @MainActor (String) -> Image, scrollTarget: String? = nil
     ) {
         self.state = state
         self.actions = actions
         self.recorder = recorder
+        self.appIcon = appIcon
+        self.scrollTarget = scrollTarget
     }
 
     public var body: some View {
-        SettingsPane {
-            if !state.statusRows.isEmpty {
-                Section(S.statusTitle) {
-                    ForEach(state.statusRows) { row in StatusRowView(row: row, perform: actions.status) }
+        ScrollViewReader { proxy in
+            SettingsPane {
+                if !state.statusRows.isEmpty {
+                    Section(S.statusTitle) {
+                        ForEach(state.statusRows) { row in StatusRowView(row: row, perform: actions.status) }
+                    }
+                }
+                shortcuts
+                language
+                CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
+                microphone
+                learning
+                notch
+            }
+            .task {
+                guard let scrollTarget else { return }
+                // A grouped form estimates the heights of rows it has not drawn, so the second pass lands exactly.
+                for _ in 0..<2 {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    proxy.scrollTo(scrollTarget, anchor: .top)
                 }
             }
-            shortcuts
-            language
-            microphone
-            learning
-            notch
         }
     }
 

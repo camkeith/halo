@@ -1,0 +1,178 @@
+#if DEBUG
+    import AppKit
+    import HaloCore
+    import HaloPlatform
+
+    /// `make g0` in the app (add-dictation-cleanup design.md D13): `-HaloG0 <absolute plan.json>` replaces the normal
+    /// launch. It starts the speech client and nothing else of dictation, waits for Parakeet and S1-mini (180 s cap),
+    /// opens the G0 Target window, and runs a separate `DictationController` over the live transcriber, cleaner,
+    /// inserter and accessibility client with a `FixtureCapture` and a `FixtureKeySource`. Each trial holds Fn for the
+    /// fixture's length, releases it and waits for the settled signal. Trials run in ABBA pairs, the load started
+    /// 500 ms before its trial and stopped after it; each trial and load step becomes one JSON line in the plan's
+    /// output, and the run prints `g0 done` (or `g0 failed: <reason>`) and exits.
+    final class G0Runner {
+        private struct Fixture {
+            var name: String
+            var samples: [Float]
+        }
+
+        enum Failure: Error {
+            case modelsNotReady, signalsEnded, output
+        }
+
+        private let plan: G0Plan
+        private let speech = SpeechServiceClient.embedded()
+        private let target = G0TargetWindow()
+        private let keys = FixtureKeySource()
+        private let capture = FixtureCapture()
+
+        private init(plan: G0Plan) {
+            self.plan = plan
+        }
+
+        static func runIfRequested() -> Bool {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let index = arguments.firstIndex(of: "-HaloG0") else { return false }
+            let path = arguments.indices.contains(index + 1) ? arguments[index + 1] : ""
+            Task {
+                do {
+                    let plan = try G0Plan.read(Data(contentsOf: URL(filePath: path)))
+                    try await G0Runner(plan: plan).run()
+                    // `make g0` launches through `open`, which hides the exit status, so it checks this line.
+                    print("g0 done")
+                    exit(0)
+                } catch {
+                    fail(String(describing: error))
+                }
+            }
+            return true
+        }
+
+        private static func fail(_ reason: String) -> Never {
+            print("g0 failed: \(reason)")
+            exit(1)
+        }
+
+        private func run() async throws {
+            let fixtures = try plan.fixtures.map { path in
+                Fixture(
+                    name: URL(filePath: path).deletingPathExtension().lastPathComponent,
+                    samples: try SpeechDebugTrigger.readSamples(path: path))
+            }
+            let trials = plan.trials
+            // A stuck trial never hangs the run: every trial gets its fixture, the lead-in, the gap and 30 s.
+            let longest = fixtures.map { Double($0.samples.count) / Double(SpeechAudioFormat.sampleRate) }.max() ?? 0
+            let budget = 180 + Double(trials.count) * (longest + Double(plan.gapMilliseconds) / 1_000 + 30.5)
+            Task {
+                try? await Task.sleep(for: .seconds(budget))
+                Self.fail("timeout")
+            }
+            try await waitForModels()
+
+            guard FileManager.default.createFile(atPath: plan.output, contents: nil),
+                let output = FileHandle(forWritingAtPath: plan.output)
+            else { throw Failure.output }
+            defer { try? output.close() }
+
+            let suite = (Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo") + ".g0"
+            // The app's dictation and cleanup settings at their defaults, in a suite removed after the run.
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let controller = makeController(defaults: defaults)
+            target.show()
+            controller.startListening()
+            defer { controller.stopListening() }
+            var signals = controller.signals().makeAsyncIterator()
+
+            let load = G0Plan.makeLoad(plan.load) ?? IdleLoad()
+            let idle = IdleLoad()
+            for trial in trials {
+                let fixture = fixtures[trial.fixture]
+                let condition: any G0Load = trial.underLoad ? load : idle
+                target.reset()
+                capture.samples = fixture.samples
+                await condition.start()
+                try await Task.sleep(for: .milliseconds(500))
+                keys.press()
+                try await Task.sleep(for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate))
+                keys.release()
+                let settled = try await Self.nextSettled(&signals)
+                await condition.stop()
+                let codes = DictationController.codes(settled.outcome)
+                let line = G0Line.Trial(
+                    pair: trial.pair, condition: condition.name, fixture: fixture.name,
+                    endToInsertMs: settled.milliseconds,
+                    outcome: codes.reason == "none" ? codes.outcome : "\(codes.outcome):\(codes.reason)",
+                    cleanup: settled.cleanupModel)
+                var text = G0Line.encode(line)
+                for step in condition.steps() {
+                    text += G0Line.encode(G0Line.Step(condition: condition.name, stepMs: step))
+                }
+                try output.write(contentsOf: Data(text.utf8))
+                try await Task.sleep(for: .milliseconds(plan.gapMilliseconds))
+            }
+        }
+
+        /// Waits until a Parakeet engine and the cleanup model are ready, asking the service once a second.
+        private func waitForModels() async throws {
+            let deadline = ContinuousClock.now + .seconds(180)
+            while true {
+                if let status = try? await speech.prepare(),
+                    [SpeechEngineID.ultra, .parakeetV2].contains(where: { status.engines[$0] == .ready }),
+                    status.cleanup == .ready
+                {
+                    return
+                }
+                guard ContinuousClock.now < deadline else { throw Failure.modelsNotReady }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+
+        private func makeController(defaults: UserDefaults) -> DictationController {
+            let accessibility = LiveAccessibilityClient()
+            return DictationController(
+                DictationController.Dependencies(
+                    source: keys,
+                    hotkeys: { _ in G0NoHotkeys() },
+                    shortcuts: .fixed(),
+                    settings: DictationSettings(defaults: defaults, globe: { .doNothing }),
+                    capture: capture,
+                    microphoneAccess: { .granted },
+                    inputs: { InputEnvironment.current() },
+                    transcriber: .live(speech),
+                    cleaner: .live(speech),
+                    cleanupSettings: CleanupSettings(defaults: defaults),
+                    lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+                    inserter: .live(sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility),
+                    accessibility: accessibility,
+                    scope: ControlPermission.liveScope,
+                    trusted: ControlPermission.trusted(forBundleID:),
+                    frontmost: { FrontmostApp.current() },
+                    isActive: { NSApp.isActive },
+                    voiceOverRunning: { false },
+                    announcer: Announcer { _ in },
+                    clock: SystemInsertionClock(),
+                    history: .none,
+                    personalization: PersonalizationSettings(defaults: defaults),
+                    commonWords: SpellCheckerCommonWords()))
+        }
+
+        private static func nextSettled(
+            _ signals: inout AsyncStream<DictationSignal>.Iterator
+        ) async throws -> (outcome: DictationOutcome, milliseconds: Int?, cleanupModel: String?) {
+            while let signal = await signals.next(isolation: #isolation) {
+                if case .settled(_, let outcome, let milliseconds, _, let cleanupModel) = signal {
+                    return (outcome, milliseconds, cleanupModel)
+                }
+            }
+            throw Failure.signalsEnded
+        }
+    }
+
+    /// No session keys: the run never presses Escape or Space, and Carbon registrations would reach the whole session.
+    final class G0NoHotkeys: HotkeyRegistering {
+        func register(_ key: SessionHotkey) -> Bool { true }
+        func unregister(_ key: SessionHotkey) {}
+    }
+#endif

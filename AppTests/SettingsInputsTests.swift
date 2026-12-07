@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HaloCore
 import HaloData
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
@@ -27,7 +28,7 @@ import Testing
     ) -> SettingsInputs {
         SettingsInputs(
             settings: SettingsFixtures.settings(change), report: report, environment: environment,
-            backgroundDelivery: .seen, speech: speech)
+            backgroundDelivery: .seen, speech: speech, apps: SettingsFixtures.apps)
     }
 
     private static func state(_ inputs: SettingsInputs) -> DictationSettingsViewState {
@@ -292,9 +293,148 @@ import Testing
             SettingsInputs.shortcutText(.toggleDictation, lookup: SettingsFixtures.customShortcuts) == "⌃⌥D")
     }
 
+    // MARK: Cleanup (add-dictation-cleanup D10)
+
+    private static let notes = InstalledApp(
+        id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app")
+    private static let terminal = InstalledApp(
+        id: "com.apple.Terminal", name: "Terminal", path: "/System/Applications/Utilities/Terminal.app")
+
+    private static func cleanupState(
+        apps: [InstalledApp], _ change: (CleanupSettings) -> Void = { _ in }
+    ) -> CleanupRowsState {
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings(), report: OnboardingFixtures.granted,
+            environment: SettingsFixtures.environment, speech: SettingsFixtures.readySpeech,
+            cleanup: SettingsFixtures.cleanup(change), apps: .fixed(apps), cleanupModel: SettingsFixtures.s1Ready)
+        return Self.state(inputs).cleanup
+    }
+
+    @Test func addedAppIsARowOnlyWhenInstalled() {
+        let installed = Self.cleanupState(apps: [Self.terminal, Self.notes]) { $0.add("com.apple.Notes") }
+        #expect(installed.apps.map(\.name) == ["Terminal", "Notes"])
+        #expect(installed.apps.last?.removeLabel == "Remove Notes")
+        #expect(installed.apps.last?.isFixed == false)
+        #expect(installed.apps.last?.iconKey == "/System/Applications/Notes.app")
+        let missing = Self.cleanupState(apps: [Self.terminal]) { $0.add("com.apple.Notes") }
+        #expect(missing.apps.map(\.name) == ["Terminal"])
+        // A default app the user removed is not listed.
+        let xcode = InstalledApp(id: "com.apple.dt.Xcode", name: "Xcode", path: "/Applications/Xcode.app")
+        #expect(Self.cleanupState(apps: [xcode]).apps.map(\.name) == ["Xcode"])
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.apps.isEmpty)
+        // Restore Defaults has an effect only on a changed list (review finding 13).
+        #expect(!Self.cleanupState(apps: [xcode]).isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.add("com.apple.Notes") }.isCustomized)
+        #expect(!Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.Terminal") }.isCustomized)
+    }
+
+    @Test func installedTerminalIsAFixedRowFirst() {
+        let cursor = InstalledApp(
+            id: "com.todesktop.230313mzl4w4u92", name: "Cursor", path: "/Applications/Cursor.app")
+        let state = Self.cleanupState(apps: [cursor, Self.terminal])
+        #expect(state.apps.map(\.name) == ["Terminal", "Cursor"])
+        #expect(state.apps.map(\.isFixed) == [true, false])
+        // Removing a terminal changes nothing.
+        #expect(Self.cleanupState(apps: [Self.terminal]) { $0.remove("com.apple.Terminal") }.apps.count == 1)
+    }
+
+    @Test func storedValuesAndReadinessReachTheState() {
+        let state = Self.cleanupState(apps: []) {
+            $0.enabled = false
+            $0.style = .veryCasual
+            $0.lists = false
+            $0.matchContext = false
+        }
+        #expect(!state.enabled && !state.lists && !state.matchContext)
+        #expect(state.style == .veryCasual)
+        #expect(state.model == .ready && state.service == .ready)
+        var inputs = Self.inputs()
+        inputs.cleanupModel = .downloading(completedBytes: 42, totalBytes: 100)
+        #expect(Self.state(inputs).cleanup.profileLine == "Downloading, 42%. Cleanup uses rules until it is ready.")
+        inputs.cleanupModel = .failed(.download(description: "offline"))
+        #expect(Self.state(inputs).cleanup.offersDownload)
+        inputs.language = .de
+        #expect(Self.state(inputs).cleanup.languageName == "German")
+    }
+
+    @Test func downloadS1MiniRequestsExactlyThatModel() {
+        let world = SettingsWindowTests.FakeWorld()
+        let controller = SettingsWindowController(sources: SettingsWindowTests.sources(world))
+        controller.dictationActions.downloadCleanupModel()
+        #expect(world.downloads == [ModelRegistry.s1MiniQ4KM.id])
+    }
+
+    @Test func powerStateNotificationAddsAndRemovesTheLowPowerRow() {
+        final class Power { var on = false }
+        let center = NotificationCenter()
+        let power = Power()
+        let lowPower = LowPowerState(center: center, read: { power.on })
+        func rows() -> [String] {
+            var inputs = Self.inputs()
+            inputs.lowPower = lowPower.isOn
+            return Self.state(inputs).statusRows.map(\.id)
+        }
+        #expect(rows().isEmpty)
+        power.on = true
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows() == ["cleanupLowPower"])
+        power.on = false
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows().isEmpty)
+    }
+
+    @Test func failedServiceGivesTheStatusRow() {
+        var inputs = Self.inputs(
+            speech: {
+                var speech = SettingsFixtures.readySpeech
+                speech.cleanup = .failed(description: "load")
+                return speech
+            }())
+        inputs.cleanupModel = SettingsFixtures.s1Ready
+        let rows = Self.state(inputs).statusRows
+        #expect(rows.map(\.text) == ["AI cleanup could not start. Dictation uses rules."])
+        #expect(rows.first?.action == .showDiagnostics)
+        #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Dictation uses rules.")
+    }
+
     // MARK: Reset Settings
 
-    @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
+    /// Reset Settings puts every cleanup key back (add-dictation-cleanup D10, task 8.1), with dictation's.
+    @Test func resetSettingsRestoresEveryCleanupKey() async throws {
+        let suite = "SettingsInputsTests.reset.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cleanup = CleanupSettings(defaults: defaults)
+        cleanup.enabled = false
+        cleanup.style = .veryCasual
+        cleanup.lists = false
+        cleanup.matchContext = false
+        cleanup.add("com.apple.Notes")
+        cleanup.remove("com.apple.dt.Xcode")
+        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        settings.language = .de
+        let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
+        history.store = FakeHistoryCounts()
+        await AppDelegate.resetSettings(
+            dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
+
+        // A fresh read of the stored values, so the test sees what the next launch would.
+        let stored = CleanupSettings(defaults: defaults)
+        for read in [cleanup, stored] {
+            #expect(read.enabled)
+            #expect(read.style == .standard)
+            #expect(read.lists)
+            #expect(read.matchContext)
+            #expect(read.rulesOnlyAdded.isEmpty)
+            #expect(read.rulesOnlyRemoved.isEmpty)
+            #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
+        }
+        #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+    }
+
+    @Test func resetSettingsRestoresTheHistoryDefaults() async {
         let name = "halo.settings.reset.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: name) }
         let defaults = UserDefaults(suiteName: name)!
@@ -316,7 +456,8 @@ import Testing
         let model = HistorySettingsModel(settings: history)
         model.store = counts
         await AppDelegate.resetSettings(
-            dictation: dictation, personalization: personalization, alwaysOn: alwaysOn, history: model)
+            dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
+            alwaysOn: alwaysOn, history: model)
         #expect(model.state.confirmation == nil)
         // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
         #expect(personalization.learn)

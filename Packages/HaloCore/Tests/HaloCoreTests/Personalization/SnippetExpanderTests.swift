@@ -127,4 +127,12 @@ import Testing
         #expect(log.map(\.source) == [.snippet, .snippet])
         #expect(log.map(\.original) == ["calendar link", "sign off"])
     }
+
+    /// An expansion keeps its line breaks and tabs and loses every other control character (add-personalization D14).
+    @Test func cleanExpansionRemovesControlCharacters() {
+        #expect(SnippetFold.cleanExpansion("rm -rf build\u{0F}") == "rm -rf build")
+        #expect(SnippetFold.cleanExpansion("a\u{1B}[201~b") == "a[201~b")
+        #expect(SnippetFold.cleanExpansion("line one\r\nline\ttwo\rthree") == "line one\nline\ttwo\nthree")
+        #expect(SnippetFold.cleanExpansion("\u{07}\u{9B}") == "")
+    }
 }

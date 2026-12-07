@@ -364,6 +364,12 @@ final class FakeTargetAX: AccessibilityClient {
     var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] {
         state.withLock { $0.contextReads }
     }
+    /// Context reads that asked for the caret context (add-dictation-cleanup D5, now part of the one context read).
+    var caretReads: Int { state.withLock { $0.contextReads.count { $0.options.caret } } }
+    /// What the next context reads answer for the caret context.
+    func setCaretContext(_ context: CaretContext?) {
+        state.withLock { $0.context.caret = context.map { ContextCaret(before: $0.before, after: $0.after) } }
+    }
 
     func release() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -443,7 +449,12 @@ final class SignalLog {
     }
 
     var settled: [(id: UUID, outcome: DictationOutcome)] {
-        signals.compactMap { if case .settled(let id, let outcome, _, _) = $0 { (id, outcome) } else { nil } }
+        signals.compactMap { if case .settled(let id, let outcome, _, _, _) = $0 { (id, outcome) } else { nil } }
+    }
+
+    /// Each settled signal's cleanup model id.
+    var cleanupModels: [String?] {
+        signals.compactMap { if case .settled(_, _, _, _, let model) = $0 { .some(model) } else { nil } }
     }
 }
 
@@ -468,6 +479,10 @@ final class DictationRig {
 
     let suiteName = "io.github.camkeith.halo.tests.controller.\(UUID().uuidString)"
     let settings: DictationSettings
+    let cleanupSettings: CleanupSettings
+    /// Answers `modelNotReady` (like `DictationCleaner.passThrough`) until a test tells it otherwise.
+    let cleanup = FakeCleaner()
+    var lowPower = false
     let clock = ManualClock()
     let source = FakeKeySource()
     let hotkeys = FakeHotkeys()
@@ -500,6 +515,7 @@ final class DictationRig {
     init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
@@ -524,6 +540,9 @@ final class DictationRig {
                     self?.inputs ?? InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
                 },
                 transcriber: speech.transcriber,
+                cleaner: cleanup.cleaner,
+                cleanupSettings: cleanupSettings,
+                lowPower: { [weak self] in self?.lowPower ?? false },
                 inserter: inserter,
                 accessibility: ax,
                 scope: { [weak self] in self?.scope ?? .notGranted },
