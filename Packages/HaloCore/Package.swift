@@ -15,6 +15,7 @@ let package = Package(
         .testTarget(
             name: "HaloCoreTests",
             dependencies: ["HaloCore"],
+            exclude: ["Fixtures"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]
