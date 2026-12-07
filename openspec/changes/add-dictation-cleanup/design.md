@@ -235,6 +235,8 @@ The About pane already lists s1-mini's license and attribution from `ModelRegist
 
 No other new dependency. `Accelerate` is a system framework.
 
+- 2026-12-06 (task 1.2): re-checked upstream. Tag `b12887` still resolves to `e89795bf78b5642f851d208c18e80de01eabbc3a` and `superwhisper/s1-mini-GGUF` still reports `34add00a48a2e5d24e5a4ee5405a99620a3a240c`. The newest llama.cpp release seen is `b13042` (2026-12-07T03:12Z); the pin is unchanged.
+
 ## Risks
 
 - **R1. A re-authored case set is not the research set.** The gates were measured on cases that no longer exist, and the guard was designed after seeing those failures (cleanup report 2.1 "Limitations"). Mitigation: cases are written and committed (task 9.1) before the first model run; if the model misses a gate, the response is recorded in this file with the failing ids, and a rule or guard change must not be fitted to a single case without a second case of the same shape. The lead decides whether a miss blocks merge.
