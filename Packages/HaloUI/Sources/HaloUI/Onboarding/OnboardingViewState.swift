@@ -644,11 +644,7 @@ public struct OnboardingViewState: Sendable, Equatable {
                     + "or what you type."
             }
         case .hotkey:
-            switch permission {
-            case .granted: return nil
-            case .stale: return "Already turned it on? macOS applies it after Halo reopens."
-            default: return Self.modifiersOnlyLine
-            }
+            return permission == .granted ? nil : Self.modifiersOnlyLine
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
@@ -683,6 +679,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
         case (.typing, .granted) where protectionOverride:
             return "While Halo types, macOS shows a blue indicator in the menu bar. That's expected."
+        case (.hotkey, .stale):
+            return "Already turned it on? macOS applies it after Halo reopens."
         case (.anywhere, _):
             guard case .typed(let app, false, _) = anywherePhase else { return nil }
             return "\(app) doesn't let Halo read its text back, so check that your words are there."

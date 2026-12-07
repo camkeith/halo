@@ -162,7 +162,7 @@ import Testing
                 == [.keepChosenApps]
         )
         #expect(
-            state(.hotkey) { $0.permission = .stale }.doesLine
+            state(.hotkey) { $0.permission = .stale }.caption
                 == "Already turned it on? macOS applies it after Halo reopens."
         )
         #expect(state(.hotkey) { $0.permission = .stale }.inlineButton == .openSystemSettings)
@@ -407,6 +407,8 @@ import Testing
         let line = "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
         #expect(state(.hotkey).doesLine == line)
         #expect(state(.hotkey, protectionOverride: true).doesLine == line)
+        #expect(state(.hotkey) { $0.permission = .stale }.doesLine == line)
+        #expect(state(.hotkey, protectionOverride: true) { $0.permission = .stale }.doesLine == line)
         #expect(OnboardingViewState.modifiersOnlyLine == line)
     }
 
