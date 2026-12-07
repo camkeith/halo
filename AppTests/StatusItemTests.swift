@@ -111,7 +111,7 @@ import Testing
 
     @Test func noticesFollowTheCopy() {
         let cases: [(DictationOutcome, String?)] = [
-            (.failed(.copiedInstead(.noTextField, appName: nil)), "No text field. Copied instead."),
+            (.failed(.copiedInstead(.noTextField, appName: nil)), "No text field. Copied. Press ⌘V to paste."),
             (.failed(.copiedInstead(.typingOff, appName: nil)), "Copied. Press ⌘V to paste."),
             (.failed(.copiedInstead(.appNotAllowed, appName: nil)), "Copied. Press ⌘V to paste."),
             (
@@ -248,23 +248,23 @@ import Testing
             let dictation = Dictation(lastOutcome: outcome, lastOutcomeDate: Self.now, keepsDictations: keep)
             #expect(
                 Content.make(dictation, now: Self.now).notice
-                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
+                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press ⌘V to paste."))
             let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
-            #expect(FloatingBarStateMap.inputKind(state, saved: keep) == .failed(.noTextField(saved: keep)))
+            #expect(
+                FloatingBarStateMap.inputKind(state, context: .init(saved: keep))
+                    == .notice(keep ? NoticeCatalog.d2() : NoticeCatalog.d3()))
         }
     }
 
     @Test func openRequestsTheSessionOrTheNewestRecovered() {
         let session = UUID()
         #expect(
-            FloatingBarStateMap.openID(for: .noTextField(saved: true), lastSession: session, recoveredID: nil)
+            FloatingBarStateMap.openID(for: .openLastDictation, lastSession: session, recoveredID: nil)
                 == session.uuidString.lowercased())
+        #expect(FloatingBarStateMap.openID(for: .pasteLast, lastSession: session, recoveredID: nil) == nil)
         #expect(
-            FloatingBarStateMap.openID(for: .noTextField(saved: false), lastSession: session, recoveredID: nil) == nil)
-        #expect(
-            FloatingBarStateMap.openID(for: .recovered(count: 2), lastSession: session, recoveredID: "newest")
-                == "newest")
-        #expect(FloatingBarStateMap.openID(for: .microphoneUnavailable, lastSession: session, recoveredID: "x") == nil)
+            FloatingBarStateMap.openID(for: .openRecovered, lastSession: session, recoveredID: "newest") == "newest")
+        #expect(FloatingBarStateMap.openID(for: .chooseMicrophone, lastSession: session, recoveredID: "x") == nil)
     }
 
     // MARK: Recovered dictations (add-dictation-history D4, task 9.2)

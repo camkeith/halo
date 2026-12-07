@@ -1,0 +1,385 @@
+import AVFoundation
+import AppKit
+import HaloCore
+import HaloPlatform
+import HaloUI
+
+/// Feeds the island renderer from the live App (improve-notch-island D3, D5, D11): the dictation controller and its
+/// settings, the screens, the lock, the accessibility display options, the status item's placement and the menu bar
+/// gaps. Created with dictation, so a test host never makes one and never orders a panel front.
+@MainActor final class IslandLiveLink {
+    struct Sources {
+        var controller: DictationController
+        var settings: DictationSettings
+        var bar: FloatingBarController
+        var status: StatusItemController?
+        var speech: @MainActor () -> SpeechServiceStatus?
+        /// History is on and the library is open.
+        var keepsDictations: @MainActor () -> Bool
+        var shortcuts: ShortcutLookup
+        var perform: @MainActor (DialAction) -> Void
+        var noticeAction: @MainActor (HaloNotice) -> Void
+    }
+
+    let host: IslandHost
+    let gaps: MenuBarGaps
+    private let sources: Sources
+    private var applyGate = IslandSettingsApply()
+    private var surface: HaloSurface = .floatingBar
+    private var locked = false
+    private var fullScreen = false
+    private var statusItemHidden = false
+    private var hallmark: NotchContentState.Hallmark?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var signalsTask: Task<Void, Never>?
+    private var silenceTask: Task<Void, Never>?
+    private var probeGeneration = 0
+    private let axReader = AXReader()
+    private var started = false
+
+    init(_ sources: Sources) {
+        self.sources = sources
+        let controller = sources.controller
+        let status = sources.status
+        let gaps = MenuBarGaps()
+        self.gaps = gaps
+        weak var hostRef: IslandHost?
+        var deps = IslandHost.Dependencies(
+            makeCanvas: { metrics, actions in
+                LiveNotchCanvas(
+                    metrics: metrics, level: { controller.level }, actions: actions,
+                    sensor: { sensor in
+                        sensor.onEnter = { MainActor.assumeIsolated { hostRef?.reachedSensor() } }
+                        sensor.onMove = { MainActor.assumeIsolated { hostRef?.pointer(.moved, .live()) } }
+                        sensor.onClick = { MainActor.assumeIsolated { hostRef?.pointer(.leftDown, .live()) } }
+                        sensor.onSecondaryClick = { _ in
+                            MainActor.assumeIsolated { status?.popUpMenu(at: NSEvent.mouseLocation) }
+                        }
+                    })
+            }, bar: sources.bar, status: status)
+        deps.perform = sources.perform
+        deps.noticeAction = sources.noticeAction
+        deps.secondaryClick = { point in status?.popUpMenu(at: point) }
+        deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
+        let host = IslandHost(deps)
+        hostRef = host
+        self.host = host
+        host.onReachedSensor = { [weak self] in self?.probeFullScreen() }
+        gaps.onChange = { [weak host] left, right in host?.setGaps(left: left ?? 0, right: right ?? 0) }
+    }
+
+    /// Starts observing. Runs once.
+    func start() {
+        guard !started else { return }
+        started = true
+        let controller = sources.controller
+        controller.beforeCapturePaint = { [weak self] in self?.hotkey() }
+        signalsTask = Task { @MainActor [weak self] in
+            for await signal in controller.signals() {
+                guard let self else { return }
+                if case .settled(_, _, let milliseconds, let engine, let cleanup) = signal {
+                    self.hallmark = Self.hallmark(engine: engine, milliseconds: milliseconds, cleanupModel: cleanup)
+                }
+            }
+        }
+        observeNotifications()
+        observe()
+        refreshScreens()
+    }
+
+    /// The hotkey path (D11): facts already in memory only, then the renderer's first frame.
+    private func hotkey() {
+        let controller = sources.controller
+        controller.islandOwnsAnnouncements = owns
+        let microphoneReady = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        host.hotkey(
+            modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName)
+    }
+
+    /// The island draws this dictation (the notch is the surface and Halo is shown), so it owns the announcements.
+    private var owns: Bool {
+        surface == .island && sources.controller.hideState == .shown && !locked
+    }
+
+    private var speechReady: Bool {
+        sources.speech()?.engine(for: sources.settings.language) != nil
+    }
+
+    // MARK: Observation
+
+    private func observe() {
+        withObservationTracking {
+            push()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observe() }
+        }
+    }
+
+    private func push() {
+        let controller = sources.controller
+        let settings = sources.settings
+        let capturing: Bool =
+            switch controller.state {
+            case .listening, .paused, .finalizing: true
+            case .idle, .inserted, .failed: false
+            }
+        applyGate.capturing = capturing
+        applyGate.edit(
+            IslandSettings(
+                showHaloIn: HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic,
+                showLatency: settings.showLatency, showLastDictation: settings.showLastDictation))
+        if !capturing {
+            applyGate.stateBoundary()
+            // The surface is chosen at state boundaries only (D3).
+            surface = currentSurface()
+        }
+        controller.islandOwnsAnnouncements = owns
+        if case .inserted = controller.state { host.lastLatency = latencySeconds() }
+        var snapshot = IslandHost.Snapshot()
+        snapshot.state = controller.state
+        snapshot.hide = controller.hideState
+        snapshot.surface = surface
+        snapshot.metrics = builtInMetrics()
+        snapshot.locked = locked
+        snapshot.fullScreen = fullScreen
+        let autoHides = snapshot.metrics.map { $0.m < $0.h } ?? false
+        snapshot.clickOnly = fullScreen || autoHides
+        snapshot.settings = applyGate.live
+        snapshot.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        snapshot.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        snapshot.lastTranscript = controller.lastTranscript
+        snapshot.lastOutcome = controller.lastOutcome
+        snapshot.lastOutcomeDate = controller.lastOutcomeDate
+        snapshot.focus = controller.hotkeyFocus
+        let keeps = sources.keepsDictations()
+        snapshot.historyOn = keeps
+        snapshot.speech = speechReady ? .ready : .notReady
+        snapshot.holdToTalk = settings.keyBehavior == .hold
+        snapshot.frontmostApp = Self.frontmostAppName()
+        let microphone = settings.microphoneName ?? InputDevice.current()?.name
+        snapshot.microphone = microphone
+        snapshot.chords = DialInputs.Chords(
+            dictationKey: Self.keyName(settings.key),
+            toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
+            pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)))
+        snapshot.hallmark = hallmark
+        snapshot.noticeContext = NoticeMapping.Context(
+            saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            device: microphone ?? "The microphone", speech: noticeSpeech(), audioKept: keeps)
+        host.update(snapshot)
+        armSilence(capturing: IslandHost.capturing(controller.state), microphone: microphone)
+    }
+
+    private func noticeSpeech() -> NoticeMapping.Speech {
+        guard let status = sources.speech() else { return .serviceFailed }
+        if status.engines[.ultra] == .loading || status.engines[.ultra] == .notInstalled {
+            return .notReady(modelName: SpeechEngineID.ultra.displayName, percent: nil)
+        }
+        return .serviceFailed
+    }
+
+    /// S4: the microphone stayed digitally silent for 2.2 s while listening.
+    private func armSilence(capturing: Bool, microphone: String?) {
+        guard capturing else {
+            silenceTask?.cancel()
+            silenceTask = nil
+            return
+        }
+        guard silenceTask == nil else { return }
+        let name = microphone ?? "the microphone"
+        silenceTask = Task { @MainActor [weak self] in
+            var silentSince: ContinuousClock.Instant?
+            var reported = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                let silent = self.sources.controller.meterReading.digitalSilence
+                if silent {
+                    let since = silentSince ?? .now
+                    silentSince = since
+                    if !reported, ContinuousClock.now - since >= .milliseconds(2_200) {
+                        reported = true
+                        self.host.silence(microphone: name)
+                    }
+                } else {
+                    silentSince = nil
+                    if reported {
+                        reported = false
+                        self.host.silenceCleared()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Screens and environment
+
+    private func observeNotifications() {
+        let center = NotificationCenter.default
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let entries: [(NotificationCenter, Notification.Name)] = [
+            (workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+            (workspace, NSWorkspace.screensDidWakeNotification),
+            (workspace, NSWorkspace.activeSpaceDidChangeNotification),
+            (workspace, NSWorkspace.didActivateApplicationNotification),
+            (center, NSApplication.didChangeScreenParametersNotification),
+            (center, NSWindow.didMoveNotification),
+            (center, NSWindow.didResizeNotification),
+            (distributed, Notification.Name("com.apple.screenIsLocked")),
+            (distributed, Notification.Name("com.apple.screenIsUnlocked")),
+        ]
+        for (source, name) in entries {
+            let token = source.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let name = note.name
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated { self?.note(name, window: window) }
+            }
+            observers.append((source, token))
+        }
+    }
+
+    private func note(_ name: Notification.Name, window: NSWindow?) {
+        switch name.rawValue {
+        case "com.apple.screenIsLocked":
+            locked = true
+        case "com.apple.screenIsUnlocked":
+            locked = false
+        case NSWindow.didMoveNotification.rawValue, NSWindow.didResizeNotification.rawValue:
+            guard let window, window === sources.status?.buttonWindow else { return }
+            refreshScreens()
+        case NSWorkspace.didActivateApplicationNotification.rawValue:
+            gaps.refresh(metrics: builtInMetrics())
+            return
+        default:
+            refreshScreens()
+        }
+        push()
+    }
+
+    /// Screen parameters, wake, Space or the status item moved: metrics, placement and gaps.
+    private func refreshScreens() {
+        let metrics = builtInMetrics()
+        let hidden = StatusItemPlacement.isHidden(itemFrame: sources.status?.buttonWindow?.frame, metrics: metrics)
+        if hidden != statusItemHidden {
+            statusItemHidden = hidden
+            StatusItemPlacement.current.hidden = hidden
+        }
+        host.setStatusItemHidden(hidden)
+        gaps.refresh(metrics: metrics)
+    }
+
+    /// The pointer reached the sensor: whether the frontmost app is full screen, read off the main thread.
+    private func probeFullScreen() {
+        probeGeneration += 1
+        let generation = probeGeneration
+        guard let frame = builtInScreen()?.frame else { return }
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let reader = axReader
+        Task { @MainActor [weak self] in
+            let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
+                IslandFullScreenProbe.fact(pid: pid, screen: frame)
+            }
+            guard let self, generation == self.probeGeneration else { return }
+            let fact: IslandFullScreenFact
+            switch outcome {
+            case .value(let value): fact = value
+            case .unknown: fact = .timeout
+            }
+            let full = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
+            guard full != self.fullScreen else { return }
+            self.fullScreen = full
+            self.push()
+        }
+    }
+
+    private func currentSurface() -> HaloSurface {
+        let preference = applyGate.live.showHaloIn
+        let selector = SurfaceSelector(
+            preference: preference, modelIdentifier: Self.modelIdentifier(), longRunningCaptureActive: false)
+        let builtIn = builtInMetrics()
+        let pointer = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        return selector.surface(
+            pointerMetrics: pointer.flatMap { NotchMetrics.live($0) }, builtInMetrics: builtIn,
+            clamshell: ClamshellState.read() == .closed)
+    }
+
+    /// The notched built-in screen, unless it mirrors another display (mirroring goes to the bar, D3).
+    private func builtInScreen() -> NSScreen? {
+        NSScreen.screens.first { screen in
+            guard NotchMetrics.live(screen) != nil,
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else { return false }
+            return CGDisplayIsInMirrorSet(CGDirectDisplayID(number.uint32Value)) == 0
+        }
+    }
+
+    private func builtInMetrics() -> NotchMetrics? {
+        builtInScreen().flatMap { NotchMetrics.live($0) }
+    }
+
+    // MARK: Helpers
+
+    private func latencySeconds() -> Double? {
+        let timing = sources.controller.insertionTiming
+        guard let start = timing.keyReleaseHostTime, let end = timing.pasteDispatchHostTime, end > start else {
+            return nil
+        }
+        let milliseconds = MachTimebase.live.milliseconds(from: start, to: end)
+        guard milliseconds > 0 else { return nil }
+        return Double(milliseconds) / 1_000
+    }
+
+    /// "on this Mac · <engine> · <seconds>", with the cleanup model in the help (D5 hallmark, report 17 §3.3).
+    static func hallmark(engine: SpeechEngineID?, milliseconds: Int?, cleanupModel: String?)
+        -> NotchContentState.Hallmark?
+    {
+        guard let engine else { return nil }
+        var parts = ["on this Mac", engine.displayName]
+        if let milliseconds { parts.append(TimerFormat.latency(Double(milliseconds) / 1_000)) }
+        let text = parts.joined(separator: " \u{00B7} ")
+        let cleanup: String =
+            switch cleanupModel {
+            case ModelRegistry.s1MiniQ4KM.id: "cleaned up by \(ModelRegistry.s1MiniQ4KM.displayName)"
+            case .some(let other): "cleaned up by \(other)"
+            case nil: "cleaned up by rules"
+            }
+        return NotchContentState.Hallmark(text: text, help: "\(text) \u{00B7} \(cleanup)")
+    }
+
+    private static func frontmostAppName() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return nil }
+        return app.localizedName
+    }
+
+    private static func keyName(_ key: DictationKey) -> String {
+        switch key {
+        case .fn: "Fn"
+        case .rightOption: "Right Option"
+        case .rightCommand: "Right Command"
+        }
+    }
+
+    /// A recorded chord as the dial's caption shows it, for example "⌃⇧Space".
+    static func chord(_ key: MenuKeyEquivalent?) -> String? {
+        guard let key, !key.keyEquivalent.isEmpty else { return nil }
+        var text = ""
+        if key.modifierMask.contains(.control) { text += "⌃" }
+        if key.modifierMask.contains(.option) { text += "⌥" }
+        if key.modifierMask.contains(.shift) { text += "⇧" }
+        if key.modifierMask.contains(.command) { text += "⌘" }
+        return text + (key.keyEquivalent == " " ? "Space" : key.keyEquivalent.uppercased())
+    }
+
+    private static func modelIdentifier() -> String {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        guard size > 1 else { return "" }
+        var bytes = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.model", &bytes, &size, nil, 0)
+        let units = bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: units, as: UTF8.self)
+    }
+}

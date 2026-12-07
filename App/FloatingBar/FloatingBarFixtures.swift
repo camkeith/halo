@@ -39,11 +39,11 @@
                 return FloatingBarModel(
                     kind: .paused(labeled: true), fill: 0.4, startedAt: started, frozenElapsed: 12)
             case .notice:
-                return FloatingBarModel(kind: .notice(.copiedInstead(appName: "Notes")))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d1(app: "Notes")))
             case .savedToDictations:
-                return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
-                return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
             }
         }
 

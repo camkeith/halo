@@ -100,7 +100,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch outcome {
             case .inserted, .discarded: nil
             case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
-            case .failed(.copiedInstead(.noTextField, _)): FloatingBarNotice.noTextField(saved: saved).message
+            case .failed(.copiedInstead(.noTextField, let app)):
+                NoticeMapping.line(
+                    NoticeMapping.notice(for: .copiedInstead(.noTextField, appName: app), context: .init(saved: saved)))
             case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
             case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
             case .failed(.notInserted(.pausedTooLong, _)):
@@ -280,6 +282,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var content = Content()
     private var shortcuts = ShortcutLookup.fixed()
     private var imageName: String?
+    /// Hide While Presenting is on: the image carries the `eye.slash` badge (improve-notch-island D8).
+    private var presenting = false
+    /// The island's notice line for a notice that was not drawn; it wins over the last outcome's line.
+    private var islandNoticeLine: String?
 
     /// `menuWillShow` runs before the menu opens, so the caller can check health and call `update`.
     init(
@@ -316,14 +322,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) { menuWillShow() }
 
+    /// The status item's window, for `StatusItemPlacement` (D7).
+    var buttonWindow: NSWindow? { statusItem.button?.window }
+
+    /// Pops the full status menu up at a point in global coordinates: More, and a secondary click on the notch
+    /// (D7, D12).
+    func popUpMenu(at point: CGPoint) {
+        menuWillShow()
+        menu.menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
     private func render() {
-        menu.update(layout: layout, onboardingComplete: onboardingComplete, content: content, shortcuts: shortcuts)
+        var shown = content
+        if let islandNoticeLine { shown.notice = islandNoticeLine }
+        menu.update(layout: layout, onboardingComplete: onboardingComplete, content: shown, shortcuts: shortcuts)
         guard let button = statusItem.button else { return }
-        button.setAccessibilityLabel(content.accessibilityLabel)
-        guard content.imageName != imageName else { return }
-        imageName = content.imageName
+        button.setAccessibilityLabel(
+            presenting ? "\(content.accessibilityLabel), hidden while presenting" : content.accessibilityLabel)
+        let name = presenting ? content.imageName + Self.presentingSuffix : content.imageName
+        guard name != imageName else { return }
+        imageName = name
         // No explicit size: the 1x and 2x files at 72 dpi make an 18 pt image.
-        if let image = Bundle.main.image(forResource: content.imageName) {
+        if let base = Bundle.main.image(forResource: content.imageName) {
+            let image = presenting ? Self.presentingBadge(base) : base
             image.isTemplate = true
             button.image = image
             button.title = ""
@@ -335,5 +356,44 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             button.image = nil
             button.title = "Halo"
         }
+    }
+
+    static let presentingSuffix = "+presenting"
+
+    /// The template image with an `eye.slash` badge composed at run time in its lower right, cut out of the mark so
+    /// it reads at 18 pt (D8). Template, so the menu bar tints both.
+    static func presentingBadge(_ base: NSImage) -> NSImage {
+        let size = base.size
+        let config = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+        let symbol = NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        let image = NSImage(size: size, flipped: false) { rect in
+            base.draw(in: rect)
+            guard let symbol else { return true }
+            let badge = CGRect(
+                x: rect.maxX - symbol.size.width - 1, y: rect.minY + 1, width: symbol.size.width,
+                height: symbol.size.height)
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(roundedRect: badge.insetBy(dx: -1, dy: -1), xRadius: 2, yRadius: 2).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            symbol.draw(in: badge)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
+extension StatusItemController: NotchStatusSink {
+    func setPresentingBadge(_ on: Bool) {
+        guard presenting != on else { return }
+        presenting = on
+        render()
+    }
+
+    func setNoticeLine(_ line: String?) {
+        guard islandNoticeLine != line else { return }
+        islandNoticeLine = line
+        render()
     }
 }

@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
     private var floatingBar: FloatingBarController?
     /// The notch island; created with dictation, so a test host never orders its panels front.
-    private var island: IslandHost?
+    private var island: IslandLiveLink?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
     private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
@@ -244,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showRecovered(count: Int, newestID: String) {
         guard let floatingBar else { return }
         if floatingBar.showsOnIsland {
-            island?.showRecovered(count: count, newestID: newestID)
+            island?.host.post(NoticeCatalog.l1(count: count))
         } else {
             floatingBar.showRecovered(count: count, newestID: newestID)
         }
@@ -632,15 +632,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cancelDictation: { controller.cancelFromMenu() }),
             shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
-        let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
-        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
+        let bar = FloatingBarController(
+            dictation: controller,
+            context: { NoticeMapping.Context(saved: keeps(), audioKept: keeps()) },
+            perform: { [weak self] notice, id in self?.runNoticeEffect(notice.action?.effect, id: id) })
         floatingBar = bar
-        let island = IslandHost(
-            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+        let status = statusItemController
+        let island = IslandLiveLink(
+            IslandLiveLink.Sources(
+                controller: controller, settings: settings, bar: bar, status: status,
+                speech: { [weak self] in self?.speechStatus }, keepsDictations: keeps,
+                shortcuts: DictationShortcuts.live.lookup,
+                perform: { [weak self] action in self?.performDialAction(action) },
+                noticeAction: { [weak self] notice in
+                    let id = FloatingBarStateMap.openID(
+                        for: notice.action?.effect ?? .openDictations,
+                        lastSession: controller.lastTranscript?.sessionID,
+                        recoveredID: self?.recovery?.newestRecoveredID)
+                    self?.runNoticeEffect(notice.action?.effect, id: id)
+                }))
         self.island = island
         bar.start()
         island.start()
         observeDictation()
+    }
+
+    /// A dial control (improve-notch-island D12, D21): the status menu's actions, never activating Halo.
+    private func performDialAction(_ action: DialAction) {
+        guard let dictation else { return }
+        let controller = dictation.controller
+        switch action {
+        case .startDictation: controller.startFromMenu()
+        case .insertNow: controller.stop()
+        case .togglePause: controller.togglePause()
+        case .cancelDictation, .cancelKeepingWords: controller.cancelFromMenu()
+        case .pasteLast: controller.pasteLast()
+        case .copyLast: controller.copyLast()
+        case .pasteLastAsSpoken: controller.pasteLast(asSpoken: true)
+        case .copyLastAsSpoken: controller.copyLast(asSpoken: true)
+        case .openDictations: openDictations(selecting: controller.lastTranscript?.sessionID.map(DictationHistory.key))
+        case .showMore, .chooseMicrophone, .toggleAIEdit:
+            // Until More's own menu (task 10.3) the full status menu carries these rows.
+            statusItemController?.popUpMenu(at: NSEvent.mouseLocation)
+        case .toggleRecent, .closeNotice, .notice, .showPendingNotice:
+            break
+        }
+    }
+
+    /// A notice's action (improve-notch-island D16). Task 9.2 routes each effect through `NoticeCenter`.
+    private func runNoticeEffect(_ effect: HaloNotice.Action.Effect?, id: String?) {
+        switch effect {
+        case .openLastDictation, .openRecovered, .openDictations, .retryTranscription:
+            openDictations(selecting: id)
+        case .pasteLast:
+            dictation?.controller.pasteLast()
+        case .openModels, .downloadModel:
+            showSettings(tab: "Models")
+        case .chooseMicrophone:
+            showSettings(tab: "Dictation")
+        case .openPrivacy, .restartSpeech, .quitAndReopen:
+            showDiagnostics(nil)
+        case .showHalo:
+            dictation?.controller.setHideState(.shown)
+        case nil:
+            break
+        }
     }
 
     private func observeDictation() {

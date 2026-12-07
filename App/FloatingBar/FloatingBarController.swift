@@ -7,21 +7,43 @@ import SwiftUI
 
 /// Maps `DictationState` onto the bar. HaloUI does not import HaloPlatform, so the cases live here.
 enum FloatingBarStateMap {
-    /// `saved` is whether a dictation is kept in Dictations now (add-dictation-history D13).
-    static func inputKind(_ state: DictationState, saved: Bool = false) -> FloatingBarInput.Kind {
+    /// What the bar may draw (improve-notch-island D7, D8).
+    enum Presentation: Equatable {
+        /// The bar is the surface.
+        case shows
+        /// The notch island is the surface; the bar stays hidden.
+        case yieldsToIsland
+        /// Hide While Presenting, or Halo hidden: nothing.
+        case hidden
+        /// Presenting or hidden while Halo's status item is hidden behind the housing: only a capturing
+        /// dictation's push-to-talk state (the live mark, no label, words or names), so the live microphone shows
+        /// somewhere (O16).
+        case captureOnly
+    }
+
+    /// `context` carries the facts a failure's notice needs (`NoticeMapping`).
+    static func inputKind(
+        _ state: DictationState, context: NoticeMapping.Context = NoticeMapping.Context(),
+        presentation: Presentation = .shows
+    ) -> FloatingBarInput.Kind {
+        switch presentation {
+        case .yieldsToIsland, .hidden:
+            return .idle
+        case .captureOnly:
+            switch state {
+            case .listening, .paused: return .listening(labeled: false)
+            case .idle, .finalizing, .inserted, .failed: return .idle
+            }
+        case .shows:
+            break
+        }
         switch state {
-        case .idle:
-            .idle
-        case .listening(let mode, _):
-            .listening(labeled: mode != .pushToTalk)
-        case .paused:
-            .paused
-        case .finalizing:
-            .finalizing
-        case .inserted:
-            .inserted
-        case .failed(let failure):
-            if let notice = notice(failure, saved: saved) { .failed(notice) } else { .idle }
+        case .idle: return .idle
+        case .listening(let mode, _): return .listening(labeled: mode != .pushToTalk)
+        case .paused: return .paused
+        case .finalizing: return .finalizing
+        case .inserted: return .inserted
+        case .failed(let failure): return .notice(NoticeMapping.notice(for: failure, context: context))
         }
     }
 
@@ -34,37 +56,14 @@ enum FloatingBarStateMap {
         }
     }
 
-    static func notice(_ failure: DictationFailure, saved: Bool = false) -> FloatingBarNotice? {
-        switch failure {
-        case .copiedInstead(.noTextField, _):
-            .noTextField(saved: saved)
-        case .copiedInstead(_, let appName):
-            .copiedInstead(appName: appName)
-        case .notInserted(.focusChanged, _):
-            .focusChanged
-        case .notInserted(.pausedTooLong, _):
-            .pausedTooLong
-        case .notInserted(.interrupted, _):
-            .interrupted
-        case .notInserted(.secureField, _):
-            .secureField
-        case .microphoneUnavailable:
-            .microphoneUnavailable
-        case .noSpeechEngine:
-            .noSpeechEngine
-        case .transcriptionFailed:
-            .transcriptionFailed
-        case .nothingHeard:
-            nil
-        }
-    }
-
-    /// The dictation a notice's Open selects: the session of a saved no-field dictation (its last transcript), or the
-    /// newest recovered dictation. Nil when the notice has no Open.
-    static func openID(for notice: FloatingBarNotice, lastSession: UUID?, recoveredID: String?) -> String? {
-        switch notice {
-        case .noTextField(saved: true): lastSession.map(DictationHistory.key)
-        case .recovered: recoveredID
+    /// The dictation an Open action selects: the last dictation (its session) or the newest recovered dictation.
+    /// Nil for every other effect.
+    static func openID(
+        for effect: HaloNotice.Action.Effect, lastSession: UUID?, recoveredID: String?
+    ) -> String? {
+        switch effect {
+        case .openLastDictation: lastSession.map(DictationHistory.key)
+        case .openRecovered: recoveredID
         default: nil
         }
     }
@@ -73,16 +72,16 @@ enum FloatingBarStateMap {
 /// Shows the floating bar for the live dictation controller. It never becomes key and never announces:
 /// `DictationController` already speaks the state.
 @MainActor final class FloatingBarController {
-    /// How long a notice the bar shows on its own (the recovered notice) stays, as the island's notices do.
-    static let noticeSeconds = Duration.seconds(4)
+    /// How long a notice the bar shows on its own (the recovered notice) stays: L1's life (D16).
+    static let noticeSeconds = Duration.seconds(NoticeCatalog.l1(count: 1).life)
 
     private let dictation: DictationController
-    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
-    private let keepsDictations: @MainActor () -> Bool
-    /// Opens the main window on Dictations, selecting the given dictation.
-    private let openDictations: @MainActor (String?) -> Void
+    /// The facts a failure's notice needs, read when it appears (`NoticeMapping`).
+    private let context: @MainActor () -> NoticeMapping.Context
+    /// Runs a notice's action (`NoticeEffects`), with the dictation an Open selects.
+    private let perform: @MainActor (HaloNotice, String?) -> Void
     /// A notice shown while dictation is idle (the recovered notice, D4), and the dictation its Open selects.
-    private var ownNotice: (notice: FloatingBarNotice, id: String?)?
+    private var ownNotice: (notice: HaloNotice, id: String?)?
     private var ownNoticeTask: Task<Void, Never>?
     private var model = FloatingBarModel.hidden
     private var hide = FloatingBarHide()
@@ -91,12 +90,13 @@ enum FloatingBarStateMap {
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
     init(
-        dictation: DictationController, keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        dictation: DictationController,
+        context: @escaping @MainActor () -> NoticeMapping.Context = { NoticeMapping.Context() },
+        perform: @escaping @MainActor (HaloNotice, String?) -> Void = { _, _ in }
     ) {
         self.dictation = dictation
-        self.keepsDictations = keepsDictations
-        self.openDictations = openDictations
+        self.context = context
+        self.perform = perform
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
@@ -111,21 +111,20 @@ enum FloatingBarStateMap {
         }
     }
 
-    /// When the notch island is the active surface, the bar stays hidden (v1 meetings still use the bar).
-    private var yieldsToIsland = false
+    private(set) var presentation = FloatingBarStateMap.Presentation.shows
 
     func start() { observe() }
 
     /// Whether the island, not the bar, shows dictation now.
-    var showsOnIsland: Bool { yieldsToIsland }
+    var showsOnIsland: Bool { presentation == .yieldsToIsland }
 
     /// Shows the recovered notice once while dictation is idle, announced to VoiceOver (no dictation speaks for
     /// it); a dictation that starts replaces it (D4).
     func showRecovered(count: Int, newestID: String) {
-        let notice = FloatingBarNotice.recovered(count: count)
+        let notice = NoticeCatalog.l1(count: count)
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            userInfo: [.announcement: notice.announce.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         ownNotice = (notice, newestID)
         ownNoticeTask?.cancel()
         ownNoticeTask = Task { [weak self] in
@@ -137,9 +136,9 @@ enum FloatingBarStateMap {
         sync()
     }
 
-    func setYieldsToIsland(_ yields: Bool) {
-        guard yieldsToIsland != yields else { return }
-        yieldsToIsland = yields
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
+        guard self.presentation != presentation else { return }
+        self.presentation = presentation
         sync()
     }
 
@@ -153,15 +152,15 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
-        if yieldsToIsland {
+        if presentation == .yieldsToIsland || presentation == .hidden {
             present(FloatingBarModel.hidden)
             return
         }
         let state = dictation.state
         if case .idle = state {} else { ownNotice = nil }
         let kind: FloatingBarInput.Kind =
-            if let ownNotice { .failed(ownNotice.notice) } else {
-                FloatingBarStateMap.inputKind(state, saved: keepsDictations())
+            if let ownNotice, presentation == .shows { .notice(ownNotice.notice) } else {
+                FloatingBarStateMap.inputKind(state, context: context(), presentation: presentation)
             }
         let input = FloatingBarInput(
             kind: kind,
@@ -204,7 +203,7 @@ enum FloatingBarStateMap {
                 level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
                 pause: { [weak self] in self?.dictation.togglePause() },
                 hide: { [weak self] in self?.hideCurrent() },
-                open: { [weak self] in self?.openFromNotice() })
+                open: { [weak self] in self?.runNoticeAction() })
             panel?.dismiss(reduceMotion: model.reduceMotion)
             return
         }
@@ -215,7 +214,7 @@ enum FloatingBarStateMap {
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.openFromNotice() })
+            open: { [weak self] in self?.runNoticeAction() })
         panel.place(model: model)
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion)
@@ -233,13 +232,13 @@ enum FloatingBarStateMap {
             at: input.at)
     }
 
-    /// The notice's Open: the main window on Dictations with its dictation selected.
-    private func openFromNotice() {
-        guard case .notice(let notice) = model.kind else { return }
+    /// The notice's action: an Open selects its dictation; every effect runs through `perform`.
+    private func runNoticeAction() {
+        guard case .notice(let notice) = model.kind, let effect = notice.action?.effect else { return }
         let id = FloatingBarStateMap.openID(
-            for: notice, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
+            for: effect, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
         ownNotice = nil
-        openDictations(id)
+        perform(notice, id)
         sync()
     }
 
@@ -255,7 +254,7 @@ enum FloatingBarStateMap {
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.openFromNotice() })
+            open: { [weak self] in self?.runNoticeAction() })
     }
 }
 

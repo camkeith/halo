@@ -145,7 +145,7 @@ public struct NotchContentState: Sendable, Equatable {
 
     static let inset: CGFloat = 12
     /// The controls row's top: T + 8 in every layout (report 17 §3.3).
-    static let rowTop: CGFloat = 8
+    public static let rowTop: CGFloat = 8
     /// Gaps from the controls row's top: meta at 36, text at 54, hallmark at 98, shelf at 138.
     static let metaTop: CGFloat = 36
     static let textTop: CGFloat = 54
