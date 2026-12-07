@@ -153,7 +153,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 downloadBoosting: {
                     switch coordinator?.readiness[boosting] {
                     case .failed, .ready: _ = coordinator?.redownload(boosting)
-                    case .missing, .downloading, .verifying, .none: _ = coordinator?.install(boosting)
+                    // A paused download resumes; a queued one stays in place (add-llm-service D12).
+                    case .missing, .queued, .paused, .downloading, .verifying, .none:
+                        _ = coordinator?.install(boosting)
                     }
                 },
                 cancelBoosting: { coordinator?.cancel(boosting) },
