@@ -240,7 +240,7 @@ public struct MeetingAudioStepView: View {
     private let state: MeetingAudioStepState
     private let actions: MeetingAudioStepActions
 
-    public static let windowSize = CGSize(width: 640, height: 460)
+    public static let windowSize = CGSize(width: 720, height: 580)
     static let plateWidth: CGFloat = 200
 
     public init(state: MeetingAudioStepState, actions: MeetingAudioStepActions) {

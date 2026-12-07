@@ -128,19 +128,15 @@ public struct MeetingsSettingsView: View {
                     Text(S.askTitle)
                     Text(S.askFooter)
                 }
-                Toggle(isOn: binding(state.autoStopSilence, actions.setAutoStopSilence)) {
-                    Text(S.silenceTitle)
-                    if let footnote = state.silenceFootnote {
-                        Text(footnote)
+                Toggle(S.silenceTitle, isOn: binding(state.autoStopSilence, actions.setAutoStopSilence))
+                // The footnote and its Download share one row, so the button never sits alone.
+                if let footnote = state.silenceFootnote {
+                    SettingsActionLine(text: footnote, title: MeetingModelRow.download) {
+                        actions.download(S.voiceDetectorID)
                     }
-                }
-                if state.silenceFootnote != nil {
-                    HStack {
-                        Spacer()
-                        Button(MeetingModelRow.download) { actions.download(S.voiceDetectorID) }
-                            .accessibilityLabel(state.silenceFootnoteLine ?? MeetingModelRow.download)
-                            .accessibilityHint(MeetingModelRow.source)
-                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(state.silenceFootnoteLine ?? MeetingModelRow.download)
+                    .accessibilityHint(MeetingModelRow.source)
                 }
                 Toggle(S.reminderTitle, isOn: binding(state.consentReminder, actions.setConsentReminder))
             } header: {

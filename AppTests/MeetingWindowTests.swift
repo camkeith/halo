@@ -132,6 +132,50 @@ import Testing
         #expect(count < 200, "built \(count) of 3,000 rows")
     }
 
+    /// Opening a meeting reads it: the title is not put into editing with its text selected (task 11.2).
+    /// Pages open one after another in both appearances, as the snapshot run opens them.
+    @Test func openingAPageLeavesTheTitleAlone() async throws {
+        let pages: [MeetingFixtures.Page] = [.final, .final, .recording, .writing, .writing]
+        for (index, page) in pages.enumerated() {
+            let window = MeetingFixtures.window(page)
+            window.animationBehavior = .none
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: index.isMultiple(of: 2) ? .aqua : .darkAqua)
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(!(window.firstResponder is NSText), "\(page) \(index) title is editing")
+            window.orderOut(nil)
+            window.close()
+        }
+    }
+
+    /// A live page opens at its newest row; a finished one at its header (task 11.2).
+    @Test func livePagesOpenAtTheNewestRow() async throws {
+        for (page, atEnd) in [(MeetingFixtures.Page.recording, true), (.final, false)] {
+            let window = MeetingFixtures.window(page)
+            window.animationBehavior = .none
+            window.isReleasedWhenClosed = false
+            // The smallest window, so both pages are taller than it.
+            window.setContentSize(MeetingWindowController.minimumSize)
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(800))
+            let scroll = try #require(Self.scrollView(in: window.contentView))
+            let document = try #require(scroll.documentView)
+            let visible = scroll.contentView.bounds
+            let hidden = document.frame.height - visible.maxY
+            #expect(document.frame.height > visible.height, "\(page) fits, so it proves nothing")
+            #expect((hidden < 2) == atEnd, "\(page) leaves \(hidden) pt below")
+            window.orderOut(nil)
+            window.close()
+        }
+    }
+
+    private static func scrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+
     private func until(_ condition: () async -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {

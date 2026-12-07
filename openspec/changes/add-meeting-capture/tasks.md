@@ -114,8 +114,11 @@ Conventions for every task:
 ## 11. Snapshots and the g0 load
 
 - [ ] 11.1 `App/Meetings/MeetingFixtures.swift` and `App/WindowSnapshot.swift` entries for every surface in the spec requirements "Snapshots of the bar and the meeting view", "Snapshots of meeting dialogs and the library host" and "Snapshots of the first-use window and Settings" (fixed content, never the owner's data). Verify: `cd $R && make snapshots` finishes with every new name in light and dark under `build/snapshots/` and no `key=false`; list the files in Records. If a capture fails in a way that looks like another Halo instance, rerun once.
+  Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled. Fixtures and 38 entries are in; every new PNG was written in four unkeyed runs (SecurityAgent prompt, screen lock, owner at the Mac; Records, task 11.1).
 - [ ] 11.2 Review the PNGs as whole windows (frame, toolbar, insets, no band or hairline, gold only on the recording dot, the Listening fill, the now rule and the hallmark; thick hourglass for any mark at 24 pt or larger; speaker labels only on a change; light and dark). Verify: one Records line per surface with the verdict; fix and rerun 11.1 until every line is clean.
+  Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled. Unkeyed review done and its findings fixed (Records, task 11.2); the bar verdicts and the keyed look wait for the keyed run.
 - [ ] 11.3 `App/G0/MeetingLoad.swift` (D20), when task 1.3 recorded `App/G0/G0Load.swift`: the load with a fixture `MeetingMicSource` fed by g0's fixture feed and Debug-only fixture playback for Others, its registration for `G0_LOAD=meeting`, and an `AppTests` case that starts and stops it with a fake service and reports one step per decoded window. Verify: `make test` passes `G0MeetingLoadTests`. If the harness is not on the branch, leave unchecked with `  Deferred (2026-12-07): add-dictation-cleanup's g0 harness is not on this branch; the load lands at merge.`
+  Deferred (2026-12-07): add-dictation-cleanup's g0 harness is not on this branch; the load lands at merge.
 
 ## 12. Real-world acceptance (idle-Mac run)
 

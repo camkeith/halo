@@ -59,6 +59,9 @@ public struct MeetingView: View {
     @State private var atEnd = true
     @State private var width: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
+    /// The transcript takes keyboard focus when the page opens, so the inline title is never put into editing with
+    /// its text selected; the arrow and page keys scroll the transcript.
+    @FocusState private var transcriptFocused: Bool
 
     public init(state: MeetingViewState, actions: MeetingViewActions, dialog: MeetingViewDialog? = nil) {
         self.state = state
@@ -89,13 +92,23 @@ public struct MeetingView: View {
             }
         }
         .scrollPosition($position)
-        .defaultScrollAnchor(state.isLive ? .bottom : .top)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($transcriptFocused)
+        .defaultFocus($transcriptFocused, true)
+        // A live page follows its newest row (it opens there, below); a page shorter than the window sits at the top.
+        .defaultScrollAnchor(state.isLive ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(.top, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
-                >= geometry.contentSize.height - HaloTokens.Spacing.xl2
+            // The visible rect includes the band under the toolbar, so a page that fits is at its end and Jump to
+            // live never shows over it.
+            geometry.visibleRect.maxY >= geometry.contentSize.height - HaloTokens.Spacing.xl2
         } action: { _, end in
             atEnd = end
+        }
+        .onAppear {
+            if state.isLive { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: state.items.count) { _, _ in
             if state.isLive, atEnd { position.scrollTo(edge: .bottom) }
@@ -269,24 +282,24 @@ private struct MeetingNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             ForEach(state.notes) { note in
-                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                        StatusGlyph(note.status)
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    StatusGlyph(note.status)
+                    // The caption sits in the sentence's column, so both start at one edge.
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                         Text(note.text)
                             .haloTextStyle(HaloTokens.Typography.callout)
                             .foregroundStyle(HaloTokens.Color.ink2.color)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: HaloTokens.Spacing.sm)
-                        if let action = note.action {
-                            Button(action.title) { actions.perform(action) }
-                                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        if let caption = note.caption {
+                            Text(caption)
+                                .haloTextStyle(HaloTokens.Typography.caption)
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
                         }
                     }
-                    if let caption = note.caption {
-                        Text(caption)
-                            .haloTextStyle(HaloTokens.Typography.caption)
-                            .foregroundStyle(HaloTokens.Color.ink3.color)
-                            .padding(.leading, HaloTokens.Spacing.xl)
+                    Spacer(minLength: HaloTokens.Spacing.sm)
+                    if let action = note.action {
+                        Button(action.title) { actions.perform(action) }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -467,7 +480,6 @@ public struct RenameCallAudioSheet: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
             TextField(S.othersLabelDefault, text: $name)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 280)
                 .onSubmit { finish(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
             Text(S.renameHint)
                 .haloTextStyle(HaloTokens.Typography.caption)
@@ -482,6 +494,8 @@ public struct RenameCallAudioSheet: View {
                     .buttonStyle(HaloButtonStyle(.primary, size: .regular))
             }
         }
+        // One measure for the field and the buttons, so their right edges line up.
+        .frame(width: 320)
         .padding(HaloTokens.Spacing.xl2)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
     }

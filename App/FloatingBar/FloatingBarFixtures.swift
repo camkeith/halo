@@ -7,6 +7,9 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// Meeting mode (add-meeting-capture D15).
+            case meeting(MeetingBarState)
+            case meetingNotice(MeetingNotice)
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -44,12 +47,17 @@
                 return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
             case .recovered:
                 return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+            case .meeting(let state):
+                return FloatingBarReducer.meeting(FloatingBarModel(), state, reduceMotion: false)
+            case .meetingNotice(let notice):
+                return FloatingBarModel(kind: .notice(.meeting(notice)))
             }
         }
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
             case .listening: -16
+            case .meeting(.recording(_, let level)): level
             case .paused: -36
             default: -60
             }

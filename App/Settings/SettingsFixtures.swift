@@ -78,8 +78,12 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
+        /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
         static func meetingsWindow(installed: Bool) -> NSWindow {
-            paneWindow(2, meetings: meetingsState(installed: installed))
+            let window = SettingsFixtures.window(
+                dictation, startsAtBottom: true, meetings: meetingsState(installed: installed))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 2
+            return window
         }
 
         static func alwaysOnWindow() -> NSWindow { paneWindow(3) }
@@ -108,6 +112,20 @@
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
             return paneWindow(5, privacy: state)
+        }
+
+        /// Privacy scrolled to its Meetings rows with Keep meeting audio at 7 days; with `shortening`, the question that
+        /// a shorter window asks before it erases audio (add-meeting-capture D17).
+        static func privacyMeetingsWindow(shortening: Bool) -> NSWindow {
+            var state = privacyState
+            state.meetings = PrivacySettingsViewState.Meetings(
+                keepAudio: MeetingAudioRetention.sevenDays.rawValue,
+                confirmation: shortening
+                    ? PrivacySettingsViewState.shortenMeetingAudio(
+                        count: 3, window: MeetingAudioRetention.sevenDays.title) : nil)
+            let window = SettingsFixtures.window(dictation, startsAtBottom: !shortening, privacy: state)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 5
+            return window
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).

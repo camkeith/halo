@@ -152,7 +152,7 @@ import SwiftUI
     }
 }
 
-/// The first-use window (D14): titlebar only, 640 by 460, the onboarding plate language.
+/// The first-use window (D14): titlebar only, 720 by 580, the onboarding plate language.
 @MainActor final class MeetingAudioStepWindowController: NSObject, NSWindowDelegate {
     let model: MeetingAudioStepModel
     let window: NSWindow
