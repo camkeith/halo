@@ -73,6 +73,13 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
     public var onSlashCommand: (@MainActor (SlashCommand) -> Void)?
     /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
     public var followLink: (@MainActor (Link) -> Void)?
+    /// The undo manager while the view is out of its window (the source view behind the
+    /// Reading view), so a task box toggled there is one Undo in the window (design D11).
+    var undoManagerFallback: (@MainActor () -> UndoManager?)?
+
+    public override var undoManager: UndoManager? {
+        super.undoManager ?? undoManagerFallback?()
+    }
 
     private var contentStorage: NSTextContentStorage?
     private let layoutDelegate = NoteLayoutDelegate()

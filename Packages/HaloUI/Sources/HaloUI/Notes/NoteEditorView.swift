@@ -20,10 +20,15 @@ public final class NoteEditorScrollView: NSScrollView {
     /// The plan the Reading view shows, which maps blocks between the two modes.
     public private(set) var plan: ReadingPlan?
 
+    /// `actions.toggleTask` is answered here: a Reading view task box edits the source view's
+    /// `[ ]` as one undoable change, so the App saves it like typing (design D11).
     public init(readingStyle: ReadingStyle, actions: ReadingActions) {
-        sourceView = HaloTextView(frame: .zero)
+        let source = HaloTextView(frame: .zero)
+        sourceView = source
         readingView = HaloTextView(frame: .zero)
-        renderer = ReadingRenderer(readingStyle: readingStyle, actions: actions)
+        var own = actions
+        own.toggleTask = { [weak source] offset in source?.toggleTask(markerAt: offset) }
+        renderer = ReadingRenderer(readingStyle: readingStyle, actions: own)
         super.init(frame: .zero)
         hasVerticalScroller = true
         hasHorizontalScroller = false
@@ -42,6 +47,7 @@ public final class NoteEditorScrollView: NSScrollView {
         }
         readingView.isEditable = false
         readingView.setAccessibilityLabel("Reading view")
+        sourceView.undoManagerFallback = { [weak self] in self?.window?.undoManager }
         documentView = sourceView
     }
 
