@@ -225,4 +225,144 @@ import Testing
         await eventually("history pass ran") { priority.withLock { $0 } != nil }
         #expect(priority.withLock { $0 } == .utility)
     }
+
+    // MARK: Meeting classes (add-meeting-capture D8)
+
+    /// The order jobs ran in.
+    final class Order: Sendable {
+        private let items = Mutex<[String]>([])
+
+        func append(_ name: String) { items.withLock { $0.append(name) } }
+        var all: [String] { items.withLock { $0 } }
+    }
+
+    /// Runs a job that appends `name` to `order` and returns when it has.
+    static func job(_ name: String, _ order: Order) -> @Sendable () async throws -> Void {
+        { order.append(name) }
+    }
+
+    /// Starts a blocking job on `scheduler` and returns once it runs.
+    static func blocker(_ scheduler: AneScheduler, _ gate: Gate, _ order: Order) async -> Task<Void, any Error> {
+        let task = Task {
+            try await scheduler.run(.dictationFinal, engine: .ultra) {
+                order.append("running")
+                await gate.wait()
+            }
+        }
+        await eventually("blocker started") { order.all == ["running"] }
+        return task
+    }
+
+    @Test func dictationFinalJumpsAQueuedMeetingWindow() async throws {
+        let scheduler = AneScheduler()
+        let (gate, order) = (Gate(), Order())
+        let blocker = await Self.blocker(scheduler, gate, order)
+        let live = Task { try await scheduler.run(.meetingLive, engine: .ultra, Self.job("live", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, Self.job("final", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        gate.open()
+        try await blocker.value
+        try await live.value
+        try await final.value
+        #expect(order.all == ["running", "final", "live"])
+    }
+
+    @Test func meetingWindowRunsBeforeAlwaysOnLiveAndHistory() async throws {
+        let scheduler = AneScheduler()
+        let (gate, order) = (Gate(), Order())
+        let blocker = await Self.blocker(scheduler, gate, order)
+        let alwaysOn = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, Self.job("alwaysOn", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let history = Task { try await scheduler.run(.historyPass, engine: .ultra, Self.job("history", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let live = Task { try await scheduler.run(.meetingLive, engine: .ultra, Self.job("live", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        gate.open()
+        for task in [blocker, alwaysOn, history, live] { try await task.value }
+        #expect(order.all == ["running", "live", "alwaysOn", "history"])
+    }
+
+    @Test func repassAndAlwaysOnPostShareOneClassInArrivalOrder() async throws {
+        let scheduler = AneScheduler()
+        let (gate, order) = (Gate(), Order())
+        let blocker = await Self.blocker(scheduler, gate, order)
+        let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, Self.job("post", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let repass = Task { try await scheduler.run(.meetingRepass, engine: .ultra, Self.job("repass", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let history = Task { try await scheduler.run(.historyPass, engine: .ultra, Self.job("history", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        gate.open()
+        for task in [blocker, post, repass, history] { try await task.value }
+        #expect(order.all == ["running", "history", "post", "repass"])
+    }
+
+    @Test func repassWaitsForALiveMeeting() async throws {
+        let open = Mutex(true)
+        let scheduler = AneScheduler(postJobsBlocked: { open.withLock { $0 } })
+        let order = Order()
+        let repass = Task { try await scheduler.run(.meetingRepass, engine: .ultra, Self.job("repass", order)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(order.all.isEmpty)
+        // A live window still runs while the repass waits.
+        try await scheduler.run(.meetingLive, engine: .ultra, Self.job("live", order))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(order.all == ["live"])
+        open.withLock { $0 = false }
+        await scheduler.dispatchIfIdle()
+        try await repass.value
+        #expect(order.all == ["live", "repass"])
+    }
+
+    @Test func repassWaitsForADictationThatOpensBetweenBlocks() async throws {
+        let open = Mutex(false)
+        let scheduler = AneScheduler(postJobsBlocked: { open.withLock { $0 } })
+        let order = Order()
+        let firstGate = Gate()
+        let first = Task {
+            try await scheduler.run(.meetingRepass, engine: .ultra) {
+                order.append("block 1")
+                await firstGate.wait()
+            }
+        }
+        await eventually("first block started") { order.all == ["block 1"] }
+        let second = Task { try await scheduler.run(.meetingRepass, engine: .ultra, Self.job("block 2", order)) }
+        try await Task.sleep(for: .milliseconds(50))
+        open.withLock { $0 = true }
+        firstGate.open()
+        try await first.value
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(order.all == ["block 1"])
+        try await scheduler.run(.dictationFinal, engine: .ultra, Self.job("final", order))
+        open.withLock { $0 = false }
+        await scheduler.dispatchIfIdle()
+        try await second.value
+        #expect(order.all == ["block 1", "final", "block 2"])
+    }
+
+    @Test func meetingClassesRunAtTheirPriorities() async throws {
+        let scheduler = AneScheduler()
+        let live = Mutex<TaskPriority?>(nil)
+        let repass = Mutex<TaskPriority?>(nil)
+        // Detached at or below each class, like alwaysOnLiveRunsAtUtility: a waiter above the job escalates it.
+        Task.detached(priority: .low) {
+            let observed = try await scheduler.run(.meetingLive, engine: .ultra) { Task.currentPriority }
+            live.withLock { $0 = observed }
+        }
+        Task.detached(priority: .background) {
+            let observed = try await scheduler.run(.meetingRepass, engine: .ultra) { Task.currentPriority }
+            repass.withLock { $0 = observed }
+        }
+        await eventually("both ran") { live.withLock { $0 } != nil && repass.withLock { $0 } != nil }
+        #expect(live.withLock { $0 } == .utility)
+        #expect(repass.withLock { $0 } == .utility)
+    }
+
+    @Test func jobsSeeTheirSlotKind() async throws {
+        let scheduler = AneScheduler()
+        #expect(AneScheduler.currentJob == nil)
+        let kind = try await scheduler.run(.meetingLive, engine: .ultra) { AneScheduler.currentJob }
+        #expect(kind == .meetingLive)
+    }
 }

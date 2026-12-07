@@ -17,6 +17,16 @@ public actor SpeechEngine {
     private let root: URL
     private let specs: [SpeechEngineID: ModelSpec]
     private let keepAlive: @Sendable () -> Void
+    private let voiceSpec: ModelSpec
+    private let echoSpec: ModelSpec
+    private let voiceLoader: VoiceActivityLoader
+    private let echoLoader: EchoCancellerLoader
+    /// The verified, loaded voice detector and echo canceller, kept once loaded; a missing or failed one is looked
+    /// for again at the next session, so a later download is picked up (add-meeting-capture D10).
+    private var voiceDetector: Task<(any VoiceActivityDetector)?, Never>?
+    private var echoCanceller: Task<(any EchoCanceller)?, Never>?
+    /// Open dictation and live meeting sessions; while any is open the scheduler holds the P3 class (D8).
+    private let blocking: OSAllocatedUnfairLock<Int>
     private var keptAlive = false
     private var loadsStarted = false
     /// The running load sequence; a new one waits for it, so models load one at a time.
@@ -32,14 +42,45 @@ public actor SpeechEngine {
         specs: [SpeechEngineID: ModelSpec] = [
             .ultra: HaloCore.ModelRegistry.parakeetUltra, .parakeetV2: HaloCore.ModelRegistry.parakeetV2,
         ],
-        keepAlive: @escaping @Sendable () -> Void = { xpc_transaction_begin() }
+        keepAlive: @escaping @Sendable () -> Void = { xpc_transaction_begin() },
+        voiceSpec: ModelSpec = HaloCore.ModelRegistry.sileroVad,
+        echoSpec: ModelSpec = HaloCore.ModelRegistry.localVqe,
+        voiceLoader: @escaping VoiceActivityLoader = VoiceGate.liveLoader,
+        echoLoader: @escaping EchoCancellerLoader = EchoRemoval.liveLoader
     ) {
-        self.scheduler = AneScheduler(clock: clock)
+        let blocking = OSAllocatedUnfairLock(initialState: 0)
+        self.blocking = blocking
+        self.scheduler = AneScheduler(clock: clock, postJobsBlocked: { blocking.withLock { $0 > 0 } })
         self.loader = loader
         self.apple = apple
         self.root = root
         self.specs = specs
         self.keepAlive = keepAlive
+        self.voiceSpec = voiceSpec
+        self.echoSpec = echoSpec
+        self.voiceLoader = voiceLoader
+        self.echoLoader = echoLoader
+    }
+
+    /// The responder reports each session it opens; dictation and live meeting sessions hold the P3 class (D8).
+    public nonisolated func sessionOpened(_ kind: SpeechSessionKind) {
+        guard Self.blocksPostJobs(kind) else { return }
+        blocking.withLock { $0 += 1 }
+    }
+
+    /// The responder reports each session it finishes, cancels or replaces; the last blocking one releases the P3 class.
+    public nonisolated func sessionClosed(_ kind: SpeechSessionKind) {
+        guard Self.blocksPostJobs(kind) else { return }
+        blocking.withLock { $0 = max(0, $0 - 1) }
+        let scheduler = scheduler
+        Task { await scheduler.dispatchIfIdle() }
+    }
+
+    /// How many open sessions hold the P3 class.
+    nonisolated var blockingSessions: Int { blocking.withLock { $0 } }
+
+    private static func blocksPostJobs(_ kind: SpeechSessionKind) -> Bool {
+        kind == .dictation || kind == .meetingLive
     }
 
     var status: SpeechServiceStatus {
@@ -102,6 +143,88 @@ public actor SpeechEngine {
             return .success((engine, try await apple.makeSession(language: language)))
         } catch {
             return .failure(.engineFailed(description: String(describing: error)))
+        }
+    }
+
+    /// Opens a `meetingLive` or `meetingRepass` session on the language's engine (add-meeting-capture D9 to D11). A
+    /// language nothing can serve fails with `noEngine`. A live session decodes captions with the Parakeet runner that
+    /// serves the language, or returns only speech flags when Apple serves it; the voice detector is attached when
+    /// installed. A repass decodes with that runner or with Apple; echo removal and the voice detector are attached
+    /// only when the request needs them and they are installed.
+    func beginMeetingSession(
+        _ request: SpeechSessionRequest
+    ) async -> Result<(SpeechEngineID, any MeetingSessionHandling), SpeechServiceError> {
+        let language = request.language
+        var engine = route(language)
+        if engine == nil || engine == .appleSpeech {
+            appleLanguages = await apple.installedLanguages()
+            engine = route(language)
+        }
+        guard let engine else { return .failure(.noEngine(language)) }
+        HaloLog.speech.notice(
+            "\(request.kind.rawValue, privacy: .public) begin engine=\(engine.rawValue, privacy: .public) language=\(language.rawValue, privacy: .public)"
+        )
+        switch request.kind {
+        case .meetingLive:
+            var voice: VoiceGate?
+            if let detector = await loadedVoiceDetector() { voice = VoiceGate(stream: await detector.makeStream()) }
+            let session = MeetingSession(
+                runner: runners[engine], scheduler: scheduler, engine: engine, language: language, voice: voice)
+            return .success((engine, session))
+        case .meetingRepass:
+            let decoder: MeetingRepass.Decoder = runners[engine].map { .parakeet($0) } ?? .apple(apple)
+            let gatedRanges = request.gatedRanges ?? []
+            let wantsEcho = request.echoReference == true && !(request.speakerRanges ?? []).isEmpty
+            let canceller = wantsEcho ? await loadedEchoCanceller() : nil
+            let echo = canceller.map { EchoRemoval(canceller: $0, speakerRanges: request.speakerRanges ?? []) }
+            var voice: VoiceGate?
+            if !gatedRanges.isEmpty, let detector = await loadedVoiceDetector() {
+                voice = VoiceGate(stream: await detector.makeStream())
+            }
+            let session = MeetingRepass(
+                decoder: decoder, scheduler: scheduler, engine: engine, language: language, echo: echo, voice: voice,
+                gatedRanges: gatedRanges, echoNotRemoved: wantsEcho && canceller == nil)
+            return .success((engine, session))
+        case .dictation, .alwaysOn, .history:
+            return .failure(.engineFailed(description: "not a meeting session kind"))
+        }
+    }
+
+    private func loadedVoiceDetector() async -> (any VoiceActivityDetector)? {
+        let (root, spec, load) = (root, voiceSpec, voiceLoader)
+        let task = voiceDetector ?? Task { await Self.loadVerified(spec, root: root, load: load) }
+        voiceDetector = task
+        let detector = await task.value
+        if detector == nil, voiceDetector == task { voiceDetector = nil }
+        return detector
+    }
+
+    private func loadedEchoCanceller() async -> (any EchoCanceller)? {
+        let (root, spec, load) = (root, echoSpec, echoLoader)
+        let task = echoCanceller ?? Task { await Self.loadVerified(spec, root: root, load: load) }
+        echoCanceller = task
+        let canceller = await task.value
+        if canceller == nil, echoCanceller == task { echoCanceller = nil }
+        return canceller
+    }
+
+    /// Verifies the install directory with `ModelVerifier`, then loads it; nil when it is not installed, fails
+    /// verification or fails to load. Never downloads.
+    private static func loadVerified<Model: Sendable>(
+        _ spec: ModelSpec, root: URL, load: @Sendable (URL) async throws -> Model
+    ) async -> Model? {
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
+        do {
+            try ModelVerifier.verify(spec, in: directory)
+            let model = try await load(directory)
+            HaloLog.speech.notice("model \(spec.id, privacy: .public) state=ready")
+            return model
+        } catch {
+            HaloLog.speech.notice(
+                "model \(spec.id, privacy: .public) state=failed error=\(String(describing: type(of: error)), privacy: .public)"
+            )
+            return nil
         }
     }
 

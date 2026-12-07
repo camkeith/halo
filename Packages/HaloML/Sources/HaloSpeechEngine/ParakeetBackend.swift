@@ -98,6 +98,21 @@ final class FluidAudioRunner: ParakeetRunner {
         return result.text
     }
 
+    /// `AsrManager.transcribe` with a fresh decoder state, the caller holding the scheduler slot (add-meeting-capture
+    /// D8). Audio under 1 s is padded with silence, since the library refuses clips under 300 ms; padding adds no words.
+    func transcribeWords(_ samples: [Float], language: DictationLanguage) async throws -> [TimedWord] {
+        let minimum = SpeechAudioFormat.sampleRate
+        let audio = samples.count < minimum ? samples + [Float](repeating: 0, count: minimum - samples.count) : samples
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(
+            audio, decoderState: &state, language: SpeechRouting.languageHint(for: language))
+        return buildWordTimings(from: result.tokenTimings ?? []).map {
+            TimedWord(
+                text: $0.word, startMilliseconds: Int(($0.startTime * 1_000).rounded()),
+                endMilliseconds: Int(($0.endTime * 1_000).rounded()))
+        }
+    }
+
     func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
         let manager = SlidingWindowAsrManager(
             config: SlidingWindowAsrConfig.default.applying(language: SpeechRouting.languageHint(for: language)))

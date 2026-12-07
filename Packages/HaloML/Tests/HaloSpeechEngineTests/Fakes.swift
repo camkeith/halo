@@ -67,6 +67,9 @@ final class FakeRunner: ParakeetRunner {
         var prewarmCount = 0
         var prewarmPriorities: [TaskPriority] = []
         var slidingSessions: [FakeSlidingSession] = []
+        var wordInputs: [[Float]] = []
+        /// The scheduler slot each `transcribeWords` call ran inside (nil outside every slot).
+        var wordJobs: [AneJobKind?] = []
     }
 
     let calls = Mutex(Calls())
@@ -76,13 +79,29 @@ final class FakeRunner: ParakeetRunner {
     /// Shared by every sliding session this runner opens, so a test can see overlapping appends.
     let appends = AppendTracker()
 
+    let words: @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord]
+
     init(
         transcribeGate: Gate? = nil, prewarmGate: Gate? = nil,
-        text: @escaping @Sendable ([Float]) -> String = { _ in "fake text" }
+        text: @escaping @Sendable ([Float]) -> String = { _ in "fake text" },
+        words: @escaping @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord] = { _, _ in [] }
     ) {
         self.transcribeGate = transcribeGate
         self.prewarmGate = prewarmGate
         self.text = text
+        self.words = words
+    }
+
+    func transcribeWords(_ samples: [Float], language: DictationLanguage) async throws -> [TimedWord] {
+        let job = AneScheduler.currentJob
+        let call = calls.withLock {
+            $0.wordInputs.append(samples)
+            $0.wordJobs.append(job)
+            $0.batchLanguages.append(language)
+            return $0.wordInputs.count - 1
+        }
+        await transcribeGate?.wait()
+        return try words(call, samples)
     }
 
     func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> String {
@@ -271,6 +290,22 @@ struct FakeStore {
                 license: "test", attribution: "test")
         }
         specs = [.ultra: spec("ultra"), .parakeetV2: spec("v2")]
+        voiceSpec = spec("silero")
+        echoSpec = spec("localvqe")
+    }
+
+    /// Stand-ins for the Silero VAD and LocalVQE pins.
+    let voiceSpec: ModelSpec
+    let echoSpec: ModelSpec
+
+    /// Writes a meeting model's files into its install directory.
+    func install(_ spec: ModelSpec) throws {
+        for (path, text) in Self.contents {
+            let url = ModelStoreLocation.installDirectory(for: spec, root: root).appending(path: path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
     }
 
     func directory(_ engine: SpeechEngineID) -> URL {
@@ -297,4 +332,109 @@ final class CallCounter: Sendable {
     let count = Mutex(0)
 
     var hook: @Sendable () -> Void { { self.count.withLock { $0 += 1 } } }
+}
+
+/// A voice detector whose streams call a window speech when `speech` says so; counts streams and windows.
+final class FakeVoice: VoiceActivityDetector {
+    struct Counts {
+        var streams = 0
+        var windows = 0
+    }
+
+    let counts = Mutex(Counts())
+    let speech: @Sendable ([Float]) -> Bool
+
+    /// By default a window is speech when its first sample is at least 0.3.
+    init(speech: @escaping @Sendable ([Float]) -> Bool = { ($0.first ?? 0) >= 0.3 }) {
+        self.speech = speech
+    }
+
+    func makeStream() async -> any VoiceActivityStream {
+        counts.withLock { $0.streams += 1 }
+        return FakeVoiceStream(detector: self)
+    }
+
+    final class FakeVoiceStream: VoiceActivityStream {
+        let detector: FakeVoice
+
+        init(detector: FakeVoice) {
+            self.detector = detector
+        }
+
+        func isSpeech(_ window: [Float]) async throws -> Bool {
+            #expect(window.count == 4_096)
+            detector.counts.withLock { $0.windows += 1 }
+            return detector.speech(window)
+        }
+    }
+}
+
+/// An echo canceller whose streams behave like LocalVQE's timing: output is aligned with input but delivered one
+/// 256-sample hop late, in whole 4,096-sample calls, and `flush()` returns the rest. Each output sample is the input
+/// minus the reference, so a test can see which samples went through it. Records every stream's input.
+final class FakeEcho: EchoCanceller {
+    let streams = Mutex<[FakeEchoStream]>([])
+
+    func makeStream() async throws -> any EchoStream {
+        let stream = FakeEchoStream()
+        streams.withLock { $0.append(stream) }
+        return stream
+    }
+
+    final class FakeEchoStream: EchoStream {
+        struct State {
+            var mic: [Float] = []
+            var reference: [Float] = []
+            var pending: [Float] = []
+            var emitted = 0
+            var flushed = false
+        }
+
+        let state = Mutex(State())
+
+        func enhance(mic: [Float], reference: [Float]) async throws -> [Float] {
+            state.withLock { state in
+                state.mic += mic
+                state.reference += reference
+                state.pending += zip(mic, reference).map { $0 - $1 }
+                // Whole 4,096-sample calls complete; each returns its samples less the one-hop delay line.
+                let ready = (state.mic.count / 4_096) * 4_096 - 256
+                guard ready > state.emitted else { return [] }
+                let count = ready - state.emitted
+                defer {
+                    state.pending.removeFirst(count)
+                    state.emitted = ready
+                }
+                return Array(state.pending.prefix(count))
+            }
+        }
+
+        func flush() async throws -> [Float] {
+            state.withLock { state in
+                state.flushed = true
+                defer {
+                    state.emitted += state.pending.count
+                    state.pending = []
+                }
+                return state.pending
+            }
+        }
+    }
+}
+
+/// Counts loader calls of a meeting model and returns `model`.
+final class MeetingModelLoader<Model: Sendable>: Sendable {
+    let model: Model
+    let directories = Mutex<[URL]>([])
+
+    init(_ model: Model) {
+        self.model = model
+    }
+
+    var load: @Sendable (URL) async throws -> Model {
+        { directory in
+            self.directories.withLock { $0.append(directory) }
+            return self.model
+        }
+    }
 }

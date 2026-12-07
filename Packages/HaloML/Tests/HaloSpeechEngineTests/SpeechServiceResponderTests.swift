@@ -217,4 +217,90 @@ import Testing
         await eventually("apple session cancelled") { session.calls.withLock { $0.cancelled } }
         #expect(session.calls.withLock { $0.finished } == false)
     }
+
+    // MARK: Meeting sessions (add-meeting-capture D7)
+
+    private func beginMeeting(
+        _ kind: SpeechSessionKind, _ track: MeetingTrack, language: DictationLanguage = .en
+    ) async throws -> UUID {
+        let id = UUID()
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: id, language: language, kind: kind, track: track))
+        return id
+    }
+
+    @Test func dictationHistoryAndTwoMeetingTracksAreOpenTogether() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let me = try await beginMeeting(.meetingLive, .me)
+        let others = try await beginMeeting(.meetingLive, .others)
+        let dictation = UUID()
+        let history = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en, kind: .dictation))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: history, language: .en, kind: .history))
+        let second = [Float](repeating: 0.5, count: SpeechAudioFormat.sampleRate)
+        for _ in 0..<3 {
+            let meUpdate = try await client.appendAudioForUpdate(sessionID: me, samples: second)
+            let othersUpdate = try await client.appendAudioForUpdate(sessionID: others, samples: second)
+            #expect(meUpdate.confirmed.isEmpty && othersUpdate.confirmed.isEmpty)
+        }
+        let chunk = [Float](repeating: 0.5, count: 1_600)
+        await client.appendAudio(sessionID: dictation, samples: chunk)
+        await client.appendAudio(sessionID: history, samples: chunk)
+        #expect(try await client.finishSession(sessionID: dictation).text == Self.fakeText(chunk))
+        #expect(try await client.finishSession(sessionID: history, kind: .history).text == Self.fakeText(chunk))
+        let meTranscript = try await client.finishMeetingSession(sessionID: me, kind: .meetingLive)
+        let othersTranscript = try await client.finishMeetingSession(sessionID: others, kind: .meetingLive)
+        #expect(meTranscript.audioMilliseconds == 3_000)
+        #expect(othersTranscript.audioMilliseconds == 3_000)
+        #expect(meTranscript.engine == .ultra)
+        // Each track's remaining window was decoded in its own meetingLive slot.
+        #expect(runner.calls.withLock { $0.wordJobs } == [.meetingLive, .meetingLive])
+    }
+
+    @Test func aSecondSessionForOneTrackReplacesOnlyThatTrack() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let first = try await beginMeeting(.meetingLive, .me)
+        let others = try await beginMeeting(.meetingLive, .others)
+        let second = try await beginMeeting(.meetingLive, .me)
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.appendAudioForUpdate(sessionID: first, samples: [0])
+        }
+        _ = try await client.appendAudioForUpdate(sessionID: others, samples: [0])
+        _ = try await client.appendAudioForUpdate(sessionID: second, samples: [0])
+        await client.cancelSession(sessionID: others)
+        await client.cancelSession(sessionID: second)
+    }
+
+    @Test func aRepassRoundTripsThroughTheService() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let id = try await beginMeeting(.meetingRepass, .others)
+        let second = [Float](repeating: 0.5, count: SpeechAudioFormat.sampleRate)
+        for _ in 0..<4 { await client.appendAudio(sessionID: id, samples: second) }
+        let transcript = try await client.finishMeetingSession(sessionID: id, kind: .meetingRepass)
+        #expect(transcript.audioMilliseconds == 4_000)
+        #expect(runner.calls.withLock { $0.wordInputs.map(\.count) } == [4 * SpeechAudioFormat.sampleRate])
+        #expect(runner.calls.withLock { $0.wordJobs } == [.meetingRepass])
+    }
+
+    @Test func aMeetingInALanguageWithNoEngineFailsToStart() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        await #expect(throws: SpeechServiceError.noEngine(.zh)) {
+            try await client.beginSession(
+                SpeechSessionRequest(sessionID: UUID(), language: .zh, kind: .meetingLive, track: .me))
+        }
+    }
+
+    @Test func meetingCallsOnAnUnknownSessionAreNotFound() async throws {
+        defer { tearDown() }
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.appendAudioForUpdate(sessionID: UUID(), samples: [0])
+        }
+        await #expect(throws: MeetingPassFailure(error: .sessionNotFound, stoppedMilliseconds: 0)) {
+            try await client.finishMeetingSession(sessionID: UUID(), kind: .meetingRepass)
+        }
+    }
 }
