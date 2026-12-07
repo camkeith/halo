@@ -339,3 +339,11 @@ Plan review of 2026-12-07 (scope, platform, verification and product lenses; 37 
 ## Recorded results
 
 (Filled by tasks. Each line that records a result starts with `Recorded:` followed by what it records: the two bound chords from task 11.1, one line each, written as the shortcut's name, a colon and the chord; the LiveMarkView seam state from task 7.1; the first-frame result from task 15.3; the snapshot review from task 15.2; deferred and owner runs from section 17.)
+
+Recorded: baseline (2026-12-07, develop f5c4f01 plus the proposal): `swift test --package-path Packages/HaloUI` passed 328 tests in 59 suites; `swift test --package-path Packages/HaloPlatform` passed 431 tests in 43 suites; `make build` exited 0.
+
+Recorded: baseline fix (2026-12-07): at load averages of 100 to 180 from parallel worktrees, the HaloPlatform package run aborted with "Attempted to read an unowned reference but object was already deallocated". The crash reports (also seen from other worktrees and from an `xctest` run) put it in `closure #5 in DictationControllerTests.HistoryTexts.sink.getter`, called by `DictationController.historySettled` after a test that waited only for the transcribed text had ended. Task 1.2 made `HistoryTexts`' two sink closures `[weak self]` (test only); two parallel runs then passed. Wall-clock assertions such as `LegacyCadenceCaptureTests` and `CaptureClientTests` can still fail at that load; rerun them once when the load drops, or use `--no-parallel`, before treating them as real.
+
+Recorded: onboarding-live-mark (2026-12-07): `git branch --merged develop | grep -c onboarding-live-mark` printed `0` (not merged; the branch has 6 commits past develop). Consequence: task 7.1 adds the `NotchWingMark` seam of D11; the lead replaces its body with `LiveMarkView` after merging that branch.
+
+Recorded: fix-secure-field-history (2026-12-07): `git log --oneline develop..feature/fix-secure-field-history | wc -l` printed `1` (its proposal commit only, not merged). Consequence: Q11 stays with that change; this change reads stored outcomes fail-closed (D14) and does not touch `DictationHistory.outcomeCode`, `DictationOutcomeCode`, `LastTranscript` or the store.

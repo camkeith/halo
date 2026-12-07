@@ -641,8 +641,9 @@ struct DictationControllerTests {
         var sink: DictationHistorySink {
             DictationHistorySink(
                 willCapture: {}, began: { _ in }, audio: { _, _ in },
-                transcribed: { [unowned self] id, text in texts.append((id, text)) },
-                settled: { [unowned self] _, outcome in settled.append(outcome) },
+                // Weak: a test can end while the controller still settles its last dictation.
+                transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
+                settled: { [weak self] _, outcome in self?.settled.append(outcome) },
                 untranscribed: { _ in }, discarded: { _ in })
         }
     }

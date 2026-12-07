@@ -818,6 +818,7 @@ Release: after 25 and QA, cut `release/0.1.0` from `develop` to `main`.
 | [11-inference-engines.md](11-inference-engines.md) | MLX, llama.cpp, mistral.rs, vLLM, VLMs, in-process vs sidecar | Apple FM and generic cleanup defaults superseded |
 | [12-rust-asr-audio.md](12-rust-asr-audio.md) | Rust ASR and audio stacks vs Swift/Core ML; ANE cold start | supports no Rust in v1 |
 | [13-notch-island.md](13-notch-island.md) | notch animation research, brand translation, concept bake-off | basis of `add-notch-island` |
+| [17-notch-island-v2.md](17-notch-island-v2.md) | notch island v2: exact notch wrap, icon dial with hover captions, hover and spring motion, Halo's own notifications and tools | basis of `improve-notch-island`; replaces the v1 geometry, dial and notices of report 13 |
 | [14-second-brain.md](14-second-brain.md) | notes like Obsidian, git-like history, temporal graph RAG with a timeline-filtered graph view, the CoffeeGPT-style writing agent, privacy, gates, the 3-lens review, the extraction density re-run and the independent audit | D1, D9 to D11, D13 to D15, D19, D21, D26 to D31; sections 2.3 to 2.7, 5, 7 to 11 |
 | [15-always-on-timeline.md](15-always-on-timeline.md) | Standing recording source and time views, forgetting, and future local learning | D32, D33; changes 7a and 16a to 16c; connected devices and local learning remain future research |
 | [16-model-selection.md](16-model-selection.md) | Proposed model selection, qualification, switching and discovery | proposal for Settings, the LLM service, the model browser and Ask |
