@@ -1,36 +1,92 @@
 import SwiftUI
 
+/// The Dictations section's columns, hosted by the main window (add-dictation-history D10, R6): the list as the
+/// content column and the detail as the detail column of one three-column `NavigationSplitView`, so the divider
+/// between them is the system's.
+public struct DictationsColumns {
+    let content: @MainActor () -> AnyView
+    let detail: @MainActor () -> AnyView
+
+    public init<Content: View, Detail: View>(
+        @ViewBuilder content: @escaping @MainActor () -> Content,
+        @ViewBuilder detail: @escaping @MainActor () -> Detail
+    ) {
+        self.content = { AnyView(content()) }
+        self.detail = { AnyView(detail()) }
+    }
+}
+
 /// The main window: Home, Meetings, Notes, and Dictations. The detail is an empty state or a top-leading list.
-/// Empty sections have no button, because this build cannot start a recording or a note from here.
+/// Empty sections have no button, because this build cannot start a recording or a note from here. With
+/// `dictations` set, the Dictations section shows its list and detail as the content and detail columns.
 public struct MainWindowView: View {
     private let snapshot: LibrarySnapshot
-    @State private var section: LibrarySection? = .home
+    private let externalSection: Binding<LibrarySection?>?
+    private let dictations: DictationsColumns?
+    @State private var localSection: LibrarySection? = .home
 
+    /// The window with its own section state, starting on Home.
     public init(snapshot: LibrarySnapshot = .empty) {
         self.snapshot = snapshot
+        self.externalSection = nil
+        self.dictations = nil
     }
 
+    /// The window on a section the App owns, so other surfaces can open it on Dictations.
+    public init(
+        snapshot: LibrarySnapshot = .empty, section: Binding<LibrarySection?>, dictations: DictationsColumns? = nil
+    ) {
+        self.snapshot = snapshot
+        self.externalSection = section
+        self.dictations = dictations
+    }
+
+    private var section: Binding<LibrarySection?> { externalSection ?? $localSection }
+
     public var body: some View {
-        let state = LibraryViewState(section: section ?? .home, snapshot: snapshot)
-        NavigationSplitView {
-            List(selection: $section) {
-                ForEach(LibrarySection.allCases, id: \.self) { item in
-                    Label(item.title, systemImage: item.systemImage)
-                        .tag(item)
+        let current = section.wrappedValue ?? .home
+        Group {
+            if current == .dictations, let dictations {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    dictations.content()
+                        .navigationSplitViewColumnWidth(
+                            min: HaloTokens.Layout.contentListMin,
+                            ideal: HaloTokens.Layout.contentListIdeal,
+                            max: HaloTokens.Layout.contentListMax
+                        )
+                } detail: {
+                    dictations.detail()
+                        .navigationTitle(LibrarySection.dictations.title)
+                }
+            } else {
+                let state = LibraryViewState(section: current, snapshot: snapshot)
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    detail(state)
+                        .navigationTitle(state.navigationTitle)
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(
-                min: HaloTokens.Layout.sidebarMin,
-                ideal: HaloTokens.Layout.sidebarIdeal,
-                max: HaloTokens.Layout.sidebarMax
-            )
-        } detail: {
-            detail(state)
-                .navigationTitle(state.navigationTitle)
         }
         // The hosting controller makes this the window's minimum size (design.md R17).
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
+    }
+
+    private var sidebar: some View {
+        List(selection: section) {
+            ForEach(LibrarySection.allCases, id: \.self) { item in
+                Label(item.title, systemImage: item.systemImage)
+                    .tag(item)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(
+            min: HaloTokens.Layout.sidebarMin,
+            ideal: HaloTokens.Layout.sidebarIdeal,
+            max: HaloTokens.Layout.sidebarMax
+        )
     }
 
     @ViewBuilder private func detail(_ state: LibraryViewState) -> some View {
