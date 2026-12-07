@@ -1,8 +1,11 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
+import Observation
+import SwiftUI
 
 /// Everything the Settings window's Dictation pane shows, as values: the stored settings, the health report, the key
 /// listener, the input devices, the speech status and the meter (add-dictation design.md D11, D14). `makeState` is
@@ -31,13 +34,26 @@ struct SettingsInputs: Equatable {
     var showHaloIn = "automatic"
     var showLatency = true
     var showLastDictation = true
+    // Cleanup (add-dictation-cleanup D10).
+    var cleanupEnabled = true
+    var cleanupStyle: CleanupStyle = .standard
+    var cleanupLists = true
+    var cleanupMatchContext = true
+    /// The installed apps of the effective rules-only list; ids that are not installed are kept but not listed.
+    var rulesOnlyApps: [InstalledApp] = []
+    /// The user changed the rules-only list, so Restore Defaults has an effect.
+    var rulesOnlyCustomized = false
+    /// S1-mini in the model store; nil reads as missing.
+    var cleanupModel: ModelReadiness?
+    var lowPower = false
 
-    /// Reads the stored settings; the rest stays as given.
+    /// Reads the stored settings; the rest stays as given. Without `cleanup` the cleanup values are the defaults.
     init(
         settings: DictationSettings, report: HealthReport, environment: InputEnvironment,
         listener: ListenerState = .listening, backgroundDelivery: BackgroundDelivery = .unknown,
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
-        level: Double = MicrophoneCapture.floor
+        level: Double = MicrophoneCapture.floor, cleanup: CleanupSettings? = nil, apps: AppLookup = .live,
+        cleanupModel: ModelReadiness? = nil, lowPower: Bool = false
     ) {
         self.report = report
         self.environment = environment
@@ -57,6 +73,27 @@ struct SettingsInputs: Equatable {
         language = settings.language
         microphone = settings.microphone
         microphoneName = settings.microphoneName
+        if let cleanup {
+            cleanupEnabled = cleanup.enabled
+            cleanupStyle = cleanup.style
+            cleanupLists = cleanup.lists
+            cleanupMatchContext = cleanup.matchContext
+        }
+        let effective = cleanup?.effectiveRulesOnly ?? CleanupRouting.defaultRulesOnlyBundleIDs
+        rulesOnlyApps = Self.installed(effective, apps: apps)
+        rulesOnlyCustomized = cleanup.map { !$0.rulesOnlyAdded.isEmpty || !$0.rulesOnlyRemoved.isEmpty } ?? false
+        self.cleanupModel = cleanupModel
+        self.lowPower = lowPower
+    }
+
+    /// The installed apps among `ids`: the terminals first, then by name.
+    static func installed(_ ids: Set<String>, apps: AppLookup) -> [InstalledApp] {
+        ids.compactMap(apps.find).sorted { left, right in
+            let leftFixed = CleanupRouting.terminalBundleIDs.contains(left.id)
+            let rightFixed = CleanupRouting.terminalBundleIDs.contains(right.id)
+            if leftFixed != rightFixed { return leftFixed }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
     }
 
     // MARK: View state
@@ -102,8 +139,51 @@ struct SettingsInputs: Equatable {
             level: inputs.level,
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
-            showLastDictation: inputs.showLastDictation
+            showLastDictation: inputs.showLastDictation,
+            cleanup: cleanup(inputs, locale: locale)
         )
+    }
+
+    /// The Cleanup section (D10): the stored values, the installed rules-only apps, S1-mini in the store and in the
+    /// service, the dictation language and Low Power Mode.
+    static func cleanup(_ inputs: SettingsInputs, locale: Locale) -> CleanupRowsState {
+        let language = inputs.language.rawValue
+        return CleanupRowsState(
+            enabled: inputs.cleanupEnabled,
+            style: CleanupRowsState.Style(rawValue: inputs.cleanupStyle.rawValue) ?? .standard,
+            lists: inputs.cleanupLists,
+            matchContext: inputs.cleanupMatchContext,
+            apps: inputs.rulesOnlyApps.map {
+                CleanupRowsState.App(
+                    id: $0.id, name: $0.name, iconKey: $0.path,
+                    isFixed: CleanupRouting.terminalBundleIDs.contains($0.id))
+            },
+            model: cleanupModel(inputs.cleanupModel),
+            service: cleanupService(inputs.speech?.cleanup),
+            language: language,
+            languageName: languages(locale: locale).first { $0.id == language }?.name ?? language,
+            lowPower: inputs.lowPower,
+            isCustomized: inputs.rulesOnlyCustomized)
+    }
+
+    private static func cleanupModel(_ readiness: ModelReadiness?) -> CleanupRowsState.Model {
+        switch readiness {
+        case .missing, nil: .missing
+        case .downloading(let completed, let total):
+            .downloading(percent: total > 0 ? Int(min(completed, total) * 100 / total) : 0)
+        case .verifying: .verifying
+        case .ready: .ready
+        case .failed: .failed
+        }
+    }
+
+    /// Nil until the service answers, which reads as starting.
+    private static func cleanupService(_ state: SpeechEngineState?) -> CleanupRowsState.Service {
+        switch state {
+        case .ready: .ready
+        case .failed: .failed
+        case .notInstalled, .loading, nil: .starting
+        }
     }
 
     /// The seven full languages, then the 18 other Parakeet Ultra languages, then Japanese and Chinese, with the
@@ -195,6 +275,11 @@ struct SettingsInputs: Equatable {
         return OperatingSystemVersion(majorVersion: parts[0], minorVersion: parts[1], patchVersion: parts[2])
     }
 
+    /// A "Keep my wording in" row's icon: the app's own icon from its path.
+    static func appIcon(_ path: String) -> Image {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+    }
+
     // MARK: Shortcuts
 
     /// A recorded shortcut as its symbols, "⌃⌘V" or "⌃⇧Space", nil when none is recorded. Fixtures show it in place
@@ -207,5 +292,66 @@ struct SettingsInputs: Equatable {
         let symbols = modifiers.filter { key.modifierMask.contains($0.0) }.map(\.1).joined()
         let name = key.keyEquivalent == " " ? "Space" : key.keyEquivalent.uppercased()
         return symbols + name
+    }
+}
+
+/// An installed app as the "Keep my wording in" list shows it.
+struct InstalledApp: Equatable {
+    var id: String
+    var name: String
+    var path: String
+}
+
+/// Finds an installed app by bundle id. The live lookup asks Launch Services; tests and fixtures pass fixed apps.
+struct AppLookup {
+    var find: @MainActor (String) -> InstalledApp?
+
+    static let live = AppLookup { id in
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        return InstalledApp(id: id, name: displayName(url), path: url.path)
+    }
+
+    /// The name Finder shows, without the extension.
+    static func displayName(_ url: URL) -> String {
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }
+
+    static func fixed(_ apps: [InstalledApp]) -> AppLookup {
+        AppLookup { id in apps.first { $0.id == id } }
+    }
+}
+
+/// Low Power Mode, kept current from `NSProcessInfoPowerStateDidChange` so the Settings Status row follows it with
+/// the window open (D10).
+@MainActor @Observable final class LowPowerState {
+    private(set) var isOn: Bool
+    @ObservationIgnored private let read: @MainActor () -> Bool
+    @ObservationIgnored private var token: (any NSObjectProtocol)?
+    @ObservationIgnored private let center: NotificationCenter
+
+    init(
+        center: NotificationCenter = .default,
+        read: @escaping @MainActor () -> Bool = {
+            ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    ) {
+        self.center = center
+        self.read = read
+        isOn = read()
+        // The notification arrives on any thread; the main queue brings it to the main actor.
+        token = center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    isolated deinit {
+        if let token { center.removeObserver(token) }
+    }
+
+    func refresh() {
+        let value = read()
+        if value != isOn { isOn = value }
     }
 }

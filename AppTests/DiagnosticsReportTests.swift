@@ -43,6 +43,40 @@ import Testing
         #expect(!text.contains("Built-in Microphone"))
     }
 
+    @Test func reportHasTheCleanupCodeAndNoText() {
+        var inputs = Self.inputs
+        inputs.speech?.cleanup = .failed(description: "llama load failed at /Users/someone/Models")
+        let text = DiagnosticsInputs.reportText(inputs)
+        #expect(text.contains("cleanup=failed\n"))
+        #expect(!text.contains("llama load failed"))
+        #expect(!text.contains("/Users/"))
+        #expect(!text.contains("Built-in Microphone"))
+        inputs.speech?.cleanup = .ready
+        #expect(DiagnosticsInputs.reportText(inputs).contains("cleanup=ready\n"))
+    }
+
+    /// A verified S1-mini the service could not load reads as a problem, matching the Settings row that sends the
+    /// user here (add-dictation-cleanup D10).
+    @Test func aCleanupModelThatCouldNotStartIsNotReady() {
+        var inputs = Self.inputs
+        inputs.readiness[ModelRegistry.s1MiniQ4KM.id] = .ready(URL(filePath: "/tmp/Models"))
+        let row = { (inputs: DiagnosticsInputs) in
+            DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == "model.s1-mini-q4km" }
+        }
+        inputs.speech?.cleanup = .failed(description: "load")
+        #expect(row(inputs)?.status == .problem)
+        #expect(row(inputs)?.words == "Couldn't start")
+        #expect(row(inputs)?.consequence == "Dictation uses rules.")
+        inputs.speech?.cleanup = .loading
+        #expect(row(inputs)?.status == .pending)
+        #expect(row(inputs)?.words == "Starting")
+        inputs.speech?.cleanup = .ready
+        #expect(row(inputs)?.status == .ready)
+        #expect(row(inputs)?.words == "Ready")
+        inputs.speech = nil
+        #expect(row(inputs)?.words == "Ready")
+    }
+
     @Test func stateHasFourSectionsAndOneFixPerRow() {
         let state = DiagnosticsInputs.makeState(Self.inputs)
         #expect(state.sections.map(\.title) == ["Permissions", "Keyboard", "Models and speech", "System"])

@@ -15,9 +15,14 @@ struct DictationControllerTests {
 
     /// Holds Fn for `hold` of controller time and releases it.
     private func dictate(hold: Duration = .milliseconds(300)) async {
+        await dictate(rig, hold: hold)
+    }
+
+    /// The same on another rig.
+    private func dictate(_ rig: DictationRig, hold: Duration = .milliseconds(300)) async {
         rig.fnDown()
         #expect(await rig.waitForListening())
-        #expect(await pushToTalkTimersScheduled())
+        #expect(await eventually { rig.clock.sleepers == 3 })
         rig.advance(hold)
         rig.fnUp()
     }
@@ -104,7 +109,7 @@ struct DictationControllerTests {
         #expect(first.signals == second.signals)
         #expect(first.signals.count == 10)
         for (index, signal) in first.signals.enumerated() where index.isMultiple(of: 2) {
-            guard case .keyDown(let id, _) = signal, case .settled(let settledID, _, _, _) = first.signals[index + 1]
+            guard case .keyDown(let id, _) = signal, case .settled(let settledID, _, _, _, _) = first.signals[index + 1]
             else {
                 Issue.record("signal \(index) is not a keyDown followed by settled")
                 continue
@@ -581,6 +586,374 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         controller.copyLast()
         #expect(rig.world.snapshot.clip == .plain("hello there"))
+    }
+
+    // MARK: Cleanup (add-dictation-cleanup D5, D9)
+
+    private static let terminal = FrontmostApp(
+        pid: 503, bundleID: "com.apple.Terminal", name: "Terminal", bundleURL: nil)
+    private static let xcode = FrontmostApp(pid: 504, bundleID: "com.apple.dt.Xcode", name: "Xcode", bundleURL: nil)
+
+    @Test func insertsTheCleanedText() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi Hello there.")
+        #expect(controller.insertionTiming.insertedText == "Hello there.")
+        #expect(rig.cleanup.requests.map(\.text) == ["hello there"])
+    }
+
+    @Test func pasteLastPastesTheCleanedTextAndKeepsTheRawWords() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.Hello there." })
+    }
+
+    @Test func asSpokenPastesAndCopiesTheRawWords() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        controller.copyLast(asSpoken: true)
+        #expect(rig.world.snapshot.clip == .plain("um hello there"))
+        controller.copyLast()
+        #expect(rig.world.snapshot.clip == .plain("Hello there."))
+        controller.pasteLast(asSpoken: true)
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.um hello there" })
+    }
+
+    // MARK: History (add-dictation-cleanup D11)
+
+    /// The words each session hands to history, by session id.
+    @MainActor final class HistoryTexts {
+        var texts: [(id: UUID, text: DictationHistoryText)] = []
+        var settled: [DictationOutcome] = []
+
+        var sink: DictationHistorySink {
+            DictationHistorySink(
+                willCapture: {}, began: { _ in }, audio: { _, _ in },
+                transcribed: { [unowned self] id, text in texts.append((id, text)) },
+                settled: { [unowned self] _, outcome in settled.append(outcome) },
+                untranscribed: { _ in }, discarded: { _ in })
+        }
+    }
+
+    @Test func historyGetsTheRawAndCleanedTextAndTheCleanupModel() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 1 })
+        let model = history.texts.first
+        #expect(model?.text.transcript.text == "um hello there")
+        #expect(model?.text.cleanedText == "Hello there.")
+        #expect(model?.text.cleanupModel == "s1-mini-q4km")
+        #expect(model?.text.cleanupMilliseconds != nil)
+        // The id is the last transcript's, so Undo AI Edit in Dictations reaches Paste Last.
+        #expect(await rig.waitFor { if case .inserted = $0 { true } else { false } })
+        #expect(rig.controller.lastTranscript?.sessionID == model?.id)
+
+        // A terminal takes the rules: the fillers go, the model is never asked.
+        rig.frontmost = Self.terminal
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 2 })
+        let rules = history.texts.last?.text
+        #expect(rules?.transcript.text == "um hello there")
+        #expect(rules?.cleanedText == "hello there")
+        #expect(rules?.cleanupModel == "rules")
+        #expect(rig.cleanup.calls == 1)
+    }
+
+    @Test func historyGetsNoCleanupModelWithCleanupOff() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.cleanupSettings.enabled = false
+        rig.speech.setDefaultText("um hello there")
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 1 })
+        #expect(history.texts.first?.text.cleanedText == "um hello there")
+        #expect(history.texts.first?.text.cleanupModel == nil)
+        #expect(history.texts.first?.text.cleanupMilliseconds == nil)
+    }
+
+    /// Paste Last pastes the cleaned text unless Undo AI Edit chose the raw words (add-dictation-history D7).
+    @Test func pasteLastFollowsUndoAIEdit() async throws {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        let id = try #require(controller.lastTranscript?.sessionID)
+        controller.replaceLastTranscript(id: id, text: "um hello there")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.um hello there" })
+        controller.replaceLastTranscript(id: id, text: "Hello there.")
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+    }
+
+    @Test func theSettledSignalNamesTheCleanupModel() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.cleanupModels == [ModelRegistry.s1MiniQ4KM.id] })
+        rig.frontmost = Self.terminal
+        await dictate()
+        #expect(await eventually { log.cleanupModels == [ModelRegistry.s1MiniQ4KM.id, nil] })
+    }
+
+    /// Holds the clock until the hung model request is in flight, then passes its deadline and grace.
+    private func passTheCleanupDeadline() async -> Bool {
+        guard await eventually({ rig.cleanup.calls == 1 }) else { return false }
+        return await eventually {
+            rig.advance(.milliseconds(50))
+            return rig.cleanup.calls == 1 && controller.lastOutcome != nil
+        }
+    }
+
+    /// The focus moves while a toggle dictation's model request runs: the words are held, not pasted into the new
+    /// app (review finding 2).
+    @Test func aFocusChangeDuringCleanupHoldsAToggleDictation() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = DictationRig.mail
+        #expect(await passTheCleanupDeadline())
+        #expect(controller.lastOutcome == .failed(.notInserted(.focusChanged, appName: "Notes")))
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// The focus moves to a terminal while a push-to-talk dictation's model request runs: the words are cleaned
+    /// again for the terminal, so no newline reaches the shell (review finding 2).
+    @Test func aFocusChangeToATerminalDuringCleanupSendsNoNewline() async {
+        rig.ax.setFocus(focus(.native, token: 9, window: 300), pid: Self.terminal.pid)
+        rig.speech.setDefaultText("first line new line second line")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = Self.terminal
+        #expect(await passTheCleanupDeadline())
+        #expect(controller.lastOutcome.map { if case .inserted = $0 { true } else { false } } == true)
+        #expect(!rig.world.snapshot.value.value.contains("\n"))
+        #expect(rig.world.snapshot.value.value.hasSuffix("second line"))
+    }
+
+    @Test func aFillerOnlyDictationInsertsNothing() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um uh")
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.map(\.outcome) == [.failed(.nothingHeard)] })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastTranscript == nil)
+    }
+
+    /// A filler-only dictation cleans to nothing: history gets the raw words as its text, so Dictations shows them
+    /// and offers no Undo AI Edit (D11; develop integration review findings 1 and 2).
+    @Test func aFillerOnlyDictationGivesHistoryTheRawWords() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um uh")
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.settled == [.failed(.nothingHeard)] })
+        #expect(history.texts.count == 1)
+        let text = history.texts.first?.text
+        #expect(text?.transcript.text == "um uh")
+        #expect(text?.cleanedText == "um uh")
+        #expect(text?.cleanupModel == "rules")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// Esc after 300 ms cleans the words before history gets them; a filler-only result keeps the raw words and
+    /// leaves Paste Last empty.
+    @Test func aCancelledDictationCleansBeforeHistory() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { history.settled == [.cancelled] })
+        #expect(history.texts.first?.text.transcript.text == "um hello there")
+        #expect(history.texts.first?.text.cleanedText == "Hello there.")
+        #expect(history.texts.first?.text.cleanupModel == "s1-mini-q4km")
+        #expect(rig.controller.lastTranscript?.text == "Hello there.")
+
+        rig.speech.setDefaultText("um uh")
+        #expect(await rig.waitForIdle())
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { history.settled == [.cancelled, .cancelled] })
+        #expect(history.texts.last?.text.transcript.text == "um uh")
+        #expect(history.texts.last?.text.cleanedText == "um uh")
+        #expect(rig.controller.lastTranscript?.text == "Hello there.")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    @Test func aFillerOnlyDictationKeepsThePreviousForPasteLast() async {
+        rig.speech.setDefaultText("hello there")
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        // The outcome timer is scheduled before the clock moves.
+        #expect(await eventually { rig.clock.sleepers == 1 })
+        rig.advance(.seconds(2))
+        #expect(await rig.waitForIdle())
+        rig.speech.setDefaultText("um uh")
+        await dictate()
+        #expect(await rig.waitFor { $0 == .failed(.nothingHeard) })
+        #expect(controller.lastTranscript?.rawText == "hello there")
+        let before = rig.world.snapshot.value.value
+        let last = controller.lastTranscript?.text ?? ""
+        #expect(!last.isEmpty)
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == before + last })
+    }
+
+    /// A web leaf rebuilt in the same window while the model request runs is the same target: one model request,
+    /// and the words are inserted (review finding 2, second round).
+    @Test func aWebLeafReplacedDuringCleanupAsksTheModelOnce() async {
+        rig.ax.setFocus(focus(.web, token: 5, window: 9), pid: DictationRig.notes.pid)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.ax.setFocus(focus(.web, token: 6, window: 9), pid: DictationRig.notes.pid)
+        #expect(await passTheCleanupDeadline())
+        #expect(rig.cleanup.calls == 1)
+        #expect(controller.lastOutcome.map { if case .inserted = $0 { true } else { false } } == true)
+        #expect(rig.world.snapshot.value.value.hasSuffix("hello there"))
+    }
+
+    @Test func aCancelledSessionKeepsTheCleanedText() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled] })
+        #expect(await eventually { controller.lastTranscript?.cancelled == true })
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// One push-to-talk dictation into `app`; the caret reads it made.
+    private func caretReads(into app: FrontmostApp = DictationRig.notes) async -> Int {
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        rig.frontmost = app
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { if case .inserted = $0 { true } else { false } })
+        return rig.ax.caretReads
+    }
+
+    @Test func oneCaretReadPerSession() async {
+        #expect(await caretReads() == 1)
+        #expect(await eventually { rig.clock.sleepers == 1 })
+        rig.advance(.seconds(2))
+        #expect(await rig.waitForIdle())
+        await dictate()
+        #expect(await eventually { rig.ax.caretReads == 2 })
+    }
+
+    @Test func noCaretReadWhenMatchingTheTextIsOff() async {
+        rig.cleanupSettings.matchContext = false
+        #expect(await caretReads() == 0)
+    }
+
+    @Test func noCaretReadWhenCleanupIsOff() async {
+        rig.cleanupSettings.enabled = false
+        #expect(await caretReads() == 0)
+    }
+
+    @Test func noCaretReadInATerminal() async {
+        rig.ax.setFocus(focus(.native, token: 9, window: 300), pid: Self.terminal.pid)
+        #expect(await caretReads(into: Self.terminal) == 0)
+    }
+
+    @Test func noCaretReadInARulesOnlyApp() async {
+        rig.ax.setFocus(focus(.native, token: 10, window: 400), pid: Self.xcode.pid)
+        #expect(await caretReads(into: Self.xcode) == 0)
+    }
+
+    @Test func noCaretReadInASecureField() async {
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: nil)) })
+        #expect(rig.ax.caretReads == 0)
+    }
+
+    @Test func theCaretContextShapesTheInsertedText() async {
+        rig.speech.setDefaultText("The launch moved.")
+        #expect(await caretReads() == 1)
+        #expect(rig.world.snapshot.value.value == "Hi the launch moved.")
+    }
+
+    @Test func aCaretReadFromAnotherElementIsDiscarded() async {
+        rig.speech.setDefaultText("The launch moved.")
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.ax.caretReads == 1 })
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi The launch moved.")
+    }
+
+    @Test func theDoneLineCarriesTheCleanupCodesAndNoWords() {
+        let raw = "um so the launch moved to friday"
+        let cleaned = CleanedTranscript(
+            transcript: raw, text: "So the launch moved to Friday.", route: .rules, reason: .guardTripped,
+            trip: .novelWord, modelID: nil, milliseconds: 82)
+        let line = DictationController.doneLine(
+            mode: .pushToTalk, outcome: ("inserted", "none"), insertion: nil, engine: .ultra, audioMilliseconds: 900,
+            endToInsertMilliseconds: 140, pauses: 0, cleanup: cleaned)
+        #expect(line.contains("cleanup=rules cleanupReason=guardTripped cleanupTrip=novelWord cleanupMs=82"))
+        let words = Set(
+            (raw + " " + cleaned.text).lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        let lineWords = Set(line.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        #expect(words.isDisjoint(with: lineWords))
+        let none = DictationController.doneLine(
+            mode: .pushToTalk, outcome: ("failed", "nothingHeard"), insertion: nil, engine: nil, audioMilliseconds: 0,
+            endToInsertMilliseconds: nil, pauses: 0)
+        #expect(none.hasSuffix("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none"))
     }
 }
 

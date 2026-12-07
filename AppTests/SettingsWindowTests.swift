@@ -20,11 +20,13 @@ import Testing
         var running = false
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
+        var downloads: [String] = []
     }
 
-    private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
+    static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
+            cleanup: SettingsFixtures.cleanup(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
@@ -48,6 +50,7 @@ import Testing
             requestMicrophone: {},
             showDiagnostics: {},
             downloadModels: {},
+            downloadModel: { world.downloads.append($0) },
             downloadChoice: DownloadChoice(
                 progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
                 memoryBytes: 16 * HardwareModelTiers.gibibyte),
@@ -56,7 +59,9 @@ import Testing
             resetSettings: {},
             copyReport: {},
             openLegal: { _ in },
-            openBrowser: { _ in })
+            openBrowser: { _ in },
+            apps: SettingsFixtures.apps,
+            lowPower: LowPowerState(center: NotificationCenter(), read: { false }))
     }
 
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
