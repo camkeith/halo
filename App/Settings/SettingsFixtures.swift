@@ -48,20 +48,22 @@
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ])
-            if startsAtBottom { scrollToEnd(window) }
+            if startsAtBottom { scroll(window) }
             return window
         }
 
-        /// Scrolls the form to its end once SwiftUI has measured every row (the snapshot settles for 1.5 s), because
-        /// a grouped form's estimated row heights stop a bottom scroll anchor short of the last footer.
-        private static func scrollToEnd(_ window: NSWindow) {
+        /// Scrolls the form to `offset` points from its top, or to its end when `offset` is nil, once SwiftUI has
+        /// measured every row (the snapshot settles for 1.5 s), because a grouped form's estimated row heights stop a
+        /// bottom scroll anchor short of the last footer.
+        private static func scroll(_ window: NSWindow, to offset: CGFloat? = nil) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
                 guard let content = window.contentView, let scroll = firstScrollView(in: content),
                     let document = scroll.documentView
                 else { return }
                 let clip = scroll.contentView
-                let y = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let end = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let y = offset.map { min($0 - scroll.contentInsets.top, end) } ?? end
                 clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(y, clip.bounds.minY)))
                 scroll.reflectScrolledClipView(clip)
             }
@@ -85,6 +87,14 @@
         static func privacyWindow() -> NSWindow { paneWindow(4) }
         static func advancedWindow() -> NSWindow { paneWindow(5) }
         static func aboutWindow() -> NSWindow { paneWindow(6) }
+        /// About scrolled to its end, so the acknowledgements are in frame (add-license D8).
+        static func aboutCreditsWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
+        /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
+        static func aboutLicenseWindow() -> NSWindow {
+            let window = paneWindow(6)
+            scroll(window, to: 300)
+            return window
+        }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -101,10 +111,11 @@
         }
 
         private static func paneWindow(
-            _ index: Int, privacy: PrivacySettingsViewState? = nil,
+            _ index: Int, startsAtBottom: Bool = false, privacy: PrivacySettingsViewState? = nil,
             advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
+            let window = SettingsFixtures.window(
+                dictation, startsAtBottom: startsAtBottom, privacy: privacy, advanced: advanced)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }

@@ -133,6 +133,8 @@
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
+            ("settings-about-license", { S.aboutLicenseWindow() }),
+            ("settings-about-credits", { S.aboutCreditsWindow() }),
             (
                 "legal-privacy",
                 { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }
@@ -140,6 +142,11 @@
             (
                 "legal-terms",
                 { LegalWindowController.makeWindow(markdown: legal("terms"), title: "Terms of Service") }
+            ),
+            // The Terms' license sections, which the full window shows below its first 640 pt (add-license D8).
+            (
+                "legal-terms-license",
+                { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
@@ -172,6 +179,16 @@
 
         private static func legal(_ name: String) -> String {
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."
+        }
+
+        /// The bundled Terms cut to its title plus "Permission to use the app" through the end of "Third-party
+        /// models and components", drawn by the same view as the real window.
+        private static var termsLicenseExcerpt: String {
+            let terms = legal("terms")
+            guard let start = terms.range(of: "## Permission to use the app"),
+                let end = terms.range(of: "## AI output can be wrong", range: start.upperBound..<terms.endIndex)
+            else { return terms }
+            return "# Terms of Service\n\n" + terms[start.lowerBound..<end.lowerBound]
         }
 
         private typealias F = OnboardingFixtures

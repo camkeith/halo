@@ -36,6 +36,28 @@ import Testing
         #expect(AboutSettingsView.sourceTitle.contains("GitHub"))
     }
 
+    @MainActor @Test func aboutNamesHaloLicenseAndTheCorrectedAcknowledgements() {
+        let line = AboutSettingsView.licenseLine
+        #expect(line.contains("PolyForm Small Business License 1.0.0"))
+        #expect(line.contains("fewer than 100"))
+        #expect(line.contains("1,000,000 USD (2019)"))
+        #expect(line.contains("commercial license"))
+        #expect(AboutSettingsView.licenseTitle == "License text on GitHub")
+        #expect(AboutSettingsView.licensingTitle == "Free use and commercial licenses on GitHub")
+
+        let software = AboutSettingsViewState.software
+        func detail(_ name: String) -> String? { software.first { $0.name == name }?.detail }
+        #expect(detail("mlx-swift")?.hasPrefix("MIT") == true)
+        #expect(detail("mlx-swift")?.contains("Apache") == false)
+        #expect(detail("GRDB")?.hasPrefix("MIT") == true)
+        #expect(detail("SQLCipher")?.hasPrefix("BSD 3-Clause") == true)
+        #expect(detail("swift-crypto")?.hasPrefix("Apache License 2.0") == true)
+        #expect(detail("swift-asn1")?.hasPrefix("Apache License 2.0") == true)
+        #expect(detail("EventSource")?.hasPrefix("MIT") == true)
+        #expect(detail("Swift Numerics")?.hasPrefix("Apache License 2.0") == true)
+        #expect(Set(software.map(\.id)).count == software.count)
+    }
+
     @Test func generalStatesAppearanceAndTheMenuBarWithoutAControlForEither() {
         #expect(GeneralSettingsViewState.appearanceLine.contains("system appearance"))
         #expect(GeneralSettingsViewState.menuBarLine.contains("menu bar"))
