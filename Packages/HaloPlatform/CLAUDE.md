@@ -66,6 +66,8 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `MicrophoneSelection` | `MicrophoneSelection.swift` |
 | `SecureInputHolder` | `SecureInputHolder.swift` |
 
+`DictationShortcuts.defaultChords` (`[ShortcutAction: SessionHotkey]`) is the public list of default global chords: Pause Control-Shift-Space, Paste Last Transcript Control-Command-V and Copy Last Transcript Control-Command-C; Toggle has none. It is built from the same `defaultShortcut` values as the `KeyboardShortcuts.Name` initials, so the two cannot drift, and `AppTests/ShortcutCollisionTests` checks `HaloUI`'s `LibraryShortcuts` global rows against it (add-library-views D14). `DictationShortcuts.refusal(for:action:others:inApp:)` refuses a chord another dictation action uses ("Halo already uses this shortcut for <action>.") and then a chord in `inApp` ("Halo uses this shortcut for <meaning>."); `inApp` defaults to empty. `ShortcutRecorder(_:inApp:onChange:)` passes it through; the app's Settings recorder fills it from `LibraryShortcuts.inAppChords(registry:)` (`App/Settings/InAppShortcuts.swift`), so a user cannot record a chord Halo's menus bind or reserve. `DictationShortcutsTests` covers the defaults and the in-app refusal.
+
 Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshotter queue, and the pasteboard promise never waits for AX. Never set AXManualAccessibility or query kAXFocusedApplicationAttribute.
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
