@@ -302,10 +302,10 @@ enum ChangeJournal {
             return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
         }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
-            try PersonalizationJournal.revert(db, changeSetID: changeSetID)
+            let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
             try db.execute(
                 sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
-            return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: [], recordedChangeSetID: nil)
+            return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: nil)
         }
         let fields = try storedFields(db, changeSetID: changeSetID)
         guard !fields.isEmpty else { throw StoreError.invalidJournal }

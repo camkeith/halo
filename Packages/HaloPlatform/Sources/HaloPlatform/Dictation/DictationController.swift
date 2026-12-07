@@ -207,7 +207,6 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The UTF-16 units of text kept on each side of an insertion to find it again.
     static let anchorLength = 40
 
-    /// The messaging apps whose conversation the context read walks for names (add-personalization D8).
     /// Browsers whose own text fields (address and search bars, outside any web page) the context read skips, so
     /// it never reads a page address (add-personalization D8).
     public static let browserBundleIDs: Set<String> = [
@@ -218,6 +217,7 @@ public struct InputEnvironment: Sendable, Equatable {
         "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
     ]
 
+    /// The messaging apps whose conversation the context read walks for names (add-personalization D8).
     public static let threadApps: Set<String> = [
         "com.apple.mail", "com.apple.MobileSMS", "com.tinyspeck.slackmacgap", "com.microsoft.teams2",
     ]
@@ -1293,7 +1293,7 @@ public struct InputEnvironment: Sendable, Equatable {
         let after = ContextReadWalker.whole(
             Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
         insertionRecord = InsertionRecord(
-            pid: target.app.pid, bundleID: target.app.bundleID, token: token,
+            pid: target.app.pid, token: token,
             text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
     }
 

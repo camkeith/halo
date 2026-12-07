@@ -41,7 +41,8 @@ public struct ContextCaret: Sendable, Equatable {
     }
 }
 
-/// What one context read found (D8). Memory only: never logged, stored or sent over XPC.
+/// What one context read found (D8). Memory only: never logged or stored, and nothing of it is sent over XPC except
+/// the screen names taken from it, as boost terms (D6).
 public struct ContextRead: Sendable, Equatable {
     public var caret: ContextCaret?
     /// Up to 1,500 units before and 500 after the caret.

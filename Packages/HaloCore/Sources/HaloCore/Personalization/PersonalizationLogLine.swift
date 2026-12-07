@@ -12,7 +12,7 @@ public enum PersonalizationLogLine {
 
     /// A store operation of the app's personalization that failed.
     public enum Operation: String, Sendable, CaseIterable {
-        case rebuild, use, learn, teach, undo, edit
+        case rebuild, use, learn, undo, edit
     }
 
     /// The service built a boosting session.

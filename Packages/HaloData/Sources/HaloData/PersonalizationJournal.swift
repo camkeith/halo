@@ -14,7 +14,7 @@ enum PersonalizationKind: String, CaseIterable, Sendable {
 }
 
 /// Journaled personalization writes (add-personalization D2, D16): each changed row is one `change_field` row
-/// whose `before_value` and `after_value` hold the whole row as JSON. Undo restores the rows exactly.
+/// whose `before_value` and `after_value` hold the whole row as JSON. Undo restores what later edits left alone.
 struct PersonalizationJournal {
     struct Change: Equatable {
         var kind: PersonalizationKind
@@ -90,9 +90,12 @@ struct PersonalizationJournal {
         return true
     }
 
-    /// Reverts every field of the set: deletes what was added, writes back before values, inserts what was
-    /// removed. Parents are inserted before their aliases. The caller marks the set undone.
-    static func revert(_ db: Database, changeSetID: String) throws {
+    /// Reverts the set as far as later edits allow, like the note journal: an added row is deleted only while it
+    /// still holds what the set wrote (usage counts aside) and, for an entry, has no alias the set did not add; an
+    /// edited column is written back only while it still holds the set's value; removed rows are inserted again.
+    /// Parents are inserted before their aliases. Returns what was kept: the column names, or the table name of a
+    /// kept row. The caller marks the set undone.
+    static func revert(_ db: Database, changeSetID: String) throws -> [String] {
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -106,20 +109,52 @@ struct PersonalizationJournal {
             guard let kind = PersonalizationKind(rawValue: raw) else { throw StoreError.invalidJournal }
             return Change(kind: kind, id: row["object_id"], before: row["before_value"], after: row["after_value"])
         }
+        var kept: [String] = []
+        func keep(_ name: String) {
+            if !kept.contains(name) { kept.append(name) }
+        }
         let added = changes.filter { $0.before == nil && $0.after != nil }
         let edited = changes.filter { $0.before != nil && $0.after != nil }
         let removed = changes.filter { $0.before != nil && $0.after == nil }
-        // Aliases go before their entries; the cascade would take them anyway.
+        // Aliases go before their entries, so an entry left with aliases is one a later edit gave them.
         for change in added.sorted(by: { rank($0.kind) > rank($1.kind) }) {
+            guard let after = change.after, let current = try currentValues(db, change.kind, id: change.id) else {
+                continue
+            }
+            let wrote = try decode(after)
+            let unchanged = current.keys.allSatisfy { column in
+                usageColumns(change.kind).contains(column) || current[column] == wrote[column]
+            }
+            var hasOtherAliases = false
+            if change.kind == .dictionaryEntry {
+                hasOtherAliases =
+                    try Bool.fetchOne(
+                        db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ?)",
+                        arguments: [change.id]) ?? false
+            }
+            guard unchanged, !hasOtherAliases else {
+                keep(change.kind.table)
+                continue
+            }
             try db.execute(sql: "DELETE FROM \(change.kind.table) WHERE id = ?", arguments: [change.id])
         }
         for change in edited.reversed() {
-            guard let before = change.before else { continue }
-            let values = try decode(before)
-            try requireFreeKey(db, change.kind, values: values, id: change.id)
-            let columns = values.keys.sorted().filter { $0 != "id" }
-            let assignments = columns.map { "\(quote($0)) = ?" }.joined(separator: ", ")
-            var arguments = StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
+            guard let before = change.before, let after = change.after else { continue }
+            let old = try decode(before)
+            let wrote = try decode(after)
+            let columns = old.keys.sorted().filter { $0 != "id" && old[$0] != wrote[$0] }
+            guard let current = try currentValues(db, change.kind, id: change.id) else {
+                keep(change.kind.table)
+                continue
+            }
+            var restore: [String] = []
+            for column in columns {
+                if current[column] == wrote[column] { restore.append(column) } else { keep(column) }
+            }
+            guard !restore.isEmpty else { continue }
+            if restore.contains("folded") { try requireFreeKey(db, change.kind, values: old, id: change.id) }
+            let assignments = restore.map { "\(quote($0)) = ?" }.joined(separator: ", ")
+            var arguments = StatementArguments(restore.map { old[$0]?.databaseValue ?? .null })
             arguments += [change.id]
             try db.execute(
                 sql: "UPDATE \(change.kind.table) SET \(assignments) WHERE id = ?", arguments: arguments)
@@ -137,6 +172,23 @@ struct PersonalizationJournal {
                 arguments: StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
             )
         }
+        return kept
+    }
+
+    /// Columns dictation writes without a change set (D14): a use is not an edit, so it never blocks an Undo.
+    private static func usageColumns(_ kind: PersonalizationKind) -> Set<String> {
+        switch kind {
+        case .dictionaryEntry: ["hit_count", "last_used_at"]
+        case .snippet: ["use_count"]
+        case .learnCandidate: ["count", "last_seen_at"]
+        case .dictionaryAlias, .vocabularyTombstone: []
+        }
+    }
+
+    private static func currentValues(
+        _ db: Database, _ kind: PersonalizationKind, id: String
+    ) throws -> [String: StoredValue]? {
+        try snapshot(db, kind, id: id).map(decode)
     }
 
     /// The whole row as sorted-key JSON, or nil when there is no row.

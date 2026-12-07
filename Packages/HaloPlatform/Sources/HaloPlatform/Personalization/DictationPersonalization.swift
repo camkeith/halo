@@ -72,7 +72,7 @@ public enum DictationPersonalization {
     /// - Parameters:
     ///   - variables: the date, locale and time zone for `{date}` and `{time}`; its clipboard is not used.
     ///   - clipboard: read once, and only when an expansion that will be inserted uses `{clipboard}`.
-    ///   - clean: cleanup of the snapped text; `CleanStep.identity` until cleanup is wired in (D21).
+    ///   - clean: cleanup of the snapped text (`DictationCleanup`, D21); `CleanStep.identity` when cleanup is off.
     @MainActor public static func run(
         transcript: Transcript, glossary: Glossary, commonWords: CommonWords, snippets: SnippetSet,
         variables: SnippetVariables, clipboard: () -> String? = { nil },
@@ -317,7 +317,6 @@ public struct PersonalizationCounts: Sendable, Equatable {
 /// written to disk or logged.
 struct InsertionRecord {
     var pid: pid_t
-    var bundleID: String?
     var token: ElementToken
     var text: LearnRecord
     /// The insertion clock's time when it was kept.

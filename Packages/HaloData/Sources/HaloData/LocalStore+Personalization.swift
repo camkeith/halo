@@ -12,33 +12,31 @@ extension LocalStore {
     // MARK: Reads
 
     public func dictionaryEntries() async throws -> [DictionaryEntryRecord] {
-        try await withDatabase { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM dictionary_entry ORDER BY created_at, id").map {
-                try DictionaryEntryRecord(row: $0)
-            }
-        }
+        try await withDatabase { try Self.entryRows($0) }
     }
 
     /// The aliases of one entry, or of every entry when `entryID` is nil.
     public func aliases(entryID: String? = nil) async throws -> [DictionaryAliasRecord] {
-        try await withDatabase { db in
-            let rows =
-                if let entryID {
-                    try Row.fetchAll(
-                        db, sql: "SELECT * FROM dictionary_alias WHERE entry_id = ? ORDER BY rowid",
-                        arguments: [entryID])
-                } else {
-                    try Row.fetchAll(db, sql: "SELECT * FROM dictionary_alias ORDER BY entry_id, rowid")
-                }
-            return try rows.map { try DictionaryAliasRecord(row: $0) }
-        }
+        try await withDatabase { try Self.aliasRows($0, entryID: entryID) }
     }
 
     public func tombstones() async throws -> [VocabularyTombstoneRecord] {
+        try await withDatabase { try Self.tombstoneRows($0) }
+    }
+
+    /// What a glossary rebuild reads: every entry, alias, tombstone and snippet, in one read so they agree.
+    public struct PersonalizationTables: Sendable {
+        public var entries: [DictionaryEntryRecord]
+        public var aliases: [DictionaryAliasRecord]
+        public var tombstones: [VocabularyTombstoneRecord]
+        public var snippets: [SnippetRecord]
+    }
+
+    public func personalizationTables() async throws -> PersonalizationTables {
         try await withDatabase { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM vocabulary_tombstone ORDER BY created_at, id").map {
-                try VocabularyTombstoneRecord(row: $0)
-            }
+            PersonalizationTables(
+                entries: try Self.entryRows(db), aliases: try Self.aliasRows(db, entryID: nil),
+                tombstones: try Self.tombstoneRows(db), snippets: try Self.snippetRows(db))
         }
     }
 
@@ -52,11 +50,34 @@ extension LocalStore {
     }
 
     public func snippets() async throws -> [SnippetRecord] {
-        try await withDatabase { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM snippet ORDER BY created_at, id").map {
-                try SnippetRecord(row: $0)
-            }
+        try await withDatabase { try Self.snippetRows($0) }
+    }
+
+    private static func entryRows(_ db: Database) throws -> [DictionaryEntryRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM dictionary_entry ORDER BY created_at, id").map {
+            try DictionaryEntryRecord(row: $0)
         }
+    }
+
+    private static func aliasRows(_ db: Database, entryID: String?) throws -> [DictionaryAliasRecord] {
+        let rows =
+            if let entryID {
+                try Row.fetchAll(
+                    db, sql: "SELECT * FROM dictionary_alias WHERE entry_id = ? ORDER BY rowid", arguments: [entryID])
+            } else {
+                try Row.fetchAll(db, sql: "SELECT * FROM dictionary_alias ORDER BY entry_id, rowid")
+            }
+        return try rows.map { try DictionaryAliasRecord(row: $0) }
+    }
+
+    private static func tombstoneRows(_ db: Database) throws -> [VocabularyTombstoneRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM vocabulary_tombstone ORDER BY created_at, id").map {
+            try VocabularyTombstoneRecord(row: $0)
+        }
+    }
+
+    private static func snippetRows(_ db: Database) throws -> [SnippetRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM snippet ORDER BY created_at, id").map { try SnippetRecord(row: $0) }
     }
 
     // MARK: Journaled dictionary writes

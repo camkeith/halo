@@ -48,6 +48,8 @@ actor PersonalizationStore {
     /// service (launch).
     private var boostable: Bool?
     private var boostingModelReady = false
+    /// Counts started rebuilds, so one that a newer rebuild overtook drops its result.
+    private var rebuildGeneration = 0
     /// The entry and alias counts the last rebuild logged.
     private(set) var lastRebuild: (entries: Int, aliases: Int)?
 
@@ -61,32 +63,34 @@ actor PersonalizationStore {
     }
 
     /// Reads the library and publishes the glossary and snippets; sends `prepareBoosting` when "has a boostable term"
-    /// changed (and on the first rebuild). A read that fails keeps what was published.
+    /// changed (and on the first rebuild). A read that fails keeps what was published. Rebuilds can overlap at their
+    /// awaits; one that a newer rebuild has overtaken drops its result, so an older glossary never replaces a newer
+    /// one.
     func rebuild() async {
+        rebuildGeneration += 1
+        let generation = rebuildGeneration
         let started = clock()
-        let entries: [DictionaryEntryRecord]
-        let aliases: [DictionaryAliasRecord]
-        let tombstones: [VocabularyTombstoneRecord]
-        let snippets: [SnippetRecord]
+        let tables: LocalStore.PersonalizationTables
         do {
-            entries = try await backend.dictionaryEntries()
-            aliases = try await backend.aliases(entryID: nil)
-            tombstones = try await backend.tombstones()
-            snippets = try await backend.snippets()
+            tables = try await backend.personalizationTables()
         } catch {
             hooks.log(PersonalizationLogLine.failed(.rebuild, reason: DictationHistory.reason(error)))
             return
         }
-        let glossary = Self.glossary(entries: entries, aliases: aliases, tombstones: tombstones)
-        let snippetSet = SnippetSet(snippets.map { Snippet(trigger: $0.trigger, expansion: $0.expansion) })
+        guard generation == rebuildGeneration else { return }
+        let entries = tables.entries
+        let glossary = Self.glossary(entries: entries, aliases: tables.aliases, tombstones: tables.tombstones)
+        let snippetSet = SnippetSet(tables.snippets.map { Snippet(trigger: $0.trigger, expansion: $0.expansion) })
         entryIDs = Dictionary(entries.map { ($0.key, $0.id) }, uniquingKeysWith: { first, _ in first })
-        snippetIDs = Dictionary(snippets.map { ($0.key, $0.id) }, uniquingKeysWith: { first, _ in first })
+        snippetIDs = Dictionary(tables.snippets.map { ($0.key, $0.id) }, uniquingKeysWith: { first, _ in first })
         await hooks.publish(Published(glossary: glossary, snippets: snippetSet))
         let elapsed = (clock() - started).components
         let milliseconds = Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
-        lastRebuild = (entries.count, aliases.count)
+        lastRebuild = (entries.count, tables.aliases.count)
         hooks.log(
-            PersonalizationLogLine.rebuild(entries: entries.count, aliases: aliases.count, milliseconds: milliseconds))
+            PersonalizationLogLine.rebuild(
+                entries: entries.count, aliases: tables.aliases.count, milliseconds: milliseconds))
+        guard generation == rebuildGeneration else { return }
         let hasBoostable = !BoostVocabulary.make(glossary: glossary, language: .en).isEmpty
         if hasBoostable != boostable {
             boostable = hasBoostable

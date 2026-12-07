@@ -25,7 +25,7 @@ Each entry SHALL have a non-empty key: the match fold for a term written in the 
 - **THEN** both are stored as separate entries
 
 ### Requirement: Dictionary, alias and snippet edits are journaled and undoable
-Every add, edit, star change, removal, import and learned pair for dictionary entries, aliases and snippets, and every Clear Learned Words and Delete All Words, SHALL be one change set in the change journal with an author, a message and the before and after value of each changed row. The journal's Undo SHALL restore the rows exactly as they were, including learn candidates and tombstones that the change removed.
+Every add, edit, star change, removal, import and learned pair for dictionary entries, aliases and snippets, and every Clear Learned Words and Delete All Words, SHALL be one change set in the change journal with an author, a message and the before and after value of each changed row. The journal's Undo SHALL restore the rows exactly as they were, including learn candidates and tombstones that the change removed, except what a later edit changed since (see the next requirement).
 
 #### Scenario: Undo a removal
 - **WHEN** the user removes "Siobhan" (with two aliases) and chooses Edit › Undo Remove Word
@@ -38,6 +38,13 @@ Every add, edit, star change, removal, import and learned pair for dictionary en
 #### Scenario: Undo Clear Learned Words
 - **WHEN** the user has learned words, a pending suggestion and an undone replacement, chooses Clear Learned Words, and then undoes it
 - **THEN** the learned entries, the suggestion and the tombstone are all back, and the undone replacement is still not made again
+
+### Requirement: Undo keeps later personalization edits
+Like the note journal, a personalization Undo SHALL remove an added row and write back an edited value only while it still holds what the change wrote, ignoring usage counts. An entry SHALL stay while it has an alias the change did not add, and the Undo SHALL report what it kept.
+
+#### Scenario: Undo a learn after a later edit
+- **WHEN** a correction learns "Siobhan" with the alias "Shivon", the user then adds the alias "Shiv" in Settings, and then chooses Undo on the learned line
+- **THEN** "Shivon" is removed, "Siobhan" and "Shiv" stay, the result reports the kept entry, and the later edit can still be undone
 
 ### Requirement: Folding is for matching only
 Halo SHALL compare terms by a match fold that removes accents, case, spaces, hyphens and non-Latin characters, and SHALL insert the canonical spelling of the term, with its accents and casing, whenever a replacement is made.
@@ -182,7 +189,7 @@ The context read SHALL take cleanup's caret context only under cleanup's own con
 - **THEN** the read takes no text from the field and Halo keeps running
 
 ### Requirement: The context read is bounded
-The context read SHALL stop after a total of 60 ms, SHALL limit each accessibility call's wait to the remaining budget, and SHALL read text by ranges around the caret, never a field's whole value.
+The context read SHALL stop after a total of 60 ms, SHALL limit each accessibility call's wait to the remaining budget (at least 10 ms, so a last call can end up to 10 ms past it), and SHALL read text by ranges around the caret, never a field's whole value.
 
 #### Scenario: A slow app
 - **WHEN** an accessibility call in the target app does not answer within the remaining budget

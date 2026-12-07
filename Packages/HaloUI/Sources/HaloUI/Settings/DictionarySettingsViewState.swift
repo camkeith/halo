@@ -394,7 +394,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         case .starting: return "Starting on this Mac."
         case .ready: return "Listens for up to 50 of these words in English dictation."
         case .serviceFailed:
-            return "Couldn't start on this Mac. Halo still spells your words; restart Halo to try again."
+            return "Word boosting could not start. Spelling still applies."
         }
     }
 

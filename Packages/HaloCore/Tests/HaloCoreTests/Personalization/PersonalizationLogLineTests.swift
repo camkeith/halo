@@ -45,7 +45,7 @@ import Testing
             PersonalizationLogLine.rebuild(entries: glossary.entries.count, aliases: aliases, milliseconds: 1),
             PersonalizationLogLine.learned(pairs: 1),
             PersonalizationLogLine.imported(added: glossary.entries.count, skipped: 0),
-            PersonalizationLogLine.failed(.teach, reason: "notOpen"),
+            PersonalizationLogLine.failed(.learn, reason: "notOpen"),
             PersonalizationLogLine.doneFields(
                 boosted: vocabulary.count, ctcHits: 0, snapHits: snap.replacements.count, snippets: 0,
                 snippetFallback: false, contextRead: false, learnRead: false),

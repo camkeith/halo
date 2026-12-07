@@ -167,6 +167,51 @@ import Testing
         }
     }
 
+    /// Undo of a learn after a later edit of the same word keeps that edit and reports it, like the note journal: the
+    /// later alias is not cascaded away, the star stays, and the later edit can still be undone.
+    @Test func undoingALearnKeepsALaterEditOfTheSameWord() async throws {
+        try await withJournalStore { store in
+            let learned = try #require(
+                try await store.learn(pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction))
+            let entry = try #require(try await store.dictionaryEntries().first)
+            let edited = try #require(
+                try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Shivon", "Shiv"]))
+            let result = try await store.undoChangeSet(id: learned, at: Date())
+            #expect(result.state == .undone)
+            #expect(result.keptFields == ["dictionary_entry"])
+            #expect(try await store.dictionaryEntries().map(\.term) == ["Siobhan"])
+            #expect(try await store.aliases(entryID: entry.id).map(\.text) == ["Shiv"])
+            #expect(try await store.undoChangeSet(id: edited, at: Date()).keptFields.isEmpty)
+            #expect(try await store.aliases(entryID: entry.id).isEmpty)
+        }
+    }
+
+    /// An edited column changed again since is kept and named; usage written since is neither reverted nor blocking.
+    @Test func undoingAnEditKeepsLaterValuesAndUsage() async throws {
+        try await withJournalStore { store in
+            try await store.withWrite { db in
+                try insertEntry(db, id: "e1", term: "Siobhan", folded: "siobhan")
+            }
+            let starred = try #require(try await store.setStarred(id: "e1", starred: true))
+            let renamed = try #require(try await store.editWord(id: "e1", term: "Siobhán"))
+            try await store.recordUse(entryIDs: ["e1"])
+            let first = try await store.undoChangeSet(id: renamed, at: Date())
+            #expect(first.keptFields.isEmpty)
+            let second = try await store.undoChangeSet(id: starred, at: Date())
+            #expect(second.keptFields.isEmpty)
+            let entry = try #require(try await store.dictionaryEntries().first)
+            #expect(entry.term == "Siobhan")
+            #expect(entry.starred == false)
+            #expect(entry.hitCount == 1)
+
+            let renamedAgain = try #require(try await store.editWord(id: "e1", term: "Siobhán"))
+            _ = try await store.editWord(id: "e1", term: "Shevaun")
+            let kept = try await store.undoChangeSet(id: renamedAgain, at: Date())
+            #expect(kept.keptFields.contains("term"))
+            #expect(try await store.dictionaryEntries().first?.term == "Shevaun")
+        }
+    }
+
     @Test func aSetMixingNotesAndPersonalizationIsRefused() async throws {
         try await withJournalStore { store in
             let note = try await store.insertNote(title: nil, body: "alpha\n", createdAt: Date())
