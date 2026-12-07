@@ -1,0 +1,74 @@
+# Licensing
+
+This page explains, in plain words, who may use Halo for free and who needs a commercial license. The [LICENSE](LICENSE) file is the license itself.
+
+## Halo's license
+
+Halo's own code is licensed under the [PolyForm Small Business License 1.0.0](LICENSE). That covers everything in this repository that Halo's authors wrote: the app, its services and packages, the scripts, the documentation and the website sources. Components from other projects keep their own licenses (see [Third-party components](#third-party-components)).
+
+Halo is source-available: you can read, build and change the code under the license. It is not open source, because the license limits who may use it for free.
+
+## Free use
+
+You may use Halo for free in these cases:
+
+1. **Personal use.** An individual using Halo for their own personal use, not for the benefit of a business or other organization, under the permission in the [Terms of Service](docs/legal/terms.md).
+2. **Small businesses.** Use for the benefit of a company that qualifies under the license. The license says, in its Small Business section:
+
+   > Use of the software for the benefit of your company is use for a permitted purpose if your company has fewer than 100 total individuals working as employees and independent contractors, and less than 1,000,000 USD (2019) total revenue in the prior tax year.
+
+   The license adjusts that revenue figure for inflation by the United States consumer price index for all urban consumers, as it describes. "Your company" is broader than one business: it includes a sole proprietorship and every organization that controls it, is controlled by it, or is under common control with it. The license defines it as follows:
+
+   > **Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.
+
+### Common cases
+
+These answers are part of the draft for counsel review, and the quoted license text above decides every case.
+
+- **Personal notes, messages and writing for yourself:** free, under the personal permission in the Terms of Service.
+- **A freelancer or sole proprietor:** free while the sole proprietorship, together with any organization it controls or is controlled by, is under both thresholds.
+- **A work task for an organization at or over either threshold** (100 or more people, or the revenue figure), including a nonprofit, school or government body: needs a commercial license, even on your own Mac, because the license looks at the organization you work for, and the Terms' personal permission excludes use for its benefit.
+
+## Commercial license
+
+A company that does not qualify as a small business needs a commercial license before it uses Halo for its benefit.
+
+To ask for one, open an issue on the [Halo issues page](https://github.com/camkeith/halo/issues) titled "Commercial license request" that says only "please contact me". Issues are public, so do not include a company name, size, revenue or any other details. The owner replies there with a private way to continue. This holds until the owner publishes a contact address.
+
+## Contributions
+
+Pull requests are accepted only under a contributor license agreement that the owner provides. It lets the owner offer the commercial license over contributed code. Until that agreement is published, the project accepts issues only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Third-party components
+
+Components from other projects keep their own licenses. Models are downloaded on first run and are never in this repository or the app bundle; Settings › About shows each model's attribution. Each row below was read from the pins in this repository (`Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`, the vendored source trees, `ModelRegistry`, the bundled fonts and `website/package-lock.json`) and checked against the component's license file at that version on 2026-12-07.
+
+| Component | Version | Ships in | License | License text |
+|---|---|---|---|---|
+| FluidAudio | 0.18.5 (`84f3724a`) | HaloSpeech.xpc | Apache-2.0 | `LICENSE` in [FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio) |
+| mlx-swift | 0.31.4 (`dc43e62d`) | HaloLLM.xpc | MIT | `LICENSE` in [ml-explore/mlx-swift](https://github.com/ml-explore/mlx-swift) |
+| Swift Numerics | 1.1.1 (`0c0290ff`) | HaloLLM.xpc (through mlx-swift) | Apache-2.0 | `LICENSE.txt` in [apple/swift-numerics](https://github.com/apple/swift-numerics) |
+| swift-huggingface | 1.0.1 (`84ced3d4`) | Halo.app | Apache-2.0 | `LICENSE` in [huggingface/swift-huggingface](https://github.com/huggingface/swift-huggingface) |
+| EventSource | 1.6.1 (`c3c9534a`) | Halo.app (through swift-huggingface) | MIT | `LICENSE.md` in [mattt/EventSource](https://github.com/mattt/EventSource) |
+| swift-crypto | 4.5.2 (`da9d28d6`) | Halo.app (through swift-huggingface) | Apache-2.0 | `LICENSE.txt` in [apple/swift-crypto](https://github.com/apple/swift-crypto) |
+| swift-asn1 | 1.7.6 (`811e7af3`) | Halo.app (through swift-crypto) | Apache-2.0 | `LICENSE.txt` in [apple/swift-asn1](https://github.com/apple/swift-asn1) |
+| KeyboardShortcuts | 3.1.0 (`772133d9`) | Halo.app | MIT | `license` in [sindresorhus/KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) |
+| GRDB (vendored fork) | v7.12.1 (`ba709ef3`) | Halo.app | MIT | [Packages/HaloData/Vendor/GRDB/LICENSE](Packages/HaloData/Vendor/GRDB/LICENSE) |
+| SQLCipher (vendored) | v4.20.0 (`355d4db9`) | Halo.app | BSD-3-Clause | [Packages/HaloData/Vendor/SQLCipher/LICENSE.txt](Packages/HaloData/Vendor/SQLCipher/LICENSE.txt) |
+| llama.cpp and ggml (vendored) | b12887 (`e89795bf`) | HaloSpeech.xpc | MIT | [Packages/HaloML/Vendor/LlamaCPU/LICENSE](Packages/HaloML/Vendor/LlamaCPU/LICENSE), also in the app bundle |
+| Archivo and Martian Mono (fonts) | the google/fonts files in HaloUI, subset for the website | Halo.app, website | SIL OFL 1.1 | [OFL-Archivo.txt](Packages/HaloUI/Sources/HaloUI/Resources/Fonts/OFL-Archivo.txt), [OFL-MartianMono.txt](Packages/HaloUI/Sources/HaloUI/Resources/Fonts/OFL-MartianMono.txt), also in the app bundle and the website |
+| Parakeet Ultra (Core ML) | `FluidInference/parakeet-ultra-coreml@95eaa59a` | downloaded | CC-BY-4.0 | the model card on Hugging Face |
+| Parakeet TDT 0.6B v2 (Core ML) | `FluidInference/parakeet-tdt-0.6b-v2-coreml@ee09c569` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
+| S1-mini Q4_K_M | `superwhisper/s1-mini-GGUF@34add00a` | downloaded | Apache-2.0 with an additional naming term ("S1-mini" by "Superwhisper") | `LICENSE` and `NOTICE`, downloaded with the weights |
+| Website: astro 7.4.13, @astrojs/react 7.1.9, @astrojs/markdown-remark 7.3.10, @astrojs/check 0.9.12, motion 14.14.0, react 19.3.1, react-dom 19.3.1, @types/react 19.3.3, @types/react-dom 19.3.0 | `website/package-lock.json` | React and Motion ship in the site's interactive demonstrations; the rest is build only | MIT | each package's `LICENSE` in `website/node_modules/` |
+| Website: typescript 6.0.3 | `website/package-lock.json` | build only | Apache-2.0 | `website/node_modules/typescript/LICENSE.txt` |
+
+The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.0 17, ISC 14, MPL-2.0 12, LGPL-3.0-or-later 10, BSD-2-Clause 9, BSD-3-Clause 7, Apache-2.0 AND LGPL-3.0-or-later 3, BlueOak-1.0.0 3, CC0-1.0 2, Apache-2.0 AND LGPL-3.0-or-later AND MIT 1, 0BSD 1. The LGPL and MPL entries are the image and CSS build tools' platform binaries, used only to build the site and never shipped. The full list is in `website/package-lock.json`.
+
+Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) and one consolidated set of third-party notices come with the release pipeline change.
+
+Apple's frameworks that Halo uses, such as `SpeechTranscriber` and Core ML, are part of macOS. mlx-swift-lm (MIT), swift-transformers (Apache-2.0) and swift-jinja (Apache-2.0) are planned for the local language model work but are not dependencies yet; each gets a row here with the change that adds it.
+
+## Not legal advice
+
+This summary is a draft for counsel review, not legal advice; the license text controls.
