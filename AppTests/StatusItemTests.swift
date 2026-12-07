@@ -36,9 +36,9 @@ import Testing
         return menu
     }
 
-    /// The visible items' titles, "-" for a separator.
+    /// The visible items' titles without Option held (alternates left out), "-" for a separator.
     static func titles(_ menu: StatusItemController.Menu) -> [String] {
-        menu.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
+        menu.menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { $0.isSeparatorItem ? "-" : $0.title }
     }
 
     static let tail = ["-", "Open Halo", "Settings…", "Diagnostics…", "-", "Quit Halo"]
@@ -142,6 +142,48 @@ import Testing
         let stored = Self.menu(Dictation(transcript: Self.transcript))
         #expect(stored.pasteItem.isEnabled)
         #expect(stored.copyItem.isEnabled)
+    }
+
+    /// The "as Spoken" alternates (add-dictation-cleanup D9): each directly after its primary with Option added to
+    /// the primary's chord, enabled exactly when the primary is, and sending the raw-words action.
+    @Test func asSpokenAlternatesFollowTheirPrimaries() {
+        for (dictation, shortcuts) in [
+            (Dictation(transcript: Self.transcript), Self.chords), (Dictation(), Self.chords),
+            (Dictation(transcript: Self.transcript), ShortcutLookup.fixed()),
+        ] {
+            let menu = Self.menu(dictation, shortcuts: shortcuts)
+            let items = menu.menu.items
+            for (primary, alternate, title) in [
+                (menu.pasteItem, menu.pasteSpokenItem, "Paste Last Transcript as Spoken"),
+                (menu.copyItem, menu.copySpokenItem, "Copy Last Transcript as Spoken"),
+            ] {
+                let index = items.firstIndex(of: primary)
+                #expect(index.map { items[$0 + 1] } == alternate)
+                #expect(alternate.title == title)
+                #expect(alternate.isAlternate)
+                #expect(!primary.isAlternate)
+                #expect(!alternate.isHidden)
+                #expect(alternate.keyEquivalent == primary.keyEquivalent)
+                #expect(alternate.keyEquivalentModifierMask == primary.keyEquivalentModifierMask.union(.option))
+                #expect(alternate.isEnabled == primary.isEnabled)
+                #expect(alternate.isEnabled == (dictation.transcript != nil))
+            }
+        }
+        #expect(Self.menu(Dictation(), shortcuts: .fixed()).pasteSpokenItem.keyEquivalentModifierMask == .option)
+    }
+
+    /// The alternates send the raw-words actions; the primaries keep the cleaned ones.
+    @Test func asSpokenAlternatesPasteAndCopyTheRawWords() {
+        var calls: [String] = []
+        let menu = Self.menu(Dictation(transcript: Self.transcript))
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: { calls.append("paste") },
+            copyLast: { calls.append("copy") }, pasteLastAsSpoken: { calls.append("pasteSpoken") },
+            copyLastAsSpoken: { calls.append("copySpoken") })
+        for item in [menu.pasteItem, menu.pasteSpokenItem, menu.copyItem, menu.copySpokenItem] {
+            menu.menu.performActionForItem(at: menu.menu.index(of: item))
+        }
+        #expect(calls == ["paste", "pasteSpoken", "copy", "copySpoken"])
     }
 
     @Test func attentionLeadsAndDiagnosticsHides() {

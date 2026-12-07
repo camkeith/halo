@@ -42,6 +42,7 @@
             ("onboarding-try-silence", { F.window(F.trySilence) }),
             ("onboarding-try-error", { F.window(F.tryError) }),
             ("onboarding-try-result", { F.window(F.tryResult) }),
+            ("onboarding-try-it-cleaned", { F.window(F.tryCleaned) }),
             ("onboarding-try-fallback-engine", { F.window(F.tryFallbackEngine) }),
             ("onboarding-ledger-not-downloaded", { F.window(F.ledger(F.notDownloaded)) }),
             ("onboarding-ledger-downloading", { F.window(F.ledger(F.downloading)) }),

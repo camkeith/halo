@@ -218,7 +218,8 @@ import Testing
 
         func dictation(settings: DictationSettings) -> OnboardingDictation {
             OnboardingDictation(
-                settings: settings,
+                settings: settings, cleanupSettings: SettingsFixtures.cleanup(), cleaner: .passThrough,
+                lowPower: { false },
                 source: AnywhereSource(
                     state: { self.state }, targetApp: { self.targetApp }, backgroundDelivery: { self.delivery },
                     signals: {

@@ -127,8 +127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
+            observeCleanupModel(coordinator: coordinator, speech: speech)
             #if DEBUG
-                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
+                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
             #endif
         }
 
@@ -336,14 +337,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: {
-                    dictation.settings.resetDictation()
-                    alwaysOn.reset()
+                    Self.resetSettings(dictation.settings, cleanup: dictation.cleanupSettings, alwaysOn: alwaysOn)
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
                 lowPower: LowPowerState()))
+    }
+
+    /// Settings › Advanced › Reset Settings: dictation, cleanup (add-dictation-cleanup D10) and Always-on.
+    static func resetSettings(_ settings: DictationSettings, cleanup: CleanupSettings, alwaysOn: AlwaysOnSettings) {
+        settings.resetDictation()
+        cleanup.resetCleanup()
+        alwaysOn.reset()
     }
 
     private func diagnosticsController() -> DiagnosticsWindowController? {
@@ -423,6 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
                 copyLast: { controller.copyLast() },
+                pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
+                copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
                 recordMeeting: {},
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
@@ -455,6 +464,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state: controller.state, lastOutcome: controller.lastOutcome,
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language))
+    }
+
+    /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
+    /// cleanup starts without a relaunch (add-dictation-cleanup task 8.1). A launch's own `prepare` covers a copy that
+    /// was already installed, so only a change to ready after it counts.
+    private func observeCleanupModel(
+        coordinator: ResourceCoordinator, speech: SpeechServiceClient, wasReady: Bool? = nil
+    ) {
+        let id = ModelRegistry.s1MiniQ4KM.id
+        let ready = if case .ready = coordinator.readiness[id] { true } else { false }
+        withObservationTracking {
+            _ = coordinator.readiness[id]
+        } onChange: { [weak self, weak coordinator] in
+            Task { @MainActor in
+                guard let self, let coordinator else { return }
+                self.observeCleanupModel(coordinator: coordinator, speech: speech, wasReady: ready)
+            }
+        }
+        guard ready, wasReady == false else { return }
+        Task {
+            guard let status = try? await speech.prepare() else { return }
+            speechStatus = status
+            updateDictationStatus()
+        }
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service

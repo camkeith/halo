@@ -492,9 +492,11 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
-    /// (D9). Does nothing when none is stored.
-    public func pasteLast() {
-        guard let text = lastTranscript?.text, let app = frontmost() else { return }
+    /// (D9). Does nothing when none is stored. `asSpoken` inserts the raw words instead of the cleaned text (the
+    /// status menu's Option alternate, add-dictation-cleanup D9).
+    public func pasteLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript, let app = frontmost() else { return }
+        let text = asSpoken ? last.rawText : last.text
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
@@ -506,9 +508,10 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    public func copyLast() {
-        guard let text = lastTranscript?.text else { return }
-        inserter.copy(text)
+    /// `asSpoken` copies the raw words instead of the cleaned text.
+    public func copyLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript else { return }
+        inserter.copy(asSpoken ? last.rawText : last.text)
     }
 
     // MARK: Events
@@ -1086,7 +1089,8 @@ public struct InputEnvironment: Sendable, Equatable {
         let endToInsert = endToInsertMilliseconds(session)
         publish(
             .settled(
-                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine))
+                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
+                cleanupModel: session.cleaned?.modelID))
         lastOutcome = outcome
         lastOutcomeDate = Date()
         switch outcome {

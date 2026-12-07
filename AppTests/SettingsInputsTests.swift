@@ -356,6 +356,38 @@ import Testing
         #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Cleanup uses rules.")
     }
 
+    // MARK: Reset Settings
+
+    /// Reset Settings puts every cleanup key back (add-dictation-cleanup D10, task 8.1), with dictation's.
+    @Test func resetSettingsRestoresEveryCleanupKey() throws {
+        let suite = "SettingsInputsTests.reset.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cleanup = CleanupSettings(defaults: defaults)
+        cleanup.enabled = false
+        cleanup.style = .veryCasual
+        cleanup.lists = false
+        cleanup.matchContext = false
+        cleanup.add("com.apple.Notes")
+        cleanup.remove("com.apple.dt.Xcode")
+        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        settings.language = .de
+        AppDelegate.resetSettings(settings, cleanup: cleanup, alwaysOn: AlwaysOnSettings(defaults: defaults))
+
+        // A fresh read of the stored values, so the test sees what the next launch would.
+        let stored = CleanupSettings(defaults: defaults)
+        for read in [cleanup, stored] {
+            #expect(read.enabled)
+            #expect(read.style == .standard)
+            #expect(read.lists)
+            #expect(read.matchContext)
+            #expect(read.rulesOnlyAdded.isEmpty)
+            #expect(read.rulesOnlyRemoved.isEmpty)
+            #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
+        }
+        #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+    }
+
     // MARK: Inactive time
 
     @Test func inactiveTimeSumsOnlyInactiveStretches() {

@@ -13,10 +13,20 @@ struct TryItConditions {
     var wait: WaitReason
 }
 
+/// What Try it cleans its transcript with (add-dictation-cleanup D15): the user's cleanup settings, the speech
+/// service's model host, Low Power Mode and the clock the reply deadline sleeps on.
+struct TryItCleanup {
+    var settings: CleanupSettings
+    var cleaner: DictationCleaner
+    var lowPower: @MainActor () -> Bool
+    var clock: any InsertionClock = SystemInsertionClock()
+}
+
 /// The Try it step's local test (design.md D2, D10): Fn or Control and Option while the onboarding window is key,
 /// or the Hold to Talk control, records through the running capture, streams 16 kHz audio to the speech service
-/// and shows the words with the time from stop to transcript. The text lives only in `phase` and is never logged
-/// or stored; the language is the stored dictation language `dictation.language` (add-dictation D12).
+/// and shows the words, cleaned the way dictation cleans them (add-dictation-cleanup D15, no caret context), with the
+/// time from stop to cleaned text. The text lives only in `phase` and is never logged or stored; the language is the
+/// stored dictation language `dictation.language` (add-dictation D12).
 @MainActor @Observable final class TryItSession {
     /// The v1 full languages (synthesis D25), in picker order.
     static let languages: [(language: DictationLanguage, name: String)] = [
@@ -50,6 +60,7 @@ struct TryItConditions {
     private var elapsed = 0.0
 
     @ObservationIgnored private let settings: DictationSettings
+    @ObservationIgnored private let cleanup: TryItCleanup
     @ObservationIgnored private let capture: () -> (any MicrophoneCapturing)?
     @ObservationIgnored private let transcriber: DictationTranscriber
     @ObservationIgnored private let conditions: () -> TryItConditions
@@ -76,6 +87,7 @@ struct TryItConditions {
         transcriber: DictationTranscriber,
         conditions: @escaping () -> TryItConditions,
         settings: DictationSettings,
+        cleanup: TryItCleanup,
         clock: any Clock<Duration> = ContinuousClock(),
         minimumHold: Duration = .milliseconds(300),
         cap: Duration = .seconds(15),
@@ -85,6 +97,7 @@ struct TryItConditions {
         self.transcriber = transcriber
         self.conditions = conditions
         self.settings = settings
+        self.cleanup = cleanup
         self.clock = clock
         self.minimumHold = minimumHold
         self.cap = cap
@@ -258,26 +271,40 @@ struct TryItConditions {
             }
             do {
                 let transcript = try await transcriber.finish(id)
-                self?.finish(transcript, seconds: Self.seconds(measure()))
+                await self?.clean(transcript, measure: measure)
             } catch {
                 self?.finish(.message(TryPhase.failureMessage))
             }
         }
     }
 
-    /// Shows the words and the hallmark; logs only the engine and the milliseconds (D16).
-    private func finish(_ transcript: Transcript, seconds: Double) {
+    /// Cleans the transcript as dictation would, with no caret context, then shows it; silence skips cleanup.
+    private func clean(_ transcript: Transcript, measure: () -> Duration) async {
+        let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return finish(transcript, cleaned: nil, seconds: Self.seconds(measure())) }
+        let cleaned = await DictationCleanup.run(
+            text: words, language: transcript.language, bundleID: nil, context: nil, settings: cleanup.settings,
+            cleaner: cleanup.cleaner, lowPower: cleanup.lowPower(), clock: cleanup.clock)
+        finish(transcript, cleaned: cleaned, seconds: Self.seconds(measure()))
+    }
+
+    /// Shows the cleaned words and the hallmark, which names S1-mini when its output was used (D15); logs only the
+    /// engine, the cleanup route and the milliseconds (D16).
+    private func finish(_ transcript: Transcript, cleaned: CleanedTranscript?, seconds: Double) {
         let engine = transcript.engine
         let milliseconds = Int((seconds * 1000).rounded())
+        let route = cleaned?.route.rawValue ?? "none"
         HaloLog.app.notice(
-            "onboarding try engine=\(engine.rawValue, privacy: .public) ms=\(milliseconds, privacy: .public)")
-        let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return finish(.message(TryPhase.silenceMessage)) }
+            "onboarding try engine=\(engine.rawValue, privacy: .public) cleanup=\(route, privacy: .public) ms=\(milliseconds, privacy: .public)"
+        )
+        // A filler-only dictation cleans to nothing: nothing would be inserted, so it reads as silence.
+        guard let text = cleaned?.text, !text.isEmpty else { return finish(.message(TryPhase.silenceMessage)) }
         fastest = min(fastest ?? seconds, seconds)
         let name = engine.displayName
+        let model = cleaned?.modelID.flatMap { id in ModelRegistry.all.first { $0.id == id }?.displayName }
         finish(
             .result(
-                text: words, hallmark: TryPhase.hallmark(engine: name, seconds: seconds),
+                text: text, hallmark: TryPhase.hallmark(engine: name, cleanup: model, seconds: seconds),
                 caption: engine == .ultra ? nil : TryPhase.fallbackCaption(engine: name)))
     }
 

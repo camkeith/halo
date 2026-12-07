@@ -104,7 +104,7 @@ struct DictationControllerTests {
         #expect(first.signals == second.signals)
         #expect(first.signals.count == 10)
         for (index, signal) in first.signals.enumerated() where index.isMultiple(of: 2) {
-            guard case .keyDown(let id, _) = signal, case .settled(let settledID, _, _, _) = first.signals[index + 1]
+            guard case .keyDown(let id, _) = signal, case .settled(let settledID, _, _, _, _) = first.signals[index + 1]
             else {
                 Issue.record("signal \(index) is not a keyDown followed by settled")
                 continue
@@ -573,6 +573,32 @@ struct DictationControllerTests {
         #expect(controller.lastTranscript?.rawText == "um hello there")
         controller.pasteLast()
         #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.Hello there." })
+    }
+
+    @Test func asSpokenPastesAndCopiesTheRawWords() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        controller.copyLast(asSpoken: true)
+        #expect(rig.world.snapshot.clip == .plain("um hello there"))
+        controller.copyLast()
+        #expect(rig.world.snapshot.clip == .plain("Hello there."))
+        controller.pasteLast(asSpoken: true)
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.um hello there" })
+    }
+
+    @Test func theSettledSignalNamesTheCleanupModel() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.cleanupModels == [ModelRegistry.s1MiniQ4KM.id] })
+        rig.frontmost = Self.terminal
+        await dictate()
+        #expect(await eventually { log.cleanupModels == [ModelRegistry.s1MiniQ4KM.id, nil] })
     }
 
     @Test func aFillerOnlyDictationInsertsNothing() async {

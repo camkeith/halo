@@ -79,7 +79,7 @@ public enum TryPhase: Sendable, Equatable {
     /// `level` in dBFS, `elapsed` in seconds.
     case listening(level: Double, elapsed: Double, handsFree: Bool)
     case writing
-    /// `hallmark` from `hallmark(engine:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra.
+    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra.
     case result(text: String, hallmark: String, caption: String?)
     /// One of the three message lines below.
     case message(String)
@@ -88,9 +88,12 @@ public enum TryPhase: Sendable, Equatable {
     public static let silenceMessage = "Halo didn't catch any words. Hold a little longer and speak up."
     public static let failureMessage = "Halo couldn't transcribe that. Try again."
 
-    /// "on this Mac · Parakeet Ultra · 0.07 s": place first, then the engine and the measured seconds.
-    public static func hallmark(engine: String, seconds: Double) -> String {
-        "on this Mac · \(engine) · \(String(format: "%.2f", seconds)) s"
+    /// "on this Mac · Parakeet Ultra · 0.07 s": place first, then the engine and the measured seconds. `cleanup`
+    /// names the cleanup model when its output was used ("on this Mac · Parakeet Ultra · S1-mini · 0.18 s",
+    /// add-dictation-cleanup D15); the seconds then cover transcription and cleanup.
+    public static func hallmark(engine: String, cleanup: String? = nil, seconds: Double) -> String {
+        let models = [engine, cleanup].compactMap { $0 }.joined(separator: " · ")
+        return "on this Mac · \(models) · \(String(format: "%.2f", seconds)) s"
     }
 
     public static func fallbackCaption(engine: String) -> String {
@@ -111,7 +114,7 @@ public enum AnywherePhase: Sendable, Equatable {
     /// `app` is the target's name; `elapsed` in seconds.
     case listening(app: String?, elapsed: Double)
     case writing
-    /// `hallmark` from `TryPhase.hallmark(engine:seconds:)`; nil when the time was not measured.
+    /// `hallmark` from `TryPhase.hallmark(engine:cleanup:seconds:)`; nil when the time was not measured.
     case typed(app: String, verified: Bool, hallmark: String?)
     /// Typing into apps is off, so the words went to the clipboard.
     case copied(app: String)

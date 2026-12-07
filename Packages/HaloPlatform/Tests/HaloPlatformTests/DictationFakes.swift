@@ -366,7 +366,12 @@ final class SignalLog {
     }
 
     var settled: [(id: UUID, outcome: DictationOutcome)] {
-        signals.compactMap { if case .settled(let id, let outcome, _, _) = $0 { (id, outcome) } else { nil } }
+        signals.compactMap { if case .settled(let id, let outcome, _, _, _) = $0 { (id, outcome) } else { nil } }
+    }
+
+    /// Each settled signal's cleanup model id.
+    var cleanupModels: [String?] {
+        signals.compactMap { if case .settled(_, _, _, _, let model) = $0 { .some(model) } else { nil } }
     }
 }
 
