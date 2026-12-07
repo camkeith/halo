@@ -120,6 +120,29 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         withExtendedLifetime(delegate) {}
     }
 
+    @Test func historyFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                { intervals.withLock { $0.append("\(name)") } }
+            })
+
+        let history = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: history, language: .en, kind: .history))
+        let transcript = try await client.finishSession(sessionID: history, kind: .history)
+        #expect(transcript == RecordingSpeechResponder.transcript)
+        #expect(intervals.withLock { $0 }.isEmpty)
+
+        let dictation = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en))
+        _ = try await client.finishSession(sessionID: dictation)
+        #expect(intervals.withLock { $0 } == ["endOfSpeechToText"])
+        withExtendedLifetime(delegate) {}
+    }
+
     @Test func serviceErrorsAreThrownAsIs() async throws {
         let (delegate, listener) = Self.serve(RecordingSpeechResponder())
         defer { listener.invalidate() }

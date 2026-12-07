@@ -72,6 +72,8 @@ struct TryItCleanup {
     @ObservationIgnored private var source = Source.control
     @ObservationIgnored private var held: (() -> Duration)?
     @ObservationIgnored private var recordingCapture: (any MicrophoneCapturing)?
+    /// Counts recordings, so a finish that runs after a newer recording began leaves that one alone.
+    @ObservationIgnored private var recordings = 0
     @ObservationIgnored private var sessionID: UUID?
     /// Forwards the chunks in order; returns whether the session began.
     @ObservationIgnored private var forward: Task<Bool, Never>?
@@ -231,8 +233,12 @@ struct TryItCleanup {
         activity = .recording
         sessionID = id
         recordingCapture = capture
-        // Recording starts at once so no audio is lost while the session opens; the stream buffers until the
-        // forwarding task sends it.
+        recordings += 1
+        // The step's meter already runs this capture; starting it again marks the press as the instant the
+        // recording begins at, so no audio from before the press (or from an earlier attempt) is sent
+        // (add-capture-hub D6). Recording starts at once so no audio is lost while the session opens; the stream
+        // buffers until the forwarding task sends it.
+        try? capture.start()
         let chunks = capture.beginRecording()
         let request = SpeechSessionRequest(
             sessionID: id, language: language, preferredEngine: settings.speechPin)
@@ -316,13 +322,22 @@ struct TryItCleanup {
         outcome = next
     }
 
-    /// Stops the meter and the cap and ends the recording, which flushes the last chunk and ends the stream.
+    /// Stops the meter and the cap and finishes the recording through now (add-capture-hub D7): the stream ends
+    /// once it holds the audio up to this instant, so the last word is kept.
     private func endCapture() {
         meterTask?.cancel()
         meterTask = nil
         capTask?.cancel()
         capTask = nil
-        recordingCapture?.endRecording()
+        if let capture = recordingCapture {
+            let release = mach_absolute_time()
+            let recording = recordings
+            Task { [weak self] in
+                // A recording begun since then already ended this one (a client's new reader ends its old one).
+                if let self, self.recordings != recording { return }
+                await capture.finishRecording(through: release)
+            }
+        }
         recordingCapture = nil
         held = nil
         level = MicrophoneCapture.floor

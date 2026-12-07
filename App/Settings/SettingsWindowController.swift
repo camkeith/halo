@@ -17,6 +17,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var settings: DictationSettings
         var cleanup: CleanupSettings
         var alwaysOn: AlwaysOnSettings
+        /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
+        var history: HistorySettingsModel
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -477,8 +479,9 @@ private struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
+        let history = sources.history
         PrivacySettingsView(
-            state: PrivacyPaneBuilder.state(sources.report()),
+            state: PrivacyPaneBuilder.state(sources.report(), history: history.state),
             actions: PrivacySettingsActions(
                 openPermission: { id in
                     switch id {
@@ -495,7 +498,18 @@ private struct PrivacyHost: View {
                         for spec in ModelRegistry.all { await coordinator?.remove(spec.id) }
                     }
                 },
-                resetSettings: { sources.resetSettings() }))
+                resetSettings: { sources.resetSettings() },
+                setKeep: { id in
+                    guard let keep = DictationKeep(rawValue: id) else { return }
+                    Task { await history.setKeep(keep) }
+                },
+                setAudio: { id in
+                    guard let audio = DictationAudioKeep(rawValue: id) else { return }
+                    Task { await history.setAudio(audio) }
+                },
+                confirmHistoryChange: { history.confirm() },
+                cancelHistoryChange: { history.cancel() },
+                deleteAllDictations: { Task { await history.deleteAll() } }))
     }
 }
 
@@ -503,11 +517,14 @@ private struct AdvancedHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
+        let history = sources.history
         AdvancedSettingsView(
+            state: AdvancedSettingsViewState(showFineness: history.showFineness),
             actions: AdvancedSettingsActions(
                 showDiagnostics: { sources.showDiagnostics() },
                 copyReport: { sources.copyReport() },
-                resetSettings: { sources.resetSettings() }))
+                resetSettings: { sources.resetSettings() },
+                setShowFineness: { history.setShowFineness($0) }))
     }
 }
 

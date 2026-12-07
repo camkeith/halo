@@ -22,6 +22,8 @@ public enum IslandFault: Sendable, Equatable {
     case accessibility
     case heardNothing
     case model
+    /// Launch recovery transcribed dictations (add-dictation-history D4); shown only from rest.
+    case recovered
 }
 
 /// Trailing-wing reading. Pending and unknown draw nothing until the timer (design.md 6.1).
@@ -107,6 +109,8 @@ public enum IslandEvent: Sendable, Equatable {
     case levels
     case focusResolved(hasField: Bool)
     case focusTimedOut
+    /// Launch recovery transcribed `count` dictations (add-dictation-history D4).
+    case recovered(count: Int)
     case silence(microphone: String)
     case silenceCleared
     case hide
@@ -125,6 +129,9 @@ public struct IslandMachine: Sendable, Equatable {
     public var widened: Bool
     /// Capture kept while the hull is hidden (C25).
     public var underlying: IslandCapture
+    /// Whether a dictation is kept in Dictations now (history on and the library open), which words the no-field
+    /// announcement (add-dictation-history D13).
+    public var savesToDictations = true
 
     public init(showLatency: Bool = true, reduceMotion: Bool = false) {
         capture = .rest
@@ -244,8 +251,11 @@ public struct IslandMachine: Sendable, Equatable {
                 return current(token: .quick, announcement: said.text, destination: .field)
             }
             destination = .tray
-            let said = IslandAnnouncer.listeningNoField
+            let said = IslandAnnouncer.listeningNoField(saved: savesToDictations)
             return current(token: .quick, announcement: said.text, destination: .tray)
+        case .recovered(let count):
+            guard capture == .rest else { return current(token: .none) }
+            return enterFault(.recovered, token: .none, announcement: IslandAnnouncer.recovered(count: count).text)
         case .focusTimedOut:
             guard capture == .listening || capture == .warming else { return current(token: .none) }
             destination = .unknown
@@ -410,8 +420,16 @@ public enum IslandAnnouncer {
         IslandUtterance(text: "Listening, into \(app)")
     }
 
-    public static var listeningNoField: IslandUtterance {
-        IslandUtterance(text: "Listening, no text field, saving to Dictations")
+    /// `saved` when the dictation is kept in Dictations; otherwise its words are only copied (D13).
+    public static func listeningNoField(saved: Bool) -> IslandUtterance {
+        IslandUtterance(
+            text: saved
+                ? "Listening, no text field, saving to Dictations" : "Listening, no text field, copying instead")
+    }
+
+    /// "Recovered 1 dictation." or "Recovered 3 dictations." (add-dictation-history D4).
+    public static func recovered(count: Int) -> IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.recovered(count: count).message)
     }
 
     public static var listeningUnknown: IslandUtterance {

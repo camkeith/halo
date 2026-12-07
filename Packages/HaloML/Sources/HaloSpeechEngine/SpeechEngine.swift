@@ -71,7 +71,8 @@ public actor SpeechEngine {
 
     /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
     /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
-    /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32).
+    /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32); history sessions use
+    /// `AneScheduler.historyPass` (add-dictation-history D9).
     public func beginSession(
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil
@@ -87,8 +88,13 @@ public actor SpeechEngine {
         )
         if let runner = runners[engine] {
             let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
-            let jobKind: AneJobKind = kind == .alwaysOn ? .alwaysOnLive : .dictationFinal
-            let rewarmPriority: TaskPriority = kind == .alwaysOn ? .utility : .userInitiated
+            let jobKind: AneJobKind =
+                switch kind {
+                case .dictation: .dictationFinal
+                case .alwaysOn: .alwaysOnLive
+                case .history: .historyPass
+                }
+            let rewarmPriority: TaskPriority = kind == .dictation ? .userInitiated : .utility
             let session = DictationSession(
                 runner: runner, scheduler: scheduler, engine: engine, language: language, jobKind: jobKind,
                 rewarm: {

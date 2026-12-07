@@ -164,6 +164,49 @@ import Testing
         #expect(after.max == 1)
     }
 
+    /// Opens `first`, then `second`, sends each one chunk, and finishes both: a new session of one kind never
+    /// cancels the open session of the other.
+    private func bothFinish(first: SpeechSessionKind, second: SpeechSessionKind) async throws {
+        let firstID = UUID()
+        let secondID = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: firstID, language: .en, kind: first))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: secondID, language: .en, kind: second))
+        let chunk = [Float](repeating: 0.5, count: 1_600)
+        await client.appendAudio(sessionID: firstID, samples: chunk)
+        await client.appendAudio(sessionID: secondID, samples: chunk)
+        let firstText = try await client.finishSession(sessionID: firstID, kind: first)
+        let secondText = try await client.finishSession(sessionID: secondID, kind: second)
+        #expect(firstText.text == Self.fakeText(chunk))
+        #expect(secondText.text == Self.fakeText(chunk))
+        #expect(firstText.engine == .ultra)
+        #expect(secondText.engine == .ultra)
+    }
+
+    @Test func dictationBeginLeavesTheHistorySessionOpen() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .history, second: .dictation)
+    }
+
+    @Test func historyBeginLeavesTheDictationSessionOpen() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .dictation, second: .history)
+    }
+
+    @Test func secondHistoryBeginCancelsTheFirstHistorySession() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let first = UUID()
+        let second = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: first, language: .en, kind: .history))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: second, language: .en, kind: .history))
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: first, kind: .history)
+        }
+        await client.cancelSession(sessionID: second)
+    }
+
     @Test func emptyAppleSessionReturnsEmptyTextWithoutFinishing() async throws {
         defer { tearDown() }
         let (id, engine) = try await begin(.ja)

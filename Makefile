@@ -88,7 +88,7 @@ test:
 	echo "signing: $${identity:-ad hoc}"; \
 	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
 	set -x; rm -rf build/Test.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=8 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
 		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 # Same suite as `make test`, with ThreadSanitizer (add-notch-island task 4.3).
@@ -97,7 +97,7 @@ test-tsan:
 	echo "signing: $${identity:-ad hoc}"; \
 	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
 	set -x; rm -rf build/TestTSan.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 )xcodebuild test $(XCODEBUILD_FLAGS) -enableThreadSanitizer YES \
+	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=8 )xcodebuild test $(XCODEBUILD_FLAGS) -enableThreadSanitizer YES \
 		-resultBundlePath build/TestTSan.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
 		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 

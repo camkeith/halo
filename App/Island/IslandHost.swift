@@ -71,15 +71,29 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 /// reaches. Meetings and always-on stay on the floating bar (D17).
 @MainActor final class IslandHost {
     private struct Notice {
+        enum Effect {
+            case dismiss
+            case paste
+            /// The main window on Dictations, selecting the dictation (add-dictation-history D13).
+            case open(String?)
+        }
+
         var kind: NoticeKind
         var title: String
         var action: String
-        var pastes: Bool
+        var effect: Effect
     }
 
     private let dictation: DictationController
     private let settings: DictationSettings
     private let bar: FloatingBarController
+    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
+    private let keepsDictations: @MainActor () -> Bool
+    private let openDictations: @MainActor (String?) -> Void
+    /// Whether the current no-field notice's dictation was saved, read when the notice appears.
+    private var noFieldSaved = false
+    /// The recovered notice's count and the dictation its Open selects (D4).
+    private var recovered: (count: Int, id: String)?
     private var machine = IslandMachine()
     private var hover = HoverGate()
     private var strike = StrikeDirector()
@@ -118,10 +132,25 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var lastMeterTick: TimeInterval?
     private var observers: [NSObjectProtocol] = []
 
-    init(dictation: DictationController, settings: DictationSettings, bar: FloatingBarController) {
+    init(
+        dictation: DictationController, settings: DictationSettings, bar: FloatingBarController,
+        keepsDictations: @escaping @MainActor () -> Bool = { false },
+        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+    ) {
         self.dictation = dictation
         self.settings = settings
         self.bar = bar
+        self.keepsDictations = keepsDictations
+        self.openDictations = openDictations
+    }
+
+    /// Shows the recovered notice once, from rest only (D4); the machine ignores it during a dictation.
+    func showRecovered(count: Int, newestID: String) {
+        recovered = (count, newestID)
+        post(machine.handle(.recovered(count: count)))
+        guard machine.capture == .fault(.recovered) else { return }
+        armNotice()
+        refresh()
     }
 
     /// Builds the three panels. Nothing is ordered front until the island is the surface and there is something to draw.
@@ -362,6 +391,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             post(machine.handle(.nothingHeard))
         case .copiedInstead(.noTextField, _):
             guard machine.capture != .fault(.noField) else { return }
+            noFieldSaved = keepsDictations()
             post(machine.handle(.noTextField))
         case .copiedInstead(.couldNotType, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
@@ -496,18 +526,28 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let app = machine.appName ?? "the app"
         switch fault {
         case .couldNotType:
-            return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", pastes: true)
-        case .noField: return Notice(kind: .noField, title: "No text field.", action: "Paste", pastes: true)
+            return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
+        case .noField:
+            let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
+            let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
+            return Notice(
+                kind: .noField, title: copy.title, action: copy.action,
+                effect: noFieldSaved ? .open(session) : .paste)
         case .transcriptionFailed:
-            return Notice(kind: .transcriptionFailed, title: "Couldn't transcribe.", action: "OK", pastes: false)
-        case .microphone: return Notice(kind: .microphone, title: "Microphone unavailable", action: "OK", pastes: false)
+            return Notice(kind: .transcriptionFailed, title: "Couldn't transcribe.", action: "OK", effect: .dismiss)
+        case .microphone:
+            return Notice(kind: .microphone, title: "Microphone unavailable", action: "OK", effect: .dismiss)
         case .accessibility:
-            return Notice(kind: .accessibility, title: "Halo can't type into apps yet", action: "OK", pastes: false)
+            return Notice(kind: .accessibility, title: "Halo can't type into apps yet", action: "OK", effect: .dismiss)
         case .heardNothing:
-            return Notice(kind: .heardNothing, title: "Halo heard nothing.", action: "OK", pastes: false)
+            return Notice(kind: .heardNothing, title: "Halo heard nothing.", action: "OK", effect: .dismiss)
         case .model:
             return Notice(
-                kind: .transcriptionFailed, title: "The speech model isn't ready yet.", action: "OK", pastes: false)
+                kind: .transcriptionFailed, title: "The speech model isn't ready yet.", action: "OK", effect: .dismiss)
+        case .recovered:
+            return Notice(
+                kind: .noField, title: FloatingBarNotice.recovered(count: recovered?.count ?? 1).message,
+                action: "Open", effect: .open(recovered?.id))
         }
     }
 
@@ -731,6 +771,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
             if let focus = self.dictation.hotkeyFocus {
                 let field = focus.hasTextField && !focus.isSecure
+                self.machine.savesToDictations = self.keepsDictations()
+                self.noFieldSaved = self.machine.savesToDictations
                 self.post(self.machine.handle(.focusResolved(hasField: field)))
             } else {
                 self.post(self.machine.handle(.focusTimedOut))
@@ -846,7 +888,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case "insert": dictation.stop()
         case "cancel": dictation.cancelFromMenu()
         case "notice":
-            if currentNotice()?.pastes == true { dictation.pasteLast() }
+            switch currentNotice()?.effect {
+            case .paste: dictation.pasteLast()
+            case .open(let id): openDictations(id)
+            case .dismiss, nil: break
+            }
             dismissNotice()
         default: break
         }

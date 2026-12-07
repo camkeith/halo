@@ -19,7 +19,8 @@
         /// Cleanup section, add-dictation-cleanup D10).
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
-            scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled
+            scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
+            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -35,8 +36,8 @@
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
             let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
-            let privacy = PrivacySettingsView(state: privacyState, actions: PrivacySettingsActions())
-            let advanced = AdvancedSettingsView(actions: AdvancedSettingsActions())
+            let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
+            let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
@@ -85,8 +86,25 @@
         static func advancedWindow() -> NSWindow { paneWindow(5) }
         static func aboutWindow() -> NSWindow { paneWindow(6) }
 
-        private static func paneWindow(_ index: Int) -> NSWindow {
-            let window = SettingsFixtures.window(dictation)
+        /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
+        static func privacyHistoryWindow() -> NSWindow {
+            var state = privacyState
+            state.history = PrivacySettingsViewState.History(
+                keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
+                audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
+            return paneWindow(4, privacy: state)
+        }
+
+        /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
+        static func advancedFinenessWindow() -> NSWindow {
+            paneWindow(5, advanced: AdvancedSettingsViewState(showFineness: false))
+        }
+
+        private static func paneWindow(
+            _ index: Int, privacy: PrivacySettingsViewState? = nil,
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+        ) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }

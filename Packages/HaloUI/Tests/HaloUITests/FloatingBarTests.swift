@@ -141,11 +141,42 @@ import Testing
         #expect(generic.detail == nil)
         #expect(FloatingBarNotice.microphoneUnavailable.message == "Microphone unavailable.")
         #expect(FloatingBarNotice.transcriptionFailed.status == .problem)
-        #expect(FloatingBarNotice.noTextField.status == .info)
+        #expect(FloatingBarNotice.noTextField(saved: true).status == .info)
         let notice = FloatingBarReducer.step(model, input(.failed(.microphoneUnavailable), level: -80, at: t0))
         #expect(notice.kind == .notice(.microphoneUnavailable))
         #expect(notice.size == CGSize(width: 320, height: 56))
         #expect(notice.accessibilityLabel == "Microphone unavailable.")
+    }
+
+    /// add-dictation-history D13: the no-field notice says where the words went, and offers Open only when the
+    /// dictation was kept.
+    @Test func noTextFieldNamesWhereTheWordsWent() {
+        let saved = FloatingBarNotice.noTextField(saved: true)
+        #expect(saved.message == "No text field. Saved to Dictations.")
+        #expect(saved.actionTitle == "Open")
+        #expect(saved.status == .info)
+        let copied = FloatingBarNotice.noTextField(saved: false)
+        #expect(copied.message == "No text field. Copied instead.")
+        #expect(copied.actionTitle == nil)
+        #expect(FloatingBarNotice.microphoneUnavailable.actionTitle == nil)
+        let model = FloatingBarReducer.step(.hidden, input(.failed(saved), level: -80, at: t0))
+        #expect(model.kind == .notice(saved))
+        #expect(model.accessibilityLabel == "No text field. Saved to Dictations.")
+    }
+
+    /// add-dictation-history D4: launch recovery's one notice, singular and plural, with Open.
+    @Test func recoveredNoticeCountsAndOpens() {
+        let one = FloatingBarNotice.recovered(count: 1)
+        #expect(one.message == "Recovered 1 dictation.")
+        #expect(one.actionTitle == "Open")
+        #expect(one.status == .info)
+        let three = FloatingBarNotice.recovered(count: 3)
+        #expect(three.message == "Recovered 3 dictations.")
+        #expect(three.actionTitle == "Open")
+        #expect(three.detail == nil)
+        for notice in [one, three, .noTextField(saved: true), .noTextField(saved: false)] {
+            #expect(!notice.message.contains("\u{2014}"))
+        }
     }
 
     @Test func hideLastsUntilTheNextSession() {

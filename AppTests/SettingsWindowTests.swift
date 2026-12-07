@@ -28,6 +28,7 @@ import Testing
             settings: SettingsFixtures.settings(),
             cleanup: SettingsFixtures.cleanup(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
+            history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },

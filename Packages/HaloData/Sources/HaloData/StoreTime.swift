@@ -2,6 +2,8 @@ import Foundation
 
 enum StoreTime {
     static let retentionSeconds: TimeInterval = 30 * 86_400
+    /// `expires_at` for a dictation kept forever. The column is `NOT NULL`.
+    static let forever = "9999-12-31T23:59:59Z"
 
     static func string(from date: Date) -> String {
         formatter().string(from: date)
