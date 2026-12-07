@@ -2,19 +2,20 @@ import SwiftUI
 
 /// The detail column before there is anything to show: a scrolling, top-leading detail whose `ground`
 /// runs under the floating sidebar and the toolbar, while the text stays inside the safe area.
-/// The title is Archivo and the sentence is SF Pro. Never centered. One optional action (DESIGN.md "Empty states
-/// use ... one action"); without `actionTitle` there is no button.
+/// The title is Archivo and the sentence is SF Pro (omitted when empty), then at most one action (DESIGN.md "Empty
+/// states use an Archivo 24 headline, one SF Pro sentence that states a fact, and one action"); without
+/// `actionTitle` there is no button. Never centered.
 public struct EmptyStateView: View {
     private let title: String
     private let sentence: String
     private let actionTitle: String?
-    private let action: (() -> Void)?
+    private let action: (@MainActor () -> Void)?
 
     public init(
         title: String = "Nothing here yet",
         sentence: String = "Dictations and meetings you record on this Mac appear here.",
         actionTitle: String? = nil,
-        action: (() -> Void)? = nil
+        action: (@MainActor () -> Void)? = nil
     ) {
         self.title = title
         self.sentence = sentence
@@ -34,7 +35,7 @@ public struct EmptyStateView: View {
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 if let actionTitle, let action {
-                    Button(actionTitle, action: action)
+                    Button(actionTitle) { action() }
                         .buttonStyle(HaloButtonStyle(.secondary))
                         .padding(.top, HaloTokens.Spacing.sm)
                 }

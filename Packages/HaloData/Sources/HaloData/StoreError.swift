@@ -12,6 +12,9 @@ public enum StoreError: Error, Equatable, Sendable {
     case invalidPath
     case notOpen
     case invalidJournal
+    case invalidFolder
+    case invalidTag
+    case tagExists
 
     var reason: String {
         switch self {
@@ -27,6 +30,9 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
         case .invalidJournal: "invalidJournal"
+        case .invalidFolder: "invalidFolder"
+        case .invalidTag: "invalidTag"
+        case .tagExists: "tagExists"
         }
     }
 }

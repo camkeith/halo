@@ -1,0 +1,194 @@
+import Foundation
+
+/// A key chord as an `NSMenuItem` stores it: the key equivalent (lower case for letters) and the modifiers.
+public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
+    public struct Modifiers: OptionSet, Hashable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+
+        public static let control = Modifiers(rawValue: 1 << 0)
+        public static let option = Modifiers(rawValue: 1 << 1)
+        public static let shift = Modifiers(rawValue: 1 << 2)
+        public static let command = Modifiers(rawValue: 1 << 3)
+    }
+
+    /// AppKit's key equivalents for the keys that are not characters.
+    public static let deleteKey = "\u{8}"
+    public static let upArrow = "\u{F700}"
+    public static let downArrow = "\u{F701}"
+    public static let leftArrow = "\u{F702}"
+    public static let rightArrow = "\u{F703}"
+    public static let returnKey = "\r"
+    public static let escape = "\u{1B}"
+    public static let space = " "
+
+    public let key: String
+    public let modifiers: Modifiers
+
+    public init(_ key: String, _ modifiers: Modifiers) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    /// As menus draw it: "⌘1", "⌥⌘1", "⇧⌘F", "⌃⌘G", "⌘⌫".
+    public var display: String {
+        var text = ""
+        if modifiers.contains(.control) { text += "⌃" }
+        if modifiers.contains(.option) { text += "⌥" }
+        if modifiers.contains(.shift) { text += "⇧" }
+        if modifiers.contains(.command) { text += "⌘" }
+        let names: [String: String] = [
+            Self.deleteKey: "⌫", Self.upArrow: "↑", Self.downArrow: "↓", Self.leftArrow: "←", Self.rightArrow: "→",
+            Self.returnKey: "↩", Self.escape: "⎋", Self.space: "Space",
+        ]
+        return text + (names[key] ?? key.uppercased())
+    }
+
+    public var description: String { display }
+}
+
+/// One row of the shortcut table (design.md D14).
+public struct ShortcutEntry: Equatable, Sendable {
+    public enum Status: Sendable, Equatable {
+        /// This build binds it in a menu or a view.
+        case bound
+        /// A planned change owns it.
+        case reserved
+        /// AppKit or macOS owns it (the standard menu items).
+        case system
+        /// A Halo global hotkey default, which takes the chord before any menu item sees it.
+        case global
+    }
+
+    public enum Scope: Sendable, Equatable {
+        /// A menu key equivalent; the collision test walks the menu for these.
+        case menu
+        /// Handled inside a view (rows, the calendar grid, the overlay); never a menu item.
+        case view
+    }
+
+    public let chord: KeyChord
+    public let meaning: String
+    public let owner: String
+    public let status: Status
+    public let scope: Scope
+}
+
+/// Every in-app chord and every Halo global hotkey default, with status and owner (D14). One table drives the
+/// menus, the palette hints, the collision test and the dictation recorder's refusal.
+public enum LibraryShortcuts {
+    static let owner = "add-library-views"
+
+    public static let commandPalette = KeyChord("k", .command)
+    public static let searchLibrary = KeyChord("f", [.shift, .command])
+    public static let back = KeyChord("[", .command)
+    public static let openQuickly = KeyChord("o", .command)
+    public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
+    public static let copy = KeyChord("c", .command)
+    public static let settings = KeyChord(",", .command)
+
+    /// Command-1 to Command-9.
+    public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
+
+    /// Option-Command-1 to Option-Command-5.
+    public static func viewMode(_ mode: LibraryViewMode) -> KeyChord {
+        KeyChord(String(mode.menuDigit), [.option, .command])
+    }
+
+    /// The table for a build with `registry`. Digits and note commands are bound only when their section shows.
+    public static func table(registry: LibrarySectionRegistry) -> [ShortcutEntry] {
+        var rows: [ShortcutEntry] = []
+        func add(
+            _ chord: KeyChord, _ meaning: String, _ owner: String, _ status: ShortcutEntry.Status,
+            _ scope: ShortcutEntry.Scope = .menu
+        ) {
+            rows.append(ShortcutEntry(chord: chord, meaning: meaning, owner: owner, status: status, scope: scope))
+        }
+
+        for digit in 1...9 {
+            if let section = registry.section(forDigit: digit) {
+                add(Self.section(digit: digit), section.title, owner, .bound)
+            } else {
+                add(Self.section(digit: digit), "Sidebar sections", owner, .reserved)
+            }
+        }
+        for mode in LibraryViewMode.allCases {
+            switch mode {
+            case .timeline, .list, .calendar: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .board: add(Self.viewMode(mode), "View as Board", "add-meeting-notes", .reserved)
+            case .graph: add(Self.viewMode(mode), "View as Graph", "add-graph-view", .reserved)
+            }
+        }
+        add(searchLibrary, "Search Library", owner, .bound)
+        add(commandPalette, "Command Palette", owner, .bound)
+        add(back, "Back", owner, .bound)
+        add(copy, "Copy", owner, .bound)
+        let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
+        add(openQuickly, "Open Quickly", owner, notes)
+        add(moveToTrash, "Move to Trash", owner, notes)
+
+        // The standard items the main menu already has.
+        add(KeyChord("s", [.control, .command]), "Show Sidebar", "macOS", .system)
+        add(KeyChord("f", [.control, .command]), "Enter Full Screen", "macOS", .system)
+        add(settings, "Settings", "macOS", .system)
+        add(KeyChord("q", .command), "Quit Halo", "macOS", .system)
+        add(KeyChord("h", .command), "Hide Halo", "macOS", .system)
+        add(KeyChord("h", [.option, .command]), "Hide Others", "macOS", .system)
+        add(KeyChord("w", .command), "Close", "macOS", .system)
+        add(KeyChord("m", .command), "Minimize", "macOS", .system)
+        add(KeyChord("z", .command), "Undo", "macOS", .system)
+        add(KeyChord("z", [.shift, .command]), "Redo", "macOS", .system)
+        add(KeyChord("x", .command), "Cut", "macOS", .system)
+        add(KeyChord("v", .command), "Paste", "macOS", .system)
+        add(KeyChord("a", .command), "Select All", "macOS", .system)
+
+        // Halo's global hotkey defaults (HaloPlatform `DictationShortcuts.defaultChords` for add-dictation).
+        add(KeyChord(KeyChord.space, [.control, .shift]), "Pause or Resume Dictation", "add-dictation", .global)
+        add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
+        add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
+        add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+
+        // Reserved by planned changes (synthesis 5.5).
+        add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
+        add(KeyChord(KeyChord.leftArrow, .command), "Previous Period", "add-time-views", .reserved)
+        add(KeyChord(KeyChord.rightArrow, .command), "Next Period", "add-time-views", .reserved)
+        add(KeyChord("+", .command), "Zoom In", "add-time-views", .reserved)
+        add(KeyChord("-", .command), "Zoom Out", "add-time-views", .reserved)
+        add(KeyChord("t", [.control, .command]), "Show Timeline Strip", "add-time-views", .reserved)
+        add(KeyChord("i", [.option, .command]), "Show Inspector", "add-notes-editor", .reserved)
+        add(KeyChord("n", .command), "New Note", "add-notes-editor", .reserved)
+        add(KeyChord("t", .command), "Today Note", "add-notes-editor", .reserved)
+        // The menu item is add-notes-editor's. Until then a list handles ⌘F itself and focuses the toolbar search
+        // (D14); an item view never does, so Find in Note can take the chord there.
+        add(KeyChord("f", .command), "Find in Note", "add-notes-editor", .reserved)
+        add(KeyChord("s", [.option, .command]), "Save Version", "add-notes-editor", .reserved)
+        add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)
+        add(KeyChord("p", [.option, .command]), "Pause or Resume Recording", "add-meeting-capture", .reserved)
+        add(KeyChord("b", [.option, .command]), "Bookmark Moment", "add-meeting-capture", .reserved)
+        add(KeyChord("1", .control), "Notes Tab", "add-meeting-notes", .reserved)
+        add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
+        add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
+        add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
+        add(KeyChord("j", .command), "Ask", "add-agent", .reserved)
+
+        // Keys handled inside views, never menu items.
+        add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)
+        add(KeyChord(KeyChord.downArrow, []), "Next Row", owner, .bound, .view)
+        add(KeyChord(KeyChord.leftArrow, []), "Previous Day", owner, .bound, .view)
+        add(KeyChord(KeyChord.rightArrow, []), "Next Day", owner, .bound, .view)
+        add(KeyChord(KeyChord.returnKey, []), "Open", owner, .bound, .view)
+        add(KeyChord(KeyChord.escape, []), "Close the Palette", owner, .bound, .view)
+        add(KeyChord(KeyChord.space, []), "Quick Look", owner, .reserved, .view)
+        return rows
+    }
+
+    /// The menu chords Halo binds or reserves, with their meanings, for the dictation recorder's refusal (D14).
+    public static func inAppChords(registry: LibrarySectionRegistry) -> [KeyChord: String] {
+        var chords: [KeyChord: String] = [:]
+        for row in table(registry: registry)
+        where row.scope == .menu && (row.status == .bound || row.status == .reserved) {
+            chords[row.chord] = row.meaning
+        }
+        return chords
+    }
+}
