@@ -50,8 +50,9 @@ public protocol PasteboardWriting: AnyObject {
     /// returns the `changeCount` right after the write.
     func writePromise(_ text: String) -> Int
     /// Writes the text as a plain string; with `markers`, current host only and marked like
-    /// the promise (clipboard-only), without them as a normal copy. Returns the `changeCount`.
-    func writePlain(_ text: String, markers: Bool) -> Int
+    /// the promise (clipboard-only), without them as a normal copy. With `dictated`, the item
+    /// also carries this launch's `DictationPasteMarker`. Returns the `changeCount`.
+    func writePlain(_ text: String, markers: Bool, dictated: Bool) -> Int
     /// Puts a snapshot's items back.
     func restore(_ snapshot: ClipboardSnapshot)
 }
@@ -68,12 +69,17 @@ public final class PasteboardWriter: PasteboardWriting {
 
     private let pasteboard: any PasteboardStore
     private let sourceBundleID: String
+    private let marker: DictationPasteMarker
     /// The current promise's provider. Kept here because the item does not own it.
     private var provider: PromiseProvider?
 
-    public init(pasteboard: any PasteboardStore = NSPasteboard.general, sourceBundleID: String) {
+    public init(
+        pasteboard: any PasteboardStore = NSPasteboard.general, sourceBundleID: String,
+        marker: DictationPasteMarker = .current
+    ) {
         self.pasteboard = pasteboard
         self.sourceBundleID = sourceBundleID
+        self.marker = marker
     }
 
     public var changeCount: Int { pasteboard.changeCount }
@@ -88,10 +94,11 @@ public final class PasteboardWriter: PasteboardWriting {
         return write(item, currentHostOnly: true)
     }
 
-    public func writePlain(_ text: String, markers: Bool) -> Int {
+    public func writePlain(_ text: String, markers: Bool, dictated: Bool) -> Int {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
         item.setString(text, forType: .string)
+        if dictated { item.setString(marker.token, forType: DictationPasteMarker.type) }
         return write(item, currentHostOnly: markers)
     }
 

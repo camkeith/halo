@@ -3,15 +3,9 @@ import HaloCore
 import HaloNotes
 import os
 
-/// An in-process text target for Halo's own dictation (design D8). HaloPlatform declares
-/// the public protocol in task 12.1; until then HaloUI keeps the same requirement here.
-@MainActor protocol OwnTextTarget: AnyObject {
-    func insert(_ text: String)
-}
-
 /// The one text view for notes (design D5): TextKit 2 only, plain Markdown kept byte for
 /// byte, private by default, every character carrying its provenance (`.haloTaint`).
-public final class HaloTextView: NSTextView, OwnTextTarget {
+public final class HaloTextView: NSTextView {
     /// The action name of a dictation insert, so Edit shows "Undo Dictation".
     public static let dictationActionName = "Dictation"
     public static let foreignTextHelp = "Text you didn't write in Halo"
@@ -209,6 +203,8 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
     }
 
     /// Halo's own dictation, inserted in process as first-party text and one Undo (design D8).
+    /// It meets HaloPlatform's `OwnTextTarget` requirement; the App declares the conformance,
+    /// because HaloUI does not depend on HaloPlatform.
     /// While the view is read-only (a Halo write is in progress) the text waits and is
     /// inserted at the caret once the view is editable again; it is never dropped.
     public func insert(_ text: String) {

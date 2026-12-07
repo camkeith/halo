@@ -480,13 +480,14 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
-    /// (D9). Does nothing when none is stored.
+    /// (D9), or into Halo's own focused text view in process (add-notes-editor D8). Does nothing when none is stored.
     public func pasteLast() {
         guard let text = lastTranscript?.text, let app = frontmost() else { return }
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            if inserter.insertInProcess(text) != nil { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
             _ = await inserter.insert(text, into: target)
@@ -964,6 +965,14 @@ public struct InputEnvironment: Sendable, Equatable {
                     outcome = .cancelled
                 } else if let holding {
                     outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                } else if let inserted = inserter.insertInProcess(words) {
+                    // Halo's own focused text view (add-notes-editor D8): before the target read, the
+                    // control-scope check, the focus-change rule and the planner.
+                    session.snapshot?.cancel()
+                    session.appName = frontmost()?.name
+                    landed(session, outcome: inserted.outcome)
+                    insertion = inserted
+                    outcome = inserted.outcome
                 } else if let app = frontmost() ?? start?.app {
                     let now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)

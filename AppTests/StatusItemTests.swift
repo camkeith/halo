@@ -201,17 +201,18 @@ import Testing
                 Content.make(dictation, now: Self.now).notice
                     == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
             let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
-            #expect(FloatingBarStateMap.inputKind(state, saved: keep) == .failed(.noTextField(saved: keep)))
+            let savedTo: NoFieldDestinations = keep ? .dictations : []
+            #expect(FloatingBarStateMap.inputKind(state, savedTo: savedTo) == .failed(.noTextField(savedTo: savedTo)))
         }
     }
 
     @Test func openRequestsTheSessionOrTheNewestRecovered() {
         let session = UUID()
         #expect(
-            FloatingBarStateMap.openID(for: .noTextField(saved: true), lastSession: session, recoveredID: nil)
+            FloatingBarStateMap.openID(for: .noTextField(savedTo: .dictations), lastSession: session, recoveredID: nil)
                 == session.uuidString.lowercased())
         #expect(
-            FloatingBarStateMap.openID(for: .noTextField(saved: false), lastSession: session, recoveredID: nil) == nil)
+            FloatingBarStateMap.openID(for: .noTextField(savedTo: []), lastSession: session, recoveredID: nil) == nil)
         #expect(
             FloatingBarStateMap.openID(for: .recovered(count: 2), lastSession: session, recoveredID: "newest")
                 == "newest")

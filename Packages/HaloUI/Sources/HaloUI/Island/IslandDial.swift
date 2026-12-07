@@ -217,10 +217,10 @@ public enum NoticeKind: String, Sendable, Equatable, CaseIterable {
 
     public var showsGold: Bool { false }
 
-    /// The no-field notice's words and action (add-dictation-history D13), the bar's copy: Open when the dictation
-    /// was saved to Dictations, Paste when its words were only copied.
-    public static func noFieldNotice(saved: Bool) -> (title: String, action: String) {
-        (FloatingBarNotice.noTextField(saved: saved).message, saved ? "Open" : "Paste")
+    /// The no-field notice's words and action (add-dictation-history D13, add-notes-editor D17), the bar's copy: Open
+    /// when the words were saved to Dictations or Today, Paste when they were only copied.
+    public static func noFieldNotice(savedTo: NoFieldDestinations) -> (title: String, action: String) {
+        (FloatingBarNotice.noTextField(savedTo: savedTo).message, savedTo.isEmpty ? "Paste" : "Open")
     }
 }
 

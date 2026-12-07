@@ -4,7 +4,7 @@ import Testing
 
 /// A uniquely named pasteboard (never `.general`) that records the options of every write.
 @MainActor
-private final class RecordingPasteboard: PasteboardStore {
+final class RecordingPasteboard: PasteboardStore {
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-test-\(UUID().uuidString)"))
     var options: [NSPasteboard.ContentsOptions] = []
     var clears = 0
@@ -53,7 +53,7 @@ struct PasteboardClientTests {
         let store = RecordingPasteboard()
         defer { store.release() }
         let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "io.github.camkeith.halo.dev")
-        _ = writer.writePlain("words", markers: true)
+        _ = writer.writePlain("words", markers: true, dictated: false)
         #expect(store.options == [.currentHostOnly])
         let item = try #require(store.pasteboard.pasteboardItems?.first)
         for type in Self.markers + [.string] { #expect(item.types.contains(type)) }
@@ -64,7 +64,7 @@ struct PasteboardClientTests {
         let store = RecordingPasteboard()
         defer { store.release() }
         let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "io.github.camkeith.halo.dev")
-        _ = writer.writePlain("words", markers: false)
+        _ = writer.writePlain("words", markers: false, dictated: false)
         #expect(store.options.isEmpty)
         #expect(store.clears == 1)
         let item = try #require(store.pasteboard.pasteboardItems?.first)

@@ -93,6 +93,11 @@ public final class TextInserter {
     private let inputMode: @MainActor () -> Bool
     private let osVersion: OperatingSystemVersion
 
+    /// Halo's own focused text view, when there is one (add-notes-editor D8). Consulted first,
+    /// before the control-scope check, the planner, any AX call and any pasteboard write; the
+    /// App sets it. Returns nil by default.
+    public var ownTarget: @MainActor () -> (any OwnTextTarget)? = { nil }
+
     public init(
         accessibility: any AccessibilityClient,
         pasteboard: any PasteboardWriting,
@@ -148,6 +153,13 @@ public final class TextInserter {
         onLanded: (DictationOutcome) -> Void = { _ in },
         proceed: @escaping @Sendable () -> Bool = { true }
     ) async -> InsertionResult {
+        if let own = ownTarget() {
+            snapshot?.cancel()
+            guard proceed() else { return InsertionResult(route: .inProcess, appClass: .native, outcome: .cancelled) }
+            let result = insertInProcess(text, into: own)
+            onLanded(result.outcome)
+            return result
+        }
         let currentScope = scope()
         let route = InsertionPlanner.route(
             target: target.plannerTarget,
@@ -165,6 +177,21 @@ public final class TextInserter {
         return result
     }
 
+    /// Gives `text` to `ownTarget` when it returns a view: inserted, route `inProcess`, with no
+    /// scope check, AX call or pasteboard write. Nil when Halo has no focused text view of its own.
+    public func insertInProcess(_ text: String) -> InsertionResult? {
+        ownTarget().map { insertInProcess(text, into: $0) }
+    }
+
+    private func insertInProcess(_ text: String, into target: any OwnTextTarget) -> InsertionResult {
+        target.insert(text)
+        var result = InsertionResult(route: .inProcess, appClass: .native, outcome: .inserted(.verified))
+        result.verify = .verified
+        result.dispatchedAt = clock.now
+        result.verifiedAt = result.dispatchedAt
+        return result
+    }
+
     /// Starts the session's clipboard snapshot on the snapshotter's queue when the clipboard policy lets Halo read
     /// it (D7, D8); nil when it does not, so a macOS 27 Ask policy never sees a read.
     public func beginSnapshot() -> PendingSnapshot? {
@@ -174,9 +201,10 @@ public final class TextInserter {
         return snapshotter.start()
     }
 
-    /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy.
+    /// Copy Last Transcript (D9): a normal string with no nspasteboard markers, because the user
+    /// chose to copy, carrying the launch's dictated marker (add-notes-editor D8).
     public func copy(_ text: String) {
-        _ = pasteboard.writePlain(text, markers: false)
+        _ = pasteboard.writePlain(text, markers: false, dictated: true)
     }
 
     // MARK: Routes
@@ -251,6 +279,9 @@ public final class TextInserter {
             }
             settle(verify, &result)
             return (result, PlannedRestore(allowed: allowed, snapshot: saved, written: written))
+        case .inProcess:
+            // Never planned: `insertInProcess` runs before the planner.
+            break
         case .typing:
             let token = target.element?.token
             let before = await readBefore(token)
@@ -296,7 +327,8 @@ public final class TextInserter {
     }
 
     private func copyInstead(_ text: String, reason: CopyReason, appName: String?, _ result: inout InsertionResult) {
-        _ = pasteboard.writePlain(text, markers: true)
+        // Only a dictation with no text field is marked as dictated (add-notes-editor D8).
+        _ = pasteboard.writePlain(text, markers: true, dictated: reason == .noTextField)
         result.restore = .kept
         result.outcome = .failed(.copiedInstead(reason, appName: appName))
     }

@@ -41,7 +41,7 @@
             case .notice:
                 return FloatingBarModel(kind: .notice(.copiedInstead(appName: "Notes")))
             case .savedToDictations:
-                return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
+                return FloatingBarModel(kind: .notice(.noTextField(savedTo: .dictations)))
             case .recovered:
                 return FloatingBarModel(kind: .notice(.recovered(count: 2)))
             }

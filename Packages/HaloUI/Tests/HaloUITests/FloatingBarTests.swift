@@ -141,7 +141,7 @@ import Testing
         #expect(generic.detail == nil)
         #expect(FloatingBarNotice.microphoneUnavailable.message == "Microphone unavailable.")
         #expect(FloatingBarNotice.transcriptionFailed.status == .problem)
-        #expect(FloatingBarNotice.noTextField(saved: true).status == .info)
+        #expect(FloatingBarNotice.noTextField(savedTo: .dictations).status == .info)
         let notice = FloatingBarReducer.step(model, input(.failed(.microphoneUnavailable), level: -80, at: t0))
         #expect(notice.kind == .notice(.microphoneUnavailable))
         #expect(notice.size == CGSize(width: 320, height: 56))
@@ -151,11 +151,11 @@ import Testing
     /// add-dictation-history D13: the no-field notice says where the words went, and offers Open only when the
     /// dictation was kept.
     @Test func noTextFieldNamesWhereTheWordsWent() {
-        let saved = FloatingBarNotice.noTextField(saved: true)
+        let saved = FloatingBarNotice.noTextField(savedTo: .dictations)
         #expect(saved.message == "No text field. Saved to Dictations.")
         #expect(saved.actionTitle == "Open")
         #expect(saved.status == .info)
-        let copied = FloatingBarNotice.noTextField(saved: false)
+        let copied = FloatingBarNotice.noTextField(savedTo: [])
         #expect(copied.message == "No text field. Copied instead.")
         #expect(copied.actionTitle == nil)
         #expect(FloatingBarNotice.microphoneUnavailable.actionTitle == nil)
@@ -174,7 +174,7 @@ import Testing
         #expect(three.message == "Recovered 3 dictations.")
         #expect(three.actionTitle == "Open")
         #expect(three.detail == nil)
-        for notice in [one, three, .noTextField(saved: true), .noTextField(saved: false)] {
+        for notice in [one, three, .noTextField(savedTo: .dictations), .noTextField(savedTo: [])] {
             #expect(!notice.message.contains("\u{2014}"))
         }
     }

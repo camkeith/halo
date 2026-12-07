@@ -84,7 +84,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 let outcome = dictation.lastOutcome
             {
                 content.notice = notice(
-                    outcome, keptCancel: dictation.transcript?.cancelled == true, saved: dictation.keepsDictations)
+                    outcome, keptCancel: dictation.transcript?.cancelled == true,
+                    savedTo: dictation.keepsDictations ? .dictations : [])
             }
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID
@@ -95,11 +96,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         /// The notice for a failure, or for a cancel that kept its transcript (D14); nil for the rest.
-        static func notice(_ outcome: DictationOutcome, keptCancel: Bool, saved: Bool = false) -> String? {
+        static func notice(
+            _ outcome: DictationOutcome, keptCancel: Bool, savedTo: NoFieldDestinations = []
+        ) -> String? {
             switch outcome {
             case .inserted, .discarded: nil
             case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
-            case .failed(.copiedInstead(.noTextField, _)): FloatingBarNotice.noTextField(saved: saved).message
+            case .failed(.copiedInstead(.noTextField, _)): FloatingBarNotice.noTextField(savedTo: savedTo).message
             case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
             case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
             case .failed(.notInserted(.pausedTooLong, _)):

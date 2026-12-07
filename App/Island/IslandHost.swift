@@ -90,8 +90,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
     private let keepsDictations: @MainActor () -> Bool
     private let openDictations: @MainActor (String?) -> Void
-    /// Whether the current no-field notice's dictation was saved, read when the notice appears.
-    private var noFieldSaved = false
+    /// Where the current no-field notice's words were saved (D17), read when the notice appears.
+    private var noFieldSavedTo: NoFieldDestinations = []
     /// The recovered notice's count and the dictation its Open selects (D4).
     private var recovered: (count: Int, id: String)?
     private var machine = IslandMachine()
@@ -391,7 +391,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             post(machine.handle(.nothingHeard))
         case .copiedInstead(.noTextField, _):
             guard machine.capture != .fault(.noField) else { return }
-            noFieldSaved = keepsDictations()
+            noFieldSavedTo = keepsDictations() ? .dictations : []
             post(machine.handle(.noTextField))
         case .copiedInstead(.couldNotType, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
@@ -528,11 +528,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .couldNotType:
             return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
         case .noField:
-            let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
+            let copy = NoticeKind.noFieldNotice(savedTo: noFieldSavedTo)
             let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
             return Notice(
                 kind: .noField, title: copy.title, action: copy.action,
-                effect: noFieldSaved ? .open(session) : .paste)
+                effect: noFieldSavedTo.isEmpty ? .paste : .open(session))
         case .transcriptionFailed:
             return Notice(kind: .transcriptionFailed, title: "Couldn't transcribe.", action: "OK", effect: .dismiss)
         case .microphone:
@@ -772,7 +772,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             if let focus = self.dictation.hotkeyFocus {
                 let field = focus.hasTextField && !focus.isSecure
                 self.machine.savesToDictations = self.keepsDictations()
-                self.noFieldSaved = self.machine.savesToDictations
+                self.noFieldSavedTo = self.machine.savesToDictations ? .dictations : []
                 self.post(self.machine.handle(.focusResolved(hasField: field)))
             } else {
                 self.post(self.machine.handle(.focusTimedOut))

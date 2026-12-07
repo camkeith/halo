@@ -41,12 +41,23 @@ public enum FloatingBarKind: Equatable, Sendable {
     case notice(FloatingBarNotice)
 }
 
+/// Where a dictation with no text field was kept besides the clipboard (add-notes-editor D17): Dictations when
+/// history is on and the library is open, Today when "Also add to Today" is on and the library is writable.
+public struct NoFieldDestinations: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let dictations = NoFieldDestinations(rawValue: 1 << 0)
+    public static let today = NoFieldDestinations(rawValue: 1 << 1)
+}
+
 /// A notice the bar can show: a dictation failure (`nothingHeard` is not a notice), or the launch's recovered
 /// dictations (add-dictation-history D4, D13).
 public enum FloatingBarNotice: Equatable, Sendable {
     case copiedInstead(appName: String?)
-    /// `saved` when the dictation is kept in Dictations (history on and the library open).
-    case noTextField(saved: Bool)
+    /// Says where the words went; empty when they were only copied.
+    case noTextField(savedTo: NoFieldDestinations)
     /// Launch recovery transcribed `count` dictations.
     case recovered(count: Int)
     case focusChanged
@@ -65,8 +76,13 @@ public enum FloatingBarNotice: Equatable, Sendable {
             } else {
                 "Copied. Press \u{2318}V to paste."
             }
-        case .noTextField(let saved):
-            saved ? "No text field. Saved to Dictations." : "No text field. Copied instead."
+        case .noTextField(let savedTo):
+            switch (savedTo.contains(.dictations), savedTo.contains(.today)) {
+            case (true, true): "No text field. Saved to Dictations and Today."
+            case (false, true): "No text field. Saved to Today."
+            case (true, false): "No text field. Saved to Dictations."
+            case (false, false): "No text field. Copied instead."
+            }
         case .recovered(let count):
             count == 1 ? "Recovered 1 dictation." : "Recovered \(count) dictations."
         case .focusChanged:
@@ -96,10 +112,10 @@ public enum FloatingBarNotice: Equatable, Sendable {
         }
     }
 
-    /// "Open" when the notice leads to Dictations; nil for the rest.
+    /// "Open" when the notice leads to where the words were saved (the Today note or Dictations); nil for the rest.
     public var actionTitle: String? {
         switch self {
-        case .noTextField(let saved): saved ? "Open" : nil
+        case .noTextField(let savedTo): savedTo.isEmpty ? nil : "Open"
         case .recovered: "Open"
         default: nil
         }

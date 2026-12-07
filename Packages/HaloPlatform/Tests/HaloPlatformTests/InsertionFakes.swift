@@ -224,7 +224,7 @@ final class FakePasteboard: PasteboardWriting {
 
     func writePromise(_ text: String) -> Int { write(.promise(text)) }
 
-    func writePlain(_ text: String, markers: Bool) -> Int { write(.plain(text)) }
+    func writePlain(_ text: String, markers: Bool, dictated: Bool) -> Int { write(.plain(text)) }
 
     func restore(_ snapshot: ClipboardSnapshot) {
         let now = world.clock.now

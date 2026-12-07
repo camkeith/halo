@@ -7,8 +7,9 @@ import SwiftUI
 
 /// Maps `DictationState` onto the bar. HaloUI does not import HaloPlatform, so the cases live here.
 enum FloatingBarStateMap {
-    /// `saved` is whether a dictation is kept in Dictations now (add-dictation-history D13).
-    static func inputKind(_ state: DictationState, saved: Bool = false) -> FloatingBarInput.Kind {
+    /// `savedTo` is where a dictation with no text field is kept now (add-dictation-history D13, add-notes-editor
+    /// D17).
+    static func inputKind(_ state: DictationState, savedTo: NoFieldDestinations = []) -> FloatingBarInput.Kind {
         switch state {
         case .idle:
             .idle
@@ -21,7 +22,7 @@ enum FloatingBarStateMap {
         case .inserted:
             .inserted
         case .failed(let failure):
-            if let notice = notice(failure, saved: saved) { .failed(notice) } else { .idle }
+            if let notice = notice(failure, savedTo: savedTo) { .failed(notice) } else { .idle }
         }
     }
 
@@ -34,10 +35,10 @@ enum FloatingBarStateMap {
         }
     }
 
-    static func notice(_ failure: DictationFailure, saved: Bool = false) -> FloatingBarNotice? {
+    static func notice(_ failure: DictationFailure, savedTo: NoFieldDestinations = []) -> FloatingBarNotice? {
         switch failure {
         case .copiedInstead(.noTextField, _):
-            .noTextField(saved: saved)
+            .noTextField(savedTo: savedTo)
         case .copiedInstead(_, let appName):
             .copiedInstead(appName: appName)
         case .notInserted(.focusChanged, _):
@@ -63,7 +64,7 @@ enum FloatingBarStateMap {
     /// newest recovered dictation. Nil when the notice has no Open.
     static func openID(for notice: FloatingBarNotice, lastSession: UUID?, recoveredID: String?) -> String? {
         switch notice {
-        case .noTextField(saved: true): lastSession.map(DictationHistory.key)
+        case .noTextField(let savedTo) where savedTo.contains(.dictations): lastSession.map(DictationHistory.key)
         case .recovered: recoveredID
         default: nil
         }
@@ -161,7 +162,7 @@ enum FloatingBarStateMap {
         if case .idle = state {} else { ownNotice = nil }
         let kind: FloatingBarInput.Kind =
             if let ownNotice { .failed(ownNotice.notice) } else {
-                FloatingBarStateMap.inputKind(state, saved: keepsDictations())
+                FloatingBarStateMap.inputKind(state, savedTo: keepsDictations() ? .dictations : [])
             }
         let input = FloatingBarInput(
             kind: kind,

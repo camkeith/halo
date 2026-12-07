@@ -443,6 +443,9 @@ final class DictationRig {
     private(set) var handledEvents = 0
     var inputs = InputEnvironment(defaultInput: DictationRig.builtIn, devices: [builtIn, usb], lidClosed: false)
     private var tick: UInt64 = 1_000_000
+    /// Reads of the control scope by the controller and the inserter.
+    private(set) var scopeReads = 0
+    private(set) var inserter: TextInserter!
     private(set) var controller: DictationController!
 
     init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
@@ -451,9 +454,9 @@ final class DictationRig {
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
-        let inserter = TextInserter(
+        inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
+            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in readScope() },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
         controller = DictationController(
@@ -471,7 +474,7 @@ final class DictationRig {
                 transcriber: speech.transcriber,
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [unowned self] in scope },
+                scope: { [unowned self] in readScope() },
                 trusted: { _ in true },
                 frontmost: { [unowned self] in frontmost },
                 isActive: { [unowned self] in
@@ -490,6 +493,11 @@ final class DictationRig {
     }
 
     var state: DictationState { controller.state }
+
+    private func readScope() -> ControlScope {
+        scopeReads += 1
+        return scope
+    }
 
     /// The machine ticks of the next key event.
     var nextTick: UInt64 { tick + 1_000 }

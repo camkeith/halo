@@ -91,7 +91,7 @@ enum IslandFixtures {
                     == (keep
                         ? "Listening, no text field, saving to Dictations"
                         : "Listening, no text field, copying instead"))
-            let notice = NoticeKind.noFieldNotice(saved: keep)
+            let notice = NoticeKind.noFieldNotice(savedTo: keep ? .dictations : [])
             #expect(notice.title == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
             #expect(notice.action == (keep ? "Open" : "Paste"))
             #expect((notice.action == "Open") == keep)

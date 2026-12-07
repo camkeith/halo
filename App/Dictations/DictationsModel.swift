@@ -384,7 +384,7 @@ extension LocalStore: DictationsStore {}
             text = try? await store?.dictation(id: id)?.shownText
         }
         guard let text, !text.isEmpty else { return }
-        _ = pasteboard.writePlain(text, markers: false)
+        _ = pasteboard.writePlain(text, markers: false, dictated: false)
         copiedID = id
         environment.announce(DictationsCopy.copied)
         Task { [weak self] in
