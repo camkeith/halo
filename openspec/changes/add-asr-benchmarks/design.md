@@ -249,3 +249,16 @@ Plan review of 2026-12-07 (scope, platform, verification and product lenses). Ev
 ## Records
 
 (Filled by tasks: pin re-checks, golden generation, every bench run with its Mac, power and load, experiment results, and deferrals.)
+
+### Pin re-check (task 1.1)
+
+2026-12-07, 20:39 UTC, Apple M4 Max, 48 GB, macOS 26.1 (25B78), on battery power; `vm.loadavg` 115.35 135.87 173.86. Every pin stays as written.
+
+- 2026-12-07 Open ASR Leaderboard normalizer: `4ac5ee1c` is still `main`'s head (committed 2026-12-07 14:24 UTC); `normalizer/normalizer.py` last changed in `00d9d831` (2026-11-18) and `english_abbreviations.py` in `dfd99741` (2026-08-04), both before the pin. At the pin the raw files hash to the D6 values (`49110dd1...`, `52997cc9...`, `LICENSE` `5ee13882...`). No newer commit to note.
+- 2026-12-07 kaldialign: PyPI latest is still 0.12.0 (2026-06-15); the annotated tag `v0.12.0` (`136a7b36`) points at commit `06ac40f03c3d368932adf8536965a088d54189b1`, as pinned.
+- 2026-12-07 regex: PyPI latest is 2026.12.6 (2026-12-06); 2026.12.2 (2026-12-02) is also newer than the pin, and both are under 7 days old, so 2026.11.30 (2026-11-30) stays the newest release at least 7 days old. Pin kept.
+- 2026-12-07 pyarrow: PyPI latest is still 26.0.1 (2026-11-03). Pin kept.
+- 2026-12-07 huggingface_hub: PyPI latest is 2.6.0 (2026-12-04), under 7 days old; 2.5.0 (2026-11-26) stays. Pin kept.
+- 2026-12-07 uv: 0.11.2 (Homebrew) on this Mac, unchanged.
+- 2026-12-07 Datasets (Hub API `sha`): `hf-audio/open-asr-leaderboard` `de79e57adf9983993bcc72586d7313460825f5eb` (not gated); `ArtificialAnalysis/Earnings22-Cleaned-AA-chunked` `27f7d0056d593231974a752ce03c1e965da69b3f` (apache-2.0); `ArtificialAnalysis/Earnings22-Cleaned-AA` `5999936ee3d8d3cde160e3c65a8cc6ff5b7c5276` (apache-2.0); `VoiceArena/MonsoonASR-Open-ASR-leaderboard-en-IN` `bc1da7b42ef6e2853123c97bf6d22067e4802d11` (cc-by-4.0). All equal the D2 pins; none is gated.
+- 2026-12-07 Leaderboard snapshot: the Space's revision is still `b06be8cc4f1bed41cdb6122e266a4a05afcf67dc`, and its `init.py` newest entry is "07-12-2026", version 1.18.1.
