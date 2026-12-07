@@ -19,12 +19,13 @@ import Testing
         let policy = AXReaderPolicy()
         let start = ContinuousClock.now
         let result = await policy.read(pid: 7) { () -> String? in
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
             return "late"
         }
         #expect(result == .unknown)
+        // The 100 ms deadline answers long before the 2 s perform; the 1 s bound leaves CI room.
         let elapsed = start.duration(to: ContinuousClock.now)
-        #expect(elapsed < .milliseconds(200))
+        #expect(elapsed < .seconds(1))
     }
 
     @Test func secondReadWhileFirstIsOutstandingIsUnknown() async {

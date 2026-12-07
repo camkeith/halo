@@ -189,6 +189,26 @@ final class FakeMicrophone: MicrophoneCapturing {
         recording = nil
     }
 
+    /// The host time of each `finishRecording(through:)` call, in order.
+    private(set) var finishedThrough: [UInt64] = []
+    /// When set, `finishRecording(through:)` waits for `releaseFinish()` before it ends the stream.
+    var holdFinish = false
+    private var heldFinishes: [CheckedContinuation<Void, Never>] = []
+
+    /// Records the instant and ends the stream, at once unless `holdFinish` is set.
+    func finishRecording(through hostTime: UInt64) async {
+        finishedThrough.append(hostTime)
+        if holdFinish { await withCheckedContinuation { heldFinishes.append($0) } }
+        endRecording()
+    }
+
+    /// Lets every held finish end its stream.
+    func releaseFinish() {
+        holdFinish = false
+        for continuation in heldFinishes { continuation.resume() }
+        heldFinishes = []
+    }
+
     func emit(_ event: MicrophoneCaptureEvent) {
         running = false
         eventContinuation.yield(event)
@@ -431,8 +451,7 @@ final class DictationRig {
                 voiceOverRunning: { false },
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
-                timebase: timebase,
-                captureTail: .zero))
+                timebase: timebase))
     }
 
     isolated deinit {

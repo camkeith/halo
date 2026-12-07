@@ -124,4 +124,12 @@ report legalCopies "$(
     done
 )"
 
+# 13. No installTap (add-capture-hub D3, D11): tap buffers are 100 to 400 ms, so only the legacy
+#     MicrophoneCapture.swift (the paired baseline) may call installTap or installAudioTap.
+report noInstallTap "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./Packages/HaloPlatform/Sources/HaloPlatform/MicrophoneCapture.swift -print0 \
+        | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
+)"
+
 exit $failed
