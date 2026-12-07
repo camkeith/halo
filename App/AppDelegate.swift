@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    /// Proves each installed model runs on this Mac (add-model-self-test D1); nil for a test host and a snapshot run.
+    private var selfTests: ModelSelfTests?
+    /// The checks' quiet gate over the dictation signals (add-model-self-test D7).
+    private var quietGate: SignalsQuietGate?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -108,6 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
         let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
         dictation = wiring
+        // After the coordinator and the speech client; started after the launch `refresh()` below (D6, D7).
+        let quiet = SignalsQuietGate(signals: wiring.controller.signals())
+        quietGate = quiet
+        let selfTests = ModelSelfTests(
+            installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
+            quiet: quiet.gate, speechPin: { [settings = wiring.settings] in settings.speechPin })
+        self.selfTests = selfTests
         if let retry {
             makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
         }
@@ -120,13 +131,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mainWindow:
             showMainWindow()
         case .onboarding:
-            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
+            let onboarding = makeOnboarding(
+                monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
             onboarding.show()
         }
         updateStatusItem()
 
         Task {
             await coordinator.refresh()
+            selfTests.start()
             // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
             // resuming from the bytes kept in staging (D8). A model the user removed stays out.
             if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
@@ -383,7 +396,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The onboarding window and its model; Open Halo on Complete closes it and opens the main window (D12).
     private func makeOnboarding(
-        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
+        monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, selfTests: ModelSelfTests,
+        dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
         let hub = dictation.hub
@@ -391,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
-            prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
+            selfTests: selfTests, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
@@ -565,9 +579,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         progress.completed = false
         progress.skipped = []
         progress.step = .welcome
-        guard let healthMonitor, let onboardingInstalls, let speechClient, let dictation else { return }
+        guard let healthMonitor, let onboardingInstalls, let speechClient, let selfTests, let dictation else { return }
         makeOnboarding(
-            monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, dictation: dictation
+            monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, selfTests: selfTests,
+            dictation: dictation
         ).show()
     }
 

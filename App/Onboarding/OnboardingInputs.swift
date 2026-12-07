@@ -41,6 +41,8 @@ struct OnboardingInputs: Equatable {
     /// The chosen device's last known name, for the missing-device line.
     var microphoneName: String?
     var ledger: [LedgerRow] = []
+    /// The engine dictation uses in place of a failed speech model, by model id (add-model-self-test D8, D9).
+    var routedAround: [String: String] = [:]
     /// Tier defaults among the models the registry can download. Empty hides the recommendation line.
     var recommendedIDs: Set<String> = []
     /// False when `hw.memsize` could not be read.
@@ -239,7 +241,8 @@ extension OnboardingModel {
             case .copied: CompletionRow(name: "Any app", value: "Copied, not typed", kind: .status(.info))
             case nil: CompletionRow(name: "Any app", value: "Not tried", kind: .status(.info))
             }
-        return [microphone, typing, fnKey] + inputs.ledger.map(\.completionRow) + [fastest].compactMap { $0 }
+        return [microphone, typing, fnKey]
+            + inputs.ledger.map { $0.completionRow(routedTo: inputs.routedAround[$0.id]) } + [fastest].compactMap { $0 }
             + [anywhere]
     }
 }

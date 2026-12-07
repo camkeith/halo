@@ -281,7 +281,8 @@ import Testing
         let harness = Harness()
         harness.conditions.status = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
         harness.conditions.wait = WaitReason.from(
-            ultra: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: .loading)
+            readiness: .downloading(completedBytes: 1, totalBytes: 2), consent: true, engine: "Parakeet Ultra",
+            check: nil)
         #expect(harness.session.phase == .waitingForModel(.downloading))
         harness.session.toggle()
         #expect(harness.capture.recordings == 0)

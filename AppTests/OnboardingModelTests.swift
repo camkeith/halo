@@ -135,8 +135,11 @@ import Testing
     }
 
     /// Records each install's start and end; with `holdUltra`, Parakeet Ultra's install waits for `releaseUltra`.
-    @MainActor @Observable final class FakeInstaller: ModelInstalling {
+    @MainActor @Observable final class FakeInstaller: ModelInstalling, SelfTestInstalls {
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+        /// Bumped when an install ends, as `ResourceCoordinator` does when its install sets `.ready`; tests set the
+        /// readiness themselves.
+        var installCompletions: [ModelSpec.ID: Int] = [:]
         var installed: [ModelSpec.ID] = []
         var log: [String] = []
         /// A removal reports a file-system failure instead of deleting the model.
@@ -149,11 +152,13 @@ import Testing
             log.append("start \(id)")
             guard holdUltra, id == ModelRegistry.parakeetUltra.id else {
                 log.append("end \(id)")
+                installCompletions[id, default: 0] += 1
                 return nil
             }
             return Task {
                 await withCheckedContinuation { self.gate = $0 }
                 self.log.append("end \(id)")
+                self.installCompletions[id, default: 0] += 1
             }
         }
 
@@ -319,6 +324,7 @@ import Testing
         let noteFolder = FileManager.default.temporaryDirectory.appending(path: "OnboardingModelTests-\(UUID())")
         let world = World()
         let monitor: HealthMonitor
+        let selfTests: ModelSelfTests
         let model: OnboardingModel
 
         init(
@@ -327,6 +333,8 @@ import Testing
             prepare: @escaping @Sendable () async throws -> SpeechServiceStatus = {
                 throw SpeechServiceError.sessionNotFound
             },
+            transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence },
+            makeSample: @escaping @MainActor () async throws -> [Float] = { [Float](repeating: 0.1, count: 16_000) },
             testClock: TestClock? = nil,
             meterInterval: Duration = .milliseconds(10),
             captureError: (any Error)? = nil,
@@ -354,15 +362,51 @@ import Testing
             let capture = capture
             let world = world
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
+            let pinSettings = self.settings
+            selfTests = ModelSelfTests(
+                installs: installer, service: Self.selfTestService(prepare: prepare, transcript: transcript),
+                store: ModelSelfTestStore(defaults: defaults, osBuild: "25B78", appBuild: "1"), quiet: .alwaysOpen(),
+                speechPin: { pinSettings.speechPin }, makeSample: makeSample,
+                clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock())
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
-                makeCapture: { capture }, installs: installs, prepare: prepare, transcriber: speech.transcriber,
+                makeCapture: { capture }, installs: installs, selfTests: selfTests, transcriber: speech.transcriber,
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
                 advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval,
                 memoryBytes: 16 * HardwareModelTiers.gibibyte)
+            selfTests.start()
             model.windowDidShow()
+        }
+
+        /// The speech service as the checks use it: `prepare` and the status read answer `prepare`; a session
+        /// transcribes the check's sentence (or `transcript` when set) and cleanup keeps every word.
+        static func selfTestService(
+            prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+            transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence }
+        ) -> SelfTestService {
+            let engines = Mutex<[UUID: SpeechEngineID]>([:])
+            return SelfTestService(
+                prepare: prepare, status: prepare,
+                begin: { request in
+                    let engine = request.preferredEngine ?? .ultra
+                    engines.withLock { $0[request.sessionID] = engine }
+                    return engine
+                },
+                append: { _, _ in },
+                finish: { id in
+                    let engine = engines.withLock { $0[id] } ?? .ultra
+                    return Transcript(
+                        text: transcript(engine), engine: engine, language: .en, mode: .batch,
+                        audioMilliseconds: 1_000, decodeMilliseconds: 40)
+                },
+                cancel: { _ in },
+                cleanup: { _ in
+                    CleanupModelReply(
+                        text: "So this is a quick check that cleanup works on this computer, you know.", failure: nil,
+                        modelMilliseconds: 50)
+                })
         }
 
         func cleanUp() {
@@ -577,7 +621,7 @@ import Testing
                 ultra: .ready(URL(filePath: "/models/ultra")),
                 s1: .ready(URL(filePath: "/models/s1")),
             ],
-            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) })
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [], cleanup: .ready) })
         defer { harness.cleanUp() }
         harness.model.actions.downloadModels()
         let ultraReady = LedgerRow.Phase.ready(hallmark: LedgerRow.hallmark(for: ModelRegistry.parakeetUltra))
@@ -662,7 +706,7 @@ import Testing
     }
 
     /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try
-    /// Again polls the engine again once the reinstall is ready.
+    /// Again checks the model again once the reinstall is ready (add-model-self-test D6).
     @Test func removingUltraDoesNotStickOnLoading() async {
         let ultra = ModelRegistry.parakeetUltra.id
         let url = URL(filePath: "/models/ultra")
@@ -721,9 +765,14 @@ import Testing
             readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
             prepare: { SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: []) }, testClock: clock)
         defer { harness.cleanUp() }
-        // The poll asked once and sleeps on the test clock; the row reads loading until the timeout.
+        // The poll asked once and sleeps on the test clock; the row reads checking (the service loads Ultra, the
+        // first model in its load order) until the timeout.
         #expect(await eventually { clock.sleepers > 0 })
-        #expect(harness.model.state.ledger.first?.phase == .checkQueued)
+        #expect(
+            await eventually {
+                if case .checking? = harness.model.state.ledger.first?.phase { return true }
+                return false
+            })
         clock.advance(by: .seconds(181))
         let failed = LedgerRow.Phase.checkFailed(
             message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
@@ -879,6 +928,132 @@ import Testing
         harness.model.actions.perform(.tryAgain, asPrimary: true)
         #expect(harness.installer.installed.last == ultra)
         #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
+    }
+
+    // MARK: The routed engine's check (add-model-self-test D9)
+
+    static let ultraID = ModelRegistry.parakeetUltra.id
+    static let v2ID = ModelRegistry.parakeetV2.id
+    static let installedModel = ModelReadiness.ready(URL(filePath: "/nonexistent"))
+
+    /// Holds every sample until `release`, so a check stays in its run.
+    @MainActor final class SampleGate {
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var open = false
+
+        func make() async -> [Float] {
+            if !open { await withCheckedContinuation { waiters.append($0) } }
+            return [Float](repeating: 0.1, count: 16_000)
+        }
+
+        func release() {
+            open = true
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+    }
+
+    /// The engine reads ready in the service, but Try it does not record until its check passed on this Mac.
+    @Test("try it waits while the routed engine checks") func tryItWaitsWhileTheRoutedEngineChecks() async {
+        let gate = SampleGate()
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
+            makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                if case .checking? = harness.selfTests.checks[Self.ultraID] { return true }
+                return false
+            })
+        #expect(harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet Ultra")))
+        harness.model.actions.toggleRecording()
+        #expect(harness.speech.requests.isEmpty)
+        gate.release()
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Parakeet Ultra failed its check and Parakeet v2 passed: Try it records with v2, and says so while v2 checks.
+    @Test("try it names the routed engine") func tryItNamesTheRoutedEngine() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: []) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch))
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .parakeetV2)
+        harness.model.actions.cancelRecording()
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        guard case .checkFailed(let message, nil, nil)? = row?.phase else {
+            Issue.record("Ultra's row is not a failed check: \(String(describing: row?.phase))")
+            return
+        }
+        #expect(
+            message.hasPrefix("Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · "))
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Parakeet TDT v2" })
+    }
+
+    /// Ultra failed, no v2, and Apple Speech has English: Try it's primary is the fallback, and Check Again stays.
+    @Test("try it offers the fallback as primary action") func tryItOffersTheFallbackAsPrimaryAction() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        let failed = TryPhase.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .didNotPass))
+        #expect(await eventually { harness.model.state.tryPhase == failed })
+        let state = harness.model.state
+        #expect(state.primaryButton == .useFallback)
+        #expect(state.primaryTitle == "Use Apple Speech")
+        #expect(state.secondaryButtons == [.skip, .checkAgain])
+        #expect(state.tryFallback?.id == Self.ultraID)
+    }
+
+    /// Pressing the fallback checks Apple Speech; once it passes, Try it records with it.
+    @Test("try it becomes ready when the route-around engine passed") func tryItReadyAfterRouteAround() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) },
+            transcript: { $0 == .ultra ? "hello there" : ModelSelfTestSample.sentence })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.primaryButton == .useFallback })
+        harness.model.actions.perform(.useFallback, asPrimary: true, modelID: harness.model.state.tryFallback?.id)
+        #expect(await eventually { harness.selfTests.checks[ModelSelfTestStore.appleSpeechID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+    }
+
+    /// Check Again on Try it and on the ledger runs the check again, which passes this time.
+    @Test("check again calls checkAgain") func checkAgainChecksAgain() async {
+        let passes = Mutex(false)
+        let prepares = Mutex(0)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                return SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [])
+            },
+            transcript: { _ in passes.withLock { $0 } ? ModelSelfTestSample.sentence : "hello there" })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch) })
+        #expect(harness.model.state.primaryButton == .checkAgain)
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        #expect(row?.control == .checkAgain)
+        let before = prepares.withLock { $0 }
+        harness.model.actions.perform(.checkAgain, asPrimary: true)
+        #expect(await eventually { prepares.withLock { $0 } > before })
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.transcriptMismatch) })
+        passes.withLock { $0 = true }
+        harness.model.actions.checkModelAgain(Self.ultraID)
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.selfTests.checks[Self.ultraID]?.isPassed == true)
     }
 
     // MARK: Language and suspension (add-dictation D12, task 11.3)

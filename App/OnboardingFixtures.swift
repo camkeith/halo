@@ -66,8 +66,11 @@
         static let s1Mini = ModelRegistry.s1MiniQ4KM
         static let storeFolder = URL(filePath: "/Models")
 
-        static func row(_ spec: ModelSpec, _ readiness: ModelReadiness?, consent: Bool = true) -> LedgerRow {
-            LedgerRow.make(spec: spec, readiness: readiness, consent: consent, meter: nil, engine: .ready)
+        static func row(
+            _ spec: ModelSpec, _ readiness: ModelReadiness?, consent: Bool = true,
+            check: ModelCheckPhase? = .passed(milliseconds: nil, engine: nil)
+        ) -> LedgerRow {
+            LedgerRow.make(spec: spec, readiness: readiness, consent: consent, meter: nil, check: check)
         }
 
         /// A download at a fixed 38.2 MB/s, with the time left that rate gives.
@@ -84,11 +87,11 @@
         static var ultraDownloading: LedgerRow { downloadingRow(ultra, completed: 412_300_000) }
 
         static var ultraLoading: LedgerRow {
-            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .loading)
+            row(ultra, .ready(storeFolder), check: .queued)
         }
 
         static var ultraEngineFailed: LedgerRow {
-            LedgerRow.make(spec: ultra, readiness: .ready(storeFolder), consent: true, meter: nil, engine: .failed)
+            row(ultra, .ready(storeFolder), check: .failed(.loadFailed))
         }
 
         static var ultraDownloadFailed: LedgerRow {

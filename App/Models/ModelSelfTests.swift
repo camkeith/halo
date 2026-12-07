@@ -33,6 +33,21 @@ enum ModelCheckPhase: Equatable, Sendable {
     }
 }
 
+/// The way around a failed speech model (add-model-self-test D8, D9), for its ledger row and Settings row.
+enum CheckRoute: Equatable, Sendable {
+    case none
+    /// The user chose this engine in Settings, so dictation still uses it.
+    case pinned
+    /// Dictation routes around it to `engine`, whose check passed in `seconds` (nil when nothing was measured).
+    case routed(engine: SpeechEngineID, seconds: Double?)
+    /// The fallback's check runs since `since`; nil while it waits for its turn.
+    case fallbackChecking(engine: SpeechEngineID, since: Date?)
+    /// The fallback button: "Use Parakeet v2" or "Use Apple Speech".
+    case offer(SpeechEngineID)
+    /// The next engine in routing order failed its check too.
+    case alsoFailed(SpeechEngineID)
+}
+
 /// The store's readiness and install completions as `ResourceCoordinator` publishes them; tests pass a fake.
 @MainActor protocol SelfTestInstalls: AnyObject {
     var readiness: [ModelSpec.ID: ModelReadiness] { get }
@@ -141,8 +156,8 @@ struct SelfTestService: Sendable {
     @ObservationIgnored private var loading: [String: LoadWait] = [:]
     @ObservationIgnored private var runnable: Set<String> = []
     @ObservationIgnored private var running: Run?
-    /// The fallback the user chose runs before anything else (D9).
-    @ObservationIgnored private var priority: String?
+    /// The fallback the user chose runs before anything else (D9); observed, so the ledger's fallback row follows.
+    private var priority: String?
     @ObservationIgnored private var seenInstalls: [String: Int] = [:]
     @ObservationIgnored private var deferredLogged: Set<String> = []
     @ObservationIgnored private var poll: Task<Void, Never>?
@@ -214,6 +229,15 @@ struct SelfTestService: Sendable {
         enqueue(id, reason: .retry)
     }
 
+    /// One status read, for Try it's languages and engines (D1); it starts no load. The poll also publishes it.
+    func refreshStatus() {
+        let status = service.status
+        Task { [weak self] in
+            guard let answer = try? await status() else { return }
+            self?.speechStatus = answer
+        }
+    }
+
     /// The fallback button for a failed speech model: checks the offered engine first (D9).
     func useFallback(for id: String) {
         guard let engine = fallback(for: id) else { return }
@@ -257,6 +281,34 @@ struct SelfTestService: Sendable {
             return .appleSpeech
         }
         return nil
+    }
+
+    /// What a failed speech model's row says about the way around it (D8, D9); `.none` for a model that did not
+    /// fail its check, and for S1-mini.
+    func route(for id: String, pin: SpeechEngineID?) -> CheckRoute {
+        guard checks[id]?.isFailed == true, case .speech(let failed)? = Self.subject(for: id),
+            let index = Self.speechOrder.firstIndex(of: failed)
+        else { return .none }
+        if pin == failed { return .pinned }
+        if let routed = preferredEngine(pin: nil), routed != failed,
+            case .passed(let milliseconds, _)? = checks[Self.modelID(for: routed)]
+        {
+            return .routed(engine: routed, seconds: milliseconds.map { Double($0) / 1000 })
+        }
+        if let engine = fallback(for: id) {
+            let target = Self.modelID(for: engine)
+            switch checks[target] {
+            case .checking(let since)?: return .fallbackChecking(engine: engine, since: since)
+            case .queued? where priority == target || engine == .appleSpeech:
+                return .fallbackChecking(engine: engine, since: nil)
+            default: return .offer(engine)
+            }
+        }
+        if let other = Self.speechOrder[(index + 1)...].first(where: { checks[Self.modelID(for: $0)]?.isFailed == true }
+        ) {
+            return .alsoFailed(other)
+        }
+        return .none
     }
 
     // MARK: Triggers (D6)

@@ -6,9 +6,9 @@ import HaloUI
 import Observation
 
 /// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
-/// grant detection with the injected delays, the microphone proof, the model downloads and the ledger, Parakeet
-/// Ultra's engine readiness, Try it, skips and progress. Everything that touches the system is injected, so tests
-/// drive it with fakes. The view state comes from the pure `makeState`.
+/// grant detection with the injected delays, the microphone proof, the model downloads and the ledger with each
+/// model's check on this Mac (add-model-self-test D1, D8), Try it, skips and progress. Everything that touches the
+/// system is injected, so tests drive it with fakes. The view state comes from the pure `makeState`.
 @MainActor @Observable final class OnboardingModel {
     private(set) var step: OnboardingStep
     private var skipped: Set<OnboardingStep>
@@ -25,12 +25,6 @@ import Observation
     private var removedModels: Set<ModelSpec.ID> = []
     /// One rate meter per downloading model (D8).
     private var meters: [ModelSpec.ID: DownloadMeter] = [:]
-    private var ultraEngine = EngineReadiness.loading
-    /// The speech service's latest `prepare()` answer; nil until it answers.
-    private var speechStatus: SpeechServiceStatus?
-    /// A removed Parakeet Ultra was asked for again while its files were still ready. Polling waits until
-    /// readiness leaves `.ready`, so the row does not flip to loading over the copy being deleted.
-    @ObservationIgnored private var pollUltraAfterRemoval = false
     /// The local transcription test (D10); created at the end of `init` because it reads the model.
     @ObservationIgnored private(set) var tryIt: TryItSession!
     /// The Any app step (add-dictation D12); created at the end of `init` because it reads the model.
@@ -51,7 +45,12 @@ import Observation
     /// Bumped when a check changes so the plate re-reads the selection.
     private var selectionTick = 0
     private var installer: any ModelInstalling { installs.installer }
-    @ObservationIgnored private let prepare: @Sendable () async throws -> SpeechServiceStatus
+    /// The app's one model checker: each model's check, the speech status poll and the route around a failed
+    /// engine (add-model-self-test D1, D9).
+    @ObservationIgnored private let selfTests: ModelSelfTests
+    /// Reports Try it's busy changes to the checks, which wait while it records or transcribes (D7).
+    @ObservationIgnored private var tryItBusyChanges: AsyncStream<Bool>.Continuation?
+    @ObservationIgnored private var tryItWasBusy = false
     @ObservationIgnored private let dictation: OnboardingDictation
     @ObservationIgnored private let practiceNote: PracticeNote
     /// Try it stores it as the dictation language on entry when none is stored (add-dictation D12).
@@ -62,8 +61,6 @@ import Observation
     @ObservationIgnored private let staleDelay: Duration
     /// How often the meter samples the capture's level.
     @ObservationIgnored private let meterInterval: Duration
-    @ObservationIgnored private let enginePollInterval: Duration
-    @ObservationIgnored private let engineTimeout: Duration
 
     /// Time since the window first opened, for the step log (D12); nil until then.
     @ObservationIgnored private var elapsed: (() -> Duration)?
@@ -84,7 +81,6 @@ import Observation
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
-    @ObservationIgnored private var enginePoll: Task<Void, Never>?
     @ObservationIgnored private var engineReadyLogged = false
     @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// The Any app panel is up (add-dictation D12); a pane's guide replaces it.
@@ -101,7 +97,7 @@ import Observation
         guide: GuidePresenter,
         makeCapture: @escaping () -> any MicrophoneCapturing,
         installs: OnboardingInstalls,
-        prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+        selfTests: ModelSelfTests,
         transcriber: DictationTranscriber,
         dictation: OnboardingDictation,
         practiceNote: PracticeNote,
@@ -113,8 +109,6 @@ import Observation
         advanceDelay: Duration = .milliseconds(600),
         staleDelay: Duration = .seconds(3),
         meterInterval: Duration = .milliseconds(33),
-        enginePollInterval: Duration = .seconds(1),
-        engineTimeout: Duration = .seconds(180),
         memoryBytes: UInt64? = HardwareMemory.bytes,
         choice: DownloadChoice? = nil
     ) {
@@ -125,7 +119,7 @@ import Observation
         self.makeCapture = makeCapture
         self.installs = installs
         self.choice = choice ?? DownloadChoice(progress: progress, memoryBytes: memoryBytes)
-        self.prepare = prepare
+        self.selfTests = selfTests
         self.dictation = dictation
         self.practiceNote = practiceNote
         self.defaultLanguage = defaultLanguage
@@ -135,8 +129,6 @@ import Observation
         self.advanceDelay = advanceDelay
         self.staleDelay = staleDelay
         self.meterInterval = meterInterval
-        self.enginePollInterval = enginePollInterval
-        self.engineTimeout = engineTimeout
         uptime = clock.stopwatch()
         skipped = progress.skipped
         consent = progress.downloadConsent
@@ -154,12 +146,21 @@ import Observation
             settings: dictation.settings,
             cleanup: TryItCleanup(
                 settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
+            preferredEngine: { [weak selfTests, settings = dictation.settings] in
+                selfTests?.preferredEngine(pin: settings.speechPin) ?? settings.speechPin
+            },
             clock: clock)
         anywhere = AnywhereStep(
             source: dictation.source, clock: clock, now: now, ownPID: ownPID,
             hotkeyReady: { [weak monitor] in monitor?.report.hotkeyReady ?? false })
         watchReport()
         watchReadiness()
+        watchChecks()
+        let (busyChanges, busyContinuation) = AsyncStream.makeStream(of: Bool.self)
+        tryItBusyChanges = busyContinuation
+        selfTests.bindTryIt(
+            QuietGate(isHeld: { [weak self] in self?.tryIt.isBusy ?? false }, heldChanges: busyChanges))
+        watchTryItBusy()
         let center = NotificationCenter.default
         activationObservers = [
             center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
@@ -173,7 +174,8 @@ import Observation
 
     isolated deinit {
         for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
-        for task in [meterTask, eventsTask, advanceTask, staleTask, enginePoll] { task?.cancel() }
+        for task in [meterTask, eventsTask, advanceTask, staleTask] { task?.cancel() }
+        tryItBusyChanges?.finish()
         capture?.stop()
     }
 
@@ -187,7 +189,7 @@ import Observation
             tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
-            microphoneName: dictation.settings.microphoneName, ledger: ledger,
+            microphoneName: dictation.settings.microphoneName, ledger: ledger, routedAround: routedAround,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
     }
 
@@ -197,24 +199,59 @@ import Observation
         return conditions.status?.canServe(dictation.settings.language) == true ? nil : conditions.wait
     }
 
-    /// The plate's ledger, one row per model the registry can download.
+    /// The plate's ledger, one row per model the registry can download, with its check (add-model-self-test D8).
     private var ledger: [LedgerRow] {
         _ = selectionTick
+        let pin = dictation.settings.speechPin
         return ModelRegistry.all.map { spec in
             LedgerRow.make(
                 spec: spec, readiness: installer.readiness[spec.id], consent: consented(spec.id),
-                meter: meters[spec.id], engine: ultraEngine, checked: choice.contains(spec.id),
-                withheld: removedModels.contains(spec.id))
+                meter: meters[spec.id], check: selfTests.checks[spec.id],
+                route: selfTests.route(for: spec.id, pin: pin),
+                checked: choice.contains(spec.id), withheld: removedModels.contains(spec.id))
         }
     }
 
-    /// What Try it needs to record: the Microphone, an engine for the language, and the ledger's reason to wait.
+    /// The engine dictation uses in place of each failed speech model it routes around, for Complete (D8).
+    private var routedAround: [String: String] {
+        let pin = dictation.settings.speechPin
+        var names: [String: String] = [:]
+        for spec in ModelRegistry.all {
+            if let name = selfTests.route(for: spec.id, pin: pin).routedName { names[spec.id] = name }
+        }
+        return names
+    }
+
+    /// The engine Try it records with and waits on (add-model-self-test D9): the preferred engine (the pin, or the
+    /// engine routed around a failed check) when it can run on this Mac, else Parakeet Ultra.
+    private var routedEngine: SpeechEngineID {
+        switch selfTests.preferredEngine(pin: dictation.settings.speechPin) {
+        case .parakeetV2?:
+            if case .ready = installer.readiness[ModelRegistry.parakeetV2.id] { return .parakeetV2 }
+            return .ultra
+        case .appleSpeech?: return .appleSpeech
+        case .ultra?, nil: return .ultra
+        }
+    }
+
+    /// What Try it needs to record: the Microphone, an engine for the language, and the routed engine's reason to
+    /// wait. Apple Speech is no download; it is checked only as a fallback, so an unchecked Apple Speech serves.
     private var tryItConditions: TryItConditions {
-        TryItConditions(
-            microphone: monitor.report.microphone, status: speechStatus,
-            wait: WaitReason.from(
-                ultra: installer.readiness[ModelRegistry.parakeetUltra.id],
-                consent: consented(ModelRegistry.parakeetUltra.id), engine: ultraEngine))
+        let engine = routedEngine
+        let id = ModelSelfTests.modelID(for: engine)
+        let check = selfTests.checks[id]
+        let wait: WaitReason
+        let checked: Bool
+        if engine == .appleSpeech {
+            wait = WaitReason.from(engine: engine.displayName, check: check)
+            checked = check == nil || check?.isPassed == true
+        } else {
+            wait = WaitReason.from(
+                readiness: installer.readiness[id], consent: consented(id), engine: engine.displayName, check: check)
+            checked = check?.isPassed == true
+        }
+        return TryItConditions(
+            microphone: monitor.report.microphone, status: selfTests.speechStatus, wait: wait, engineChecked: checked)
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }
@@ -234,6 +271,8 @@ import Observation
             cancelRecording: { [weak self] in self?.tryIt.cancel() },
             tryAgain: { [weak self] in self?.tryAgain() },
             retryModel: { [weak self] in self?.retryModel($0) },
+            checkModelAgain: { [weak self] in self?.selfTests.checkAgain($0) },
+            useFallback: { [weak self] in self?.selfTests.useFallback(for: $0) },
             removeModel: { [weak self] in self?.removeModel($0) },
             downloadModels: { [weak self] in self?.downloadModels() },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
@@ -293,8 +332,6 @@ import Observation
         guard !ids.isEmpty else { return }
         consent = true
         progress.downloadConsent = true
-        let ultra = ModelRegistry.parakeetUltra.id
-        if ids.contains(ultra), removedModels.contains(ultra) { noteUltraWillReturn() }
         removedModels.subtract(ids)
         installs.download(ids)
     }
@@ -305,26 +342,11 @@ import Observation
     }
 
     /// Confirmed removal of a downloaded model. The files go and the row returns to not downloaded, including
-    /// while those files are still ready. Parakeet Ultra's engine poll stops without switching the row to loading.
+    /// while those files are still ready; the checks forget the model once its files are gone (D6).
     private func removeModel(_ id: ModelSpec.ID) {
         removedModels.insert(id)
         installs.skip(id)
-        if id == ModelRegistry.parakeetUltra.id {
-            enginePoll?.cancel()
-            enginePoll = nil
-        }
         Task { await installer.remove(id) }
-    }
-
-    /// The next ready copy of Parakeet Ultra should be polled. Setting `.loading` while the old files are still
-    /// ready would show "loading" until the deletion finishes, with no poll running.
-    private func noteUltraWillReturn() {
-        let ultra = ModelRegistry.parakeetUltra.id
-        if case .ready = installer.readiness[ultra] {
-            pollUltraAfterRemoval = true
-            return
-        }
-        ultraEngine = .loading
     }
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
@@ -332,20 +354,16 @@ import Observation
         consent && !removedModels.contains(id)
     }
 
-    /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
-    /// Parakeet Ultra couldn't start (D8).
+    /// Try Again on a ledger row after a store failure: the install again (D8). A failed check has Check Again.
     private func retryModel(_ id: ModelSpec.ID) {
-        if case .failed = installer.readiness[id] {
-            if removedModels.remove(id) != nil, id == ModelRegistry.parakeetUltra.id { noteUltraWillReturn() }
-            installs.unskip(id)
-            installer.install(id)
-        } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
-            pollEngine()
-        }
+        guard case .failed = installer.readiness[id] else { return }
+        removedModels.remove(id)
+        installs.unskip(id)
+        installer.install(id)
     }
 
-    /// Try it's Try Again: polls the engine again when it couldn't start, installs Parakeet Ultra again when its
-    /// download failed, else returns to ready (D10).
+    /// Try it's Try Again and Check Again: checks the routed engine again when it failed its check, installs it
+    /// again when its download failed, else returns to ready (D10, add-model-self-test D9).
     private func tryAgain() {
         let phase: TryPhase
         if step == .anywhere {
@@ -355,8 +373,8 @@ import Observation
             phase = tryIt.phase
         }
         switch phase {
-        case .waitingForModel(.engineFailed): pollEngine()
-        case .waitingForModel(.downloadFailed): retryModel(ModelRegistry.parakeetUltra.id)
+        case .waitingForModel(.engineFailed): selfTests.checkAgain(ModelSelfTests.modelID(for: routedEngine))
+        case .waitingForModel(.downloadFailed): retryModel(ModelSelfTests.modelID(for: routedEngine))
         default: tryIt.reset()
         }
     }
@@ -372,7 +390,7 @@ import Observation
         }
     }
 
-    /// Feeds each download's meter, and starts polling Parakeet Ultra's engine once its install is ready.
+    /// Feeds each download's meter.
     private func readinessChanged() {
         let readiness = installer.readiness
         let now = instant()
@@ -383,63 +401,41 @@ import Observation
                 meters[spec.id] = nil
             }
         }
-        let ultra = ModelRegistry.parakeetUltra.id
-        let ultraReady: Bool
-        if case .ready = readiness[ultra] { ultraReady = true } else { ultraReady = false }
-        if pollUltraAfterRemoval, !removedModels.contains(ultra), !ultraReady {
-            pollUltraAfterRemoval = false
-            ultraEngine = .loading
-        }
-        if ultraReady, ultraEngine == .loading, enginePoll == nil, !removedModels.contains(ultra) {
-            pollEngine()
+    }
+
+    /// Logs once when the engine Try it routes to passes its check (the engine poll lives in `ModelSelfTests`).
+    /// The observation ends after the line.
+    private func watchChecks() {
+        withObservationTracking {
+            checksChanged()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchChecks() }
         }
     }
 
-    /// Calls `prepare()` every `enginePollInterval` until Parakeet Ultra reads ready or failed, for at most
-    /// `engineTimeout`; failing or timing out shows "Parakeet Ultra couldn't start." with Try Again.
-    private func pollEngine() {
-        enginePoll?.cancel()
-        ultraEngine = .loading
-        enginePoll = Task { [weak self, clock, prepare, enginePollInterval, engineTimeout] in
-            let elapsed = clock.stopwatch()
-            while !Task.isCancelled {
-                let status = try? await prepare()
-                guard !Task.isCancelled, let self else { return }
-                if let status { speechStatus = status }
-                switch status?.engines[.ultra] {
-                case .ready?:
-                    return engineBecameReady()
-                case .failed?:
-                    return engineFailed()
-                default:
-                    if elapsed() >= engineTimeout { return engineFailed() }
-                }
-                try? await clock.sleep(for: enginePollInterval)
-            }
-        }
-    }
-
-    private func engineBecameReady() {
-        ultraEngine = .ready
-        enginePoll = nil
-        guard !engineReadyLogged else { return }
+    private func checksChanged() {
+        guard !engineReadyLogged, selfTests.checks[ModelSelfTests.modelID(for: routedEngine)]?.isPassed == true
+        else { return }
         engineReadyLogged = true
         let seconds = elapsed.map { Self.seconds($0()) } ?? 0
         HaloLog.app.notice("onboarding engine=ready at_s=\(String(format: "%.1f", seconds), privacy: .public)")
     }
 
-    private func engineFailed() {
-        ultraEngine = .failed
-        enginePoll = nil
+    /// Tells the checks each time Try it starts or stops recording or transcribing (D7).
+    private func watchTryItBusy() {
+        let busy = withObservationTracking {
+            tryIt.isBusy
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchTryItBusy() }
+        }
+        guard busy != tryItWasBusy else { return }
+        tryItWasBusy = busy
+        tryItBusyChanges?.yield(busy)
     }
 
-    /// One `prepare()` for Try it's languages, unless the engine polling is already asking.
+    /// One status read for Try it's languages; it starts no load (add-model-self-test D1).
     private func refreshSpeechStatus() {
-        guard enginePoll == nil else { return }
-        Task { [weak self, prepare] in
-            guard let status = try? await prepare() else { return }
-            self?.speechStatus = status
-        }
+        selfTests.refreshStatus()
     }
 
     // MARK: Steps
