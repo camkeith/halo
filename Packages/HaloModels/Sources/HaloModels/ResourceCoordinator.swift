@@ -15,6 +15,10 @@ public enum ModelReadiness: Sendable, Equatable {
 /// Later changes add memory budgets and service footprints to this class (D2).
 @MainActor @Observable public final class ResourceCoordinator {
     public private(set) var readiness: [ModelSpec.ID: ModelReadiness]
+    /// How many installs of each model completed as `.ready` in this process: a fresh install, a repair, or a
+    /// Re-download. `refresh()` and `verify(_:)` never change it, nor does `install(_:)` returning early for a model
+    /// that is already ready (add-model-self-test D6).
+    public private(set) var installCompletions: [ModelSpec.ID: Int] = [:]
 
     private let store: ModelStore
     private let models: [ModelSpec]
@@ -87,6 +91,7 @@ public enum ModelReadiness: Sendable, Equatable {
             installs[id] = nil
             guard self.epochs[id] == epoch else { return }
             set(outcome, for: id)
+            if case .ready = outcome { installCompletions[id, default: 0] += 1 }
         }
         installs[id] = (token, task)
         return task
