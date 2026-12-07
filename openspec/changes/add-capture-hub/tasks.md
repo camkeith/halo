@@ -69,8 +69,8 @@ Conventions for every task:
 
 ## 8. Guards and signposts
 
-- [ ] 8.1 Lint guard 13 `noInstallTap` in `Scripts/lint-guards.sh` (spec "Realtime sink input, never installTap"): fail on `installTap(` or `installAudioTap(` in any `*.swift` file outside `Packages/HaloPlatform/Sources/HaloPlatform/MicrophoneCapture.swift`, excluding `build/`, `.spm/`, `.tools/` and `.build/`; print `ok noInstallTap`. Verify: `cd $R && make lint` prints `ok noInstallTap`; then `printf 'let x = 0 // installTap(\n' > Packages/HaloPlatform/Sources/HaloPlatform/Capture/GuardProbe.swift && make lint; echo "exit=$?"; rm Packages/HaloPlatform/Sources/HaloPlatform/Capture/GuardProbe.swift` prints a guard 13 failure naming `GuardProbe.swift` and a non-zero exit.
-- [ ] 8.2 Add `captureClose` to the signpost list in `HaloCore`'s `HaloLog` doc comment (if the names are listed there) and confirm the interval is begun and ended in `CaptureClient.finishRecording`. Verify: `grep -rn '"captureClose"' $R/Packages/HaloPlatform/Sources` shows one `beginInterval` and one `endInterval`.
+- [x] 8.1 Lint guard 13 `noInstallTap` in `Scripts/lint-guards.sh` (spec "Realtime sink input, never installTap"): fail on `installTap(` or `installAudioTap(` in any `*.swift` file outside `Packages/HaloPlatform/Sources/HaloPlatform/MicrophoneCapture.swift`, excluding `build/`, `.spm/`, `.tools/` and `.build/`; print `ok noInstallTap`. Verify: `cd $R && make lint` prints `ok noInstallTap`; then `printf 'let x = 0 // installTap(\n' > Packages/HaloPlatform/Sources/HaloPlatform/Capture/GuardProbe.swift && make lint; echo "exit=$?"; rm Packages/HaloPlatform/Sources/HaloPlatform/Capture/GuardProbe.swift` prints a guard 13 failure naming `GuardProbe.swift` and a non-zero exit.
+- [x] 8.2 Add `captureClose` to the signpost list in `HaloCore`'s `HaloLog` doc comment (if the names are listed there) and confirm the interval is begun and ended in `CaptureClient.finishRecording`. Verify: `grep -rn '"captureClose"' $R/Packages/HaloPlatform/Sources` shows one `beginInterval` and one `endInterval`.
 
 ## 9. Paired regression check
 
