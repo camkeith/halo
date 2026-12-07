@@ -160,4 +160,69 @@ import Testing
         await eventually("always-on live ran") { priority.withLock { $0 } != nil }
         #expect(priority.withLock { $0 } == .utility)
     }
+
+    @Test func historyPassRunsAfterALaterFinalAndBeforePost() async throws {
+        let scheduler = AneScheduler()
+        let gate = Gate()
+        let order = Mutex<[String]>([])
+        let blockerJob: @Sendable () async throws -> Void = {
+            order.withLock { $0.append("running") }
+            await gate.wait()
+        }
+        let postJob: @Sendable () async throws -> Void = { order.withLock { $0.append("post") } }
+        let historyJob: @Sendable () async throws -> Void = { order.withLock { $0.append("history") } }
+        let finalJob: @Sendable () async throws -> Void = { order.withLock { $0.append("final") } }
+
+        let blocker = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, blockerJob) }
+        await eventually("blocker started") { order.withLock { $0 } == ["running"] }
+        let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        let history = Task { try await scheduler.run(.historyPass, engine: .ultra, historyJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(order.withLock { $0 } == ["running"])
+
+        gate.open()
+        try await blocker.value
+        try await final.value
+        try await history.value
+        try await post.value
+        #expect(order.withLock { $0 } == ["running", "final", "history", "post"])
+    }
+
+    @Test func historyPassIsQueuedNotDroppedWhileAJobRuns() async throws {
+        let scheduler = AneScheduler()
+        let gate = Gate()
+        let started = Mutex(false)
+        let ran = Mutex(false)
+        let blockerJob: @Sendable () async throws -> Void = {
+            started.withLock { $0 = true }
+            await gate.wait()
+        }
+        let historyJob: @Sendable () async throws -> Void = { ran.withLock { $0 = true } }
+
+        let blocker = Task { try await scheduler.run(.dictationFinal, engine: .ultra, blockerJob) }
+        await eventually("blocker started") { started.withLock { $0 } }
+        let history = Task { try await scheduler.run(.historyPass, engine: .ultra, historyJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!ran.withLock { $0 })
+
+        gate.open()
+        try await blocker.value
+        try await history.value
+        #expect(ran.withLock { $0 })
+    }
+
+    @Test func historyPassRunsAtUtility() async throws {
+        let scheduler = AneScheduler()
+        let priority = Mutex<TaskPriority?>(nil)
+        // Detached low, like alwaysOnLiveRunsAtUtility: awaiting from the suite would escalate the job.
+        Task.detached(priority: .low) {
+            let observed = try await scheduler.run(.historyPass, engine: .ultra) { Task.currentPriority }
+            priority.withLock { $0 = observed }
+        }
+        await eventually("history pass ran") { priority.withLock { $0 } != nil }
+        #expect(priority.withLock { $0 } == .utility)
+    }
 }

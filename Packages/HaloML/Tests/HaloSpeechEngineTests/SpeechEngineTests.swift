@@ -208,4 +208,22 @@ import Testing
         #expect(priority.map { $0 >= .userInitiated } == true)
         await session.cancel()
     }
+
+    @Test func historySessionFinalRunsAsAHistoryPass() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        let engine = makeEngine(makeLoader())
+        _ = await engine.prepare()
+        await eventually("ultra ready") { await state(engine, .ultra) == .ready }
+        let (_, session) = try await engine.beginSession(language: .en, kind: .history).get()
+        await session.append([Float](repeating: 0, count: 1_600))
+        // Detached low, like AneSchedulerTests.historyPassRunsAtUtility: awaiting from the suite would escalate it.
+        let done = Mutex(false)
+        Task.detached(priority: .low) {
+            _ = try await session.finish()
+            done.withLock { $0 = true }
+        }
+        await eventually("history final ran") { done.withLock { $0 } }
+        #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
+    }
 }

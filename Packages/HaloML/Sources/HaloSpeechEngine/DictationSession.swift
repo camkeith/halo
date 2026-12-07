@@ -13,7 +13,8 @@ actor DictationSession: TranscriptionSession {
     private let engine: SpeechEngineID
     private let language: DictationLanguage
     /// Dictation finals and dictation sliding appends use `.dictationFinal`. Always-on hops, including each
-    /// sliding append, and the stretch final use `.alwaysOnLive` (D32).
+    /// sliding append, and the stretch final use `.alwaysOnLive` (D32). History retries and recovery use
+    /// `.historyPass` (add-dictation-history D9).
     private let jobKind: AneJobKind
     private let rewarm: @Sendable () async -> Void
     private var buffer: [Float] = []

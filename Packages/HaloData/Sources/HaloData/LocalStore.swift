@@ -69,15 +69,25 @@ public actor LocalStore {
     private static let sqliteHeader = Data("SQLite format 3\u{0}".utf8)
     private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
+    private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
-    private let root: URL
+    let root: URL
     private let keys: any KeyStore
-    private let fileManager = FileManager.default
-    private var pool: DatabasePool?
+    let fileManager = FileManager.default
+    /// Tests only: migrate up to this identifier and skip the steps that need later schema.
+    private let migrationTarget: String?
+    var pool: DatabasePool?
     private var databaseKey: Data?
-    private var audioKey: Data?
+    var audioKey: Data?
+    /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
+    var openJournals: [String: OpenJournal] = [:]
+    /// Tests only: when true, durable writes record `PRAGMA synchronous` inside and after the transaction.
+    var recordsSynchronous = false
+    var synchronousLevels: [Int] = []
+    /// What crash recovery found at the last open.
+    public internal(set) var lastRecoveryCounts = DictationRecoveryCounts(recovered: 0, empty: 0)
     private var derivedHandlers: [any DerivedDataHandler] = []
     private var journalHandlerReady = false
     private var operationInFlight = false
@@ -85,8 +95,13 @@ public actor LocalStore {
     private(set) var openedLog: String?
 
     public init(root: URL, keys: any KeyStore) {
+        self.init(root: root, keys: keys, migrationTarget: nil)
+    }
+
+    init(root: URL, keys: any KeyStore, migrationTarget: String?) {
         self.root = root
         self.keys = keys
+        self.migrationTarget = migrationTarget
     }
 
     public func open() async throws {
@@ -105,6 +120,10 @@ public actor LocalStore {
 
     public func close() async {
         await acquire()
+        // An open journal stays `recording` on disk; the next open recovers it.
+        for key in Array(openJournals.keys) {
+            closeJournal(key)
+        }
         pool = nil
         databaseKey = nil
         audioKey = nil
@@ -531,7 +550,8 @@ public actor LocalStore {
         try await requireFullTruncate()
     }
 
-    private func deleteDictationNow(id: String) async throws {
+    func deleteDictationNow(id: String) async throws {
+        closeJournal(id)
         try await shred(
             pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
             arguments: [id]
@@ -550,7 +570,7 @@ public actor LocalStore {
         }
     }
 
-    private func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
+    func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
         let sql: String
         switch scope {
         case .dictation:
@@ -729,15 +749,18 @@ public actor LocalStore {
         return outcome.report
     }
 
-    private func retainNow(at instant: Date) async throws {
+    /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of meetings (the
+    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A `recording` dictation and
+    /// its journal are never touched.
+    func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
         let handlers = derivedHandlers
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
-        let paths = try await write { db -> [String] in
+        let (paths, deleted, shredded) = try await write { db -> ([String], Int, Int) in
             let dictationIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
@@ -754,8 +777,27 @@ public actor LocalStore {
                     sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id IN (\(marks))",
                     arguments: arguments
                 )
-                try db.execute(sql: "DELETE FROM dictation WHERE expires_at <= ?", arguments: [stamp])
+                try db.execute(
+                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
             }
+            let dictationAudio = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT relative_path FROM recording
+                    WHERE subject_kind = 'dictation' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                      AND subject_id IN (SELECT id FROM dictation WHERE state = 'done')
+                    """,
+                arguments: [stamp]
+            )
+            try db.execute(
+                sql: """
+                    DELETE FROM recording
+                    WHERE subject_kind = 'dictation' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                      AND subject_id IN (SELECT id FROM dictation WHERE state = 'done')
+                    """,
+                arguments: [stamp]
+            )
+            paths += dictationAudio
             paths += try String.fetchAll(
                 db,
                 sql: """
@@ -779,12 +821,13 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
-            return paths
+            return (paths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
 
     private func openNow() async throws {
@@ -819,6 +862,7 @@ public actor LocalStore {
             pool = nil
             throw StoreError.plaintextDatabase
         }
+        if migrationTarget != nil { return }
         try applyDirectoryFlags()
         try setMode(0o700, at: root)
         try setMode(0o600, at: databaseURL)
@@ -833,6 +877,9 @@ public actor LocalStore {
             HaloLog.store.notice("recovery sealed")
         }
         registerJournalHandler()
+        lastRecoveryCounts = try await recoverDictationsNow()
+        let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
+        HaloLog.store.notice("\(recovery, privacy: .public)")
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
@@ -897,11 +944,18 @@ public actor LocalStore {
         try db.execute(sql: "PRAGMA temp_store = MEMORY")
         try db.execute(sql: "PRAGMA cache_size = -\(cacheKiBPerConnection)")
         try db.execute(sql: "PRAGMA mmap_size = 0")
+        // A durable commit (synchronous FULL) and every checkpoint flush the drive cache with F_FULLFSYNC.
+        try db.execute(sql: "PRAGMA fullfsync = ON")
+        try db.execute(sql: "PRAGMA checkpoint_fullfsync = ON")
         let secure = try Int.fetchOne(db, sql: "PRAGMA secure_delete")
         let temp = try Int.fetchOne(db, sql: "PRAGMA temp_store")
         let mmap = try Int64.fetchOne(db, sql: "PRAGMA mmap_size")
         let cache = try Int.fetchOne(db, sql: "PRAGMA cache_size")
-        guard secure == 1, temp == 2, mmap == 0, cache == -cacheKiBPerConnection else {
+        let fullfsync = try Int.fetchOne(db, sql: "PRAGMA fullfsync")
+        let checkpointFullfsync = try Int.fetchOne(db, sql: "PRAGMA checkpoint_fullfsync")
+        guard secure == 1, temp == 2, mmap == 0, cache == -cacheKiBPerConnection, fullfsync == 1,
+            checkpointFullfsync == 1
+        else {
             throw StoreError.cipherMismatch
         }
     }
@@ -910,9 +964,13 @@ public actor LocalStore {
         guard let pool else { throw StoreError.notOpen }
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
+        let v3 = try migrationSQL(name: "v3")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest else {
+        let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
+            v3Digest == Self.migrationV3Digest
+        else {
             throw StoreError.cipherMismatch
         }
         var migrator = DatabaseMigrator()
@@ -923,7 +981,14 @@ public actor LocalStore {
             try db.execute(sql: v2)
             try SectionManifest.backfill(db)
         }
-        try migrator.migrate(pool)
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: v3)
+        }
+        if let migrationTarget {
+            try migrator.migrate(pool, upTo: migrationTarget)
+        } else {
+            try migrator.migrate(pool)
+        }
     }
 
     private func migrationSQL(name: String) throws -> String {
@@ -934,7 +999,7 @@ public actor LocalStore {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    private func shred(
+    func shred(
         pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
     ) async throws {
         let paths = try await write { db -> [String] in
@@ -966,7 +1031,7 @@ public actor LocalStore {
         }
     }
 
-    private func requireFullTruncate() async throws {
+    func requireFullTruncate() async throws {
         let counts = try await truncateCheckpoint()
         guard counts.walFrameCount == 0, counts.checkpointedFrameCount == 0 else {
             throw StoreError.checkpointIncomplete
@@ -980,17 +1045,17 @@ public actor LocalStore {
         }
     }
 
-    private func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+    func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
         return try await pool.write(updates)
     }
 
-    private func read<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
+    func read<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
         return try await pool.read(value)
     }
 
-    private func exclusive<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+    func exclusive<T: Sendable>(_ body: () async throws -> T) async throws -> T {
         await acquire()
         do {
             let value = try await body()
@@ -1086,7 +1151,7 @@ public actor LocalStore {
     /// True when a Class A directory still accepts a new file. A stuck class returns EPERM on create.
     static let canApplyClassAOnDirectory = ClassAProbe.directory
 
-    private func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
+    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
         if excludeBackup {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
@@ -1106,7 +1171,7 @@ public actor LocalStore {
         }
     }
 
-    private func setMode(_ mode: Int, at url: URL) throws {
+    func setMode(_ mode: Int, at url: URL) throws {
         do {
             try fileManager.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
         } catch {
@@ -1121,27 +1186,34 @@ public actor LocalStore {
         }
     }
 
+    /// Unlinks files no recording names. A file named after a known recording is kept wherever it lies, so a
+    /// recovery that moved a file but failed to commit its new path keeps it for the next launch's repair.
     private func deleteUnreferenced(directory: URL, prefix: String) async throws {
-        let known = try await read { db in
-            try String.fetchSet(db, sql: "SELECT relative_path FROM recording")
+        let (paths, ids) = try await read { db in
+            (
+                try String.fetchSet(db, sql: "SELECT relative_path FROM recording"),
+                try String.fetchSet(db, sql: "SELECT id FROM recording")
+            )
         }
         let children = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         for child in children {
             let relative = "\(prefix)/\(child.lastPathComponent)"
-            if !known.contains(relative) {
+            let name = child.lastPathComponent
+            let recordingID = name.hasSuffix(".haloaudio") ? String(name.dropLast(".haloaudio".count)) : nil
+            if !paths.contains(relative), !(recordingID.map(ids.contains) ?? false) {
                 try fileManager.removeItem(at: child)
             }
         }
     }
 
-    private func removeRelative(_ relative: String) throws {
+    func removeRelative(_ relative: String) throws {
         let url = try fileURL(relative)
         if fileManager.fileExists(atPath: url.path) {
             try fileManager.removeItem(at: url)
         }
     }
 
-    private func fileURL(_ relative: String) throws -> URL {
+    func fileURL(_ relative: String) throws -> URL {
         try AudioFile.validateRelativePath(relative)
         let url = root.appending(path: relative).standardizedFileURL
         let rootPath = root.standardizedFileURL.path
@@ -1170,7 +1242,7 @@ public actor LocalStore {
         return prefix == Self.sqliteHeader
     }
 
-    private func wrap(fileKey: Data, audioKey: Data) throws -> Data {
+    func wrap(fileKey: Data, audioKey: Data) throws -> Data {
         let sealed = try AES.GCM.seal(fileKey, using: SymmetricKey(data: audioKey))
         guard let combined = sealed.combined else { throw StoreError.fileSystem }
         var wrapped = Data([1])
@@ -1178,7 +1250,7 @@ public actor LocalStore {
         return wrapped
     }
 
-    private func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
+    func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
         guard wrapped.first == 1, wrapped.count > 1 else { throw StoreError.invalidAudio }
         do {
             let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())
@@ -1190,11 +1262,11 @@ public actor LocalStore {
 
     private var databaseURL: URL { root.appending(path: "halo.db") }
     private var recoveryURL: URL { root.appending(path: "recovery.bin") }
-    private var audioURL: URL { root.appending(path: "Audio", directoryHint: .isDirectory) }
-    private var stagingURL: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
+    var audioURL: URL { root.appending(path: "Audio", directoryHint: .isDirectory) }
+    var stagingURL: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
     private var exportsURL: URL { root.appending(path: "Exports.tmp", directoryHint: .isDirectory) }
 
-    private static func newID() -> String { UUID().uuidString.lowercased() }
+    static func newID() -> String { UUID().uuidString.lowercased() }
 
     private static func isNotADatabase(_ error: DatabaseError) -> Bool {
         error.resultCode == .SQLITE_NOTADB || error.extendedResultCode == .SQLITE_NOTADB

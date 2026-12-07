@@ -6,7 +6,7 @@
     /// Fixed bars for `make snapshots`. Nothing is live: the level is a constant, and the actions do nothing.
     @MainActor enum FloatingBarFixtures {
         enum Sample {
-            case listening, writing, ready, paused, notice
+            case listening, writing, ready, paused, notice, savedToDictations, recovered
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -40,6 +40,10 @@
                     kind: .paused(labeled: true), fill: 0.4, startedAt: started, frozenElapsed: 12)
             case .notice:
                 return FloatingBarModel(kind: .notice(.copiedInstead(appName: "Notes")))
+            case .savedToDictations:
+                return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
+            case .recovered:
+                return FloatingBarModel(kind: .notice(.recovered(count: 2)))
             }
         }
 

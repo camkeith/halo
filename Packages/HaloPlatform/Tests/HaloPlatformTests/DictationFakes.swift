@@ -125,8 +125,9 @@ final class FakeHotkeys: HotkeyRegistering {
     }
 }
 
-/// A capture whose recording yields `chunks` chunks of silence at once and stays open until it ends. It counts every
-/// method so a test can check that none ran.
+/// A capture whose recording yields `chunks` chunks at once and stays open until it ends. Every sample of the n-th
+/// chunk yielded (from 0) is `n`, so a test can check the order. It counts every method so a test can check that none
+/// ran.
 @MainActor
 final class FakeMicrophone: MicrophoneCapturing {
     var level = -30.0
@@ -143,6 +144,8 @@ final class FakeMicrophone: MicrophoneCapturing {
     private(set) var stops = 0
     private(set) var pauses = 0
     private(set) var recordings = 0
+    /// Chunks yielded so far.
+    private(set) var yielded = 0
     private(set) var running = false
     private var recording: AsyncStream<[Float]>.Continuation?
 
@@ -215,12 +218,16 @@ final class FakeMicrophone: MicrophoneCapturing {
     }
 
     private func yieldChunks() {
-        for _ in 0..<chunks { recording?.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
+        guard let recording else { return }
+        for _ in 0..<chunks {
+            recording.yield([Float](repeating: Float(yielded), count: MicrophoneCapture.chunkSize))
+            yielded += 1
+        }
     }
 }
 
 /// The speech service: records calls in order, answers `text(for:)` per session (in begin order, from 1), and can
-/// hold every `finish` until `releaseFinish()`.
+/// hold every `begin` until `releaseBegin(throwing:)` and every `finish` until `releaseFinish()`.
 final class FakeSpeech: Sendable {
     private struct State {
         var log: [String] = []
@@ -230,6 +237,8 @@ final class FakeSpeech: Sendable {
         var beginError: SpeechServiceError?
         var holdFinish = false
         var waiting: [CheckedContinuation<Void, Never>] = []
+        var holdBegin = false
+        var beginWaiting: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state = Mutex(State())
@@ -241,6 +250,19 @@ final class FakeSpeech: Sendable {
     func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
     func failBegin(_ error: SpeechServiceError?) { state.withLock { $0.beginError = error } }
     func holdFinish() { state.withLock { $0.holdFinish = true } }
+    func holdBegin() { state.withLock { $0.holdBegin = true } }
+    var beginsWaiting: Int { state.withLock { $0.beginWaiting.count } }
+
+    /// Lets every held `begin` continue; with `error`, they and later ones throw it.
+    func releaseBegin(throwing error: SpeechServiceError? = nil) {
+        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.holdBegin = false
+            if let error { state.beginError = error }
+            defer { state.beginWaiting = [] }
+            return state.beginWaiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
 
     func releaseFinish() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -257,6 +279,14 @@ final class FakeSpeech: Sendable {
         DictationTranscriber(
             prewarm: { language, _ in self.record("prewarm \(language.rawValue)") },
             begin: { request in
+                await withCheckedContinuation { continuation in
+                    let held = self.state.withLock { state -> Bool in
+                        guard state.holdBegin else { return false }
+                        state.beginWaiting.append(continuation)
+                        return true
+                    }
+                    if !held { continuation.resume() }
+                }
                 try self.state.withLock { state in
                     if let error = state.beginError { throw error }
                     state.requests.append(request)
@@ -415,7 +445,7 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1)) {
+    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
@@ -451,7 +481,8 @@ final class DictationRig {
                 voiceOverRunning: { false },
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
-                timebase: timebase))
+                timebase: timebase,
+                history: history))
     }
 
     isolated deinit {

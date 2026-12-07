@@ -131,6 +131,9 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 public enum SpeechSessionKind: String, Codable, Sendable, Equatable {
     case dictation
     case alwaysOn
+    /// A retry or crash-recovery pass over stored audio (add-dictation-history D9). It has its own slot, so it never
+    /// replaces a live dictation and the next key press never cancels it.
+    case history
 }
 
 /// The argument of `beginSession`.

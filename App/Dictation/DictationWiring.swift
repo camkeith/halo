@@ -44,7 +44,7 @@ final class DictationWiring {
             mElement: kAudioObjectPropertyElementMain),
     ]
 
-    init(monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub) {
+    init(monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink) {
         self.monitor = monitor
         self.hub = hub
         let tap = KeyEventTap()
@@ -78,7 +78,8 @@ final class DictationWiring {
                 isActive: { NSApp.isActive },
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
                 announcer: .live,
-                clock: SystemInsertionClock()))
+                clock: SystemInsertionClock(),
+                history: history))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
         shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
