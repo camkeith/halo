@@ -134,6 +134,10 @@ Only an FTS5 query-syntax error SHALL map to empty results with the problem "Sea
 - **WHEN** search runs on a store that is not open
 - **THEN** it throws `notOpen` and the window shows "Couldn't open your library"
 
+#### Scenario: Query over a library that failed to open
+- **WHEN** the library could not be opened and a query is typed in the toolbar field
+- **THEN** the detail shows "Couldn't open your library" with Try Again, never a blank column or earlier results
+
 ### Requirement: Search field, scope and states
 
 Command-Shift-F SHALL focus the toolbar search field. The scope SHALL be the current section: Home searches every visible kind, and a folder or tag adds its path or tag filter.

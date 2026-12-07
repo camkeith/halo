@@ -34,6 +34,10 @@ A note SHALL be in at most one folder. Folders SHALL nest. A folder name SHALL b
 - **WHEN** folder Clients inside Work holds a trashed note and Clients is deleted
 - **THEN** the trashed note's folder is Work and it is still in Trash
 
+#### Scenario: Child with the folder's own name
+- **WHEN** folder Work at the top level holds a child folder named Work and the outer Work is deleted
+- **THEN** the child Work is at the top level and nothing is refused
+
 ### Requirement: Nested tags
 
 A tag SHALL be a path whose levels are separated by `/`, using letters, digits, `_` and `-`, with at least one non-digit character, unique without regard to case. A leading `#` SHALL be stripped. Parent tags SHALL exist implicitly in the tag tree when a descendant exists. Tagging and untagging SHALL apply to many notes in one change. Tag note counts SHALL exclude trashed notes. The tag table SHALL be an index whose write API is provisional until the notes editor stores tags in note text.
@@ -56,19 +60,31 @@ A tag SHALL be a path whose levels are separated by `/`, using letters, digits, 
 
 ### Requirement: Tag rename
 
-Renaming a tag SHALL rename its descendants. Renaming onto an existing tag SHALL be refused with "A tag named '<path>' already exists."
+Renaming a tag SHALL rename its descendants. Renaming onto an existing tag, or so that a renamed descendant's new path is another tag's, SHALL be refused with "A tag named '<path>' already exists."
 
 #### Scenario: Rename with descendants
 - **WHEN** `project` is renamed to `work` while `project/halo` exists
 - **THEN** the tags are `work` and `work/halo`, and the notes keep their tags
 
+#### Scenario: Descendant collision
+- **WHEN** the tags are `project`, `project/halo` and `work/halo`, and Rename Tag is given `work` for `project`
+- **THEN** the sheet shows "A tag named 'work/halo' already exists." and Rename is disabled
+
 ### Requirement: Organization sheets
 
-Move to Folder, Tags, New Folder, Rename Folder and Rename Tag SHALL be sheets with one field or list, an inline error line under the field, Cancel, and a default button that is disabled while the input is invalid. Errors SHALL never be shown as alerts.
+Move to Folder, Tags, New Folder, Rename Folder and Rename Tag SHALL be sheets with one field or list, an inline error line under the field, Cancel, and a default button that is disabled while the input is invalid. Input errors SHALL never be shown as alerts.
 
 #### Scenario: Duplicate folder name
 - **WHEN** New Folder is given "work" beside an existing "Work"
 - **THEN** the sheet shows "A folder named 'work' already exists here." and Create is disabled
+
+### Requirement: Refusals after a sheet closes
+
+A refusal the sheet or confirmation could not predict (the library changed after it opened, or a deleted folder's child has the name of a folder where it would move) SHALL be shown after it closes in a notice, "This change wasn't made", with the reason and OK, and SHALL never be dropped silently.
+
+#### Scenario: Tag taken since the sheet opened
+- **WHEN** Rename Tag is confirmed for a path another tag took after the window loaded
+- **THEN** a notice reads "This change wasn't made" with "Another tag already has one of the new names." and no Undo is registered
 
 ### Requirement: Journaled organization with Undo
 
@@ -85,6 +101,10 @@ Every folder create, rename and delete, every filing of notes into a folder, and
 #### Scenario: Undo folder deletion
 - **WHEN** folder Clients is deleted and the deletion is undone
 - **THEN** Clients exists again with its id, and the notes that moved up are back in it
+
+#### Scenario: Undo a renamed folder's creation
+- **WHEN** folder A is created inside Work, renamed to B, and the creation is undone
+- **THEN** B stays inside Work and the undo reports the kept field `name`
 
 #### Scenario: Undo and Redo through the window
 - **WHEN** a note is moved to Clients and Edit › Undo, Edit › Redo and Edit › Undo are chosen

@@ -351,7 +351,7 @@ Develop integration review of 2026-12-07 (after task 16.9's merge), all five fin
 
 ## Review notes
 
-Whole-window review of the 38 `library-*` entries and `main-window` (task 12.2, 2026-12-07), each in light and dark from `make snapshots`, as composited PNGs at 2x.
+Whole-window review of the 38 `library-*` entries and `main-window` (task 12.2, 2026-12-07; task 17.4 later removed the three `library-shipping-*` Dictations entries, leaving 35 entries and 70 PNGs), each in light and dark from `make snapshots`, as composited PNGs at 2x.
 
 Checked on every main-window entry: no band behind the toolbar (the ground runs under the toolbar in Timeline, List, Calendar Week and Month, search, Trash and the item view); the ground runs under the floating sidebar; content keeps the 20 pt inset on both sides; no gold anywhere (selection is neutral, today's day number is a graphite tab, matched search words are semibold ink); no glass on scrolling content; the palette and switcher are opaque `surface` with the popover shadow, top-centered at 64 pt; the toolbar shows only controls that can act (no mode picker over a load, an error, an empty library or results; the Organize menu and Trash toolbar only with Notes); dictation rows read as distinct text; the sidebar footer reads "Parakeet Ultra / On this Mac" or "Download a speech model". Sheets and the Custom range popover were checked at their own size with their inline errors ("A folder named 'Clients' already exists here.", "A tag named 'review' already exists."), and the two alerts with their D13 copy, the destructive style only on Empty Trash.
 
@@ -365,7 +365,7 @@ Fixed during review, then rendered again:
 - Tags…: autocomplete suggestions sat below the reserved error line, detached from the field; they now sit directly under the field.
 - Fixtures: trashed dates were in the future (the day offset was negated); search fixture hits now carry the dictation preview as their title, a snippet-length excerpt and whole-word marks, as `searchLibrary` returns them; sheet and popover windows are sized to their content, so no band of window color shows under them; a query is typed after the window takes its appearance, because a toolbar search field given text before the snapshot sets the dark appearance kept light-mode (black) text.
 
-Accepted as drawn: the List table's alternating rows and selection run edge to edge, as the system `Table` draws them in Finder and Mail; the alert windows are system `NSAlert` glass, captured over nothing, so their fill is lighter than over a real window; while searching, the subtitle still counts the collection (spec: "how many items the collection shows"), and the result count is the group header's.
+Accepted as drawn: the alert windows are system `NSAlert` glass, captured over nothing, so their fill is lighter than over a real window. (Round 3 reversed two earlier acceptances: the List table's alternating stripes, which started flat at the floating sidebar's edge in another fill, are gone, and while searching the subtitle counts the results.)
 
 Capture note: other Halo worktrees were running hosted tests and a real-app acceptance run during this review, which took key status from some snapshot windows (`key=false`) in several runs. Every `library-*` entry was reviewed from a run in which it was key, and the final run, started once no other worktree's Halo was running, wrote all 78 `library-*` and `main-window` PNGs with `key=true` and passed `make snapshots`.
 
@@ -388,7 +388,23 @@ Confirmed findings from the review of `develop...HEAD`, each fixed with the smal
 - **Copy.** VoiceOver hears "Copied" or "Copied <n> dictations".
 - **Search problem line.** "tag: and path: arrive with Notes." named a later feature; the problem is now "Ignored tag: and path:, which only apply to notes." (D8).
 
-Deliberately left as they are: Home's day headers and row type are the library's ledger (D5) while the Dictations root is history's list (add-dictation-history D10); the rows now carry the same facts and markers, and one shared row component is a follow-up for the change that ships Notes, when Home mixes kinds.
+Deliberately left as they are: Home's day headers and row type are the library's ledger (D5) while the Dictations root is history's list (add-dictation-history D10); the rows now carry the same facts and markers, and one shared row component is a follow-up for the change that ships Notes, when Home mixes kinds. (Superseded in round 3: the Dictations list now draws the ledger's row and day header.)
+
+## Review round 3 fixes (2026-12-07)
+
+Confirmed findings from the third review of `develop...HEAD`:
+
+- **Folder delete with a same-named child.** `Folders.delete` gives the folder an interim key (`'/' || id`; `/` never appears in a valid name) before checking and moving its children, so `Work/Work` collapses into one `Work` and the `folder_sibling_name` index never fires halfway. A child whose name another folder in the parent has still throws `invalidFolder`, and the write rolls back.
+- **Undo of a renamed folder's creation.** A creation is recognized by its `name` field's nil before value whatever the current name, and `updateFolder` never applies its `parent` field (a nil before value there means "did not exist", not "top level"). `deleteFolder` keeps a folder renamed since its creation where it is and reports `name`.
+- **Refusals are never silent.** `OrganizationRules.renameTagError` checks each renamed descendant's new path against the tags outside the renamed subtree, as `Tags.rename` does, so Rename Tag shows "A tag named 'work/halo' already exists." inline. A refusal no sheet or confirmation could predict (the store changed since the snapshot, a deleted folder's child name) sets `LibraryAlert.changeNotMade` with a reason sentence that names no user text, a notice with OK. Input errors stay inline in the sheets (D6).
+- **Search over an unread library.** `LibraryWindowState.showsSearchResults` is false while the load is `unavailable`, so the detail draws `LibraryUnavailableView` with Try Again instead of a blank column or stale results.
+- **One ledger for dictations.** `TimelineRowView` and `DayHeaderRow` are the one row and day header for Home, folders, tags, the results and the Dictations list (`DictationListView` now draws them in a plain list with `libraryListChrome`, day headers as plain rows, so no floating section header draws a band). Rows carry the marker with its `StatusGlyph`, Copy at the trailing edge on hover or on the focused row (an opacity fade of `quick`, `reduceMotionFade` with Reduce Motion; a VoiceOver action too), and an untranscribed dictation keeps its ink-3 title and the Writing motion. `DictationDaySection` carries the ledger's `header` and `date`; its styled title and `DictationListView.header` are removed.
+- **Command-F.** A collection, the results and the Dictations list focus the toolbar search on Command-F, handled in the view (`onKeyPress`), not a menu item, so the shortcut table keeps Command-F reserved for add-notes-editor's Find in Note, which an item view gets.
+- **Lens over results.** While a query is active and the Lens has a range or tags, the Lens bar with Clear stays above the results; the subtitle counts the results (`SearchResultsState.total`, capped groups in full).
+- **Calendar fill.** The scroll view's frame already sits below the pinned header and the toolbar, so its height is the visible height; subtracting the safe area insets again left the grid about 100 pt short. A rule closes the month grid and the week columns at the bottom. The six month rows keep one height: a cell lists as many of its (at most three) titles as the row holds and folds the rest into "+N more", so a busy day never makes its row taller than the others. `MainWindowChromeTests` checks for a rule within the content inset of the column bottom in Week and Month.
+- **Dead code.** `CalendarDay.openAction` and `CalendarOpen` duplicated `LibraryWindowState.openDay` and are removed.
+- **List.** Column ideals fit the default 1050 pt window (Title flexes), and `alternatingRowBackgrounds(.disabled)` puts the rows on `ground` under the floating sidebar, as Timeline's are.
+- **Docs.** README's snapshot count, the HaloUI guide's Dictations rows and tests, the HaloData guide's optional write results, folder delete and expiry of undone creates, and the library's log codes in CLAUDE.md match what ships; `LibraryWindowModel.reason` is gone in favor of `DictationHistory.reason`.
 
 ## Dependency pins
 

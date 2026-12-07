@@ -137,6 +137,23 @@ import Testing
         #expect(try await folderOfNote(store, note) == work)
     }
 
+    @Test func deleteOfAFolderWithAChildOfTheSameNameMovesTheChildUp() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        try await store.createFolder(name: "Work", parentID: nil, at: now)
+        let outer = try await folderID(store, named: "Work")
+        try await store.createFolder(name: "work", parentID: outer, at: now)
+        let inner = try #require(try await store.folders().first { $0.parentID == outer }).id
+
+        try await store.deleteFolder(id: outer, at: now)
+        let folders = try await store.folders()
+        #expect(folders.map(\.id) == [inner])
+        #expect(folders.first?.parentID == nil)
+        #expect(folders.first?.name == "work")
+    }
+
     @Test func countsExcludeTrashedNotes() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

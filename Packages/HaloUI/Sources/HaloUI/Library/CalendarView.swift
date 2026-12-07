@@ -33,8 +33,10 @@ struct CalendarView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // The scroll view's own frame already sits under the pinned header and the toolbar, so its height is the
+        // visible height; subtracting the safe area insets again left the grid about 100 pt short of the bottom.
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom
+            proxy.size.height
         } action: { height in
             viewport = height
         }
@@ -121,6 +123,7 @@ struct CalendarView: View {
                 .overlay(alignment: .top) { HorizontalRule() }
             }
         }
+        .overlay(alignment: .bottom) { HorizontalRule() }
     }
 
     /// A sixth of the height under the weekday names, never under 72 pt: the grid fills the column and scrolls only
@@ -163,6 +166,7 @@ struct CalendarView: View {
             }
         }
         .overlay(alignment: .top) { HorizontalRule() }
+        .overlay(alignment: .bottom) { HorizontalRule() }
     }
 
     // MARK: Keys
@@ -179,9 +183,9 @@ struct CalendarView: View {
     }
 }
 
-/// One month cell: the day number (opens the day), up to three item titles and "+N more". One focusable
-/// accessibility element labeled "Friday, December 4, 3 dictations" (D21); "+N more" is also offered as a named
-/// action.
+/// One month cell: the day number (opens the day), up to three item titles and "+N more", as many lines as the row
+/// height holds, so the six rows keep one height and the grid fills the column. One focusable accessibility element
+/// labeled "Friday, December 4, 3 dictations" (D21); "+N more" is also offered as a named action.
 private struct MonthCell: View {
     let day: CalendarDay
     let calendar: Calendar
@@ -191,14 +195,26 @@ private struct MonthCell: View {
     let open: @MainActor () -> Void
     let move: @MainActor (CalendarGrid.Move) -> Void
 
+    /// The item lines under the day number that `height` holds: the cell's padding and the day number, then one
+    /// callout line and its gap each.
+    private var lineRoom: Int {
+        let fixed =
+            HaloTokens.Spacing.sm * 2 + HaloTokens.Typography.monoMeta.lineHeight + HaloTokens.Spacing.xxs * 2
+        let line = HaloTokens.Typography.callout.lineHeight + HaloTokens.Spacing.xxs
+        return max(1, Int((height - fixed) / line))
+    }
+
     var body: some View {
+        let needed = day.items.count + (day.overflow > 0 ? 1 : 0)
+        let shown = needed <= lineRoom ? day.items.count : max(0, lineRoom - 1)
+        let more = day.items.count - shown + day.overflow
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
             DayNumber(number: day.dayNumber, isInPeriod: day.isInPeriod, isToday: isToday, open: open)
-            ForEach(day.items) { item in
+            ForEach(day.items.prefix(shown)) { item in
                 CellItemLine(item: item)
             }
-            if let more = day.overflowText {
-                Button(more, action: open)
+            if more > 0 {
+                Button("+\(more) more", action: open)
                     .buttonStyle(.plain)
                     .haloTextStyle(HaloTokens.Typography.caption)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -206,7 +222,7 @@ private struct MonthCell: View {
             Spacer(minLength: 0)
         }
         .padding(HaloTokens.Spacing.sm)
-        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
         .contentShape(Rectangle())
         .dayCellBehavior(day: day, calendar: calendar, focusedDay: focusedDay, open: open, move: move)
     }

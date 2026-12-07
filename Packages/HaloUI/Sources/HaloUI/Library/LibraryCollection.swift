@@ -10,9 +10,17 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let time: String
     public let title: String
-    public let detail: String
+    /// The second line before any marker: the kind, a note's folder, a dictation's app and length.
+    public let facts: String
+    /// A dictation's marker, drawn with its status glyph as the Dictations list draws it.
+    public let marker: DictationMarker?
     /// "3:42 PM, Send the pricing deck, dictation" (D21).
     public let accessibilityLabel: String
+
+    /// The whole second line in words ("Mail · 0:12 · Recovered"); empty when there is nothing to say.
+    public var detail: String {
+        ([facts] + [marker?.title].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 /// One day of the Timeline: "Today", "Yesterday" or the weekday, and the numeric date in Martian Mono.
@@ -179,25 +187,27 @@ extension LibraryViewState {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
         var parts = showsKind ? [item.kind.title] : []
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }
-        parts += Self.dictationFacts(item)
+        parts += Self.dictationFacts(item, withMarker: false)
         return TimelineRow(
             id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, createdAt: item.createdAt,
-            time: time, title: item.displayTitle, detail: parts.joined(separator: " · "),
+            time: time, title: item.displayTitle, facts: parts.joined(separator: " · "),
+            marker: Self.dictationMarker(item),
             accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
     }
 
     /// A dictation's app, length and marker, worded as the Dictations list words them (add-dictation-history D10).
-    static func dictationFacts(_ item: LibraryItem) -> [String] {
+    static func dictationFacts(_ item: LibraryItem, withMarker: Bool = true) -> [String] {
         guard item.kind == .dictation else { return [] }
         var facts: [String] = []
         if let app = item.appName, !app.isEmpty { facts.append(app) }
         if let milliseconds = item.audioMilliseconds { facts.append(DictationsViewState.duration(milliseconds)) }
-        if let marker = DictationsViewState.marker(
-            status: item.status, outcome: item.outcome, recovered: item.recovered)
-        {
-            facts.append(marker.title)
-        }
+        if withMarker, let marker = dictationMarker(item) { facts.append(marker.title) }
         return facts
+    }
+
+    static func dictationMarker(_ item: LibraryItem) -> DictationMarker? {
+        guard item.kind == .dictation else { return nil }
+        return DictationsViewState.marker(status: item.status, outcome: item.outcome, recovered: item.recovered)
     }
 
     private var tagPaths: [String: String] {

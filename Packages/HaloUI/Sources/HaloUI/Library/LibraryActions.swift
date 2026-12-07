@@ -115,12 +115,28 @@ public enum OrganizationRules {
         return nil
     }
 
-    /// The error under Rename Tag's field: the rules, then a taken path.
+    /// The error under Rename Tag's field: the rules, then a taken path. Renaming rewrites the descendants too
+    /// (`project` to `work` turns `project/halo` into `work/halo`), so each new path is checked against the tags
+    /// outside the renamed subtree, as the store does.
     public static func renameTagError(_ path: String, tags: [LibraryTag], except id: String) -> String? {
         if let error = tagError(path) { return error }
-        let key = Lens.key(normalizedTag(path))
-        if let taken = tags.first(where: { $0.id != id && Lens.key($0.path) == key }) {
-            return "A tag named '\(taken.path)' already exists."
+        let newPath = normalizedTag(path)
+        var renamed: Set<String> = [id]
+        var newPaths = [newPath]
+        if let old = tags.first(where: { $0.id == id }) {
+            let oldKey = Lens.key(old.path)
+            let oldLevels = old.path.split(separator: "/").count
+            for tag in tags where tag.id != id && Lens.key(tag.path).hasPrefix(oldKey + "/") {
+                renamed.insert(tag.id)
+                let rest = tag.path.split(separator: "/").dropFirst(oldLevels).map(String.init)
+                newPaths.append(([newPath] + rest).joined(separator: "/"))
+            }
+        }
+        for candidate in newPaths {
+            let key = Lens.key(candidate)
+            if let taken = tags.first(where: { !renamed.contains($0.id) && Lens.key($0.path) == key }) {
+                return "A tag named '\(taken.path)' already exists."
+            }
         }
         return nil
     }

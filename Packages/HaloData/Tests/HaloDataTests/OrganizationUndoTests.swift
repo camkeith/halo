@@ -103,6 +103,23 @@ import Testing
         }
     }
 
+    @Test func undoOfARenamedNestedFolderCreationKeepsItWhereItIs() async throws {
+        try await withStore { store in
+            let work = try await folder(store, "Work", parent: nil, at: now)
+            try await store.createFolder(name: "A", parentID: work, at: now)
+            let creation = try await latestSet(store)
+            let nested = try #require(try await store.folders().first { $0.name == "A" }).id
+            try await store.renameFolder(id: nested, name: "B", at: now)
+
+            let result = try await store.undoChangeSet(id: creation, at: now)
+            #expect(result.state == .undone)
+            #expect(result.keptFields == ["name"])
+            let kept = try #require(try await store.folders().first { $0.id == nested })
+            #expect(kept.name == "B")
+            #expect(kept.parentID == work)
+        }
+    }
+
     @Test func undoOfAFortyEightNoteTagRemovesItFromAll() async throws {
         try await withStore { store in
             var notes: [String] = []

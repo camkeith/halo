@@ -738,10 +738,9 @@ extension ChangeJournal {
                 for field in fields where field.afterValue != nil { keep(field.name) }
                 return
             }
-            // A creation: `deleteFolder` removes the folder once its notes have left.
-            if fields.contains(where: { $0.name == "name" && $0.beforeValue == nil && $0.afterValue == current.name }) {
-                return
-            }
+            // A creation, renamed since or not: its nil `parent` before value means "did not exist", not "top level".
+            // `deleteFolder` removes the folder once its notes have left, or keeps it and reports `name`.
+            if fields.contains(where: { $0.name == "name" && $0.beforeValue == nil }) { return }
             var name = current.name
             var parentID = current.parentID
             var asked: [String] = []
@@ -785,11 +784,16 @@ extension ChangeJournal {
             }
         }
 
-        /// Undoes a folder creation once nothing is in it: no note, trashed or not, and no child folder.
+        /// Undoes a folder creation once nothing is in it: no note, trashed or not, and no child folder. A folder
+        /// renamed since its creation is kept where it is and reports `name`.
         mutating func deleteFolder(id: String, fields: [Field]) throws {
             guard let current = try folder(id),
-                fields.contains(where: { $0.name == "name" && $0.beforeValue == nil && $0.afterValue == current.name })
+                let created = fields.first(where: { $0.name == "name" && $0.beforeValue == nil })
             else { return }
+            guard created.afterValue == current.name else {
+                keep("name")
+                return
+            }
             let occupied =
                 try Bool.fetchOne(
                     db,

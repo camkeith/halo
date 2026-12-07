@@ -50,9 +50,6 @@ import Testing
         #expect(cell.overflow == 2)
         #expect(cell.overflowText == "+2 more")
         #expect(cell.kindCounts == [.dictation: 5])
-        let open = cell.openAction(calendar: sunday)
-        #expect(open.mode == .timeline)
-        #expect(open.range == DateInterval(start: date, end: day(sunday, 2026, 12, 5)))
 
         let week = CalendarGrid.week(containing: date, calendar: sunday, items: items)
         let column = week.days.first { $0.date == date }!

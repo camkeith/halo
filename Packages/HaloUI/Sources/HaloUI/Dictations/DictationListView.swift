@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The Dictations section root (add-dictation-history D10, add-library-views D18): day sections of 48 pt rows in a
-/// `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the keyboard map
-/// from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
+/// The Dictations section root (add-dictation-history D10, add-library-views D18): the library ledger's day headers
+/// and rows in a `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the
+/// keyboard map from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
 /// states replace the rows; loading shows skeleton rows only after 300 ms. Gold appears only in a transcribing row's
 /// Writing motion. Search is the library's: the window's toolbar field supplies the query and ⌘F calls
 /// `focusSearch`.
@@ -46,27 +46,30 @@ public struct DictationListView: View {
         }
     }
 
+    /// The library's ledger (add-library-views D5): day headers as plain rows and `TimelineRowView` rows, so
+    /// Dictations, Home and the search results read as one list.
     private var list: some View {
         List(selection: Binding(get: { state.selection }, set: { actions.select($0) })) {
             if state.emptyKind == .historyOffWithRecovered {
-                Section { banner }
+                banner
+                    .listRowInsets(LedgerInsets.row)
+                    .listRowSeparator(.hidden)
             }
             ForEach(state.sections) { section in
-                Section {
-                    ForEach(section.rows) { row in
-                        DictationRowView(row: row).tag(row.id)
-                    }
-                } header: {
-                    Text(Self.header(section.styledTitle))
-                        .haloTextStyle(HaloTokens.Typography.headline)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .accessibilityAddTraits(.isHeader)
+                DayHeaderRow(header: section.header, date: section.date)
+                ForEach(section.rows) { row in
+                    TimelineRowView(
+                        time: row.time, title: AttributedString(row.preview), detail: Self.detail(row),
+                        copied: false, label: row.accessibilityLabel,
+                        titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
+                        transcribing: row.transcribing,
+                        copy: copyAction(row)
+                    )
+                    .tag(row.id)
                 }
             }
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .libraryListChrome()
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = row(id) { menu(row) }
         } primaryAction: { ids in
@@ -81,6 +84,23 @@ public struct DictationListView: View {
             guard press.modifiers == .command, press.characters == "f" else { return .ignored }
             return key(.commandF) ? .handled : .ignored
         }
+    }
+
+    /// Copy for a row with text; an untranscribed row has nothing to copy.
+    private func copyAction(_ row: DictationRowState) -> (@MainActor () -> Void)? {
+        guard row.hasText else { return nil }
+        let copy = actions.copy
+        let id = row.id
+        return { copy(id) }
+    }
+
+    /// The row's facts ("Notes · 0:12"), then its marker with the status glyph, or the fineness when no marker
+    /// applies.
+    static func detail(_ row: DictationRowState) -> TimelineRowView.Detail? {
+        var facts = [row.app, row.duration].compactMap { $0 }
+        if row.marker == nil, let fineness = row.compactFineness { facts.append(fineness) }
+        guard !facts.isEmpty || row.marker != nil else { return nil }
+        return .facts(facts.joined(separator: " \u{00B7} "), row.marker)
     }
 
     private var banner: some View {
@@ -186,16 +206,6 @@ public struct DictationListView: View {
         return true
     }
 
-    /// The day header with its numeric date fields in Martian Mono (D10); the weekday and month names stay in the
-    /// header's face.
-    static func header(_ styled: AttributedString) -> AttributedString {
-        var result = styled
-        for run in styled.runs {
-            guard let field = run.foundation.dateField, field != .weekday, field != .month else { continue }
-            result[run.range].font = HaloFonts.font(HaloTokens.Typography.monoMeta)
-        }
-        return result
-    }
 }
 
 /// An empty, locked or history-off state of the section with its one action: in the list column, or across
@@ -223,55 +233,6 @@ public struct DictationsEmptyStateView: View {
         case .openPrivacySettings: actions.openPrivacySettings()
         case .openDiagnostics: actions.openDiagnostics()
         }
-    }
-}
-
-/// One 48 pt row: the preview, then time, app, duration and one marker. VoiceOver reads the computed label. On the
-/// focused list's graphite selection (`backgroundProminence` increased) the words turn `onGraphite`, as the system's
-/// own row text does, so they stay readable.
-private struct DictationRowView: View {
-    let row: DictationRowState
-
-    private func ink(_ token: ColorToken) -> RowInk { RowInk(token: token) }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                Text(row.preview)
-                    .haloTextStyle(HaloTokens.Typography.body)
-                    .foregroundStyle(ink(row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                HStack(spacing: HaloTokens.Spacing.sm) {
-                    Text(row.time)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .monospacedDigit()
-                        .foregroundStyle(ink(HaloTokens.Color.ink3))
-                    if let app = row.app { meta(app) }
-                    if let duration = row.duration { meta(duration) }
-                    if let marker = row.marker {
-                        HStack(spacing: HaloTokens.Spacing.xxs) {
-                            StatusGlyph(marker.status)
-                            meta(marker.title)
-                        }
-                    } else if let fineness = row.compactFineness {
-                        meta(fineness)
-                    }
-                }
-                .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if row.transcribing { TranscribingMark(size: 16) }
-        }
-        .frame(minHeight: HaloTokens.Layout.listRow)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.accessibilityLabel)
-    }
-
-    private func meta(_ text: String) -> some View {
-        Text(text)
-            .haloTextStyle(HaloTokens.Typography.caption)
-            .foregroundStyle(ink(HaloTokens.Color.ink2))
     }
 }
 

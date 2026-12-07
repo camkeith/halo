@@ -61,10 +61,14 @@ enum Folders {
     }
 
     /// Moves every note in the folder, trashed ones included, and every child folder to the folder's parent, then
-    /// deletes the folder. No note is trashed. A child whose name is taken in the parent throws and nothing moves.
+    /// deletes the folder. No note is trashed. A child whose name another folder in the parent has throws and nothing
+    /// moves; the folder being deleted does not count, so `Work/Work` collapses into one `Work`.
     static func delete(_ db: Database, id: String, createdAt: String) throws -> String {
         let parentID = try parent(db, of: id)
         let name = try String.fetchOne(db, sql: "SELECT name FROM folder WHERE id = ?", arguments: [id])
+        // Frees the folder's own name before its children move up. `/` never appears in a valid name, so the interim
+        // key cannot collide with a real one; a throw rolls the whole write back.
+        try db.execute(sql: "UPDATE folder SET name_key = '/' || id WHERE id = ?", arguments: [id])
         let children = try Row.fetchAll(db, sql: "SELECT id, name FROM folder WHERE parent_id = ?", arguments: [id])
         for child in children {
             try requireFreeName(db, name: child["name"], parentID: parentID, except: child["id"])

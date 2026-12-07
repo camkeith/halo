@@ -91,8 +91,8 @@ import Testing
         let old = Self.at1402.addingTimeInterval(-86_400 * 4)
         let gbClock = DictationsClock(now: Self.at1402, locale: Self.gb, timeZone: Self.gmt)
         let usClock = DictationsClock(now: Self.at1402, locale: Self.us, timeZone: Self.gmt)
-        #expect(DictationsViewState.dayTitle(old, clock: gbClock).0 == "Sunday 29 November")
-        #expect(DictationsViewState.dayTitle(old, clock: usClock).0 == "Sunday, November 29")
+        #expect(DictationsViewState.dayTitle(old, clock: gbClock) == "Sunday 29 November")
+        #expect(DictationsViewState.dayTitle(old, clock: usClock) == "Sunday, November 29")
         #expect(DictationsViewState.time(Self.at1402, clock: gbClock) == "14:02")
         let usTime = DictationsViewState.time(Self.at1402, clock: usClock)
         #expect(usTime.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
@@ -108,12 +108,12 @@ import Testing
         #expect(us.time.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
     }
 
-    @Test func styledDayTitleMarksTheDateFields() {
-        let old = Self.at1402.addingTimeInterval(-86_400 * 4)
-        let styled = DictationsViewState.dayTitle(old, clock: Self.clockGB).1
-        #expect(String(styled.characters) == "Sunday 29 November")
-        let dated = styled.runs.filter { $0.foundation.dateField != nil && $0.foundation.dateField != .weekday }
-        #expect(!dated.isEmpty)
+    @Test func dayHeadersUseTheLibraryLedgerWords() {
+        let sections = DictationsViewState.group(
+            [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-86_400 * 4))], showFineness: false,
+            clock: Self.clockUS)
+        #expect(sections.map(\.header) == ["Today", "Sunday"])
+        #expect(sections.last?.date == "11/29/2026")
     }
 
     // MARK: AI edit, audio, recovery

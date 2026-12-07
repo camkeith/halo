@@ -56,7 +56,8 @@ struct SearchResultsView: View {
                 title: excerptIsTitle
                     ? Self.styled(row.excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
                 detail: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
-                copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle
+                copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
+                copy: copyAction(row.kind, row.itemID, actions: actions)
             )
             .tag(row.id)
             .draggable(row.id)

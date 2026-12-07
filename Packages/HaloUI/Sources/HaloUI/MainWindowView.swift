@@ -163,7 +163,7 @@ public struct MainWindowView: View {
         case .emptyTrash:
             state.selection = []
             actions.emptyTrash()
-        case .undoUnavailable, .undoKeptLaterChange:
+        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade:
             break
         }
     }
@@ -183,6 +183,13 @@ private struct LibraryDetailRoot: View {
     var body: some View {
         let owned = ownedRoot
         content(owned: owned)
+            // Command-F in a list focuses the toolbar search, as in Dictations (K9); an item view keeps it for
+            // Find in Note (add-notes-editor).
+            .onKeyPress(phases: .down) { press in
+                guard press.modifiers == .command, press.characters == "f" else { return .ignored }
+                state.focusSearchRequest += 1
+                return .handled
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if searchPresented && !state.isSearching && !state.searchHints.isEmpty {
                     SearchHintRow(hints: state.searchHints)
@@ -228,15 +235,24 @@ private struct LibraryDetailRoot: View {
     }
 
     @ViewBuilder private func content(owned: AnyView?) -> some View {
-        if state.isSearching {
-            // Every section searches with the library's language and results, an owned one included (D9, D18).
-            if let search = state.search {
-                SearchResultsView(
-                    state: $state, results: search, actions: actions, canOpen: canOpen,
-                    asTimeline: state.mode == .timeline)
-            } else {
-                Ground()
+        if state.showsSearchResults {
+            // Every section searches with the library's language and results, an owned one included (D9, D18). A
+            // range or tags that narrow the results stay in view, with Clear, above them.
+            Group {
+                if let search = state.search {
+                    SearchResultsView(
+                        state: $state, results: search, actions: actions, canOpen: canOpen,
+                        asTimeline: state.mode == .timeline)
+                } else {
+                    Ground()
+                }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if state.lens.showsClear { LensBar(state: $state) }
+            }
+        } else if state.isSearching {
+            // A query over a library that could not be read: why, with Try Again (D20).
+            collection
         } else if let owned {
             owned
         } else if state.destination == .section(.trash) {

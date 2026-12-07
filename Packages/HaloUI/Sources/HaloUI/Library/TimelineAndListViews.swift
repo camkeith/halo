@@ -16,8 +16,9 @@ struct LibraryTimelineView: View {
                 ForEach(day.rows) { row in
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
-                        detail: row.detail.isEmpty ? nil : .plain(row.detail),
-                        copied: state.copied.contains(row.id), label: row.accessibilityLabel
+                        detail: row.detail.isEmpty ? nil : .facts(row.facts, row.marker),
+                        copied: state.copied.contains(row.id), label: row.accessibilityLabel,
+                        copy: copyAction(row.kind, row.itemID, actions: actions)
                     )
                     .tag(row.id)
                     .draggable(row.id)
@@ -41,6 +42,23 @@ struct DayHeaderRow: View {
     let date: String
 
     var body: some View {
+        DayHeaderLabel(header: header, date: date)
+            .padding(.top, HaloTokens.Spacing.lg)
+            .padding(.bottom, HaloTokens.Spacing.xs)
+            .listRowInsets(LedgerInsets.row)
+            .listRowSeparator(.hidden)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The day header's words, shared by the library's ledger and the Dictations list: "Today", "Yesterday" or the
+/// weekday, then the numeric date in Martian Mono.
+struct DayHeaderLabel: View {
+    let header: String
+    let date: String
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
             Text(header)
                 .haloTextStyle(HaloTokens.Typography.headline)
@@ -50,21 +68,19 @@ struct DayHeaderRow: View {
                 .monospacedDigit()
                 .foregroundStyle(HaloTokens.Color.ink2.color)
         }
-        .padding(.top, HaloTokens.Spacing.lg)
-        .padding(.bottom, HaloTokens.Spacing.xs)
-        .listRowInsets(LedgerInsets.row)
-        .listRowSeparator(.hidden)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// One ledger row: the start time in a Martian Mono gutter, the title on one line, and the second line (the
-/// row's facts, or the search excerpt) when there is one. A copied row's time cross-fades to a checkmark for `quick`
-/// (D3). The words turn `onGraphite` on the focused graphite selection (`RowInk`).
+/// One ledger row, the one row grammar for every list of items (Home, folders, tags, search results and the
+/// Dictations list): the start time in a Martian Mono gutter, the title on one line, and the second line (the
+/// row's facts with a dictation's marker and its status glyph, or the search excerpt) when there is one. A copied
+/// row's time cross-fades to a checkmark for `quick` (D3). A row that can be copied shows Copy at its trailing
+/// edge while the pointer is over it or the row has the focused selection, and offers Copy to VoiceOver. The words
+/// turn `onGraphite` on the focused graphite selection (`RowInk`).
 struct TimelineRowView: View {
     enum Detail {
-        case plain(String)
+        /// The facts ("Safari · 0:07"), then the marker with its glyph.
+        case facts(String, DictationMarker?)
         case excerpt(AttributedString)
     }
 
@@ -76,8 +92,15 @@ struct TimelineRowView: View {
     let label: String
     /// True when the title is a marked excerpt: body type, so its semibold matches stand out, on up to two lines.
     var excerptTitle = false
+    /// Ink-3 for a dictation with no text yet ("Audio only").
+    var titleInk: ColorToken = HaloTokens.Color.ink
+    /// A transcription runs: the Writing motion at the trailing edge (add-dictation-history D10).
+    var transcribing = false
+    var copy: (@MainActor () -> Void)?
 
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
@@ -99,15 +122,23 @@ struct TimelineRowView: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                 Text(onSelection(title))
                     .haloTextStyle(excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline)
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+                    .foregroundStyle(RowInk(token: titleInk))
                     .lineLimit(excerptTitle ? 2 : 1)
                     .truncationMode(.tail)
                 switch detail {
-                case .plain(let text):
-                    Text(text)
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
+                case .facts(let facts, let marker):
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xxs) {
+                        if !facts.isEmpty {
+                            Text(marker == nil ? facts : facts + " \u{00B7}")
+                        }
+                        if let marker {
+                            StatusGlyph(marker.status)
+                            Text(marker.title)
+                        }
+                    }
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                    .lineLimit(1)
                 case .excerpt(let excerpt):
                     Text(onSelection(excerpt))
                         .haloTextStyle(HaloTokens.Typography.caption)
@@ -118,13 +149,35 @@ struct TimelineRowView: View {
                 }
             }
             Spacer(minLength: 0)
+            if transcribing { TranscribingMark(size: 16) }
+            if let copy {
+                let shown = hovering || prominence == .increased
+                Button(action: copy) {
+                    Image(systemName: "doc.on.doc")
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                }
+                .buttonStyle(.borderless)
+                .help("Copy")
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
+                .animation(
+                    reduceMotion
+                        ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                        : .easeInOut(duration: HaloTokens.Motion.quick),
+                    value: shown)
+            }
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
         .ledgerRuleInset()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
+        .accessibilityActions {
+            if let copy { Button("Copy", action: copy) }
+        }
     }
 
     /// On the graphite selection a matched run's own ink gives way to the row's `onGraphite`.
@@ -134,6 +187,12 @@ struct TimelineRowView: View {
         text.foregroundColor = nil
         return text
     }
+}
+
+/// Copy for a dictation row, which has text to copy; nil for other kinds.
+@MainActor func copyAction(_ kind: ItemKind, _ id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
+    guard kind == .dictation else { return nil }
+    return { actions.copyDictations([id]) }
 }
 
 /// The 20 pt content inset on both sides of a ledger row.
@@ -253,14 +312,14 @@ struct LibraryTableView: View {
                     .lineLimit(1)
                     .accessibilityLabel(row.accessibilityLabel)
             }
-            .width(min: 200, ideal: 420)
+            .width(min: 120, ideal: 196)
             if kinds.count > 1 {
                 TableColumn("Kind") { row in
                     Text(row.kindTitle)
                         .haloTextStyle(HaloTokens.Typography.body)
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                 }
-                .width(min: 72, ideal: 88)
+                .width(min: 56, ideal: 64)
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
@@ -269,7 +328,7 @@ struct LibraryTableView: View {
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 }
-                .width(min: 100, ideal: 180)
+                .width(min: 90, ideal: 120)
             }
             TableColumn("Created", value: \.createdAt) { row in
                 ZStack(alignment: .leading) {
@@ -285,7 +344,7 @@ struct LibraryTableView: View {
                 }
                 .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
             }
-            .width(min: 150, ideal: 170)
+            .width(min: 140, ideal: 140)
             if showsNotes {
                 TableColumn("Folder") { row in
                     Text(row.folder)
@@ -293,14 +352,14 @@ struct LibraryTableView: View {
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 }
-                .width(min: 80, ideal: 120)
+                .width(min: 64, ideal: 72)
                 TableColumn("Tags") { row in
                     Text(row.tags)
                         .haloTextStyle(HaloTokens.Typography.body)
                         .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 }
-                .width(min: 80, ideal: 140)
+                .width(min: 64, ideal: 88)
             }
         } rows: {
             ForEach(state.listRows) { row in
@@ -308,6 +367,9 @@ struct LibraryTableView: View {
                     .draggable(row.id)
             }
         }
+        // Rows sit on `ground` as Timeline's do: no alternating stripes of the table's own, which started flat at the
+        // floating sidebar's edge in another fill (fix-main-window-chrome D2).
+        .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .scrollEdgeEffectStyle(.hard, for: .top)

@@ -283,6 +283,24 @@ import Testing
         #expect(try await store.store.tags().first?.noteCount == 1)
     }
 
+    /// A refusal the sheet could not predict (here a tag renamed in the store since the snapshot loaded) is shown in
+    /// a notice, never swallowed, and registers no Undo.
+    @Test func aRefusedWriteShowsANotice() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Plan", body: "a", createdAt: LibraryFixtures.now)
+        try await store.store.tagNotes(ids: [note], path: "project/halo", at: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        try await store.store.tagNotes(ids: [note], path: "work/halo", at: LibraryFixtures.now)
+        let project = try #require(try await store.store.tags().first { $0.path == "project/halo" }).id
+
+        model.makeActions().renameTag(project, "work/halo")
+        try await waitUntil { model.state.alert != nil }
+        #expect(model.state.alert == .changeNotMade("Another tag already has one of the new names."))
+        #expect(model.state.alert?.isNotice == true)
+        #expect(!undo.canUndo)
+    }
+
     // MARK: Load states (D20)
 
     @Test func storeErrorIsUnavailableAndTryAgainLoads() async throws {
@@ -306,6 +324,15 @@ import Testing
         }
         #expect(copy.title == "Couldn't open your library")
         #expect(copy.sentence == "Your dictations are still on this Mac.")
+
+        // A query typed into the window still shows why, with Try Again, never a blank column.
+        model.state.lens.query = "pricing"
+        #expect(!model.state.showsSearchResults)
+        guard case .unavailable = model.state.body(elapsed: .infinity) else {
+            Issue.record("a query over an unread library hides the unavailable state")
+            return
+        }
+        model.state.lens.query = ""
 
         await model.tryAgain()
         #expect(model.state.load == .ready)

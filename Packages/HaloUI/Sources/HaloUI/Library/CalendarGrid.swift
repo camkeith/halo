@@ -113,15 +113,4 @@ public struct CalendarDay: Equatable, Sendable, Identifiable {
 
     /// "+2 more", or nil when every item is listed.
     public var overflowText: String? { overflow > 0 ? "+\(overflow) more" : nil }
-
-    /// What choosing the day number or "+N more" does: Timeline with the Lens range set to the day.
-    public func openAction(calendar: Calendar) -> CalendarOpen {
-        CalendarOpen(mode: .timeline, range: calendar.dateInterval(of: .day, for: date)!)
-    }
-}
-
-/// The result of opening a day from the calendar.
-public struct CalendarOpen: Equatable, Sendable {
-    public let mode: LibraryViewMode
-    public let range: DateInterval
 }

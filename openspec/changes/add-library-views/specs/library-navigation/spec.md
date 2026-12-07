@@ -204,11 +204,31 @@ Timeline SHALL group items by local calendar day, newest first. Day headers SHAL
 
 ### Requirement: Timeline row facts
 
-A row's second line SHALL hold the kind only when the section shows more than one kind, a note's folder, and a dictation's app, length and marker as the Dictations list words them, and SHALL be absent when there is nothing to say. A dictation's title is its first line, so a dictation search hit SHALL show its marked excerpt as its only line. On the focused graphite selection, row text SHALL turn `onGraphite`.
+A row's second line SHALL hold the kind only when the section shows more than one kind, a note's folder, and a dictation's app, length and marker, the marker with its status glyph, and SHALL be absent when there is nothing to say. A dictation's title is its first line, so a dictation search hit SHALL show its marked excerpt as its only line. On the focused graphite selection, row text SHALL turn `onGraphite`.
 
 #### Scenario: One kind shows no kind line
 - **WHEN** Home shows only dictations
 - **THEN** no row's second line reads "Dictation"; a dictation spoken into Mail for 12 seconds reads "Mail · 0:12"
+
+### Requirement: One ledger for dictations
+
+Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time in a Martian Mono gutter, the title on one line, the facts line with a dictation's marker and its status glyph, and day headers of "Today", "Yesterday" or the weekday followed by the numeric date in Martian Mono.
+
+#### Scenario: Same row in Home and Dictations
+- **WHEN** a recovered dictation spoken into Safari for 7 seconds is shown in Home Timeline and in the Dictations list
+- **THEN** both rows show its time in the gutter and "Safari · 0:07 ·" with the info glyph and "Recovered"
+
+### Requirement: Row Copy and Command-F
+
+A row that can be copied SHALL show Copy at its trailing edge while the pointer is over it or the row has the focused selection, SHALL confirm the copy by motion, and SHALL offer Copy to VoiceOver. Command-F in a collection, the results or the Dictations list SHALL focus the toolbar search field; an item view SHALL leave Command-F to Find in Note (add-notes-editor).
+
+#### Scenario: Copy on hover
+- **WHEN** the pointer rests on a dictation row in Home and Copy is clicked
+- **THEN** the dictation's text is on the pasteboard and the row's time cross-fades to a checkmark
+
+#### Scenario: Command-F on Home
+- **WHEN** Home Timeline has focus and Command-F is pressed
+- **THEN** the toolbar search field is the first responder
 
 ### Requirement: Shared Lens
 
@@ -221,6 +241,10 @@ The Lens SHALL be one window-wide value of range, tags and query. Its range and 
 #### Scenario: Range in List
 - **WHEN** the Lens range is Today and the mode is switched to List
 - **THEN** List shows only today's items and the Lens bar shows the range
+
+#### Scenario: Range over search results
+- **WHEN** the Lens range is Today and a query has results
+- **THEN** the Lens bar with the range and Clear stays above the results, and the subtitle counts the results ("2 results"), not the collection
 
 #### Scenario: Kinds per section
 - **WHEN** Home's kinds are set to dictations only in a fixture registry with notes, and the user goes to another section and back
@@ -250,6 +274,14 @@ List SHALL be a sortable table with the columns Title and Created; Kind only whe
 - **WHEN** Notes is visible and only dictations are selected
 - **THEN** Move to Folder, Tags and Move to Trash are disabled and Copy is enabled
 
+### Requirement: List fits the window
+
+Every List column SHALL fit the default 1050 pt window, and the rows SHALL sit on `ground` with no alternating stripes, so the table runs under the floating sidebar as Timeline does.
+
+#### Scenario: Home List with Notes
+- **WHEN** Home List shows notes and dictations with Folder and Tags in the default window
+- **THEN** every column header is in view, long cells end in an ellipsis, and no row stripe starts at the sidebar's edge
+
 ### Requirement: Calendar Week and Month
 
 Calendar SHALL show the Lens range as a week of seven columns or a month of six rows of seven days, starting on the calendar's first weekday, with Today, Previous and Next controls. A month day cell SHALL list at most three item titles and then "+N more". Choosing "+N more" or a day number SHALL switch to Timeline with the Lens range set to that day. Navigating SHALL set the Lens range to the visible period.
@@ -268,11 +300,15 @@ Calendar SHALL show the Lens range as a week of seven columns or a month of six 
 
 ### Requirement: Calendar fills the column
 
-The month rows and the week columns SHALL fill the column's height, scrolling only when the window is too short. A month cell SHALL show item titles without times, which the tooltip, the week columns and the day carry.
+The month rows and the week columns SHALL fill the column's height, scrolling only when the window is too short. The six month rows SHALL keep one height; a cell SHALL list as many of its titles as the row holds and fold the rest into "+N more". A month cell SHALL show item titles without times, which the tooltip, the week columns and the day carry.
 
 #### Scenario: Week columns reach the bottom
 - **WHEN** a week is shown in a window taller than its items
-- **THEN** each day column and its rule run to the bottom of the column
+- **THEN** each day column and its rule run to the bottom of the column, less the 20 pt content inset
+
+#### Scenario: Month grid is closed
+- **WHEN** a month is shown in a window taller than six rows of three items
+- **THEN** the six rows fill the column and a rule closes the last row at the bottom, less the 20 pt content inset
 
 ### Requirement: Calendar keyboard
 

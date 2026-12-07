@@ -136,6 +136,8 @@ public struct SearchResultsState: Equatable, Sendable {
     public let groups: [SearchResultGroup]
     public let problems: [String]
     public let noResult: SearchNoResult?
+    /// Every match the query found, capped groups counted in full ("1,204").
+    public let total: Int
 
     /// `kinds` is the scope the query ran over; `range` the Lens range it was limited to.
     public init(
@@ -144,6 +146,7 @@ public struct SearchResultsState: Equatable, Sendable {
     ) {
         self.query = query
         self.problems = problems
+        total = groups.reduce(0) { $0 + $1.total }
         let locale = calendar.locale ?? .current
         self.groups = groups.filter { !$0.hits.isEmpty }.sorted { $0.kind < $1.kind }
             .map { group in

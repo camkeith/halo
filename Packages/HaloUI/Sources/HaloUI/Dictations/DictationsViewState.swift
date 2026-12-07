@@ -277,8 +277,10 @@ public struct DictationDaySection: Equatable, Sendable, Identifiable {
     public var id: String { title }
     /// "Today", "Yesterday", or the localized weekday and date ("Thursday 3 December").
     public let title: String
-    /// The same title with Foundation's date-field attributes on the date part, so the view sets it in Martian Mono.
-    public let styledTitle: AttributedString
+    /// The library ledger's day header (add-library-views D5): "Today", "Yesterday" or the weekday.
+    public let header: String
+    /// The numeric date beside it, set in Martian Mono ("12/03/2026").
+    public let date: String
     public let rows: [DictationRowState]
 }
 
@@ -529,8 +531,11 @@ public struct DictationsViewState: Equatable, Sendable {
         var bucket: [DictationRowState] = []
         func flush() {
             guard let day = currentDay, !bucket.isEmpty else { return }
-            let (title, styled) = dayTitle(day, clock: clock)
-            sections.append(DictationDaySection(title: title, styledTitle: styled, rows: bucket))
+            sections.append(
+                DictationDaySection(
+                    title: dayTitle(day, clock: clock),
+                    header: LibraryFormat.dayHeader(day, calendar: clock.calendar, now: clock.now),
+                    date: LibraryFormat.numericDate(day, calendar: clock.calendar), rows: bucket))
             bucket = []
         }
         for row in sorted {
@@ -602,7 +607,7 @@ public struct DictationsViewState: Equatable, Sendable {
         -> DictationDetailState
     {
         let time = Self.time(input.createdAt, clock: clock)
-        let title = dayTitle(input.createdAt, clock: clock, relative: false).0
+        let title = dayTitle(input.createdAt, clock: clock, relative: false)
         var subtitle: [String] = []
         if let app = input.appName, !app.isEmpty { subtitle.append(app) }
         if let ms = input.audioMilliseconds { subtitle.append(Self.duration(ms)) }
@@ -665,19 +670,19 @@ public struct DictationsViewState: Equatable, Sendable {
     // MARK: Formatting
 
     /// "Today", "Yesterday", or the `EEEEdMMMM` form in the clock's locale.
-    static func dayTitle(_ date: Date, clock: DictationsClock, relative: Bool = true) -> (String, AttributedString) {
+    static func dayTitle(_ date: Date, clock: DictationsClock, relative: Bool = true) -> String {
         if relative {
             let day = clock.calendar.startOfDay(for: date)
             let today = clock.calendar.startOfDay(for: clock.now)
-            if day == today { return ("Today", AttributedString("Today")) }
+            if day == today { return "Today" }
             if let yesterday = clock.calendar.date(byAdding: .day, value: -1, to: today), day == yesterday {
-                return ("Yesterday", AttributedString("Yesterday"))
+                return "Yesterday"
             }
         }
         var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: clock.locale, calendar: clock.calendar)
             .weekday(.wide).day(.defaultDigits).month(.wide)
         style.timeZone = clock.timeZone
-        return (date.formatted(style), date.formatted(style.attributedStyle))
+        return date.formatted(style)
     }
 
     /// The localized short time, honoring the locale's 12 or 24 hour form ("14:02", "2:02 PM").

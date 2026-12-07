@@ -84,13 +84,16 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case undoUnavailable(String)
     /// Undo kept a field that changed after the change.
     case undoKeptLaterChange
+    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
+    /// sentence says why.
+    case changeNotMade(String)
 
     public var id: Self { self }
 
     /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
     public var isNotice: Bool {
         switch self {
-        case .undoUnavailable, .undoKeptLaterChange: true
+        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
         case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
         }
     }
@@ -338,10 +341,16 @@ public struct LibraryWindowState: Equatable, Sendable {
             }
     }
 
-    /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"). Nothing while the
-    /// library loads or cannot be read, when there is no count to give.
+    /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
+    /// active how many matches it found ("2 results"). Nothing while the library loads, cannot be read, or the query
+    /// waits for its first answer, when there is no count to give.
     public var subtitle: String {
         guard load == .ready else { return "" }
+        if isSearching {
+            guard let search else { return "" }
+            let count = search.total.formatted(.number.locale(calendar.locale ?? .current))
+            return search.total == 1 ? "1 result" : "\(count) results"
+        }
         if case .section(.trash) = destination { return ItemKind.note.count(trash.count) }
         var lens = effectiveLens
         // An owner's section root lists every item, so a range set elsewhere does not narrow its count.
@@ -363,6 +372,10 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The query is searched whenever it holds more than spaces.
     public var isSearching: Bool { !lens.query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The detail root draws the results: a query is active and the library could be read. A library that could not
+    /// open shows why, with Try Again, even while a query is typed (D20).
+    public var showsSearchResults: Bool { isSearching && load != .unavailable }
 
     // MARK: Items and selection
 
@@ -517,6 +530,9 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Part of this change was kept",
                 message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
                 isDestructive: false)
+        case .changeNotMade(let reason):
+            return LibraryAlertCopy(
+                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
         }
     }
 }

@@ -189,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try await seedStoreIfRequested(store)
             } catch {
-                HaloLog.store.notice("store seed failed reason=\(LibraryWindowModel.reason(error), privacy: .public)")
+                HaloLog.store.notice("store seed failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         #endif
         // The library first, so Home draws without waiting for the Dictations model's full reload.

@@ -157,6 +157,20 @@ import Testing
         let tags = [LibraryTag(id: "1", path: "work"), LibraryTag(id: "2", path: "home")]
         #expect(
             OrganizationRules.renameTagError("Work", tags: tags, except: "2") == "A tag named 'work' already exists.")
+        // `project` to `work` would turn `project/halo` into `work/halo`, which another tag holds.
+        let nested = [
+            LibraryTag(id: "p", path: "project"), LibraryTag(id: "ph", path: "project/halo"),
+            LibraryTag(id: "wh", path: "work/halo"),
+        ]
+        #expect(
+            OrganizationRules.renameTagError("work", tags: nested, except: "p")
+                == "A tag named 'work/halo' already exists.")
+        #expect(OrganizationRules.renameTagError("home", tags: nested, except: "p") == nil)
+        #expect(OrganizationRules.renameTagError("Project", tags: nested, except: "p") == nil)
+        let notice = LibraryWindowState().copy(for: .changeNotMade("Reason."))
+        #expect(notice.title == "This change wasn't made")
+        #expect(notice.confirm == "OK")
+        #expect(LibraryAlert.changeNotMade("Reason.").isNotice)
     }
 
     @Test func loadingDrawsNothingThenSkeleton() {
@@ -182,6 +196,26 @@ import Testing
         #expect(state.subtitle.isEmpty)
         state.load = .unavailable
         #expect(state.subtitle.isEmpty)
+    }
+
+    /// While a query is active the subtitle counts its matches, capped groups in full, not the collection (D9).
+    @Test func subtitleCountsResultsWhileSearching() {
+        var state = state(.shipping)
+        state.lens.query = "pricing"
+        #expect(state.subtitle.isEmpty)
+        let hit = SearchHitValue(id: "d1", kind: .dictation, title: "Send it", createdAt: now, excerpt: nil)
+        state.search = SearchResultsState(
+            query: "pricing", groups: [SearchGroupValue(kind: .dictation, hits: [hit], total: 1_204)], problems: [],
+            section: .home, registry: .shipping, kinds: [.dictation], range: nil, calendar: calendar, now: now)
+        #expect(state.subtitle == "1,204 results")
+        #expect(state.showsSearchResults)
+        // A library that could not be read shows why, with Try Again, even while a query is typed (D20).
+        state.load = .unavailable
+        #expect(!state.showsSearchResults)
+        if case .unavailable = state.body(elapsed: .infinity) {
+        } else {
+            Issue.record("expected the unavailable body")
+        }
     }
 
     /// An item whose section has an owner opens in that section from Home, so Back returns to the owner's list

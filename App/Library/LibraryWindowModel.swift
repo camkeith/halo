@@ -161,7 +161,7 @@ final class LibraryWindowModel {
             return
         } catch {
             guard generation == loadGeneration else { return }
-            HaloLog.store.notice("library load failed reason=\(Self.reason(error), privacy: .public)")
+            HaloLog.store.notice("library load failed reason=\(DictationHistory.reason(error), privacy: .public)")
             state.load = .unavailable
             return
         }
@@ -250,7 +250,7 @@ final class LibraryWindowModel {
                 return
             } catch {
                 guard let self, generation == self.searchGeneration else { return }
-                HaloLog.store.notice("library search failed reason=\(Self.reason(error), privacy: .public)")
+                HaloLog.store.notice("library search failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 self.state.load = .unavailable
             }
         }
@@ -286,7 +286,7 @@ final class LibraryWindowModel {
                 let texts = try await store.dictationTexts(ids: missing)
                 state.texts.merge(texts) { _, new in new }
             } catch {
-                HaloLog.store.notice("dictation text failed reason=\(Self.reason(error), privacy: .public)")
+                HaloLog.store.notice("dictation text failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         }
     }
@@ -300,7 +300,7 @@ final class LibraryWindowModel {
         do {
             texts = try await store.dictationTexts(ids: ids)
         } catch {
-            HaloLog.store.notice("dictation copy failed reason=\(Self.reason(error), privacy: .public)")
+            HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
         let joined = ids.compactMap { texts[$0] }.joined(separator: "\n\n")
@@ -459,7 +459,8 @@ final class LibraryWindowModel {
     }
 
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
-    /// change sets it recorded, in order.
+    /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
+    /// not predict (a name taken since, a folder child's name) is shown in a notice alert.
     private func write(
         _ name: String?, _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
@@ -469,9 +470,20 @@ final class LibraryWindowModel {
                 let sets = try await operation(store, Date())
                 if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
             } catch {
-                HaloLog.store.notice("library write failed reason=\(Self.reason(error), privacy: .public)")
+                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                state.alert = .changeNotMade(Self.refusal(error))
             }
             await reload()
+        }
+    }
+
+    /// The notice sentence for a write the store refused or could not make. Never names user text.
+    static func refusal(_ error: any Error) -> String {
+        switch error as? StoreError {
+        case .tagExists: "Another tag already has one of the new names."
+        case .invalidFolder: "Another folder in the same place already has that name, or the folder is gone."
+        case .invalidTag: "Tags use letters, digits, _ and -, with / between levels."
+        default: "Halo couldn't save the change to your library."
         }
     }
 
@@ -533,15 +545,10 @@ final class LibraryWindowModel {
                 if let notice = outcome.notice { state.alert = notice }
             } catch {
                 if let redo { undoManager()?.removeAllActions(withTarget: redo) }
-                HaloLog.store.notice("library undo failed reason=\(Self.reason(error), privacy: .public)")
+                HaloLog.store.notice("library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
             await reload()
         }
-    }
-
-    /// A store error's case name, the only error text that may be logged; anything else is "other".
-    static func reason(_ error: any Error) -> String {
-        (error as? StoreError).map { String(describing: $0) } ?? "other"
     }
 
     // MARK: Kinds

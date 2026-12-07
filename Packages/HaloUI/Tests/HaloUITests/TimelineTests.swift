@@ -35,6 +35,9 @@ import Testing
         ])
         let alone = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
         #expect(alone[0].rows.map(\.detail) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+        // The marker is drawn with its status glyph, as the Dictations list draws it.
+        #expect(alone[0].rows.map(\.facts) == ["Mail · 0:12", "0:03"])
+        #expect(alone[0].rows.map(\.marker) == [.recovered, .notTranscribed])
         let mixed = fixture(.home, snapshot).timeline(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
         #expect(mixed[0].rows.first?.detail == "Dictation · Mail · 0:12 · Recovered")
