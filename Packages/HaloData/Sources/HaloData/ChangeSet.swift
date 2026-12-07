@@ -15,7 +15,7 @@ public enum UndoState: String, Sendable, Equatable {
     case undone
 }
 
-/// What one undo did. `keptFields` names `title` or `body` when that field was left as it is.
+/// What one undo did. `keptFields` names `title`, `body` or `trashed_at` when that field was left as it is.
 /// A kept title is not copied into the recorded change set.
 public struct UndoResult: Sendable, Equatable {
     public var changeSetID: String
@@ -30,11 +30,25 @@ enum ChangeJournal {
     private static let pinMonths = 12
 
     /// Inserts the note, an empty undo base, the body version, and one `created-note` change set.
-    static func createNote(_ db: Database, title: String?, body: String, createdAt: String) throws -> String {
+    /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party.
+    static func createNote(
+        _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
+        dailyDate: String? = nil, isTemplate: Bool = false
+    ) throws -> String {
+        try NoteTitles.requireFree(db, title: title, excluding: nil)
+        let taint =
+            try runs.map {
+                TaintRuns.encode(
+                    try TaintRuns.stored(
+                        previousBody: "", previousRuns: [], nextBody: body, claimed: $0, author: .owner))
+            } ?? "[]"
         let noteID = UUID().uuidString.lowercased()
         try db.execute(
-            sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
-            arguments: [noteID, createdAt, title, body]
+            sql: """
+                INSERT INTO note (id, created_at, title, body, title_key, daily_date, is_template)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [noteID, createdAt, title, body, NoteTitles.key(title), dailyDate, isTemplate ? 1 : 0]
         )
         let beforeID: String
         let afterID: String
@@ -51,7 +65,7 @@ enum ChangeJournal {
             _ = try SectionManifest.insertVersion(
                 db, noteID: noteID, body: "", createdAt: createdAt, versionID: beforeID)
             _ = try SectionManifest.insertVersion(
-                db, noteID: noteID, body: body, createdAt: createdAt, versionID: afterID)
+                db, noteID: noteID, body: body, createdAt: createdAt, versionID: afterID, taintRuns: taint)
         }
         var fields = [Field(name: "body", beforeVersionID: beforeID, afterVersionID: afterID)]
         if title != nil {
@@ -85,14 +99,18 @@ enum ChangeJournal {
         guard
             let row = try Row.fetchOne(
                 db,
-                sql: "SELECT title, body, current_version_id FROM note WHERE id = ?",
+                sql: "SELECT title, body, current_version_id, trashed_at FROM note WHERE id = ?",
                 arguments: [noteID]
             )
         else { throw StoreError.invalidJournal }
         let currentTitle: String? = row["title"]
         let currentBody: String = row["body"]
         let currentVersion: String? = row["current_version_id"]
+        let trashedAt: String? = row["trashed_at"]
         let titleChanged = currentTitle != title
+        if titleChanged, trashedAt == nil {
+            try NoteTitles.requireFree(db, title: title, excluding: noteID)
+        }
         let bodyChanged = currentBody != body
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
         let nextRuns = try TaintRuns.stored(
@@ -135,8 +153,8 @@ enum ChangeJournal {
         }
         if titleChanged || bodyChanged {
             try db.execute(
-                sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
-                arguments: [title, body, noteID]
+                sql: "UPDATE note SET title = ?, title_key = ?, body = ? WHERE id = ?",
+                arguments: [title, NoteTitles.key(title), body, noteID]
             )
         }
         return try insertSet(
@@ -206,14 +224,23 @@ enum ChangeJournal {
     }
 
     /// Clears `trashed_at` and writes an owner `restored-note` set. A missing note is not inserted.
+    /// When a note not in Trash now holds the title, " 2" (then " 3") is appended in the same set.
     static func restore(_ db: Database, noteID: String, createdAt: String) throws {
         guard
             let row = try Row.fetchOne(
-                db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+                db, sql: "SELECT title, trashed_at FROM note WHERE id = ?", arguments: [noteID])
         else { throw StoreError.invalidJournal }
+        let title: String? = row["title"]
         let existing: String? = row["trashed_at"]
         guard let existing else { throw StoreError.invalidJournal }
-        try db.execute(sql: "UPDATE note SET trashed_at = NULL WHERE id = ?", arguments: [noteID])
+        let restoredTitle = try NoteTitles.available(db, title: title, excluding: noteID)
+        try db.execute(
+            sql: "UPDATE note SET trashed_at = NULL, title = ?, title_key = ? WHERE id = ?",
+            arguments: [restoredTitle, NoteTitles.key(restoredTitle), noteID])
+        var fields = [Field(name: "trashed_at", beforeValue: existing, afterValue: nil)]
+        if restoredTitle != title {
+            fields.append(Field(name: "title", beforeValue: title, afterValue: restoredTitle))
+        }
         _ = try insertSet(
             db,
             noteID: noteID,
@@ -221,7 +248,7 @@ enum ChangeJournal {
             turnID: nil,
             messageKey: "restored-note",
             createdAt: createdAt,
-            fields: [Field(name: "trashed_at", beforeValue: existing, afterValue: nil)]
+            fields: fields
         )
     }
 
@@ -302,14 +329,15 @@ enum ChangeJournal {
         guard
             let note = try Row.fetchOne(
                 db,
-                sql: "SELECT title, body, current_version_id FROM note WHERE id = ?",
+                sql: "SELECT title, body, current_version_id, trashed_at FROM note WHERE id = ?",
                 arguments: [noteID]
             )
         else { throw StoreError.invalidJournal }
         let currentTitle: String? = note["title"]
         let currentBody: String = note["body"]
         let currentVersion: String? = note["current_version_id"]
-        let merged = try mergedNote(
+        let currentTrashedAt: String? = note["trashed_at"]
+        var merged = try mergedNote(
             db,
             noteID: noteID,
             fields: fields,
@@ -317,6 +345,18 @@ enum ChangeJournal {
             body: currentBody,
             versionID: currentVersion
         )
+        var trashedAt = currentTrashedAt
+        for field in fields where field.name == "trashed_at" {
+            if trashedAt == field.afterValue {
+                trashedAt = field.beforeValue
+            } else {
+                merged.keptFields.append("trashed_at")
+            }
+        }
+        if trashedAt == nil {
+            // A note that ends outside Trash keeps titles unique, as a restore does.
+            merged.title = try NoteTitles.available(db, title: merged.title, excluding: noteID)
+        }
         let recorded = try recordUndo(
             db,
             originalID: changeSetID,
@@ -324,6 +364,8 @@ enum ChangeJournal {
             createdAt: createdAt,
             previousTitle: currentTitle,
             title: merged.title,
+            previousTrashedAt: currentTrashedAt,
+            trashedAt: trashedAt,
             previousBody: currentBody,
             body: merged.body,
             previousRuns: merged.previousRuns,
@@ -411,7 +453,7 @@ enum ChangeJournal {
         )
         return try rows.map { row in
             let name: String = row["field_name"]
-            guard name == "title" || name == "body" else { throw StoreError.invalidJournal }
+            guard name == "title" || name == "body" || name == "trashed_at" else { throw StoreError.invalidJournal }
             let objectKind: String = row["object_kind"]
             let objectID: String = row["object_id"]
             let beforeVersionID: String? = row["before_version_id"]
@@ -485,6 +527,8 @@ enum ChangeJournal {
         createdAt: String,
         previousTitle: String?,
         title: String?,
+        previousTrashedAt: String?,
+        trashedAt: String?,
         previousBody: String,
         body: String,
         previousRuns: [TaintRun],
@@ -504,10 +548,14 @@ enum ChangeJournal {
         if titleChanged {
             fields.append(Field(name: "title", beforeValue: previousTitle, afterValue: title))
         }
+        if trashedAt != previousTrashedAt {
+            fields.append(Field(name: "trashed_at", beforeValue: previousTrashedAt, afterValue: trashedAt))
+            try db.execute(sql: "UPDATE note SET trashed_at = ? WHERE id = ?", arguments: [trashedAt, noteID])
+        }
         if bodyChanged || titleChanged {
             try db.execute(
-                sql: "UPDATE note SET title = ?, body = ? WHERE id = ?",
-                arguments: [title, body, noteID]
+                sql: "UPDATE note SET title = ?, title_key = ?, body = ? WHERE id = ?",
+                arguments: [title, NoteTitles.key(title), body, noteID]
             )
         }
         if fields.isEmpty {

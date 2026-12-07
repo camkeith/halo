@@ -70,6 +70,7 @@ public actor LocalStore {
     private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
+    private static let migrationV5NotesDigest = "bf96e63eeb8718357c51f22a7a901735503132b78cf85c2da97c8a7eed333a06"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -863,6 +864,9 @@ public actor LocalStore {
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
+        try await write { db in
+            try NoteTitles.fillMissingKeys(db)
+        }
         try applyDirectoryFlags()
         try setMode(0o700, at: root)
         try setMode(0o600, at: databaseURL)
@@ -965,11 +969,13 @@ public actor LocalStore {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
+        let v5 = try migrationSQL(name: "v5-notes-editor")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
+        let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
         guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
-            v3Digest == Self.migrationV3Digest
+            v3Digest == Self.migrationV3Digest, v5Digest == Self.migrationV5NotesDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -983,6 +989,9 @@ public actor LocalStore {
         }
         migrator.registerMigration("v3") { db in
             try db.execute(sql: v3)
+        }
+        migrator.registerMigration("v5-notes-editor") { db in
+            try db.execute(sql: v5)
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)

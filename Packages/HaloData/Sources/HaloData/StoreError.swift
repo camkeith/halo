@@ -12,6 +12,8 @@ public enum StoreError: Error, Equatable, Sendable {
     case invalidPath
     case notOpen
     case invalidJournal
+    /// A note not in Trash already has this title under `TitleKey`.
+    case titleTaken
 
     var reason: String {
         switch self {
@@ -27,6 +29,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
         case .invalidJournal: "invalidJournal"
+        case .titleTaken: "titleTaken"
         }
     }
 }

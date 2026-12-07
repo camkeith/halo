@@ -9,6 +9,8 @@ import Testing
     private let digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private let v2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
+    private let v5NotesDigest = "bf96e63eeb8718357c51f22a7a901735503132b78cf85c2da97c8a7eed333a06"
+    private static let all = ["v1", "v2", "v3", "v5-notes-editor"]
 
     @Test func v1TextMatchesThePin() throws {
         let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v1.sql")
@@ -31,6 +33,77 @@ import Testing
         #expect(hash == v3Digest)
     }
 
+    @Test func v5NotesTextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v5-notes-editor.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v5NotesDigest)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(
+            text.hasPrefix(
+                "-- add-notes-editor: graph core, attachments, aliases, properties, daily notes, templates\n"))
+    }
+
+    /// notes-links "Migration": the new tables exist and are empty, and existing bodies are unchanged.
+    @Test func notesAtTheLastVersionMigrateUnchanged() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v3")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == ["v1", "v2", "v3"])
+        let bodies = ["# Plan\n\nSee [[Ideas]] and #work.\n", "Café ✓ second\n"]
+        try await old.withWrite { db in
+            for (index, body) in bodies.enumerated() {
+                try db.execute(
+                    sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, ?, ?)",
+                    arguments: ["note-\(index)", "2026-11-0\(index + 1)T00:00:00Z", "Note \(index)", body])
+            }
+        }
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == Self.all)
+        #expect(try await store.noteBody(id: "note-0") == bodies[0])
+        #expect(try await store.noteBody(id: "note-1") == bodies[1])
+        let counts = try await store.withDatabase { db -> [Int] in
+            try [
+                "note_alias", "note_property", "property_type", "graph_node", "edge", "edge_evidence", "attachment",
+            ].map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+        }
+        #expect(counts == [0, 0, 0, 0, 0, 0, 0])
+        let columns = try await store.withDatabase { db -> [String?] in
+            let row = try Row.fetchOne(
+                db, sql: "SELECT daily_date, is_template, indexed_at FROM note WHERE id = 'note-1'")
+            let template: Int? = row?["is_template"]
+            return [row?["daily_date"], template.map(String.init), row?["indexed_at"]]
+        }
+        #expect(columns == [nil, "0", nil])
+    }
+
+    /// notes-links "A later node kind": `graph_node.kind` is open text checked in Swift.
+    @Test func graphNodeKindsAreOpen() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let note = try await store.createNote(title: "Ideas", at: Date())
+        try await store.withWrite { db in
+            let rows: [(String, String, String?)] = [
+                ("note:\(note)", "note", note), ("ghost:ideas 2", "ghost", nil),
+                ("attachment:a.png", "attachment", nil), ("entity:person:1", "entity", nil),
+            ]
+            for (key, kind, noteID) in rows {
+                try db.execute(
+                    sql: "INSERT INTO graph_node (key, kind, note_id, label, created_at) VALUES (?, ?, ?, NULL, ?)",
+                    arguments: [key, kind, noteID, "2026-12-06T00:00:00Z"])
+            }
+        }
+        let kinds = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT kind FROM graph_node ORDER BY kind")
+        }
+        #expect(kinds == ["attachment", "entity", "ghost", "note"])
+    }
+
     @Test func aV2DictationMigratesToV3AsDone() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -42,7 +115,7 @@ import Testing
         await old.close()
         let store = fixture.store()
         try await store.open()
-        #expect(try await store.migrationIdentifiers() == ["v1", "v2", "v3"])
+        #expect(try await store.migrationIdentifiers() == Self.all)
         let fetched = try await store.withDatabase { db -> [String?] in
             guard
                 let row = try Row.fetchOne(
@@ -66,13 +139,13 @@ import Testing
         defer { fixture.remove() }
         let first = fixture.store()
         try await first.open()
-        #expect(try await first.migrationIdentifiers() == ["v1", "v2", "v3"])
+        #expect(try await first.migrationIdentifiers() == Self.all)
         let id = try await first.insertDictation(
             rawText: "once", cleanedText: nil, bundleID: nil, createdAt: Date())
         await first.close()
         let second = fixture.store()
         try await second.open()
-        #expect(try await second.migrationIdentifiers() == ["v1", "v2", "v3"])
+        #expect(try await second.migrationIdentifiers() == Self.all)
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")
