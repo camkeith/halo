@@ -149,7 +149,9 @@ public enum NoticeCatalog {
 
     /// D13: an in-place retry succeeded.
     public static func d13(app: String) -> HaloNotice {
-        make(.d13, key: "outcome", .p1, .info, .symbol("checkmark"), "Transcribed.", nil, pasteInto(app), home: .menuLine)
+        make(
+            .d13, key: "outcome", .p1, .info, .symbol("checkmark"), "Transcribed.", nil, pasteInto(app), home: .menuLine
+        )
     }
 
     /// C1: Hide for 1 hour, or until Halo relaunches. Never posted for Hide While Presenting.
@@ -232,7 +234,8 @@ public enum NoticeCatalog {
     public static func m4(modelID: String, modelName: String, neededGB: Double, freeGB: Double) -> HaloNotice {
         make(
             .m4, key: modelKey(modelID), .p2, .warning, .symbol("arrow.down.circle"),
-            "Not enough space for \(modelName).", "Needs \(gigabytes(neededGB)) GB free. \(gigabytes(freeGB)) GB is free.",
+            "Not enough space for \(modelName).",
+            "Needs \(gigabytes(neededGB)) GB free. \(gigabytes(freeGB)) GB is free.",
             openModels, home: .models)
     }
 
@@ -256,7 +259,8 @@ public enum NoticeCatalog {
 
     /// M6: several models became ready together.
     public static func m6(count: Int) -> HaloNotice {
-        make(.m6, key: "models", .p3, .info, .symbol("checkmark"), "\(count) models are ready.", nil, nil, home: .models)
+        make(
+            .m6, key: "models", .p3, .info, .symbol("checkmark"), "\(count) models are ready.", nil, nil, home: .models)
     }
 
     /// C2: Hide While Presenting turned off. Compact only, exempt from the P3 rate limit.

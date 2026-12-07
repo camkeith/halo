@@ -132,8 +132,9 @@ enum NoticeFixtures {
         #expect(NoticeCatalog.b4(modelName: "Parakeet Ultra", percent: 62).detail == "Parakeet Ultra 62% downloaded.")
         #expect(NoticeCatalog.b4(modelName: "Parakeet Ultra", percent: nil).detail == "Not downloaded.")
         #expect(NoticeCatalog.l1(count: 3).title == "Recovered 3 dictations.")
-        #expect(NoticeCatalog.m4(modelID: "x", modelName: "X", neededGB: 1.2, freeGB: 0.4).detail
-            == "Needs 1.2 GB free. 0.4 GB is free.")
+        #expect(
+            NoticeCatalog.m4(modelID: "x", modelName: "X", neededGB: 1.2, freeGB: 0.4).detail
+                == "Needs 1.2 GB free. 0.4 GB is free.")
         let m3 = NoticeCatalog.m3(modelID: "x", modelName: "X", failureSentence: "Nope.")
         #expect(m3.key == NoticeCatalog.m2(modelID: "x", modelName: "X").key)
     }
