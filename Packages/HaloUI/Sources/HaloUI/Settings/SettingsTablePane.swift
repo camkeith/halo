@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The chrome of the Settings panes that list rows (Dictionary and Snippets, add-personalization D16): a header, the
-/// list and a footer. The list is the pane's only scroll view and fills the window; the header and footer sit in its
-/// safe area on `ground`, so the rows scroll under them and the ground runs under the toolbar with no band.
+/// list and a footer. The list is the pane's only scroll view and fills the window; the header and footer are bars in
+/// its safe area, so the rows scroll under them behind the system's soft scroll edge effect and a fade into `ground`,
+/// never a hard cut, and the ground runs under the toolbar with no band.
 struct SettingsTablePane<Header: View, Content: View, Footer: View>: View {
     /// What a `.inset` table adds to its own 16 pt so its rows line up with the header's 24 pt.
     static var tableMargin: CGFloat { SettingsPane<EmptyView>.sideInset - HaloTokens.Spacing.lg }
@@ -14,21 +15,33 @@ struct SettingsTablePane<Header: View, Content: View, Footer: View>: View {
     var body: some View {
         content
             .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            .safeAreaBar(edge: .top, spacing: 0) {
                 header
                     .padding(.horizontal, SettingsPane<EmptyView>.sideInset)
                     .padding(.top, HaloTokens.Spacing.sm)
                     .padding(.bottom, HaloTokens.Spacing.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .top)
+                    .background { Self.fade(from: .top).ignoresSafeArea(edges: .top) }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 footer
                     .padding(.horizontal, SettingsPane<EmptyView>.sideInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .bottom)
+                    .background { Self.fade(from: .bottom).ignoresSafeArea(edges: .bottom) }
             }
-            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+
+    /// `ground` behind a bar's controls, fading out toward the rows, so a row passing under it dissolves.
+    private static func fade(from edge: VerticalEdge) -> some View {
+        let ground = HaloTokens.Color.ground.color
+        let stops: [Gradient.Stop] = [
+            .init(color: ground, location: 0), .init(color: ground, location: 0.7),
+            .init(color: ground.opacity(0), location: 1),
+        ]
+        return LinearGradient(
+            stops: stops, startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
     }
 }
 
@@ -37,9 +50,9 @@ struct SettingsTablePane<Header: View, Content: View, Footer: View>: View {
 struct SettingsTableEmptyState: View {
     let title: String
     let sentence: String
-    let actionTitle: String
-    let footnote: String?
-    let action: @MainActor () -> Void
+    var actionTitle: String?
+    var footnote: String?
+    var action: @MainActor () -> Void = {}
 
     var body: some View {
         ScrollView {
@@ -47,13 +60,16 @@ struct SettingsTableEmptyState: View {
                 Text(title)
                     .haloTextStyle(HaloTokens.Typography.titleEmpty)
                     .foregroundStyle(HaloTokens.Color.ink.color)
+                    .accessibilityAddTraits(.isHeader)
                 Text(sentence)
                     .haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(actionTitle, action: action)
-                    .buttonStyle(HaloButtonStyle(.secondary))
-                    .padding(.top, HaloTokens.Spacing.sm)
+                if let actionTitle {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(HaloButtonStyle(.secondary))
+                        .padding(.top, HaloTokens.Spacing.sm)
+                }
                 if let footnote {
                     SettingsLine(text: footnote)
                         .padding(.top, HaloTokens.Spacing.md)

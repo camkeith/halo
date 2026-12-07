@@ -561,21 +561,19 @@ import Testing
         #expect(state.markers.first?.range == NSRange(location: 13, length: 7))
     }
 
-    @Test func correctedTextDisablesUndoAIEditAndAsksBeforeRetry() {
+    @Test func correctedTextReplacesUndoAIEditAndAsksBeforeRetry() {
         var input = DictationDetailInput(
             id: "a", createdAt: Self.at1402, rawText: "send it to shivon", cleanedText: "Send it to Shivon.")
         var state = detailState(input)
         #expect(state.undoAIEdit == "Undo AI Edit")
-        #expect(state.undoAIEditEnabled)
-        #expect(state.undoAIEditHelp == nil)
+        #expect(!state.notices.contains(DictationsCopy.correctedByYou))
         #expect(state.correct)
         input.correctedText = "Send it to Siobhan."
         input.confirmingRetry = true
         state = detailState(input)
         #expect(state.shownText == "Send it to Siobhan.")
-        #expect(state.undoAIEdit == "Undo AI Edit")
-        #expect(!state.undoAIEditEnabled)
-        #expect(state.undoAIEditHelp == "Shows your corrected text. Use Correct\u{2026} to change it.")
+        #expect(state.undoAIEdit == nil)
+        #expect(state.notices.contains("Corrected by you. Use Correct\u{2026} to change it again."))
         #expect(state.retryConfirmation == "Retry replaces your corrected text.")
         input.confirmingRetry = false
         #expect(detailState(input).retryConfirmation == nil)

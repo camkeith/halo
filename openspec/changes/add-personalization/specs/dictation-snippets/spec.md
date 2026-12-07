@@ -59,7 +59,7 @@ An expansion SHALL replace `{date}` with the current date in the medium date sty
 - **THEN** the variable is replaced by nothing and the snippet's popover in Dictations says the clipboard was not available
 
 ### Requirement: Expansions are inserted verbatim through the insertion engine
-Snippet expansions SHALL NOT pass through cleanup, snap or casing, SHALL be inserted by the same insertion engine as any dictation, and in terminals SHALL be pasted, never typed and never followed by Return, with their lines joined by spaces as for any dictation into a terminal. Snippets SHALL work in every app and dictation language.
+Snippet expansions SHALL NOT pass through cleanup, snap or casing, SHALL be inserted by the same insertion engine as any dictation, and in terminals SHALL be pasted, never typed and never followed by Return, with their lines joined by spaces as for any dictation into a terminal. No control character other than a line break or a tab SHALL be stored in an expansion, and none SHALL be pasted into a terminal. Snippets SHALL work in every app and dictation language.
 
 #### Scenario: Multi-line expansion in a terminal
 - **WHEN** a snippet with two lines is expanded while a terminal is frontmost

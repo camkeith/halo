@@ -434,7 +434,7 @@ import Testing
         #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
     }
 
-    @Test func resetSettingsRestoresTheHistoryDefaults() async {
+    @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
         let name = "halo.settings.reset.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: name) }
         let defaults = UserDefaults(suiteName: name)!

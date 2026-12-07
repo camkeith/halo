@@ -551,7 +551,18 @@ private struct DictationDetailFooter: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var controls: some View {
+    /// The actions wrap among themselves; Delete… stays apart at the trailing edge of the first line.
+    private var controls: some View {
+        HStack(alignment: .top, spacing: HaloTokens.Spacing.sm) {
+            actionButtons
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            Button(DictationMenuItem.delete.title) { confirmingDelete = true }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .disabled(!state.actionsEnabled)
+        }
+    }
+
+    @ViewBuilder private var actionButtons: some View {
         let id = state.id
         FlowRow(spacing: HaloTokens.Spacing.sm) {
             if let play = state.play {
@@ -613,9 +624,6 @@ private struct DictationDetailFooter: View {
             if let undo = state.undoAIEdit {
                 Button(undo) { actions.toggleAIEdit(id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .disabled(!state.undoAIEditEnabled)
-                    .help(state.undoAIEditHelp ?? "")
-                    .accessibilityHint(state.undoAIEditHelp ?? "")
             }
             if let restore = state.restorePrevious {
                 Button(restore.title) { actions.restorePrevious(id) }
@@ -624,12 +632,6 @@ private struct DictationDetailFooter: View {
                     .accessibilityHint(restore.help)
                     .disabled(!state.actionsEnabled)
             }
-            // The plain style has no bezel, so its label would sit one small padding inside the measure's leading
-            // edge when it starts a row; pulling it back aligns the word with the title and the text.
-            Button(DictationMenuItem.delete.title) { confirmingDelete = true }
-                .buttonStyle(HaloButtonStyle(.plain, size: .small))
-                .padding(.leading, -HaloTokens.Spacing.sm)
-                .disabled(!state.actionsEnabled)
         }
     }
 }
@@ -698,8 +700,19 @@ struct DictationCorrectSheet: View {
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
-            CorrectionTextView(text: $text)
-                .frame(minHeight: 160, maxHeight: 320)
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                // The same rounded, ruled field as the snippet editor.
+                CorrectionTextView(text: $text)
+                    .frame(minHeight: 160, maxHeight: 320)
+                    .clipShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.md))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                            .strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1))
+                Text(DictationsCopy.correctCaption)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer()
                 Button(DictationsCopy.cancel, action: cancel)

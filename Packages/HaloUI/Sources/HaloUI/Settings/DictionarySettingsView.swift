@@ -46,11 +46,21 @@ public struct DictionarySettingsView: View {
         SettingsTablePane {
             header
         } content: {
-            if state.isEmpty && draft == nil {
+            switch draft == nil ? state.content : .table {
+            case .locked:
+                SettingsTableEmptyState(title: S.lockedTitle, sentence: S.lockedSentence)
+            case .empty:
                 SettingsTableEmptyState(
                     title: S.emptyTitle, sentence: S.emptySentence, actionTitle: S.addTitle,
                     footnote: S.emptyFootnote, action: startDraft)
-            } else {
+            case .noMatches:
+                SettingsTableEmptyState(
+                    title: state.noMatchesTitle, sentence: S.noMatchesSentence, actionTitle: S.clearSearchTitle,
+                    action: { actions.setSearch("") })
+            case .learnedEmpty:
+                SettingsTableEmptyState(
+                    title: S.learnedEmptyTitle, sentence: S.learnedEmptySentence, footnote: S.learnedEmptyFootnote)
+            case .table:
                 table
             }
         } footer: {
@@ -118,11 +128,22 @@ public struct DictionarySettingsView: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer(minLength: HaloTokens.Spacing.sm)
-                Button(action: startDraft) {
-                    Image(systemName: "plus")
+                ControlGroup {
+                    Button(action: startDraft) {
+                        Image(systemName: "plus")
+                    }
+                    .help(S.addTitle)
+                    .accessibilityLabel(S.addTitle)
+                    Button {
+                        actions.remove(entryIDs(selection))
+                    } label: {
+                        Image(systemName: "minus")
+                    }
+                    .disabled(entryIDs(selection).isEmpty || editing != nil || draft != nil)
+                    .help(S.removeSelectedTitle)
+                    .accessibilityLabel(S.removeSelectedTitle)
                 }
-                .help(S.addTitle)
-                .accessibilityLabel(S.addTitle)
+                .fixedSize()
                 Button(S.importTitle) { actions.chooseImport() }
                 Menu {
                     Button(S.clearLearnedTitle) { confirm = .clearLearned }
@@ -138,6 +159,7 @@ public struct DictionarySettingsView: View {
                 .help(S.moreTitle)
                 .accessibilityLabel(S.moreTitle)
             }
+            .disabled(state.locked)
         }
     }
 
@@ -167,8 +189,21 @@ public struct DictionarySettingsView: View {
             }
             .width(52)
         } rows: {
-            ForEach(items) { item in
-                TableRow(item)
+            if let draft { TableRow(Item(draft: draft)) }
+            if state.visibleSuggestions.isEmpty {
+                ForEach(entryItems) { TableRow($0) }
+            } else {
+                // The Learned filter: the fixes Halo has seen once, then the learned words, each under its header.
+                Section {
+                    ForEach(state.visibleSuggestions.map(Item.init(suggestion:))) { TableRow($0) }
+                } header: {
+                    Text(state.suggestionsHeader)
+                }
+                Section {
+                    ForEach(entryItems) { TableRow($0) }
+                } header: {
+                    Text(S.learnedSectionTitle)
+                }
             }
         }
         .tableStyle(.inset(alternatesRowBackgrounds: false))
@@ -195,13 +230,9 @@ public struct DictionarySettingsView: View {
         .onChange(of: sortOrder) { userSorted = true }
     }
 
-    private var items: [Item] {
-        var items: [Item] = []
-        if let draft { items.append(Item(draft: draft)) }
-        items += state.visibleSuggestions.map(Item.init(suggestion:))
+    private var entryItems: [Item] {
         let entries = state.visibleRows.map(Item.init(row:))
-        items += userSorted ? entries.sorted(using: sortOrder) : entries
-        return items
+        return userSorted ? entries.sorted(using: sortOrder) : entries
     }
 
     @ViewBuilder private func starCell(_ item: Item) -> some View {
@@ -224,6 +255,7 @@ public struct DictionarySettingsView: View {
         case .draft:
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                 TextField(S.wordTitle, text: draftField(\.word), prompt: Text(S.wordPlaceholder))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .focused($focus, equals: .draftWord)
                     .onSubmit(commitDraft)
@@ -241,6 +273,7 @@ public struct DictionarySettingsView: View {
             if editing?.id == row.id {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     TextField(S.wordTitle, text: editField(\.word))
+                        .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .focused($focus, equals: .editWord)
                         .onSubmit(commitEdit)
@@ -262,6 +295,7 @@ public struct DictionarySettingsView: View {
         switch item.kind {
         case .draft:
             TextField(S.soundsLikeTitle, text: draftField(\.aliases), prompt: Text(S.soundsLikePlaceholder))
+                .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .focused($focus, equals: .draftAliases)
                 .onSubmit(commitDraft)
@@ -274,6 +308,7 @@ public struct DictionarySettingsView: View {
         case .entry(let row):
             if editing?.id == row.id {
                 TextField(S.soundsLikeTitle, text: editField(\.aliases), prompt: Text(S.soundsLikePlaceholder))
+                    .textFieldStyle(.roundedBorder)
                     .labelsHidden()
                     .focused($focus, equals: .editAliases)
                     .onSubmit(commitEdit)
@@ -294,18 +329,40 @@ public struct DictionarySettingsView: View {
     @ViewBuilder private func addedCell(_ item: Item) -> some View {
         switch item.kind {
         case .draft:
-            EmptyView()
+            commitButtons(commit: commitDraft, cancel: cancelDraft)
         case .suggestion(let suggestion):
             HStack(spacing: HaloTokens.Spacing.xs) {
                 Button(S.suggestionAddTitle) { actions.addSuggestion(suggestion.id) }
+                    .accessibilityLabel(S.addSuggestionLabel(suggestion))
                 Button(S.dismissTitle) { actions.dismissSuggestion(suggestion.id) }
+                    .accessibilityLabel(S.dismissSuggestionLabel(suggestion))
             }
             .buttonStyle(HaloButtonStyle(.secondary, size: .small))
         case .entry(let row):
-            Text(state.addedText(row))
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink2.color)
+            if editing?.id == row.id {
+                commitButtons(commit: commitEdit, cancel: cancelEdit)
+            } else {
+                Text(state.addedText(row))
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
         }
+    }
+
+    /// The new or edited row's Save and Cancel, beside Return and Escape.
+    private func commitButtons(commit: @escaping @MainActor () -> Void, cancel: @escaping @MainActor () -> Void)
+        -> some View
+    {
+        HStack(spacing: HaloTokens.Spacing.xs) {
+            Button(action: commit) { Image(systemName: "checkmark") }
+                .help(S.saveTitle)
+                .accessibilityLabel(S.saveTitle)
+            Button(action: cancel) { Image(systemName: "xmark") }
+                .help(S.cancelTitle)
+                .accessibilityLabel(S.cancelTitle)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(HaloTokens.Color.ink2.color)
     }
 
     @ViewBuilder private func usedCell(_ item: Item) -> some View {
@@ -341,9 +398,24 @@ public struct DictionarySettingsView: View {
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: state.boostingProgress == nil ? .infinity : nil, alignment: .leading)
+                if let progress = state.boostingProgress, let percent = state.boostingPercentText {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .tint(HaloTokens.Color.ink2.color)
+                        .frame(maxWidth: .infinity)
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                        .accessibilityLabel(S.boostingTitle)
+                        .accessibilityValue(percent)
+                    Text(percent)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .monospacedDigit()
+                }
                 if let action = state.boostingAction {
-                    Button(action.title) { actions.downloadBoosting() }
+                    Button(action.title) {
+                        if action == .cancel { actions.cancelBoosting() } else { actions.downloadBoosting() }
+                    }
                 }
             }
             .accessibilityElement(children: .combine)

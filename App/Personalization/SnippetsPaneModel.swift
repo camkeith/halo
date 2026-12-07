@@ -41,7 +41,7 @@ import Observation
                     searchKeys: [$0.key, SnippetFold.key($0.expansion)])
             },
             search: search, searchKey: SnippetFold.key(search), pendingImport: pendingImport?.summary,
-            importRefusal: importRefusal, failure: failure)
+            importRefusal: importRefusal, failure: failure, locked: environment.store() == nil)
     }
 
     var actions: SnippetsSettingsActions {

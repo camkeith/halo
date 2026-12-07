@@ -200,11 +200,13 @@ struct PersonalizationJournal {
             return false
         case .dictionaryAlias:
             guard let entry = text("entry_id"), let folded = text("folded") else { return false }
-            let entryExists = try Bool.fetchOne(
-                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_entry WHERE id = ?)", arguments: [entry]) ?? false
-            let pairExists = try Bool.fetchOne(
-                db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND folded = ?)",
-                arguments: [entry, folded]) ?? false
+            let entryExists =
+                try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_entry WHERE id = ?)", arguments: [entry]) ?? false
+            let pairExists =
+                try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM dictionary_alias WHERE entry_id = ? AND folded = ?)",
+                    arguments: [entry, folded]) ?? false
             return !entryExists || pairExists
         case .vocabularyTombstone:
             guard let span = text("span_folded"), let term = text("term_folded") else { return false }

@@ -27,11 +27,17 @@ public struct SnippetsSettingsView: View {
         SettingsTablePane {
             header
         } content: {
-            if state.isEmpty {
+            switch state.content {
+            case .locked:
+                SettingsTableEmptyState(title: S.lockedTitle, sentence: S.lockedSentence)
+            case .empty:
                 SettingsTableEmptyState(
-                    title: S.emptyTitle, sentence: S.emptySentence, actionTitle: S.addTitle, footnote: nil,
-                    action: { open(nil) })
-            } else {
+                    title: S.emptyTitle, sentence: S.emptySentence, actionTitle: S.addTitle, action: { open(nil) })
+            case .noMatches:
+                SettingsTableEmptyState(
+                    title: state.noMatchesTitle, sentence: S.noMatchesSentence, actionTitle: S.clearSearchTitle,
+                    action: { actions.setSearch("") })
+            case .table:
                 table
             }
         } footer: {
@@ -39,7 +45,12 @@ public struct SnippetsSettingsView: View {
                 .padding(.vertical, HaloTokens.Spacing.md)
         }
         .sheet(isPresented: editing) {
-            SnippetEditorSheet(editor: editorBinding, save: save, cancel: { editor = nil })
+            SnippetEditorSheet(
+                editor: editorBinding, save: save, cancel: { editor = nil },
+                delete: { id in
+                    actions.remove([id])
+                    editor = nil
+                })
         }
         .alert(state.pendingImport?.title ?? "", isPresented: importing, presenting: state.pendingImport) { summary in
             if summary.canImport {
@@ -72,15 +83,27 @@ public struct SnippetsSettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: 220)
                 Spacer(minLength: HaloTokens.Spacing.sm)
-                Button {
-                    open(nil)
-                } label: {
-                    Image(systemName: "plus")
+                ControlGroup {
+                    Button {
+                        open(nil)
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .help(S.addTitle)
+                    .accessibilityLabel(S.addTitle)
+                    Button {
+                        actions.remove(Array(selection))
+                    } label: {
+                        Image(systemName: "minus")
+                    }
+                    .disabled(selection.isEmpty)
+                    .help(S.removeSelectedTitle)
+                    .accessibilityLabel(S.removeSelectedTitle)
                 }
-                .help(S.addTitle)
-                .accessibilityLabel(S.addTitle)
+                .fixedSize()
                 Button(S.importTitle) { actions.chooseImport() }
             }
+            .disabled(state.locked)
         }
     }
 
@@ -188,6 +211,8 @@ struct SnippetEditorSheet: View {
     @Binding var editor: SnippetEditorState
     let save: @MainActor () -> Void
     let cancel: @MainActor () -> Void
+    /// Removes the edited snippet (Edit only).
+    var delete: @MainActor (String) -> Void = { _ in }
     @State private var selection: TextSelection?
     @FocusState private var triggerFocused: Bool
 
@@ -259,6 +284,9 @@ struct SnippetEditorSheet: View {
                 }
             }
             HStack {
+                if let id = editor.id {
+                    Button(E.deleteTitle, role: .destructive) { delete(id) }
+                }
                 Spacer()
                 Button(E.cancelTitle, role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)

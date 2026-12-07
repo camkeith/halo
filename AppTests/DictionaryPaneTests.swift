@@ -215,7 +215,10 @@ import Testing
             M.boosting(readiness: .downloading(completedBytes: 42, totalBytes: 100), service: nil)
                 == .downloading(percent: 42))
         #expect(M.boosting(readiness: .verifying, service: nil) == .checking)
-        #expect(M.boosting(readiness: .failed(.download(description: "x")), service: nil) == .downloadFailed)
+        #expect(M.boosting(readiness: .failed(.download(description: "x")), service: nil) == .downloadFailed(.network))
+        #expect(
+            M.boosting(readiness: .failed(.insufficientSpace(requiredBytes: 2, availableBytes: 1)), service: nil)
+                == .downloadFailed(.space))
         let url = URL(filePath: "/tmp/ctc")
         #expect(M.boosting(readiness: .ready(url), service: .loading) == .starting)
         #expect(M.boosting(readiness: .ready(url), service: .ready) == .ready)

@@ -182,7 +182,7 @@
             ("settings-dictionary-boost-missing", { S.dictionaryWindow(boosting: .missing) }),
             ("settings-dictionary-boost-downloading", { S.dictionaryWindow(boosting: .downloading(percent: 42)) }),
             ("settings-dictionary-boost-checking", { S.dictionaryWindow(boosting: .checking) }),
-            ("settings-dictionary-boost-failed", { S.dictionaryWindow(boosting: .downloadFailed) }),
+            ("settings-dictionary-boost-failed", { S.dictionaryWindow(boosting: .downloadFailed(.integrity)) }),
             ("settings-dictionary-boost-starting", { S.dictionaryWindow(boosting: .starting) }),
             ("settings-dictionary-boost-service-failed", { S.dictionaryWindow(boosting: .serviceFailed) }),
             ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),

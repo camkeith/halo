@@ -42,7 +42,7 @@ import Testing
                 searchKeys: ["calendar link"]),
         ])
         #expect(state.visibleRows.map(\.trigger) == ["calendar link", "my address"])
-        #expect(state.visibleRows[1].firstLine == "1 Infinite Loop")
+        #expect(state.visibleRows[1].firstLine == "1 Infinite Loop \u{2026}")
         var searched = state
         searched.searchKey = "cuper"
         #expect(searched.visibleRows.map(\.id) == ["1"])
@@ -85,5 +85,16 @@ import Testing
         var edit = state
         edit.id = "1"
         #expect(edit.title == "Edit Snippet")
+    }
+
+    /// A locked library and a search with no match each say so instead of a bare table.
+    @Test func contentForLockedAndNoMatches() {
+        let rows = [SnippetsSettingsViewState.Row(id: "a", trigger: "my address", expansion: "1 Main St")]
+        #expect(SnippetsSettingsViewState(rows: rows, locked: true).content == .locked)
+        #expect(SnippetsSettingsViewState().content == .empty)
+        let none = SnippetsSettingsViewState(rows: rows, search: "zip", searchKey: "zip")
+        #expect(none.content == .noMatches)
+        #expect(none.noMatchesTitle == "No snippets match \u{201C}zip\u{201D}.")
+        #expect(SnippetsSettingsViewState(rows: rows).content == .table)
     }
 }

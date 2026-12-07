@@ -616,15 +616,12 @@ import Testing
         let id = DictationHistory.key(
             try await dictate(fixture.store, "send it to shivon", cleaned: "Send it to Shivon.", minutesAgo: 5))
         let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
-        #expect(model.state.detail?.undoAIEditEnabled == true)
-        #expect(model.state.detail?.undoAIEditHelp == nil)
+        #expect(model.state.detail?.undoAIEdit == "Undo AI Edit")
         #expect(model.state.sections.first?.rows.first?.menu.contains(.toggleAIEdit(undone: false)) == true)
 
         await model.correct(id: id, text: "Send it to Siobhan.")
-        #expect(model.state.detail?.undoAIEdit == "Undo AI Edit")
-        #expect(model.state.detail?.undoAIEditEnabled == false)
-        #expect(
-            model.state.detail?.undoAIEditHelp == "Shows your corrected text. Use Correct\u{2026} to change it.")
+        #expect(model.state.detail?.undoAIEdit == nil)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.correctedByYou) == true)
         #expect(model.state.sections.first?.rows.first?.menu.contains(.toggleAIEdit(undone: false)) == false)
         await model.toggleAIEdit(id: id)
         #expect(try await fixture.store.dictation(id: id)?.aiEditUndone == false)

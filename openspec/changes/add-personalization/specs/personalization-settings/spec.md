@@ -77,7 +77,7 @@ The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of a
 
 #### Scenario: Too many rows
 - **WHEN** the file has 1,500 rows
-- **THEN** the sheet says Halo imports up to 1,000 at a time and nothing is written until the user confirms the first 1,000
+- **THEN** the sheet says Halo imports up to 1,000 at a time and that importing the file again adds the rest, and nothing is written until the user confirms the first 1,000; the 1,000 counts only rows that are new, so a second import of the same file adds the next 500
 
 ### Requirement: Import is confirmed and undoable
 Import SHALL recognize an optional header row, treat two dictionary columns as a wrong spelling and its right spelling, skip duplicates, empty rows and over-length rows with counts, show a confirmation sheet with those counts before writing, and write one undoable change set per import.

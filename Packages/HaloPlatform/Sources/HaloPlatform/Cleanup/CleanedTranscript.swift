@@ -19,7 +19,8 @@ public struct CleanedTranscript: Sendable, Equatable {
     public var milliseconds: Int?
 
     public init(
-        transcript: String, text: String, ruleText: String? = nil, route: CleanupRoute, reason: CleanupReason, trip: CleanupGuardTrip?,
+        transcript: String, text: String, ruleText: String? = nil, route: CleanupRoute, reason: CleanupReason,
+        trip: CleanupGuardTrip?,
         modelID: String?, milliseconds: Int?
     ) {
         self.transcript = transcript

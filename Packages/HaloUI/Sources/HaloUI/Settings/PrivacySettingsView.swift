@@ -65,7 +65,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let permissionsTitle = "Permissions"
     public static let leavesTitle = "Leaves this Mac"
     public static let leavesDetail =
-        "Model downloads. Halo downloads speech and cleanup models from huggingface.co when you choose Download or Re-download."
+        "Model downloads. Halo downloads speech, cleanup and word boosting models from huggingface.co when you choose "
+        + "Download or Re-download."
     public static let dataTitle = "On this Mac"
     /// What personalization keeps and what it reads (add-personalization D16, D18).
     public static let personalizationLine =

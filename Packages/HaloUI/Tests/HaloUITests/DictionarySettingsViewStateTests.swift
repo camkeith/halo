@@ -108,12 +108,34 @@ import Testing
                 "Halo can also listen for these words while it transcribes, with a 103 MB model from Hugging Face. "
                     + "Downloading leaves this Mac.", .download
             ),
-            (.downloading(percent: 42), "Downloading, 42%.", nil),
+            (.downloading(percent: 42), "Downloading from Hugging Face.", .cancel),
             (.checking, "Checking the download.", nil),
-            (.downloadFailed, "The download did not pass its check.", .downloadAgain),
+            (
+                .downloadFailed(.integrity),
+                "The download did not pass its check. Downloading again from Hugging Face leaves this Mac.",
+                .downloadAgain
+            ),
+            (
+                .downloadFailed(.network),
+                "Halo couldn't reach Hugging Face. Downloading again from Hugging Face leaves this Mac.",
+                .downloadAgain
+            ),
+            (
+                .downloadFailed(.space),
+                "This Mac doesn't have room for the 103 MB model. Downloading again from Hugging Face leaves this Mac.",
+                .downloadAgain
+            ),
+            (
+                .downloadFailed(.fileSystem),
+                "Halo couldn't save the download. Downloading again from Hugging Face leaves this Mac.",
+                .downloadAgain
+            ),
             (.starting, "Starting on this Mac.", nil),
             (.ready, "Listens for up to 50 of these words in English dictation.", nil),
-            (.serviceFailed, "Word boosting could not start. Spelling still applies.", nil),
+            (
+                .serviceFailed, "Couldn't start on this Mac. Halo still spells your words; restart Halo to try again.",
+                nil
+            ),
         ]
         for (boosting, line, action) in lines {
             let state = state { $0.boosting = boosting }
@@ -123,6 +145,10 @@ import Testing
         }
         #expect(S.BoostingAction.download.title == "Download")
         #expect(S.BoostingAction.downloadAgain.title == "Download again")
+        #expect(S.BoostingAction.cancel.title == "Cancel")
+        #expect(state { $0.boosting = .downloading(percent: 42) }.boostingProgress == 0.42)
+        #expect(state { $0.boosting = .downloading(percent: 42) }.boostingPercentText == "42%")
+        #expect(state { $0.boosting = .ready }.boostingProgress == nil)
     }
 
     @Test func emptyDictionaryHidesTheFooterAndShowsTheEmptyState() {
@@ -144,7 +170,9 @@ import Testing
         #expect(words.message == "3 are already in your dictionary; 1 is longer than 60 characters.")
         let over = ImportSummary(kind: .words, adding: 1_000, overLimit: 500)
         #expect(over.title == "Import 1,000 words.")
-        #expect(over.message == "Halo imports up to 1,000 at a time. 500 rows were left out.")
+        #expect(
+            over.message
+                == "Halo imports up to 1,000 at a time. 500 rows were left out; import the file again to add them.")
         let nothing = ImportSummary(kind: .snippets, adding: 0, duplicates: 1)
         #expect(nothing.title == "Nothing new to import.")
         #expect(nothing.message == "1 is already in your snippets.")
@@ -156,5 +184,32 @@ import Testing
         var row = Self.rows[0]
         row.starred = true
         #expect(state().accessibilityLabel(row) == "Siobhan, starred, sounds like Shivon, Added by you, used 4 times")
+    }
+
+    /// A locked library, a search with no match and an empty Learned filter each say so instead of a bare table.
+    @Test func contentForLockedNoMatchesAndLearnedEmpty() {
+        #expect(state { $0.locked = true }.content == .locked)
+        #expect(!state { $0.locked = true }.showsFooter)
+        #expect(S(locked: false).content == .empty)
+        let none = state {
+            $0.search = "zzz"
+            $0.searchKey = "zzz"
+        }
+        #expect(none.content == .noMatches)
+        #expect(none.noMatchesTitle == "No words match \u{201C}zzz\u{201D}.")
+        let learned = state {
+            $0.rows = $0.rows.map { row in
+                var row = row
+                row.learned = nil
+                return row
+            }
+            $0.suggestions = []
+            $0.filter = .learned
+        }
+        #expect(learned.content == .learnedEmpty)
+        #expect(state { _ in }.content == .table)
+        let suggestion = S.Suggestion(id: "s", wrong: "Nev", right: "Niamh")
+        #expect(S.addSuggestionLabel(suggestion) == "Add Niamh for Nev")
+        #expect(S.dismissSuggestionLabel(suggestion) == "Dismiss Nev \u{2192} Niamh")
     }
 }

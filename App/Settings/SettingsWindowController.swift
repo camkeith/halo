@@ -154,6 +154,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     case .missing, .downloading, .verifying, .none: _ = coordinator?.install(boosting)
                     }
                 },
+                cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) }))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(

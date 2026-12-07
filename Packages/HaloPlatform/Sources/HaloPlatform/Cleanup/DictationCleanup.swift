@@ -54,13 +54,15 @@ public enum DictationCleanup {
         // read and keeps the text as cleaned, French spacing included (D5). Glossary words keep their case.
         if route != .none, reason != .rulesOnlyApp {
             let protected = glossary.casingWords
-            cleaned = CasingPass.apply(cleaned, context: context, language: language, style: style, protected: protected)
+            cleaned = CasingPass.apply(
+                cleaned, context: context, language: language, style: style, protected: protected)
             ruleText = CasingPass.apply(
                 ruleText, context: context, language: language, style: style, protected: protected)
         }
         signposter.endInterval("cleanup", interval)
         return CleanedTranscript(
-            transcript: raw, text: cleaned, ruleText: ruleText, route: outcome.route, reason: outcome.reason, trip: outcome.trip,
+            transcript: raw, text: cleaned, ruleText: ruleText, route: outcome.route, reason: outcome.reason,
+            trip: outcome.trip,
             modelID: outcome.route == .model ? ModelRegistry.s1MiniQ4KM.id : nil,
             milliseconds: route == .none ? nil : milliseconds(elapsed))
     }

@@ -51,7 +51,7 @@ import Testing
         #expect(await rig.model.save(editor))
         #expect(rig.undo.undoActionName == "Add Snippet")
         let row = try #require(rig.model.state.rows.first)
-        #expect(row.firstLine == "1 Harbour Street")
+        #expect(row.firstLine == "1 Harbour Street \u{2026}")
 
         var edit = rig.model.editor(row.id)
         #expect(edit.trigger == "my address")

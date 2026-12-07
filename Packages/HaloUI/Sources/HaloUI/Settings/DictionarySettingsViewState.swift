@@ -121,7 +121,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         case missing
         case downloading(percent: Int)
         case checking
-        case downloadFailed
+        case downloadFailed(DownloadFailure)
         /// Downloaded; the speech service is loading it.
         case starting
         case ready
@@ -129,14 +129,27 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         case serviceFailed
     }
 
+    /// Why a download of the boosting model stopped, from the model store's failure.
+    public enum DownloadFailure: Sendable, Equatable {
+        /// Hugging Face could not be reached, or the transfer broke off.
+        case network
+        /// Not enough space on this Mac.
+        case space
+        /// The download could not be saved.
+        case fileSystem
+        /// A file failed its size or SHA-256 check.
+        case integrity
+    }
+
     /// The footer's one action.
     public enum BoostingAction: String, Sendable, Equatable {
-        case download, downloadAgain
+        case download, downloadAgain, cancel
 
         public var title: String {
             switch self {
             case .download: "Download"
             case .downloadAgain: "Download again"
+            case .cancel: "Cancel"
             }
         }
     }
@@ -162,12 +175,14 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     /// For the Learned filter's dates.
     public var now: Date
     public var calendar: Calendar
+    /// The library is not open (locked, or still opening): the pane says so and offers no edit.
+    public var locked: Bool
 
     public init(
         rows: [Row] = [], suggestions: [Suggestion] = [], filter: Filter = .all, search: String = "",
         searchKey: String = "", boosting: Boosting = .missing, boostingBytes: Int64 = 102_802_455,
         duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: String? = nil,
-        failure: String? = nil, now: Date = Date(), calendar: Calendar = .current
+        failure: String? = nil, now: Date = Date(), calendar: Calendar = .current, locked: Bool = false
     ) {
         self.rows = rows
         self.suggestions = suggestions
@@ -182,6 +197,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         self.failure = failure
         self.now = now
         self.calendar = calendar
+        self.locked = locked
     }
 
     // MARK: Header
@@ -215,7 +231,24 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let removeTitle = "Remove"
     public static let editTitle = "Edit"
     public static let wordPlaceholder = "Word or phrase"
-    public static let soundsLikePlaceholder = "Optional, separated by commas"
+    public static let soundsLikePlaceholder = "Optional"
+    public static let saveTitle = "Save"
+    public static let cancelTitle = "Cancel"
+    public static let removeSelectedTitle = "Remove Selected Words"
+    public static let learnedSectionTitle = "Learned words"
+
+    /// "Suggestions (2)": the Learned filter's section header above the fixes Halo has seen once.
+    public var suggestionsHeader: String { "\(Self.suggestionsTitle) (\(visibleSuggestions.count))" }
+
+    /// VoiceOver's label for a suggestion's Add: "Add Niamh for Nev".
+    public static func addSuggestionLabel(_ suggestion: Suggestion) -> String {
+        "Add \(suggestion.right) for \(suggestion.wrong)"
+    }
+
+    /// VoiceOver's label for a suggestion's Dismiss.
+    public static func dismissSuggestionLabel(_ suggestion: Suggestion) -> String {
+        "Dismiss \(suggestion.pair)"
+    }
 
     /// "Already in your dictionary as “pgvector”."
     public var duplicateMessage: String? {
@@ -300,10 +333,42 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     /// No entry and no suggestion: the pane shows the empty state under its header.
     public var isEmpty: Bool { rows.isEmpty && suggestions.isEmpty }
 
+    public static let lockedTitle = "The library is locked."
+    public static let lockedSentence =
+        "Halo can't open its encrypted library on this Mac, so your dictionary can't be shown or changed right now."
+    public static let clearSearchTitle = "Clear Search"
+    public static let noMatchesSentence = "Check the spelling, or clear the search to see every word."
+    public static let learnedEmptyTitle = "Nothing learned yet."
+    public static let learnedEmptySentence =
+        "Halo learns a spelling when you correct a dictation in Dictations, use Teach Halo, or fix the same word "
+        + "twice in a field it typed into."
+    public static let learnedEmptyFootnote = "Learn from my corrections is in Settings \u{203A} Dictation."
+
+    /// "No words match “pgvector”."
+    public var noMatchesTitle: String { "No words match \u{201C}\(search)\u{201D}." }
+
+    /// What the table area shows.
+    public enum Content: Sendable, Equatable {
+        case locked, empty, table
+        /// The search finds no word or suggestion.
+        case noMatches
+        /// The Learned filter with nothing learned and no suggestion.
+        case learnedEmpty
+    }
+
+    public var content: Content {
+        if locked { return .locked }
+        if isEmpty { return .empty }
+        if visibleRows.isEmpty && visibleSuggestions.isEmpty {
+            return searchKey.isEmpty && filter == .learned ? .learnedEmpty : .noMatches
+        }
+        return .table
+    }
+
     // MARK: Footer
 
     /// The footer shows once the dictionary has an entry.
-    public var showsFooter: Bool { !rows.isEmpty }
+    public var showsFooter: Bool { !rows.isEmpty && !locked }
 
     public static let boostingTitle = "Word boosting"
 
@@ -314,20 +379,43 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
             let megabytes = Int((Double(boostingBytes) / 1_000_000).rounded())
             return "Halo can also listen for these words while it transcribes, with a \(megabytes) MB model from "
                 + "Hugging Face. Downloading leaves this Mac."
-        case .downloading(let percent): return "Downloading, \(percent)%."
+        case .downloading: return "Downloading from Hugging Face."
         case .checking: return "Checking the download."
-        case .downloadFailed: return "The download did not pass its check."
+        case .downloadFailed(let reason):
+            let megabytes = Int((Double(boostingBytes) / 1_000_000).rounded())
+            let why =
+                switch reason {
+                case .network: "Halo couldn't reach Hugging Face."
+                case .space: "This Mac doesn't have room for the \(megabytes) MB model."
+                case .fileSystem: "Halo couldn't save the download."
+                case .integrity: "The download did not pass its check."
+                }
+            return why + " Downloading again from Hugging Face leaves this Mac."
         case .starting: return "Starting on this Mac."
         case .ready: return "Listens for up to 50 of these words in English dictation."
-        case .serviceFailed: return "Word boosting could not start. Spelling still applies."
+        case .serviceFailed:
+            return "Couldn't start on this Mac. Halo still spells your words; restart Halo to try again."
         }
+    }
+
+    /// The download's progress from 0 to 1 while it downloads, for the footer's bar.
+    public var boostingProgress: Double? {
+        if case .downloading(let percent) = boosting { return Double(percent) / 100 }
+        return nil
+    }
+
+    /// "42%" in Martian Mono beside the bar.
+    public var boostingPercentText: String? {
+        if case .downloading(let percent) = boosting { return "\(percent)%" }
+        return nil
     }
 
     public var boostingAction: BoostingAction? {
         switch boosting {
         case .missing: .download
         case .downloadFailed: .downloadAgain
-        case .downloading, .checking, .starting, .ready, .serviceFailed: nil
+        case .downloading: .cancel
+        case .checking, .starting, .ready, .serviceFailed: nil
         }
     }
 
@@ -392,7 +480,7 @@ public struct ImportSummary: Sendable, Equatable {
         if !reasons.isEmpty { sentences.append(reasons.joined(separator: "; ") + ".") }
         if overLimit > 0 {
             let rows = overLimit == 1 ? "1 row was" : "\(Self.number(overLimit)) rows were"
-            sentences.append("Halo imports up to 1,000 at a time. \(rows) left out.")
+            sentences.append("Halo imports up to 1,000 at a time. \(rows) left out; import the file again to add them.")
         }
         return sentences.joined(separator: " ")
     }
@@ -431,6 +519,7 @@ public struct DictionarySettingsActions: Sendable {
     public var addSuggestion: @MainActor @Sendable (String) -> Void
     public var dismissSuggestion: @MainActor @Sendable (String) -> Void
     public var downloadBoosting: @MainActor @Sendable () -> Void
+    public var cancelBoosting: @MainActor @Sendable () -> Void
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
@@ -449,6 +538,7 @@ public struct DictionarySettingsActions: Sendable {
         addSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         dismissSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         downloadBoosting: @escaping @MainActor @Sendable () -> Void = {},
+        cancelBoosting: @escaping @MainActor @Sendable () -> Void = {},
         dismissFailure: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.add = add
@@ -466,6 +556,7 @@ public struct DictionarySettingsActions: Sendable {
         self.addSuggestion = addSuggestion
         self.dismissSuggestion = dismissSuggestion
         self.downloadBoosting = downloadBoosting
+        self.cancelBoosting = cancelBoosting
         self.dismissFailure = dismissFailure
     }
 }

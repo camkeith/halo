@@ -125,7 +125,9 @@ import Testing
 
     // MARK: Glossary (add-personalization D7)
 
-    private static let glossary = Glossary(entries: [GlossaryEntry(canonical: "pgvector"), GlossaryEntry(canonical: "Siobhan")])
+    private static let glossary = Glossary(entries: [
+        GlossaryEntry(canonical: "pgvector"), GlossaryEntry(canonical: "Siobhan"),
+    ])
 
     private func run(_ transcript: String, glossary: Glossary, route: CleanupRoute = .model, model: FakeModel) async
         -> CleanupOutcome
@@ -136,7 +138,8 @@ import Testing
     }
 
     @Test func snapTwoRestoresATermTheModelRespaced() async {
-        let model = FakeModel(CleanupModelReply(text: "We index it with PG vector.", failure: nil, modelMilliseconds: 80))
+        let model = FakeModel(
+            CleanupModelReply(text: "We index it with PG vector.", failure: nil, modelMilliseconds: 80))
         let outcome = await run("we index it with pgvector", glossary: Self.glossary, model: model)
         #expect(outcome.route == .model)
         #expect(outcome.trip == nil)
@@ -152,7 +155,8 @@ import Testing
         #expect(outcome.trip == .glossaryLock)
         #expect(outcome.text.contains("Siobhan"))
         // Without a glossary the same output passes the guard.
-        let plain = await run("send the build to Siobhan no wait send the build to Mark", glossary: .empty, model: model)
+        let plain = await run(
+            "send the build to Siobhan no wait send the build to Mark", glossary: .empty, model: model)
         #expect(plain.route == .model)
     }
 

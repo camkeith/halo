@@ -57,7 +57,8 @@ import Testing
         #expect(result.overLimit == 500)
         // Importing the same file again adds the 500 the first import left out.
         let existing = Set(words.prefix(1_000).map { TermFold.key($0) })
-        let again = VocabularyImport.parse(data: Data(words.joined(separator: "\n").utf8), kind: .dictionary, existing: existing)
+        let again = VocabularyImport.parse(
+            data: Data(words.joined(separator: "\n").utf8), kind: .dictionary, existing: existing)
         #expect(again.rows.count == 500)
         #expect(again.overLimit == 0)
         #expect(again.skipped[.duplicate] == 1_000)

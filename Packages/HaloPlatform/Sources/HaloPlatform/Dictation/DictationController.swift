@@ -212,7 +212,8 @@ public struct InputEnvironment: Sendable, Equatable {
     /// it never reads a page address (add-personalization D8).
     public static let browserBundleIDs: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.beta",
-        "com.google.Chrome.canary", "company.thebrowser.Browser", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+        "com.google.Chrome.canary", "company.thebrowser.Browser", "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
         "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
         "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
     ]

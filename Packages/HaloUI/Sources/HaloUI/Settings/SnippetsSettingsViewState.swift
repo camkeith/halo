@@ -20,9 +20,11 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
             self.searchKeys = searchKeys
         }
 
-        /// The Expansion column: the first line only.
+        /// The Expansion column: the first line, with an ellipsis when more lines follow.
         public var firstLine: String {
-            String(expansion.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+            let lines = expansion.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let first = String(lines.first ?? "")
+            return lines.count > 1 ? first + " \u{2026}" : first
         }
     }
 
@@ -33,10 +35,12 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
     public var pendingImport: ImportSummary?
     public var importRefusal: String?
     public var failure: String?
+    /// The library is not open (locked, or still opening): the pane says so and offers no edit.
+    public var locked: Bool
 
     public init(
         rows: [Row] = [], search: String = "", searchKey: String = "", pendingImport: ImportSummary? = nil,
-        importRefusal: String? = nil, failure: String? = nil
+        importRefusal: String? = nil, failure: String? = nil, locked: Bool = false
     ) {
         self.rows = rows
         self.search = search
@@ -44,6 +48,7 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
         self.pendingImport = pendingImport
         self.importRefusal = importRefusal
         self.failure = failure
+        self.locked = locked
     }
 
     public static let headerLine = "Say a phrase, and Halo types the text you saved."
@@ -55,6 +60,12 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
     public static let usedTitle = "Used"
     public static let editTitle = "Edit…"
     public static let removeTitle = "Remove"
+    public static let removeSelectedTitle = "Remove Selected Snippets"
+    public static let lockedTitle = "The library is locked."
+    public static let lockedSentence =
+        "Halo can't open its encrypted library on this Mac, so your snippets can't be shown or changed right now."
+    public static let clearSearchTitle = "Clear Search"
+    public static let noMatchesSentence = "Check the spelling, or clear the search to see every snippet."
     public static let footnote =
         "Snippets work in every app and language. In terminals they're pasted on one line and never run."
 
@@ -63,6 +74,20 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
         "Save text you type often, like an address or a link, and say a short phrase to insert it."
 
     public var isEmpty: Bool { rows.isEmpty }
+
+    /// "No snippets match “addr”."
+    public var noMatchesTitle: String { "No snippets match \u{201C}\(search)\u{201D}." }
+
+    /// What the table area shows.
+    public enum Content: Sendable, Equatable {
+        case locked, empty, noMatches, table
+    }
+
+    public var content: Content {
+        if locked { return .locked }
+        if isEmpty { return .empty }
+        return visibleRows.isEmpty ? .noMatches : .table
+    }
 
     /// The snippets the search shows, most used first, then by trigger.
     public var visibleRows: [Row] {
@@ -107,6 +132,7 @@ public struct SnippetEditorState: Sendable {
     public static let expansionTitle = "Halo types"
     public static let insertVariableTitle = "Insert Variable"
     public static let saveTitle = "Save"
+    public static let deleteTitle = "Delete Snippet"
     public static let cancelTitle = "Cancel"
     public static let duplicateMessage = "Another snippet uses this phrase."
     public static let noLetterMessage = "A trigger needs at least one letter or digit."

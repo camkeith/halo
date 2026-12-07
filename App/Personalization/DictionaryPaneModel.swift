@@ -19,6 +19,8 @@ import Observation
         /// The word-boosting model's state, from the model store and the speech service.
         var boosting: @MainActor () -> DictionarySettingsViewState.Boosting
         var downloadBoosting: @MainActor () -> Void
+        /// Stops the boosting model's download.
+        var cancelBoosting: @MainActor () -> Void = {}
         /// The import file the user chose (an open panel on the Settings window), or nil.
         var chooseFile: @MainActor () async -> URL?
         var now: @MainActor () -> Date = { Date() }
@@ -60,7 +62,7 @@ import Observation
             boosting: environment.boosting(), boostingBytes: ModelRegistry.parakeetCtc110m.totalBytes,
             duplicate: duplicate.flatMap { entry in rows.first { $0.id == entry.id } },
             pendingImport: pendingImport?.summary, importRefusal: importRefusal, failure: failure,
-            now: environment.now())
+            now: environment.now(), locked: environment.store() == nil)
     }
 
     var actions: DictionarySettingsActions {
@@ -80,6 +82,7 @@ import Observation
             addSuggestion: { [weak self] id in Task { await self?.addSuggestion(id) } },
             dismissSuggestion: { [weak self] id in Task { await self?.dismissSuggestion(id) } },
             downloadBoosting: { [weak self] in self?.environment.downloadBoosting() },
+            cancelBoosting: { [weak self] in self?.environment.cancelBoosting() },
             dismissFailure: { [weak self] in self?.failure = nil })
     }
 
@@ -295,6 +298,16 @@ import Observation
 
     // MARK: Boosting
 
+    /// The footer's reason for a failed download.
+    static func downloadFailure(_ failure: ModelStoreFailure) -> DictionarySettingsViewState.DownloadFailure {
+        switch failure {
+        case .download: .network
+        case .insufficientSpace: .space
+        case .fileSystem: .fileSystem
+        case .integrity: .integrity
+        }
+    }
+
     /// The footer's state from the model store's readiness and the speech service's boosting state.
     static func boosting(
         readiness: ModelReadiness?, service: SpeechEngineState?
@@ -305,8 +318,8 @@ import Observation
             return .downloading(percent: min(max(percent, 0), 99))
         case .verifying:
             return .checking
-        case .failed:
-            return .downloadFailed
+        case .failed(let failure):
+            return .downloadFailed(Self.downloadFailure(failure))
         case .missing, nil:
             return .missing
         case .ready:

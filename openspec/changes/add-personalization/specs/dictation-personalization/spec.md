@@ -152,7 +152,11 @@ Halo SHALL list the Parakeet CTC 110M Core ML model in its model registry pinned
 - **THEN** the app tells the service to unload the boosting model
 
 ### Requirement: At most one gated context read per dictation
-At the start of a dictation, Halo SHALL make at most one context read of the target app, in the same accessibility job as the target read, and only when the target is trusted for that app, typing is allowed, the element is not a password field, the app is not a terminal, a rules-only app or Halo itself, and a setting that uses the read is on.
+At the start of a dictation, Halo SHALL make at most one context read of the target app, in the same accessibility job as the target read, and only when typing is allowed, the element is not a password field or a web browser's own address or search field, the app is not a terminal or Halo itself, and a setting that uses the read is on.
+
+#### Scenario: A browser's address bar
+- **WHEN** the user dictates into Safari's address field
+- **THEN** Halo makes no context read for that dictation
 
 #### Scenario: Untrusted target
 - **WHEN** the frontmost app is not trusted for Halo under Choose Apps
@@ -165,6 +169,17 @@ At the start of a dictation, Halo SHALL make at most one context read of the tar
 #### Scenario: Counted in the log
 - **WHEN** any dictation finishes
 - **THEN** its done line reports `axReads=0` or `axReads=1`, and never a higher number
+
+### Requirement: Each field of the context read has its own conditions
+The context read SHALL take cleanup's caret context only under cleanup's own conditions (cleanup and Match the text around the cursor on, not a rules-only app) and only over an empty selection, and every other field only for a target trusted for that app. A selection the app reports outside the field SHALL read no text.
+
+#### Scenario: A selection
+- **WHEN** the user dictates with three characters selected in a Notes field
+- **THEN** the read takes no caret context, and cleanup fits the text without it
+
+#### Scenario: A selection outside the field
+- **WHEN** the app reports a selection starting at `NSNotFound`
+- **THEN** the read takes no text from the field and Halo keeps running
 
 ### Requirement: The context read is bounded
 The context read SHALL stop after a total of 60 ms, SHALL limit each accessibility call's wait to the remaining budget, and SHALL read text by ranges around the caret, never a field's whole value.
@@ -203,7 +218,7 @@ Undo of a replacement SHALL restore the original words in the kept text, record 
 - **THEN** Halo reverts it to "Neve whether" before snap and does not log it
 
 ### Requirement: Raw text keeps the user's spelling
-Halo SHALL keep the dictionary spellings and snippet expansions in a dictation's raw text, so Undo AI edit never removes them. While a dictation has corrected text, Undo AI edit SHALL be disabled with an explanation.
+Halo SHALL keep the dictionary spellings and snippet expansions in a dictation's raw text, so Undo AI edit never removes them. While a dictation has corrected text, Undo AI edit SHALL NOT be offered, and the detail SHALL say "Corrected by you."
 
 #### Scenario: Undo AI edit keeps the dictionary
 - **WHEN** cleanup changed a dictation that snap had also changed from "joaquin" to "Joaquín", and the user chooses Undo AI edit
@@ -232,7 +247,7 @@ With Learn from my corrections on, saving a corrected dictation in Dictations SH
 - **THEN** the corrected text is kept and nothing is learned
 
 ### Requirement: Halo keeps one insertion record in memory for learning
-After a verified insertion, Halo SHALL keep in memory only one record of that insertion (app, element, inserted text and anchors), for at most 10 minutes, and SHALL drop it on sleep, on an app change or when learning is turned off. The record SHALL NOT be written to disk or logged.
+After a verified insertion, Halo SHALL keep in memory only one record of that insertion (app, element, inserted text and anchors), for at most 10 minutes, and SHALL drop it on sleep, when another app becomes active (whether or not the user dictates there), when the screen locks or when learning is turned off. The record SHALL NOT be written to disk or logged.
 
 #### Scenario: Record expires
 - **WHEN** the user dictates into the same field 11 minutes after the previous insertion

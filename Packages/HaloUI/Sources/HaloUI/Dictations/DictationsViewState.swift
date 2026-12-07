@@ -477,9 +477,6 @@ public struct DictationDetailState: Equatable, Sendable {
     public let learnedLine: String?
     /// One line per learned spelling, for the popover of a line that names more than one.
     public let learnedPairs: [String]
-    /// False while corrected text exists: Undo AI Edit stays in place, disabled, with `undoAIEditHelp`.
-    public let undoAIEditEnabled: Bool
-    public let undoAIEditHelp: String?
     /// "Retry replaces your corrected text." while a Retry waits for the answer.
     public let retryConfirmation: String?
 
@@ -593,7 +590,10 @@ public enum DictationsCopy {
         + "words."
     public static let clipboardMissing =
         "The clipboard was not available, so \u{201C}{clipboard}\u{201D} was left empty."
-    public static let correctedAIEditHelp = "Shows your corrected text. Use Correct\u{2026} to change it."
+    /// Under the Correct… editor: what saving teaches Halo.
+    public static let correctCaption =
+        "With Learn from my corrections on, Halo learns the names and words you fix here."
+    public static let correctedByYou = "Corrected by you. Use Correct\u{2026} to change it again."
     public static let retryReplacesCorrection = "Retry replaces your corrected text."
     public static let retry = "Retry"
 
@@ -835,7 +835,8 @@ public struct DictationsViewState: Equatable, Sendable {
         let retry: [DictationEngineOption]? = done && readable && !input.retryEngines.isEmpty ? input.retryEngines : nil
         let transcribe: String? = !done && readable ? "Transcribe" : nil
         let differs = input.cleanedText != input.rawText
-        let undo: String? = done && differs ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
+        let undo: String? =
+            done && differs && input.correctedText == nil ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
         let restore: DictationRestoreState? =
             done
             ? input.previousEngine.map {
@@ -856,6 +857,8 @@ public struct DictationsViewState: Equatable, Sendable {
         if done, differs, input.aiEditUndone, !corrected, input.isLastTranscript {
             notices.append(DictationsCopy.pasteLastFollows)
         }
+        // A correction replaces Undo AI Edit, which cannot act on it, with a line that says so (D23).
+        if done, corrected { notices.append(DictationsCopy.correctedByYou) }
         // Markers follow the text their occurrences were counted on: the cleaned or the corrected text (D23).
         let markers = done && (corrected || !input.aiEditUndone) ? Self.markers(input) : []
         return DictationDetailState(
@@ -873,8 +876,6 @@ public struct DictationsViewState: Equatable, Sendable {
             correct: done && !input.shownText.isEmpty,
             learnedLine: done ? DictationsCopy.learnedLine(input.learned) : nil,
             learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
-            undoAIEditEnabled: !corrected,
-            undoAIEditHelp: corrected && undo != nil ? DictationsCopy.correctedAIEditHelp : nil,
             retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil)
     }
 
