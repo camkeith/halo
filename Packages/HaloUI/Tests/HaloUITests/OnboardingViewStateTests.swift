@@ -495,6 +495,8 @@ import Testing
         let microphone = state(.anywhere) { $0.anywherePhase = .microphoneNeeded(denied: true) }
         #expect(microphone.permissionName == "Microphone")
         #expect(microphone.permissionValue == "Not allowed")
+        // The Any app step names dictation in other apps, not Try it (acceptance 13.2).
+        #expect(microphone.paragraph == "To type what you say in other apps, Halo needs the microphone.")
     }
 
     /// The guide panel's Any app mode mirrors the phase (add-dictation D12, D14).

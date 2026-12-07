@@ -619,7 +619,7 @@ public struct OnboardingViewState: Sendable, Equatable {
                 return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
             case .message(let message): return message.text(key: keyName)
             case .hotkeyOff, .notNoticed: return "To start dictation in other apps, Halo needs Input Monitoring."
-            case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
+            case .microphoneNeeded: return "To type what you say in other apps, Halo needs the microphone."
             case .waitingForModel(let reason): return reason.line
             }
         case .complete:
