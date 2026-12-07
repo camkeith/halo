@@ -30,7 +30,7 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 
 ### Dictation API for later changes
 
-UI consumers render `DictationState`. `DictationOutcome` records how a session ended, including a `DictationFailure` when it failed. Subscribe to `DictationController.signals()` for `DictationSignal` events. Every keyDown has exactly one settled event for its session ID, including cancellation and discard. DictationGuard opens its protection interval at keyDown and closes it at settled. The controller's Announcer owns VoiceOver announcements. The bar and notch render state without announcing a second time.
+UI consumers render `DictationState`. `DictationOutcome` records how a session ended, including a `DictationFailure` when it failed. Subscribe to `DictationController.signals()` for `DictationSignal` events. Every keyDown has exactly one settled event for its session ID, including cancellation and discard. The app-wide `DictationGuard` is owned by `ResourceCoordinator` (HaloModels, add-llm-service D9), which `AppDelegate` feeds from these signals: it is held from keyDown until 1 s after settled, so background hashing and language model work wait while you dictate. The controller's Announcer owns VoiceOver announcements. The bar and notch render state without announcing a second time.
 
 The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`, `insertionTiming`, `processingEstimate`, `warming`, `hideState`, `captureDot` and outcomes. Meeting-pause events remain F1. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
 

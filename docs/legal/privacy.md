@@ -27,7 +27,7 @@ This build stores dictation settings in UserDefaults and keeps the last transcri
 
 This build does not keep a dictation history. The last transcript stays in memory until you quit Halo, and it is not written into a note.
 
-**This build.** Dictation settings are stored in UserDefaults. The last transcript is kept in memory and is not written into the library. Halo opens an encrypted library in your user Library. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech and cleanup models are separate files in your user Library. You can delete those model files in Settings.
+**This build.** Dictation settings are stored in UserDefaults. The last transcript is kept in memory and is not written into the library. Halo opens an encrypted library in your user Library. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech, cleanup and language models are separate files in your user Library. You can delete those model files in Settings. After Halo downloads a language model, it checks on your Mac that the model runs and how fast. Those check and speed results stay on this Mac, in Halo's preferences, and contain no text you wrote or said.
 
 **Backups.** The encrypted library and its recovery file can be included in your Mac's own backups. Preferences, which is where UserDefaults is stored, can be included too. The last transcript is only in memory, so a backup does not include it.
 
@@ -52,7 +52,7 @@ Not in this build. There is no update check and no Offline switch.
 ### Only when you act
 
 - **Model search.** Not in this build. This build has no model browser, so a search is not sent anywhere.
-- **Model downloads.** Halo downloads speech and cleanup models from huggingface.co when you set it up or when you choose Download or Re-download. Halo shows the size before you download. Hugging Face sees each request and your IP address, under the Hugging Face Privacy Policy. Each model is pinned to an exact version and checked before use.
+- **Model downloads.** Halo downloads speech, cleanup and language models from huggingface.co and its download network when you set it up or when you choose Download, Resume or Re-download. This build has no Download button for language models yet; it arrives with the first feature that uses one. Halo shows the size before you download. Hugging Face sees each request and your IP address, under the Hugging Face Privacy Policy. Each model is pinned to an exact version and checked before use.
 - **Tools and servers you add.** Not in this build.
 - **An external engine.** Not in this build.
 - **Calendar and Contacts changes.** Not in this build.
