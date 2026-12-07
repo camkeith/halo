@@ -34,6 +34,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The latest speech service status; nil until it answers.
         var speech: SpeechServiceStatus?
         var language: DictationLanguage = .en
+        /// The newest recovered dictation while the recovered flag is set (add-dictation-history D4); nil hides
+        /// "Recovered Dictations".
+        var recoveredID: String?
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
@@ -56,6 +59,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Paste and Copy Last Transcript are enabled.
         var hasTranscript = false
         var engineLine = "Speech model not ready"
+        /// The dictation "Recovered Dictations" selects; nil hides the item.
+        var recoveredID: String?
 
         static func make(_ dictation: Dictation, now: Date) -> Content {
             var content = Content()
@@ -77,6 +82,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.notice = notice(outcome, keptCancel: dictation.transcript?.cancelled == true)
             }
             content.hasTranscript = dictation.transcript != nil
+            content.recoveredID = dictation.recoveredID
             if let engine = dictation.speech?.engine(for: dictation.language) {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
@@ -121,6 +127,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     final class Menu: NSObject, NSMenuItemValidation {
         let menu = NSMenu()
         let leadItem = NSMenuItem(title: "", action: #selector(openLead), keyEquivalent: "")
+        let recoveredItem = NSMenuItem(
+            title: "Recovered Dictations", action: #selector(openRecoveredDictations), keyEquivalent: "")
         let dictationItem = NSMenuItem(title: "", action: #selector(startOrStop), keyEquivalent: "")
         let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
         /// Disabled text: no action.
@@ -146,6 +154,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
+        /// Opens the main window on Dictations with the given dictation selected.
+        var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
         private var content = Content()
 
@@ -162,10 +172,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             cancelItem.setAccessibilityLabel(cancelItem.title)
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
-            for item in [leadItem] + dictationItems + [openItem, diagnosticsItem] where item.action != nil {
+            for item in [leadItem, recoveredItem] + dictationItems + [openItem, diagnosticsItem]
+            where item.action != nil {
                 item.target = self
             }
-            for item in [leadItem] + dictationItems { menu.addItem(item) }
+            for item in [leadItem, recoveredItem] + dictationItems { menu.addItem(item) }
             menu.addItem(.separator())
             for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
@@ -179,6 +190,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             self.content = content
             leadItem.title = layout.lead ?? ""
             leadItem.isHidden = layout.lead == nil
+            recoveredItem.isHidden = content.recoveredID == nil
             openItem.isHidden = !layout.showsOpenHalo
             diagnosticsItem.isHidden = !layout.showsDiagnostics
             let dictation = actions != nil
@@ -223,6 +235,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func insertNow() { actions?.insertNow() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func openMain() { openWindow() }
+        @objc private func openRecoveredDictations() {
+            if let id = content.recoveredID { openRecovered(id) }
+        }
         @objc private func showDiagnostics() { openDiagnostics() }
     }
 

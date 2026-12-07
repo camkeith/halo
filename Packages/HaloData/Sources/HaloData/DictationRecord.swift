@@ -31,10 +31,20 @@ public struct DictationSummary: Equatable, Sendable {
     public let recovered: Bool
     /// True when the shown text is the raw text (no cleanup, or the AI edit was undone), so no fineness line shows.
     public let shownEqualsRaw: Bool
+    /// The session language and the engine of the current text (raw values), for the row's Retry menu.
+    public let language: String?
+    public let engine: String?
+    /// True when a readable recording exists, so the row can offer Play and Retry.
+    public let hasAudio: Bool
+    /// True when a cleaned text differs from the raw text (Undo AI Edit applies), and whether that edit is undone.
+    public let cleanedDiffers: Bool
+    public let aiEditUndone: Bool
 
     public init(
         id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
-        state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool
+        state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool,
+        language: String? = nil, engine: String? = nil, hasAudio: Bool = false, cleanedDiffers: Bool = false,
+        aiEditUndone: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -45,6 +55,11 @@ public struct DictationSummary: Equatable, Sendable {
         self.outcome = outcome
         self.recovered = recovered
         self.shownEqualsRaw = shownEqualsRaw
+        self.language = language
+        self.engine = engine
+        self.hasAudio = hasAudio
+        self.cleanedDiffers = cleanedDiffers
+        self.aiEditUndone = aiEditUndone
     }
 }
 

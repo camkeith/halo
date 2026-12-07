@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
     private var historyChanges: Task<Void, Never>?
+    /// The main window's section, shared by the sidebar, the status item and the bar's Open (D10).
+    private let navigation = MainWindowNavigation()
+    /// The Dictations section's model; nil for a test host and a snapshot run.
+    private var dictations: DictationsModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -92,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         retry = DictationRetry.live(speech)
         let wiring = DictationWiring(monitor: monitor, speech: speech, history: history.sink)
         dictation = wiring
+        if let retry {
+            makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
+        }
         attachDictation(wiring)
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
@@ -166,10 +173,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             #endif
             await refreshLibrary()
         } catch {
-            // LocalStore.open logs the case name. History drops its events and says so (R3).
+            // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
+            // locked state.
+            await dictations?.attach(nil)
             return
         }
         startHistory(store)
+        await dictations?.attach(store)
+    }
+
+    /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
+    private func makeDictations(
+        wiring: DictationWiring, monitor: HealthMonitor, history: DictationHistory, retry: DictationRetry,
+        player: DictationPlayer
+    ) {
+        let controller = wiring.controller
+        let settings = wiring.settings
+        let model = DictationsModel(
+            retry: retry, player: player, history: history,
+            pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
+            settings: historySettings,
+            environment: DictationsModel.Environment(
+                chord: { [weak monitor] in
+                    DictationsModel.chordName(key: settings.key, globeFree: monitor?.report.globe == .doNothing)
+                },
+                lastTranscriptID: { controller.lastTranscript?.sessionID },
+                replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
+                openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
+                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) }))
+        model.start()
+        dictations = model
+        navigation.selectDictation = { [weak model] id in Task { await model?.select(id: id) } }
+        // Showing Dictations by any path clears the recovered flag (D4).
+        navigation.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
+        statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
+    }
+
+    /// Opens the main window on Dictations, selecting `id` when given.
+    private func openDictations(selecting id: String?) {
+        navigation.showDictations(selecting: id)
+        showMainWindow()
     }
 
     /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
@@ -497,7 +540,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dictation: StatusItemController.Dictation(
                 state: controller.state, lastOutcome: controller.lastOutcome,
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
-                speech: speechStatus, language: dictation.settings.language))
+                speech: speechStatus, language: dictation.settings.language,
+                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service
@@ -515,7 +559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
-        let controller = mainWindowController ?? MainWindowController()
+        let controller =
+            mainWindowController ?? MainWindowController(navigation: navigation, dictations: dictations)
         mainWindowController = controller
         controller.show()
         NSApp.activate()

@@ -22,6 +22,8 @@ extension LocalStore: DictationRecoveryStore {}
 @MainActor @Observable final class DictationRecovery {
     /// True from a launch that recovered dictations until the Dictations section is next shown, by any path.
     private(set) var hasUnseenRecovered = false
+    /// The newest dictation this launch recovered, which the status item's Recovered Dictations selects.
+    private(set) var newestRecoveredID: String?
 
     /// How long to wait before asking the speech service again, doubling up to `maximumWait`.
     static let firstWait = Duration.seconds(2)
@@ -58,6 +60,7 @@ extension LocalStore: DictationRecoveryStore {}
             HaloLog.app.notice("history recovery failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
+        newestRecoveredID = ids.last
         var transcribed: [String] = []
         for id in ids {
             guard !Task.isCancelled else { return }

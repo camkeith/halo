@@ -106,11 +106,17 @@ extension LocalStore {
         return try await exclusive {
             try await self.read { db in
                 var sql = """
-                    SELECT id, created_at, app_name, audio_ms, state, outcome, recovered,
+                    SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
+                      ai_edit_undone,
+                      (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
                       substr(
                         CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END,
                         1, 200) AS preview,
-                      (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw
+                      (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw,
+                      EXISTS (
+                        SELECT 1 FROM recording
+                        WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
+                      ) AS has_audio
                     FROM dictation
                     WHERE state != 'recording'
                     """
@@ -128,11 +134,15 @@ extension LocalStore {
                     let outcome: String? = row["outcome"]
                     let recovered: Int = row["recovered"]
                     let equal: Int = row["shown_equals_raw"]
+                    let audio: Int = row["has_audio"]
+                    let differs: Int = row["cleaned_differs"]
+                    let undone: Int = row["ai_edit_undone"]
                     return DictationSummary(
                         id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
                         audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
                         outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
-                        shownEqualsRaw: equal == 1)
+                        shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
+                        hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
                 }
             }
         }

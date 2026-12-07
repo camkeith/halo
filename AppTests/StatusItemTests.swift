@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloData
 import HaloPlatform
 import HaloUI
 import Testing
@@ -189,5 +190,65 @@ import Testing
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
             content: Content(), shortcuts: .fixed())
         #expect(Self.titles(menu) == Self.tail)
+    }
+    // MARK: Recovered dictations (add-dictation-history D4, task 9.2)
+
+    /// A recovery store that recovered one dictation and cannot transcribe it, so the flag stays set.
+    struct OneRecovered: DictationRecoveryStore {
+        var lastRecoveryCounts: DictationRecoveryCounts { DictationRecoveryCounts(recovered: 1, empty: 0) }
+        func recoveredDictationIDs() async throws -> [String] { ["older", "newest"] }
+        func dictation(id: String) async throws -> DictationRecord? { nil }
+        func readSamples(recordingID: String) async throws -> [Float] { [] }
+        func setDictationText(id: String, fields: DictationTextFields) async throws {}
+    }
+
+    @Test func recoveredDictationsIsHiddenByDefault() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        #expect(menu.recoveredItem.isHidden)
+        #expect(!Self.titles(menu).contains("Recovered Dictations"))
+    }
+
+    @Test func recoveredDictationsOpensTheNewestRecoveredItem() async {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = DictationRecovery(
+            store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
+            history: history)
+        await recovery.run()
+        #expect(recovery.hasUnseenRecovered)
+        let menu = Self.menu(
+            Dictation(
+                speech: Self.ultraReady,
+                recoveredID: recovery.hasUnseenRecovered ? recovery.newestRecoveredID : nil))
+        #expect(!menu.recoveredItem.isHidden)
+        #expect(Self.titles(menu).first == "Recovered Dictations")
+        var requested: [String] = []
+        menu.openRecovered = { requested.append($0) }
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.recoveredItem))
+        #expect(requested == ["newest"])
+
+        // The window opens on Dictations with that item selected, and showing Dictations clears the flag.
+        let navigation = MainWindowNavigation()
+        var selected: [String] = []
+        navigation.selectDictation = { selected.append($0) }
+        navigation.dictationsShown = { recovery.markSeen() }
+        navigation.showDictations(selecting: requested[0])
+        #expect(navigation.section == .dictations)
+        #expect(selected == ["newest"])
+        #expect(!recovery.hasUnseenRecovered)
+    }
+
+    @Test func choosingDictationsInTheSidebarClearsTheFlag() async {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = DictationRecovery(
+            store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
+            history: history)
+        await recovery.run()
+        let navigation = MainWindowNavigation()
+        navigation.dictationsShown = { recovery.markSeen() }
+        navigation.section = .notes
+        #expect(recovery.hasUnseenRecovered)
+        // The sidebar's selection binding writes the section.
+        navigation.section = .dictations
+        #expect(!recovery.hasUnseenRecovered)
     }
 }
