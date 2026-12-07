@@ -132,4 +132,35 @@ struct RealModelTests {
         let result = try await transcribe(try speech(), on: session)
         #expect(result.text.lowercased().contains(Self.expected))
     }
+
+    /// s1-mini through the real pipeline (add-dictation-cleanup task 4.3): the model card's example takes the model
+    /// route, applies the correction, and leaves the CPU as the only ggml device.
+    @Test func cleanupSmoke() async throws {
+        let engine = CleanupEngine()
+        let start = ContinuousClock.now
+        let state = await engine.load(root: ModelStoreLocation.defaultRoot())
+        print("RealModelTests: s1-mini loaded in \(ContinuousClock.now - start)")
+        guard state == .ready else {
+            throw Failure(
+                description: "s1-mini is not ready: \(state); install it with -HaloInstallOnboardingModels YES")
+        }
+        let outcome = await CleanupPipeline.run(
+            transcript: "so um i need to like send the the report by uh friday no wait make that thursday",
+            language: .en, route: .model, reason: .none,
+            control: CleanupControl(style: .standard, lists: false, email: false), terminal: false,
+            generate: { await engine.generate($0) })
+        print(
+            "RealModelTests: cleanup route=\(outcome.route) reason=\(outcome.reason) ms=\(outcome.modelMilliseconds ?? -1)"
+        )
+        #expect(outcome.route == .model)
+        #expect(!outcome.text.lowercased().contains("friday"))
+        #expect(outcome.text.contains("Thursday"))
+        let devices = LlamaRuntime.backendDevices()
+        #expect(devices.count == 1)
+        #expect(devices.first?.isCPU == true)
+        #expect(!devices.contains { $0.name.contains("Metal") || $0.name.contains("MTL") })
+        let spec = HaloCore.ModelRegistry.s1MiniQ4KM
+        try ModelVerifier.verify(
+            spec, in: ModelStoreLocation.installDirectory(for: spec, root: ModelStoreLocation.defaultRoot()))
+    }
 }

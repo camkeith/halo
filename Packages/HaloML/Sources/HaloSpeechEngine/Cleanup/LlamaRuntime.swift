@@ -2,7 +2,7 @@ import CLlama
 
 /// The CPU-only llama.cpp runtime for the cleanup model (add-dictation-cleanup D7). With `CleanupEngine.swift`, the only
 /// Swift file that imports `CLlama`.
-enum LlamaRuntime {
+public enum LlamaRuntime {
     /// Silences llama.cpp and ggml, then initializes the backend. Runs once per process: nothing from the library
     /// reaches the unified log (model metadata and timings are not user text, but the policy matches
     /// `SpeechLibraryLogging`).
@@ -12,7 +12,7 @@ enum LlamaRuntime {
         llama_backend_init()
     }()
 
-    static func start() {
+    public static func start() {
         started
     }
 
