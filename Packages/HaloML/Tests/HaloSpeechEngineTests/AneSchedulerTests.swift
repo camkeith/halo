@@ -191,6 +191,35 @@ import Testing
         #expect(order.withLock { $0 } == ["running", "final", "history", "post"])
     }
 
+    /// A model self-test runs its jobs as `.historyPass` (add-model-self-test D5), so a dictation final never waits
+    /// behind more than the self-test job already running.
+    @Test("dictation final runs before the next selfTest job")
+    func dictationFinalRunsBeforeTheNextSelfTestJob() async throws {
+        let scheduler = AneScheduler()
+        let gate = Gate()
+        let order = Mutex<[String]>([])
+        let runningJob: @Sendable () async throws -> Void = {
+            order.withLock { $0.append("selfTest 1") }
+            await gate.wait()
+        }
+        let nextJob: @Sendable () async throws -> Void = { order.withLock { $0.append("selfTest 2") } }
+        let finalJob: @Sendable () async throws -> Void = { order.withLock { $0.append("final") } }
+
+        let running = Task { try await scheduler.run(.historyPass, engine: .ultra, runningJob) }
+        await eventually("selfTest job started") { order.withLock { $0 } == ["selfTest 1"] }
+        let next = Task { try await scheduler.run(.historyPass, engine: .ultra, nextJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(order.withLock { $0 } == ["selfTest 1"])
+
+        gate.open()
+        try await running.value
+        try await final.value
+        try await next.value
+        #expect(order.withLock { $0 } == ["selfTest 1", "final", "selfTest 2"])
+    }
+
     @Test func historyPassIsQueuedNotDroppedWhileAJobRuns() async throws {
         let scheduler = AneScheduler()
         let gate = Gate()

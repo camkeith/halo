@@ -194,6 +194,23 @@ import Testing
         try await bothFinish(first: .dictation, second: .history)
     }
 
+    @Test("status over XPC starts no load") func statusOverXPCStartsNoLoad() async throws {
+        defer { tearDown() }
+        let status = try await client.status()
+        #expect(status.engines[.ultra] == .notInstalled)
+        #expect(status.appleLanguages == [.ja])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loads.withLock { $0.isEmpty })
+    }
+
+    @Test("selfTest and history sessions stay open together")
+    func selfTestAndHistorySessionsStayOpenTogether() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .history, second: .selfTest)
+        try await bothFinish(first: .selfTest, second: .history)
+    }
+
     @Test func secondHistoryBeginCancelsTheFirstHistorySession() async throws {
         defer { tearDown() }
         try await ultraReady()

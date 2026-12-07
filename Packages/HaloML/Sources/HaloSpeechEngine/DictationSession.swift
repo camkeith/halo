@@ -14,8 +14,9 @@ actor DictationSession: TranscriptionSession {
     private let language: DictationLanguage
     /// Dictation finals and dictation sliding appends use `.dictationFinal`. Always-on hops, including each
     /// sliding append, and the stretch final use `.alwaysOnLive` (D32). History retries and recovery use
-    /// `.historyPass` (add-dictation-history D9).
-    private let jobKind: AneJobKind
+    /// `.historyPass` (add-dictation-history D9), and so do model self-tests (add-model-self-test D5). Internal so
+    /// tests can read it.
+    let jobKind: AneJobKind
     private let rewarm: @Sendable () async -> Void
     private var buffer: [Float] = []
     private var sliding: (any SlidingSession)?

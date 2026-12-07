@@ -55,6 +55,13 @@ public actor SpeechEngine {
             cleanup: cleanupState)
     }
 
+    /// Refreshes the Apple languages and returns the status without starting or restarting any load, so a failed
+    /// load stays visible to a model self-test's wait (add-model-self-test D2 step 2).
+    public func currentStatus() async -> SpeechServiceStatus {
+        appleLanguages = await apple.installedLanguages()
+        return status
+    }
+
     /// Refreshes the Apple languages, starts loading every model that is not installed or failed (without waiting
     /// for it) and returns the status at once. Idempotent: a loading or ready model is not loaded again.
     public func prepare() async -> SpeechServiceStatus {
@@ -72,7 +79,8 @@ public actor SpeechEngine {
     /// Chooses the session's engine once (D4) and opens a session on it. Once `finishing` returns true, appends start
     /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
     /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32); history sessions use
-    /// `AneScheduler.historyPass` (add-dictation-history D9).
+    /// `AneScheduler.historyPass` (add-dictation-history D9), and so do self-test sessions, which re-warm at
+    /// `.utility` (add-model-self-test D5).
     public func beginSession(
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil
@@ -92,7 +100,7 @@ public actor SpeechEngine {
                 switch kind {
                 case .dictation: .dictationFinal
                 case .alwaysOn: .alwaysOnLive
-                case .history: .historyPass
+                case .history, .selfTest: .historyPass
                 }
             let rewarmPriority: TaskPriority = kind == .dictation ? .userInitiated : .utility
             let session = DictationSession(

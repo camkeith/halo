@@ -63,6 +63,14 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
+    /// Starts no load (add-model-self-test D2 step 2).
+    public func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        Task {
+            let status = await engine.currentStatus()
+            reply((try? status.jsonData()) ?? Data())
+        }
+    }
+
     public func prewarm(language: String, preferredEngine: String) {
         guard let language = DictationLanguage(rawValue: language) else { return }
         let preferred = SpeechEngineID(rawValue: preferredEngine)
