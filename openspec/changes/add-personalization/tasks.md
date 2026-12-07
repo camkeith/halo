@@ -134,11 +134,11 @@ These drive the owner's screen and microphone. They are non-blocking for review.
 
 ## 15. Final checks
 
-- [ ] 15.1 Verify: `make lint` exits 0.
-- [ ] 15.2 Verify: `make build` exits 0.
-- [ ] 15.3 Verify: `make smoke` exits 0 (run on the plain build, before tests).
-- [ ] 15.4 Verify: `make test` exits 0 and `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c 'CtcBoostBackendTests\|PersonalizationStoreModelTests\|DictionaryPaneTests\|SnippetsPaneTests\|TeachHaloWiringTests'` is at least 5.
-- [ ] 15.5 Verify: `swift test --package-path Packages/HaloCore`, `swift test --package-path Packages/HaloData`, `swift test --package-path Packages/HaloPlatform` and `swift test --package-path Packages/HaloUI` each exit 0.
-- [ ] 15.6 Verify: `make docs-check` exits 0.
-- [ ] 15.7 Verify: `openspec validate add-personalization --strict` prints that the change is valid.
-- [ ] 15.8 Verify: `rg -n 'privacy: \.public' App/Personalization Packages/HaloPlatform/Sources/HaloPlatform/Personalization Packages/HaloData/Sources/HaloData/LocalStore+Personalization.swift Packages/HaloML/Sources/HaloSpeechEngine/CtcBoostBackend.swift` shows only interpolations of `PersonalizationLogLine` output, codes and counts (review each hit; none interpolates a word, name, field text or length).
+- [x] 15.1 Verify: `make lint` exits 0.
+- [x] 15.2 Verify: `make build` exits 0.
+- [x] 15.3 Verify: `make smoke` exits 0 (run on the plain build, before tests).
+- [x] 15.4 Verify: `make test` exits 0 and `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c 'CtcBoostBackendTests\|PersonalizationStoreModelTests\|DictionaryPaneTests\|SnippetsPaneTests\|TeachHaloWiringTests'` is at least 5.
+- [x] 15.5 Verify: `swift test --package-path Packages/HaloCore`, `swift test --package-path Packages/HaloData`, `swift test --package-path Packages/HaloPlatform` and `swift test --package-path Packages/HaloUI` each exit 0.
+- [x] 15.6 Verify: `make docs-check` exits 0.
+- [x] 15.7 Verify: `openspec validate add-personalization --strict` prints that the change is valid.
+- [x] 15.8 Verify: `rg -n 'privacy: \.public' App/Personalization Packages/HaloPlatform/Sources/HaloPlatform/Personalization Packages/HaloData/Sources/HaloData/LocalStore+Personalization.swift Packages/HaloML/Sources/HaloSpeechEngine/CtcBoostBackend.swift` shows only interpolations of `PersonalizationLogLine` output, codes and counts (review each hit; none interpolates a word, name, field text or length).
