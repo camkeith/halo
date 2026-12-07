@@ -1,0 +1,152 @@
+import Foundation
+import HaloCore
+import MLX
+import MLXLLM
+import MLXLMCommon
+import Synchronization
+import Testing
+
+@testable import HaloLLMEngine
+
+/// Halo's prefill loop and decode over a fake runner (add-llm-service D8, task 6.2).
+@Suite(.timeLimit(.minutes(1))) struct GeneratorTests {
+    let log = StepLog()
+    let gate = GPUGate(watchdogInterval: nil)
+
+    func prompt(_ count: Int) -> [Int] { (0..<count).map { 97 + $0 % 26 } }
+
+    @Test func interactivePrefillsInStepsOf512ThenDecodesUntilTheStopToken() async throws {
+        let runner = FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK"))
+        let output = try await Generator(gate: gate).run(
+            runner: runner, prompt: prompt(1_200),
+            parameters: GenerationParameters(
+                maxTokens: 10, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512))
+        #expect(output.prefillSteps == [512, 512, 175])
+        #expect(output.tokens == FixtureTokenizer.tokens("OK"))
+        #expect(output.finish == .stop)
+        #expect(output.promptTokens == 1_200)
+        let steps = log.all
+        #expect(steps.count == 3 + 3)
+        #expect(
+            steps.prefix(3) == [
+                .prefill(runner: 1, tokens: 512), .prefill(runner: 1, tokens: 512), .prefill(runner: 1, tokens: 175),
+            ])
+    }
+
+    @Test func maxTokensEndsWithLength() async throws {
+        let runner = FakeRunner(log: log, reply: Array(repeating: 120, count: 50))
+        let output = try await Generator(gate: gate).run(
+            runner: runner, prompt: prompt(10),
+            parameters: GenerationParameters(maxTokens: 4, stopTokens: [FixtureTokenizer.imEnd], role: .agent))
+        #expect(output.tokens.count == 4)
+        #expect(output.finish == .length)
+    }
+
+    @Test func backgroundStepsFollowTheStepSizer() async throws {
+        // A 2 ms per token seed gives 40-token steps.
+        let runner = FakeRunner(log: log, reply: [])
+        let output = try await Generator(gate: gate).run(
+            runner: runner, prompt: prompt(101),
+            parameters: GenerationParameters(
+                maxTokens: 1, stopTokens: [FixtureTokenizer.imEnd], role: .notes, seedMsPerToken: 2))
+        #expect(output.prefillSteps.first == 40)
+        #expect(output.prefillSteps.reduce(0, +) == 100)
+    }
+
+    @Test func cancellationEndsCancelled() async throws {
+        log.stepSeconds.withLock { $0 = 0.01 }
+        let gate = gate
+        let log = log
+        let task = Task {
+            try await Generator(gate: gate).run(
+                runner: FakeRunner(log: log, reply: Array(repeating: 120, count: 1_000)), prompt: [1, 2, 3],
+                parameters: GenerationParameters(maxTokens: 1_000, stopTokens: [], role: .notes))
+        }
+        await eventually { log.all.count >= 5 }
+        task.cancel()
+        let output = try await task.value
+        #expect(output.finish == .cancelled)
+        #expect(output.tokens.count < 1_000)
+    }
+
+    @Test func aClosedGateStopsAfterTheCurrentStep() async throws {
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        log.onStep.withLock {
+            $0 = { _, count in
+                if count == 2 {
+                    entered.signal()
+                    proceed.wait()
+                }
+            }
+        }
+        let gate = gate
+        let log = log
+        let task = Task {
+            try await Generator(gate: gate).run(
+                runner: FakeRunner(log: log, reply: FixtureTokenizer.tokens("OK")), prompt: prompt(2_000),
+                parameters: GenerationParameters(
+                    maxTokens: 10, stopTokens: [FixtureTokenizer.imEnd], role: .agent, stepTokens: 512))
+        }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                entered.wait()
+                continuation.resume()
+            }
+        }
+        await gate.setGuard(held: true, sequence: 1)
+        proceed.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(log.all.count == 2)
+        await gate.setGuard(held: false, sequence: 2)
+        let output = try await task.value
+        #expect(output.finish == .stop)
+        #expect(output.guardWaits == 1)
+        #expect(output.prefillSteps == [512, 512, 512, 463])
+    }
+
+    @Test func preemptionYieldsAtABoundaryAndCounts() async throws {
+        let yields = Mutex(0)
+        let output = try await Generator(
+            gate: gate,
+            yieldIfPreempted: {
+                yields.withLock { count in
+                    count += 1
+                    return count == 2
+                }
+            }
+        ).run(
+            runner: FakeRunner(log: log, reply: []), prompt: prompt(1_000),
+            parameters: GenerationParameters(
+                maxTokens: 1, stopTokens: [FixtureTokenizer.imEnd], role: .notes, stepTokens: 512))
+        #expect(output.preemptions == 1)
+        #expect(output.finish == .stop)
+    }
+
+    /// The production runner drives a tiny random `qwen3` model on MLX's CPU device to the same greedy tokens as
+    /// mlx-swift-lm's `TokenIterator`.
+    @Test func mlxRunnerMatchesTheLibraryIterator() async throws {
+        let config = Data(
+            HaloLoaderTests.config.replacingOccurrences(
+                of: #", "quantization": {"group_size": 64, "bits": 4}"#, with: ""
+            ).utf8)
+        try await withError {
+            try await Device.withDefaultDevice(.cpu) {
+                MLXRandom.seed(7)
+                let model = try await LLMTypeRegistry.shared.createModel(configuration: config, modelType: "qwen3")
+                eval(model.parameters().flattened().map(\.1))
+                let prompt = [3, 17, 42, 99, 5, 61, 7]
+                var iterator = try TokenIterator(
+                    input: LMInput(tokens: MLXArray(prompt.map(Int32.init))), model: model, processor: nil,
+                    sampler: ArgMaxSampler(), prefillStepSize: 512, maxTokens: 6)
+                var expected: [Int] = []
+                while let token = iterator.next() { expected.append(token) }
+
+                let output = try await Generator(gate: gate).run(
+                    runner: MLXStepRunner(model: model, temperature: 0), prompt: prompt,
+                    parameters: GenerationParameters(maxTokens: 6, stopTokens: [], role: .agent, stepTokens: 512))
+                #expect(output.tokens == expected)
+            }
+        }
+    }
+}

@@ -1,40 +1,839 @@
-/// Priority class for work on the one resident LLM (synthesis D9, D10). Halo loads one model per tier, not
-/// multiple copies; concurrent Ask, summary and rewrite requests share that model through this queue.
+import Foundation
+import HaloCore
+
+/// Priority class for work on the resident models (synthesis D9, D10).
 public enum LLMRequestKind: Sendable {
     /// Command Mode, Ask turns and other owner-waiting work.
     case interactive
-    /// Summaries, embeddings, layer D and other background prefill.
+    /// Summaries, checks and other background prefill.
     case background
 }
 
-/// Admission and scheduling for `HaloLLM.xpc` (add-llm-service). One job runs at a time on the GPU path; queued
-/// interactive work runs before queued background work, in arrival order within a class. Loading a second model
-/// instance is not supported: swap under admission control instead.
+/// Owns every model in `HaloLLM.xpc` (add-llm-service D6, D8, D10, D12). One actor holds all MLX state; nothing MLX
+/// leaves it.
+///
+/// One scheduler token: every path that touches a model (generate, activate, unload, the checks, the borrow return
+/// and critical pressure) runs while holding it. Model-changing paths get it first, then interactive work, then
+/// background work, in arrival order within a class. A background job yields the token at its next step boundary
+/// while higher-priority work waits or memory pressure pauses background work, keeps its KV cache and resumes first
+/// among background jobs. A path that unloads a model first cancels the jobs bound to it, so no job resumes against
+/// a released model; jobs that had not started run on the model loaded when they start.
 public actor ModelManager {
-    private var running = false
-    private var waiting: [(kind: LLMRequestKind, resume: CheckedContinuation<Void, Never>)] = []
+    public struct Environment: Sendable {
+        public var loader: any ModelLoading
+        public var verifier: ServiceVerifier
+        public var memory: any MemoryProbe
+        public var transaction: any TransactionHook
+        public var gate: GPUGate
+        public var mlx: MLXMemoryHooks
+        public var machine: MachineInfo
+        /// The service's own defaults: calibration seeds and `lastExit` (D17).
+        public var defaults: ServiceDefaults
+        public var now: @Sendable () -> ContinuousClock.Instant
+        public var sleep: @Sendable (Duration) async throws -> Void
+        public var exit: @Sendable (Int32) -> Void
+        public var thermalState: @Sendable () -> ProcessInfo.ThermalState
 
-    public init() {}
+        public init(
+            loader: any ModelLoading, verifier: ServiceVerifier, memory: any MemoryProbe,
+            transaction: any TransactionHook, gate: GPUGate, mlx: MLXMemoryHooks = MLXMemoryHooks(),
+            machine: MachineInfo, defaults: ServiceDefaults,
+            now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+            sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+            exit: @escaping @Sendable (Int32) -> Void = { Darwin.exit($0) },
+            thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = {
+                ProcessInfo.processInfo.thermalState
+            }
+        ) {
+            self.loader = loader
+            self.verifier = verifier
+            self.memory = memory
+            self.transaction = transaction
+            self.gate = gate
+            self.mlx = mlx
+            self.machine = machine
+            self.defaults = defaults
+            self.now = now
+            self.sleep = sleep
+            self.exit = exit
+            self.thermalState = thermalState
+        }
+    }
 
-    /// Runs `job` after any in-flight work and after higher-priority queued jobs.
+    /// A borrowing second model returns the main slot after this long without a request (D6).
+    public static let borrowReturn: Duration = .seconds(300)
+    /// A background check that does not fit beside the main model waits for the main slot to idle this long (D12).
+    public static let mainIdle: Duration = .seconds(300)
+    /// Background work resumes after this long of normal pressure (D10).
+    public static let normalResume: Duration = .seconds(10)
+    /// The drain before a critical-pressure exit (D10).
+    public static let criticalDrain: Duration = .milliseconds(300)
+    /// An interactive generation waits this long for memory (D6).
+    public static let interactiveMemoryWait: Duration = .seconds(30)
+    static let memoryPoll: Duration = .seconds(1)
+    public static let lastExitKey = "llm.lastExit"
+
+    private enum Priority: Int, Comparable {
+        case background, interactive, control
+
+        static func < (lhs: Priority, rhs: Priority) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    private struct Waiter {
+        let id: UUID
+        let priority: Priority
+        let front: Bool
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private struct Job {
+        let cancel: @Sendable () -> Void
+        /// The epoch of the model a started job runs on.
+        var epoch: Int?
+    }
+
+    private struct Loaded {
+        let model: any ResidentModel
+        let epoch: Int
+        let loadMilliseconds: Int
+        /// Parameter bytes per second of the load, paused time excluded.
+        let loadBytesPerSecond: Double
+        var spec: ModelSpec { model.spec }
+    }
+
+    private let env: Environment
+    private let calibration: Calibration
+    /// Why the previous service process ended (D10); read once at start.
+    public let lastExit: LLMLastExit
+
+    private var holder: UUID?
+    private var waiters: [Waiter] = []
+    private var jobs: [UUID: Job] = [:]
+    private var backgroundPaused = false
+    private var normalTimer: Task<Void, Never>?
+
+    private var selection: ModelSpec?
+    private var main: Loaded?
+    private var second: Loaded?
+    /// The second model borrowed the main slot; the selection returns later.
+    private var borrowing = false
+    private var borrowTimer: Task<Void, Never>?
+    /// A model loaded only for a background check.
+    private var checking: Loaded?
+    private var loadingID: (id: String, slot: ModelSlot)?
+    private var epochs = 0
+    private var lastMainActivity: ContinuousClock.Instant
+    private var lastSecondRequest: ContinuousClock.Instant
+    private var transactionOpen = false
+
+    public init(environment: Environment) {
+        env = environment
+        calibration = Calibration(defaults: environment.defaults)
+        lastExit = environment.defaults.defaults.string(forKey: Self.lastExitKey).flatMap(LLMLastExit.init) ?? .none
+        environment.defaults.defaults.removeObject(forKey: Self.lastExitKey)
+        lastMainActivity = environment.now()
+        lastSecondRequest = environment.now()
+    }
+
+    // MARK: The scheduler token
+
+    /// Runs `job` holding the scheduler token: after in-flight work and after higher-priority queued work.
     public func submit<T: Sendable>(
         _ kind: LLMRequestKind, _ job: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        if running {
-            await withCheckedContinuation { waiting.append((kind, $0)) }
-        } else {
-            running = true
-        }
-        defer { ended() }
+        let id = UUID()
+        try await acquire(id, kind == .interactive ? .interactive : .background)
+        defer { release(id) }
         return try await job()
     }
 
-    private func ended() {
-        guard !waiting.isEmpty else {
-            running = false
+    private func acquire(_ id: UUID, _ priority: Priority, front: Bool = false) async throws {
+        if holder == nil, waiters.isEmpty, priority != .background || !backgroundPaused {
+            holder = id
             return
         }
-        let index = waiting.firstIndex { $0.kind == .interactive } ?? 0
-        waiting.remove(at: index).resume.resume()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters.append(Waiter(id: id, priority: priority, front: front, continuation: continuation))
+                grantNext()
+            }
+        } onCancel: {
+            Task { await self.dropWaiter(id) }
+        }
+    }
+
+    private func dropWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    /// Releases the token if `id` holds it and grants it to the next waiter.
+    private func release(_ id: UUID) {
+        guard holder == id else { return }
+        holder = nil
+        grantNext()
+    }
+
+    private func grantNext() {
+        guard holder == nil else { return }
+        let eligible = waiters.indices.filter { waiters[$0].priority != .background || !backgroundPaused }
+        let next = eligible.min { a, b in
+            let x = waiters[a]
+            let y = waiters[b]
+            if x.priority != y.priority { return x.priority > y.priority }
+            if x.front != y.front { return x.front }
+            return a < b
+        }
+        guard let next else { return }
+        let waiter = waiters.remove(at: next)
+        holder = waiter.id
+        waiter.continuation.resume()
+    }
+
+    /// Called by a running job at each step boundary. A background job yields the token while higher-priority work
+    /// waits or background work is paused, then waits for it again; it is cancelled if its model was unloaded.
+    private func yieldIfPreempted(jobID: UUID, background: Bool) async throws -> Bool {
+        guard background, backgroundPaused || waiters.contains(where: { $0.priority > .background }) else {
+            return false
+        }
+        HaloLog.llm.notice("llm preempted background")
+        release(jobID)
+        try await acquire(jobID, .background, front: true)
+        guard let epoch = jobs[jobID]?.epoch, isResident(epoch) else { throw CancellationError() }
+        HaloLog.llm.notice("llm resumed")
+        return true
+    }
+
+    /// Runs `body` as a cancellable job, tracked for `cancel`, unload, pressure and the XPC transaction.
+    private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        let task = Task { try await body() }
+        jobs[id] = Job(cancel: { task.cancel() })
+        updateTransaction()
+        defer {
+            jobs[id] = nil
+            updateTransaction()
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Runs a model-changing path holding the token at the highest priority, once the guard is open.
+    private func control<T: Sendable>(
+        _ body: @escaping @Sendable () async throws -> T
+    ) async -> Result<T, LLMServiceError> {
+        let id = UUID()
+        do {
+            return .success(try await runJob(id: id) { [self] in try await holdingControl(id, body) })
+        } catch let error as LLMServiceError {
+            return .failure(error)
+        } catch {
+            return .failure(.cancelled)
+        }
+    }
+
+    private func holdingControl<T: Sendable>(_ id: UUID, _ body: @Sendable () async throws -> T) async throws -> T {
+        try await acquire(id, .control)
+        defer { release(id) }
+        await env.gate.waitUntilOpen()
+        return try await body()
+    }
+
+    private func cancelJobs(where condition: (Job) -> Bool) {
+        for job in jobs.values where condition(job) { job.cancel() }
+    }
+
+    private func cancelJobs(boundTo epoch: Int) {
+        cancelJobs { $0.epoch == epoch }
+    }
+
+    private func isResident(_ epoch: Int) -> Bool {
+        [main, second, checking].contains { $0?.epoch == epoch }
+    }
+
+    /// Begins the XPC transaction when a model is resident or a job is queued; ends it when neither remains.
+    private func updateTransaction() {
+        let active = main != nil || second != nil || checking != nil || !jobs.isEmpty
+        guard active != transactionOpen else { return }
+        transactionOpen = active
+        if active { env.transaction.begin() } else { env.transaction.end() }
+    }
+
+    // MARK: Status and generation
+
+    public func status() async -> LLMServiceStatus {
+        var residency: [LLMResidency] = []
+        if let main {
+            residency.append(
+                LLMResidency(modelID: main.spec.id, slot: .main, state: .resident(bytes: main.model.bytes)))
+        }
+        for loaded in [second, checking].compactMap(\.self) {
+            residency.append(
+                LLMResidency(modelID: loaded.spec.id, slot: .second, state: .resident(bytes: loaded.model.bytes)))
+        }
+        if let loadingID {
+            residency.append(LLMResidency(modelID: loadingID.id, slot: loadingID.slot, state: .loading(fraction: 0)))
+        }
+        return LLMServiceStatus(
+            memoryBytes: env.memory.memoryBytes, workingSetBytes: env.memory.workingSetBytes,
+            freeBytes: env.memory.freeBytes(), residency: residency, guardHeld: await env.gate.isHeld,
+            pressure: backgroundPaused ? .warning : .normal, lastExit: lastExit)
+    }
+
+    /// Generates one reply. Cancellation (by `cancel`, an unload, critical pressure or the caller) returns finish
+    /// `.cancelled`.
+    public func generate(_ request: LLMRequest) async throws -> LLMResult {
+        switch request.role {
+        case .embeddings, .cleanup: throw LLMServiceError.unsupportedRole
+        case .agent, .rewrite, .notes: break
+        }
+        do {
+            return try await runJob(id: request.id) { [self] in try await generateHoldingToken(request) }
+        } catch is CancellationError {
+            return .cancelled(modelID: selection?.id ?? "")
+        }
+    }
+
+    public func cancel(requestID: UUID) {
+        jobs[requestID]?.cancel()
+    }
+
+    private func generateHoldingToken(_ request: LLMRequest) async throws -> LLMResult {
+        let interactive = request.role.isInteractive
+        try await acquire(request.id, interactive ? .interactive : .background)
+        defer { release(request.id) }
+        let loadStart = env.now()
+        let (target, loaded) = try await model(for: request.role)
+        jobs[request.id]?.epoch = target.epoch
+        let prompt = try target.model.tokenizer.render(
+            request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
+        let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
+        try await admit(
+            peak: target.model.kvBytesPerToken * Int64(prompt.count + request.maxTokens)
+                + FitEstimator.prefillTransient(stepTokens: step),
+            interactive: interactive)
+
+        let parameters = GenerationParameters(
+            maxTokens: request.maxTokens, stopTokens: target.model.stopTokens, role: request.role,
+            stepTokens: interactive ? Generator.interactiveStepTokens : nil,
+            seedMsPerToken: calibration.seed(for: target.spec)?.prefillMsPerToken ?? Generator.defaultSeedMsPerToken)
+        env.mlx.resetPeak()
+        let output = try await generator(jobID: request.id, background: !interactive).run(
+            runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters)
+        if prompt.count > MemoryPolicy.clearCacheAbovePromptTokens { env.mlx.clearCache() }
+        noteActivity(on: target)
+
+        let stats = LLMStats(
+            modelID: target.spec.id, promptTokens: prompt.count, generatedTokens: output.tokens.count,
+            loadMilliseconds: loaded ? (env.now() - loadStart).milliseconds : 0,
+            timeToFirstTokenMilliseconds: output.timeToFirstTokenMilliseconds,
+            prefillTokensPerSecond: output.prefillTokensPerSecond, decodeTokensPerSecond: output.decodeTokensPerSecond,
+            peakBytes: env.mlx.peakBytes(), preemptions: output.preemptions, guardWaits: output.guardWaits)
+        HaloLog.llm.notice(
+            "llm generate model=\(target.spec.id, privacy: .public) role=\(request.role.rawValue, privacy: .public) finish=\(output.finish.rawValue, privacy: .public) promptTokens=\(prompt.count) generatedTokens=\(output.tokens.count) ttftMs=\(stats.timeToFirstTokenMilliseconds) preemptions=\(output.preemptions) guardWaits=\(output.guardWaits)"
+        )
+        if output.finish == .cancelled { throw CancellationError() }
+        let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
+        return LLMResult(text: text, finish: output.finish, stats: stats)
+    }
+
+    private func generator(jobID: UUID, background: Bool) -> Generator {
+        Generator(
+            gate: env.gate,
+            yieldIfPreempted: { [weak self] in
+                try await self?.yieldIfPreempted(jobID: jobID, background: background) ?? false
+            }, now: env.now, thermalState: env.thermalState)
+    }
+
+    /// The model a role runs on: `agent` uses a second model when one is active; everything else the main slot,
+    /// ending a borrow and loading the selection when needed. Holds the token. True when it loaded.
+    private func model(for role: ModelRole) async throws -> (Loaded, Bool) {
+        if role == .agent, let second {
+            lastSecondRequest = env.now()
+            return (second, false)
+        }
+        if borrowing { try await returnMainHoldingToken() }
+        if let main { return (main, false) }
+        guard let selection else { throw LLMServiceError.loadFailed("no main model") }
+        try await admit(peak: predictedBytes(selection, context: 0), interactive: true)
+        await env.gate.waitUntilOpen()
+        let loaded = try await load(selection, slot: .main, initiator: .owner)
+        main = loaded
+        lastMainActivity = env.now()
+        updateTransaction()
+        return (loaded, true)
+    }
+
+    private func noteActivity(on target: Loaded) {
+        if target.epoch == main?.epoch { lastMainActivity = env.now() }
+        if target.epoch == second?.epoch { lastSecondRequest = env.now() }
+    }
+
+    private func predictedBytes(_ spec: ModelSpec, context: Int) -> Int64 {
+        env.loader.predictedBytes(
+            spec: spec, directory: ModelStoreLocation.installDirectory(for: spec, root: env.verifier.root),
+            context: context)
+    }
+
+    /// Waits until free plus inactive memory covers `peak` plus the margin; interactive work gives up after 30 s.
+    private func admit(peak: Int64, interactive: Bool) async throws {
+        let deadline = env.now() + Self.interactiveMemoryWait
+        while true {
+            let free = env.memory.freeBytes()
+            if Admission.admits(freeBytes: free, peakBytes: peak, memoryBytes: env.memory.memoryBytes) { return }
+            if interactive, env.now() >= deadline {
+                throw LLMServiceError.notEnoughMemory(neededBytes: peak, freeBytes: free)
+            }
+            try await env.sleep(Self.memoryPoll)
+            try Task.checkCancellation()
+        }
+    }
+
+    // MARK: The switch transaction
+
+    /// Chooses the main model or a second model (D6).
+    public func activate(_ request: ActivateRequest) async -> SwitchOutcome {
+        let spec = request.spec
+        guard Self.isWellFormed(spec) else { return .refused(.malformedSpec) }
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: env.verifier.root)
+        if let modelType = await env.loader.unsupportedArchitecture(spec: spec, directory: directory) {
+            return .refused(.unsupportedArchitecture(modelType))
+        }
+        let free = env.memory.freeBytes()
+        let memoryBytes = env.memory.memoryBytes
+        let needed = predictedBytes(spec, context: 0)
+
+        switch request.slot {
+        case .main:
+            if main?.spec == spec { return .ready(loadMilliseconds: 0, beside: false) }
+            if main == nil, !request.loadNow {
+                selection = spec
+                HaloLog.llm.notice("llm selected model=\(spec.id, privacy: .public)")
+                return .selected
+            }
+            let freeAfterUnload = free + (main?.model.bytes ?? 0)
+            guard Admission.admits(freeBytes: freeAfterUnload, peakBytes: needed, memoryBytes: memoryBytes) else {
+                return .queued(neededBytes: needed, freeBytes: freeAfterUnload)
+            }
+            return outcome(await control { [self] in try await switchMain(to: spec, initiator: request.initiator) })
+
+        case .second:
+            if second?.spec == spec { return .ready(loadMilliseconds: 0, beside: !borrowing) }
+            let secondBytes = predictedBytes(spec, context: FitEstimator.agentContext)
+            let plan = ResidencyPlanner.plan(
+                memoryBytes: memoryBytes,
+                budgetBytes: LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes),
+                mainBytes: main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0,
+                secondBytes: secondBytes, freeBytes: free)
+            if plan == .refused { return .refused(.notEnoughMemory(neededBytes: secondBytes, freeBytes: free)) }
+            let borrow = plan == .borrow && main != nil
+            let available = free + (borrow ? main?.model.bytes ?? 0 : 0)
+            guard Admission.admits(freeBytes: available, peakBytes: needed, memoryBytes: memoryBytes) else {
+                return .queued(neededBytes: needed, freeBytes: available)
+            }
+            let result = await control { [self] in
+                try await loadSecond(spec, borrow: borrow, initiator: request.initiator)
+            }
+            if case .success(let milliseconds) = result {
+                return .ready(loadMilliseconds: milliseconds, beside: !borrow)
+            }
+            return outcome(result)
+        }
+    }
+
+    private func outcome(_ result: Result<Int, LLMServiceError>) -> SwitchOutcome {
+        switch result {
+        case .success(let milliseconds): .ready(loadMilliseconds: milliseconds, beside: false)
+        case .failure(let error): .refused(error)
+        }
+    }
+
+    /// Steps 6 to 8 of the switch, holding the token: stamp-check and unload the previous main model, load the new
+    /// one, and on a failure load the previous one again.
+    private func switchMain(to spec: ModelSpec, initiator: LoadInitiator) async throws -> Int {
+        let previous = main
+        var previousVerified = false
+        if let previous {
+            cancelJobs(boundTo: previous.epoch)
+            previousVerified = (try? await env.verifier.verifiedDirectory(for: previous.spec)) != nil
+            main = nil
+            env.mlx.clearCache()
+        }
+        do {
+            let loaded = try await load(spec, slot: .main, initiator: initiator)
+            main = loaded
+            selection = spec
+            lastMainActivity = env.now()
+            updateTransaction()
+            return loaded.loadMilliseconds
+        } catch {
+            if let previous, previousVerified {
+                main = try? await load(previous.spec, slot: .main, initiator: initiator)
+            }
+            updateTransaction()
+            HaloLog.llm.notice("llm switch refused model=\(spec.id, privacy: .public)")
+            throw error
+        }
+    }
+
+    private func loadSecond(_ spec: ModelSpec, borrow: Bool, initiator: LoadInitiator) async throws -> Int {
+        if let second {
+            cancelJobs(boundTo: second.epoch)
+            self.second = nil
+        }
+        if borrow, let main {
+            cancelJobs(boundTo: main.epoch)
+            self.main = nil
+            env.mlx.clearCache()
+        }
+        do {
+            let loaded = try await load(spec, slot: .second, initiator: initiator)
+            second = loaded
+            borrowing = borrow
+            lastSecondRequest = env.now()
+            if borrow { scheduleBorrowReturn() }
+            updateTransaction()
+            return loaded.loadMilliseconds
+        } catch {
+            if borrow, let selection {
+                main = try? await load(selection, slot: .main, initiator: initiator)
+            }
+            updateTransaction()
+            throw error
+        }
+    }
+
+    private func scheduleBorrowReturn() {
+        borrowTimer?.cancel()
+        let sleep = env.sleep
+        borrowTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let wait = await self?.borrowReturnWait() else { return }
+                if wait > .zero {
+                    do { try await sleep(wait) } catch { return }
+                    continue
+                }
+                _ = await self?.control { [weak self] in try await self?.returnMainHoldingToken() }
+                return
+            }
+        }
+    }
+
+    /// Time left before a borrow ends; nil when nothing borrows.
+    private func borrowReturnWait() -> Duration? {
+        guard borrowing else { return nil }
+        return Self.borrowReturn - (env.now() - lastSecondRequest)
+    }
+
+    /// Unloads the borrowing second model and loads the selected main model again. Holds the token.
+    private func returnMainHoldingToken() async throws {
+        guard borrowing else { return }
+        if let second {
+            cancelJobs(boundTo: second.epoch)
+            self.second = nil
+        }
+        borrowing = false
+        borrowTimer?.cancel()
+        borrowTimer = nil
+        env.mlx.clearCache()
+        updateTransaction()
+        if let selection {
+            await env.gate.waitUntilOpen()
+            main = try await load(selection, slot: .main, initiator: .background)
+            lastMainActivity = env.now()
+            updateTransaction()
+        }
+        HaloLog.llm.notice("llm borrow returned")
+    }
+
+    /// Unloads every model and clears MLX's cache; the selection stays and loads on the next request.
+    public func unload() async {
+        cancelJobs { $0.epoch != nil }
+        _ = await control { [self] in await unloadAllHoldingToken() }
+    }
+
+    private func unloadAllHoldingToken() {
+        main = nil
+        second = nil
+        checking = nil
+        borrowing = false
+        borrowTimer?.cancel()
+        borrowTimer = nil
+        env.mlx.clearCache()
+        updateTransaction()
+        HaloLog.llm.notice("llm unloaded")
+    }
+
+    /// Verifies (stamp first), loads, warms up and calibrates on the first load per engine. Holds the token.
+    private func load(_ spec: ModelSpec, slot: ModelSlot, initiator: LoadInitiator) async throws -> Loaded {
+        loadingID = (spec.id, slot)
+        defer { loadingID = nil }
+        let directory = try await env.verifier.verifiedDirectory(for: spec)
+        let signposter = HaloLog.signposter
+        let start = env.now()
+        let heldBefore = await env.gate.heldDuration
+        let loadInterval = signposter.beginInterval("modelLoad", id: signposter.makeSignpostID())
+        let model: any ResidentModel
+        do {
+            defer { signposter.endInterval("modelLoad", loadInterval) }
+            model = try await env.loader.load(spec: spec, directory: directory, initiator: initiator, isolation: self)
+        } catch let error as LLMServiceError {
+            throw error
+        } catch {
+            throw LLMServiceError.loadFailed(spec.id)
+        }
+        let elapsed = env.now() - start
+        let active = elapsed - (await env.gate.heldDuration - heldBefore)
+
+        let warmInterval = signposter.beginInterval("warmUp", id: signposter.makeSignpostID())
+        do {
+            defer { signposter.endInterval("warmUp", warmInterval) }
+            let filler = model.fillerTokens(count: Calibration.prefillTokens + 1)
+            _ = try model.makeRunner(temperature: 0).decode(after: filler[0])
+            _ = try calibration.seed(
+                for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now)
+        } catch let error as LLMServiceError {
+            throw error
+        } catch {
+            throw LLMServiceError.loadFailed(spec.id)
+        }
+
+        epochs += 1
+        let rate = active > .zero ? Double(model.bytes) / active.seconds : 0
+        HaloLog.llm.notice(
+            "llm load model=\(spec.id, privacy: .public) slot=\(slot.rawValue, privacy: .public) initiator=\(initiator.rawValue, privacy: .public) bytes=\(model.bytes) ms=\(elapsed.milliseconds)"
+        )
+        return Loaded(model: model, epoch: epochs, loadMilliseconds: elapsed.milliseconds, loadBytesPerSecond: rate)
+    }
+
+    /// A 40-character lowercase hex revision and a SHA-256 for every file (D6 step 1).
+    static func isWellFormed(_ spec: ModelSpec) -> Bool {
+        let hex = Set("0123456789abcdef")
+        guard spec.revision.count == 40, spec.revision.allSatisfy(hex.contains), !spec.files.isEmpty else {
+            return false
+        }
+        return spec.files.allSatisfy { $0.sha256.count == 64 && $0.sha256.allSatisfy(hex.contains) }
+    }
+
+    // MARK: Background checks
+
+    /// The quick check (D13): B0 the load within admission, B the template on the tokenizer, C the protocol smoke
+    /// test. Stage times leave out time the guard held.
+    public func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
+        guard Self.isWellFormed(spec) else { throw LLMServiceError.malformedSpec }
+        let id = UUID()
+        do {
+            return try await runJob(id: id) { [self] in try await quickCheckHoldingToken(spec, id: id) }
+        } catch is CancellationError {
+            throw LLMServiceError.cancelled
+        }
+    }
+
+    private func quickCheckHoldingToken(_ spec: ModelSpec, id: UUID) async throws -> QuickCheckResult {
+        try await acquire(id, .background)
+        defer { release(id) }
+        var stages: [String: Int] = [:]
+        var timer = PausedTimer(gate: env.gate, now: env.now)
+        await timer.start()
+        let target = try await checkTarget(spec, id: id)
+        jobs[id]?.epoch = target.epoch
+        stages["B0"] = await timer.lap()
+        if let failure = QuickCheck.stageB(tokenizer: target.model.tokenizer, stopTokens: target.model.stopTokens) {
+            stages["B"] = await timer.lap()
+            endCheck()
+            HaloLog.llm.notice("llm quickCheck model=\(spec.id, privacy: .public) passed=false stage=B")
+            return QuickCheckResult(passed: false, failure: failure, stages: stages)
+        }
+        stages["B"] = await timer.lap()
+        let prompt = try target.model.tokenizer.render([["role": "user", "content": QuickCheck.prompt]], tools: nil)
+        let output = try await generator(jobID: id, background: true).run(
+            runner: target.model.makeRunner(temperature: 0), prompt: prompt,
+            parameters: GenerationParameters(
+                maxTokens: QuickCheck.maxTokens + 1, stopTokens: target.model.stopTokens, role: .notes))
+        if output.finish == .cancelled { throw CancellationError() }
+        let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
+        stages["C"] = await timer.lap()
+        endCheck()
+        let failure = QuickCheck.stageC(text: text, finish: output.finish, generatedTokens: output.tokens.count)
+        HaloLog.llm.notice(
+            "llm quickCheck model=\(spec.id, privacy: .public) passed=\(failure == nil, privacy: .public)")
+        return QuickCheckResult(passed: failure == nil, failure: failure, stages: stages)
+    }
+
+    /// The speed check (D14).
+    public func speedCheck(_ spec: ModelSpec) async throws -> SpeedMeasurement {
+        guard Self.isWellFormed(spec) else { throw LLMServiceError.malformedSpec }
+        let id = UUID()
+        do {
+            return try await runJob(id: id) { [self] in try await speedCheckHoldingToken(spec, id: id) }
+        } catch is CancellationError {
+            throw LLMServiceError.cancelled
+        }
+    }
+
+    private func speedCheckHoldingToken(_ spec: ModelSpec, id: UUID) async throws -> SpeedMeasurement {
+        try await acquire(id, .background)
+        defer { release(id) }
+        let target = try await checkTarget(spec, id: id)
+        jobs[id]?.epoch = target.epoch
+        let generator = generator(jobID: id, background: true)
+        let prompt = target.model.fillerTokens(count: SpeedCheck.promptTokens)
+        let warmUp = try await generator.run(
+            runner: target.model.makeRunner(temperature: 0), prompt: Array(prompt.prefix(64)),
+            parameters: GenerationParameters(maxTokens: 1, stopTokens: [], role: .notes))
+        if warmUp.finish == .cancelled { throw CancellationError() }
+        env.mlx.resetPeak()
+        let summary = try await SpeedCheck.measure {
+            let output = try await generator.run(
+                runner: target.model.makeRunner(temperature: 0), prompt: prompt, parameters: SpeedCheck.parameters)
+            if output.finish == .cancelled { throw CancellationError() }
+            return SpeedCheck.Run(output)
+        }
+        let peak = env.mlx.peakBytes()
+        endCheck()
+        HaloLog.llm.notice(
+            "llm speedCheck model=\(spec.id, privacy: .public) runs=\(summary.runs) prefillTokPerSec=\(summary.prefillTokensPerSecond, privacy: .public) decodeTokPerSec=\(summary.decodeTokensPerSecond, privacy: .public) peakBytes=\(peak)"
+        )
+        return SpeedMeasurement(
+            modelID: spec.id, chip: env.machine.chip, memoryGB: env.machine.memoryGB,
+            onCharger: env.machine.onCharger(), lowPower: env.machine.lowPower(),
+            loadSeconds: Double(target.loadMilliseconds) / 1_000, loadBytesPerSecond: target.loadBytesPerSecond,
+            prefillTokPerSec: summary.prefillTokensPerSecond, decodeTokPerSec: summary.decodeTokensPerSecond,
+            spreadPercent: summary.spreadPercent, peakBytes: peak, date: Date())
+    }
+
+    /// Makes `spec` resident for a check without ever borrowing the main slot (D12). A resident model is used as
+    /// is. Otherwise it loads into `checking` when it fits beside the resident models or nothing is resident;
+    /// else it waits, without the token, until the main slot has been idle for 5 minutes, then unloads the idle
+    /// main model (it loads again when needed). Holds the token.
+    private func checkTarget(_ spec: ModelSpec, id: UUID) async throws -> Loaded {
+        if let main, main.spec == spec { return main }
+        if let second, second.spec == spec { return second }
+        let needed = predictedBytes(spec, context: 0)
+        while true {
+            try Task.checkCancellation()
+            let free = env.memory.freeBytes()
+            let memoryBytes = env.memory.memoryBytes
+            let fits = Admission.admits(freeBytes: free, peakBytes: needed, memoryBytes: memoryBytes)
+            if main == nil, second == nil {
+                if fits { break }
+                try await waitWithoutToken(Self.memoryPoll, id: id)
+                continue
+            }
+            let budget = LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes)
+            let residentBytes = [main, second].compactMap(\.self).reduce(Int64(0)) {
+                $0 + predictedBytes($1.spec, context: FitEstimator.notesContext)
+            }
+            if let budget, fits, needed + residentBytes + Admission.margin(memoryBytes: memoryBytes) <= budget {
+                break
+            }
+            let idle = env.now() - lastMainActivity
+            let busy = jobs.contains { $0.key != id && $0.value.epoch != nil }
+            if idle >= Self.mainIdle, !busy, !borrowing, second == nil {
+                HaloLog.llm.notice("llm unloaded idle main model for a check")
+                main = nil
+                env.mlx.clearCache()
+                updateTransaction()
+                continue
+            }
+            try await waitWithoutToken(max(Self.mainIdle - idle, Self.memoryPoll), id: id)
+        }
+        await env.gate.waitUntilOpen()
+        let loaded = try await load(spec, slot: .second, initiator: .background)
+        checking = loaded
+        updateTransaction()
+        return loaded
+    }
+
+    /// Releases the token for `duration`, then waits for it again ahead of other background work.
+    private func waitWithoutToken(_ duration: Duration, id: UUID) async throws {
+        release(id)
+        try await env.sleep(duration)
+        try await acquire(id, .background, front: true)
+    }
+
+    /// Unloads a model loaded only for a check.
+    private func endCheck() {
+        guard checking != nil else { return }
+        checking = nil
+        env.mlx.clearCache()
+        updateTransaction()
+    }
+
+    // MARK: Memory pressure
+
+    /// The shedding ladder (D10). A warning clears MLX's cache and pauses background work until 10 s of normal
+    /// pressure. A critical notice cancels all work, unloads, records `lastExit`, ends the transaction, drains for
+    /// 300 ms and exits; the next request relaunches the service.
+    public func handlePressure(_ level: LLMPressure) async {
+        HaloLog.llm.notice("llm pressure level=\(level.rawValue, privacy: .public)")
+        switch level {
+        case .warning:
+            env.mlx.clearCache()
+            backgroundPaused = true
+            normalTimer?.cancel()
+            normalTimer = nil
+        case .normal:
+            guard backgroundPaused, normalTimer == nil else { return }
+            let sleep = env.sleep
+            normalTimer = Task { [weak self] in
+                do { try await sleep(Self.normalResume) } catch { return }
+                await self?.resumeBackground()
+            }
+        case .critical:
+            cancelJobs { _ in true }
+            let id = UUID()
+            try? await acquire(id, .control)
+            unloadAllHoldingToken()
+            env.defaults.defaults.set(LLMLastExit.memoryPressure.rawValue, forKey: Self.lastExitKey)
+            if transactionOpen {
+                transactionOpen = false
+                env.transaction.end()
+            }
+            try? await env.sleep(Self.criticalDrain)
+            env.exit(0)
+            release(id)
+        }
+    }
+
+    private func resumeBackground() {
+        normalTimer = nil
+        backgroundPaused = false
+        HaloLog.llm.notice("llm background resumed")
+        grantNext()
+    }
+}
+
+/// A stage timer that leaves out time the dictation guard held (D13, D14).
+struct PausedTimer {
+    let gate: GPUGate
+    let now: @Sendable () -> ContinuousClock.Instant
+    private var last: ContinuousClock.Instant?
+    private var held: Duration = .zero
+
+    init(gate: GPUGate, now: @escaping @Sendable () -> ContinuousClock.Instant) {
+        self.gate = gate
+        self.now = now
+    }
+
+    mutating func start() async {
+        last = now()
+        held = await gate.heldDuration
+    }
+
+    /// Milliseconds since the last lap, paused time excluded.
+    mutating func lap() async -> Int {
+        let current = now()
+        let currentHeld = await gate.heldDuration
+        let elapsed = (current - (last ?? current)) - (currentHeld - held)
+        last = current
+        held = currentHeld
+        return max(0, elapsed.milliseconds)
     }
 }
