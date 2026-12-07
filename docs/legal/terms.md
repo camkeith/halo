@@ -19,9 +19,9 @@ You may use Halo if you are old enough to form a binding contract where you live
 
 ## Permission to use the app
 
-We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, under these terms.
+We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, for your own personal use, not for the benefit of a business or other organization, under these terms.
 
-Halo's source code is published on GitHub, in the [Halo repository](https://github.com/camkeith/halo). Until a license file is published in that repository, no license to the source code is granted beyond what the GitHub Terms of Service allow for public repositories. Once a license file is published there, that license governs the source code. These terms do not grant any other license to the source code.
+Halo's source code is published in the [Halo repository](https://github.com/camkeith/halo) and licensed under the PolyForm Small Business License 1.0.0 (the [LICENSE](https://github.com/camkeith/halo/blob/develop/LICENSE) file). Use of Halo for the benefit of a company is allowed under that license when the company qualifies as a small business under it; a company that does not qualify needs a commercial license from us. See [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) for how to ask. These terms do not grant any other license to the source code.
 
 ## Third-party models and components
 
@@ -33,7 +33,7 @@ Halo runs machine learning models made by others, each under its own license, an
 
 A model browser is not in this build. Models for custom vocabulary, voice detection, meeting speakers, notes, Ask and search are not in this build.
 
-Halo also includes software components from other projects, each under its own license; their notices are included with the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
+Halo also includes software components from other projects, each under its own license. [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) lists them and their licenses, and Settings › About names those included in the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
 
 ## AI output can be wrong
 
