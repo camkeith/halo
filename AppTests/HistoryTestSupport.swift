@@ -43,6 +43,17 @@ struct TemporaryStore {
 }
 
 /// Settings over a throwaway defaults suite, never the app's real domain.
+/// History's cleanup on the rules route, as it runs before S1-mini is ready (add-dictation-cleanup D11), with
+/// cleanup settings in a temporary defaults suite.
+@MainActor func rulesRetryCleanup() -> DictationRetryCleanup {
+    let name = "halo-cleanup-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return DictationRetryCleanup(
+        settings: CleanupSettings(defaults: defaults), cleaner: .passThrough, lowPower: { false },
+        clock: SystemInsertionClock())
+}
+
 @MainActor func temporaryHistorySettings() -> DictationHistorySettings {
     let name = "halo-history-tests-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: name)!

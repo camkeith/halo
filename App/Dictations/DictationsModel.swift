@@ -77,6 +77,8 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let pasteboard: any PasteboardWriting
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
+    /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
+    @ObservationIgnored private let cleanup: DictationRetryCleanup?
     @ObservationIgnored private var changes: Task<Void, Never>?
     /// Bumped by each load, so an older load that ends late does not overwrite a newer one.
     @ObservationIgnored private var loadGeneration = 0
@@ -84,7 +86,8 @@ extension LocalStore: DictationsStore {}
 
     init(
         retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
-        settings: DictationHistorySettings, environment: Environment = Environment()
+        settings: DictationHistorySettings, environment: Environment = Environment(),
+        cleanup: DictationRetryCleanup? = nil
     ) {
         self.retry = retry
         self.player = player
@@ -92,6 +95,7 @@ extension LocalStore: DictationsStore {}
         self.pasteboard = pasteboard
         self.settings = settings
         self.environment = environment
+        self.cleanup = cleanup
     }
 
     isolated deinit {
@@ -509,10 +513,7 @@ extension LocalStore: DictationsStore {}
             await loadRecord()
             return
         }
-        let fields = DictationTextFields(
-            rawText: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            engine: transcript.engine.rawValue, language: transcript.language.rawValue, audioMilliseconds: nil,
-            decodeMilliseconds: transcript.decodeMilliseconds)
+        let fields = await DictationRetryCleanup.fields(transcript, bundleID: found.bundleID, cleanup: cleanup)
         do {
             if found.state == .done {
                 try await store.retryDictation(id: id, fields: fields)

@@ -38,16 +38,20 @@ extension LocalStore: DictationRecoveryStore {}
     @ObservationIgnored private let history: DictationHistory
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let clock: any Clock<Duration>
+    /// Cleans a recovered dictation's words (add-dictation-cleanup D11); nil keeps them as transcribed.
+    @ObservationIgnored private let cleanup: DictationRetryCleanup?
 
     init(
         store: any DictationRecoveryStore, retry: DictationRetry, history: DictationHistory,
-        settings: DictationHistorySettings, clock: any Clock<Duration> = ContinuousClock()
+        settings: DictationHistorySettings, clock: any Clock<Duration> = ContinuousClock(),
+        cleanup: DictationRetryCleanup? = nil
     ) {
         self.store = store
         self.retry = retry
         self.history = history
         self.settings = settings
         self.clock = clock
+        self.cleanup = cleanup
     }
 
     /// The Dictations section was shown.
@@ -108,13 +112,11 @@ extension LocalStore: DictationRecoveryStore {}
             HaloLog.app.notice("history recovery failed reason=noWords")
             return false
         }
+        let fields = await DictationRetryCleanup.fields(transcript, bundleID: record.bundleID, cleanup: cleanup)
         do {
             // False when another pass stored text first; that one stands.
             return try await store.setDictationText(
-                id: id,
-                fields: DictationTextFields(
-                    rawText: words, engine: transcript.engine.rawValue, language: transcript.language.rawValue,
-                    audioMilliseconds: nil, decodeMilliseconds: transcript.decodeMilliseconds),
+                id: id, fields: fields,
                 audioExpiresAt: DictationHistory.windows(settings, start: record.createdAt).audioExpiresAt)
         } catch {
             HaloLog.app.notice("history recovery failed reason=\(DictationHistory.reason(error), privacy: .public)")

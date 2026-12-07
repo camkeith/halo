@@ -3,7 +3,7 @@ import SwiftUI
 /// The Diagnostics window's content (design.md D11): one scroll view painting `ground` under the safe areas, a
 /// section per area, each row with its name, state glyph and words (never gold), the consequence and at most one
 /// fix; the footer with the time of the last check and Copy Report is a safe area bar, so rows scroll under it
-/// through the system's soft scroll edge effect instead of being cut by an opaque band.
+/// through the system's soft scroll edge effect and a fade into `ground` instead of being cut by an opaque band.
 public struct DiagnosticsView: View {
     private let state: DiagnosticsViewState
     private let actions: DiagnosticsActions
@@ -52,6 +52,17 @@ public struct DiagnosticsView: View {
             .padding(.horizontal, Self.side)
             .padding(.top, HaloTokens.Spacing.md)
             .padding(.bottom, HaloTokens.Spacing.xl2)
+            // Rows fade into ground over the bar's top edge, so none shows through the time or the button.
+            .background {
+                LinearGradient(
+                    stops: [
+                        .init(color: HaloTokens.Color.ground.color.opacity(0), location: 0),
+                        .init(color: HaloTokens.Color.ground.color, location: 0.3),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .bottom)
+            }
         }
     }
 }

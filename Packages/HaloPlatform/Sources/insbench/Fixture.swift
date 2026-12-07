@@ -300,9 +300,30 @@ func runFixture(_ arguments: [String]) -> Never {
     let fixture = Fixture(reportDirectory: URL(fileURLWithPath: report), focus: focus)
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
+    app.mainMenu = fixtureMenu()
     app.delegate = fixture
     app.run()
     exit(0)
+}
+
+/// An Edit menu like every real app's: without it Command-V reaches the web view as key presses only and
+/// nothing pastes, because AppKit dispatches `paste:` through the menu's key equivalent.
+@MainActor
+func fixtureMenu() -> NSMenu {
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    let appMenu = NSMenu(title: "insbench")
+    appMenu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let menu = NSMenu()
+    for submenu in [appMenu, edit] {
+        let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        menu.addItem(item)
+    }
+    return menu
 }
 
 /// The value after `name` in `arguments`, if any.

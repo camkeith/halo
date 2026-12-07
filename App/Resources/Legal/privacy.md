@@ -1,7 +1,7 @@
 # Privacy Policy
 Effective date: 2026-12-07
 
-This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
+This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
 
 ## Summary
 
@@ -10,6 +10,7 @@ This build of Halo is a Mac app for dictation. It runs on your Mac.
 - There is no Halo account. You never sign in to use Halo.
 - Halo has no telemetry, no analytics and no advertising, and we never sell or share your data.
 - We do not receive what you dictate. This build keeps your dictations and their audio in the encrypted library on your Mac, keeps the last transcript in memory, and stores dictation settings in UserDefaults.
+- Speech recognition and cleanup run on your Mac. Cleanup never sends your words anywhere.
 - A model download from huggingface.co can leave your Mac when you choose it. That download is listed in [What leaves your Mac](privacy.md#what-leaves-your-mac). This build has no Offline switch, and nothing in Settings blocks Halo's network.
 
 ## What Halo stores on your Mac
@@ -27,7 +28,7 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 
 **Dictations.** Halo writes each dictation into the encrypted library while you speak. Its audio is sealed in encrypted pieces of about one second as it arrives, so if Halo quits unexpectedly during a dictation, about the last second of audio is lost, and if your Mac loses power, about the last ten seconds. The next time Halo opens, it transcribes a dictation that was cut off, on your Mac, tells you once that it recovered it, and keeps it in Dictations. Halo never types recovered words into an app. In Dictations you can search your dictations, play their audio, and transcribe one again with another speech model on your Mac; Halo keeps the earlier text, so a retry does not lose words. The last transcript is also kept in memory until you quit Halo, for Paste Last Transcript, and it is not written into a note.
 
-**This build.** Dictation settings, and the view each library section last used, are stored in UserDefaults. Dictations are kept in an encrypted library in your user Library, and their audio in separate encrypted files beside it, each with its own key. The last transcript is also kept in memory. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech and cleanup models are separate files in your user Library. You can delete those model files in Settings.
+**This build.** Dictation settings, and the view each library section last used, are stored in UserDefaults. Dictations are kept in an encrypted library in your user Library, with the words as you spoke them and the cleaned text, and their audio in separate encrypted files beside it, each with its own key. The last transcript, and the words as you spoke them before cleanup, are also kept in memory. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech and cleanup models are separate files in your user Library. You can delete those model files in Settings.
 
 **Backups.** The encrypted library, which holds the words of your dictations, and its recovery file can be included in your Mac's own backups. Dictation audio, including audio that is still being recorded, is excluded from backups. Preferences, which is where UserDefaults is stored, can be included too. The copy of the last transcript in memory is not in a backup.
 
@@ -35,7 +36,9 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 
 ## How Halo processes your data
 
-Speech recognition for dictation, for a recovered dictation and for a retry runs on your Mac, and so does the keyword search over your dictations. Cleanup, summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
+Speech recognition and cleanup for dictation, for a recovered dictation and for a retry run on your Mac, and so does the keyword search over your dictations. Summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
+
+**Cleanup.** When Clean up dictation is on, Halo removes filler words, applies corrections you speak and fixes punctuation and capitals before it types. For English dictations of up to 40 words it uses S1-mini by Superwhisper, a small model that runs on your Mac's processor inside Halo's speech service. For longer dictations, for German, French, Spanish, Portuguese, Italian and Dutch, in Low Power Mode, and in terminals, code editors and the apps in Keep my wording in, Halo uses its own language rules instead. Nothing is sent off your Mac. Halo keeps the words as you spoke them next to the cleaned text, so you can choose Paste Last Transcript as Spoken or Copy Last Transcript as Spoken in the Halo menu (hold Option), and, in Dictations, Undo AI Edit to show and paste the words as you spoke them. A retry in Dictations cleans the new words again. You can turn cleanup off in Settings.
 
 For some languages, or while Halo's own speech model is not available, Halo can use Apple's on-device speech recognizer, which is part of macOS. Halo uses it only for languages whose speech assets are already installed on your Mac, and never asks macOS to fetch them.
 
@@ -79,6 +82,8 @@ Halo never asks for Screen Recording or Full Disk Access, and never takes screen
 
 **Context read.** This build does not keep a dictionary, and it does not store text from other apps. It stores the name of the app you dictated into with each dictation. It does not read a window title or a page address. When Halo types, it reads the field's type so it can refuse a password field, and it reads the field back to check that the text arrived. It does not keep what it read.
 
+When Clean up dictation and Match the text around the cursor are both on, Halo reads up to 16 characters before and 8 after the cursor, once, at the start of a dictation, so the cleaned text fits the sentence it lands in (for example, no capital letter in the middle of a sentence). It does not read a password field, selected text, a terminal or an app in Keep my wording in. Halo keeps those characters in memory for that dictation only, and never saves them or sends them anywhere, not even to its own speech service.
+
 **Clipboard.** Halo usually types by pasting. It puts your text on the clipboard marked as concealed and transient, so that clipboard managers that honor those marks skip it and Universal Clipboard does not offer it to your other devices. Halo pastes, checks that the text arrived, and then puts back what was on your clipboard before, unless something else changed the clipboard in the meantime. If a macOS clipboard privacy setting stops Halo from reading the clipboard, Halo does not save or restore it. If Halo cannot type the text, it leaves your text on the clipboard so you can paste it. When you press Copy yourself, the text is copied normally and can reach your other devices through Universal Clipboard.
 
 ## Meetings and consent
@@ -89,7 +94,7 @@ You are responsible for following the recording and privacy laws that apply wher
 
 ## Keeping and deleting data
 
-Dictation settings stay in UserDefaults. Reset Settings returns the dictation and dictation history choices to their defaults. The last transcript stays in memory until you quit Halo. The encrypted library stays on disk, and this build has no recovery-key screen.
+Dictation settings stay in UserDefaults. Reset Settings returns the dictation, cleanup and dictation history choices to their defaults. The last transcript and the words as you spoke them stay in memory until you quit Halo. The encrypted library stays on disk, and this build has no recovery-key screen.
 
 **Dictation history.** In Settings, Privacy, **Keep dictations** is 30 days unless you choose 24 hours, 7 days, Forever or Don't keep. **Keep dictation audio** is Same as dictations unless you choose Until transcribed, 24 hours, 7 days or 30 days, and audio is never kept longer than its dictation. A dictation that has not been transcribed yet keeps its audio, because that audio is the only copy of its words. With Don't keep, Halo still writes each dictation into the library while you speak, so a crash cannot lose it, and deletes it when the dictation ends. A dictation recovered after a crash, and one whose words could not be transcribed, keeps its audio and is kept for 24 hours so that you can see it and transcribe it again. Dictations from the 24 hours before you choose Don't keep also stay until they are 24 hours old. When a shorter choice would delete dictations or audio you already have, Halo tells you how many and asks first. Halo applies these choices when it opens, when you change them, when your Mac wakes and every hour.
 

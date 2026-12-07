@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if WindowSnapshot.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
+            // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
+            if G0Runner.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
@@ -156,14 +158,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
                 let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
-                HaloLog.speech.notice(
-                    "speech status \(engines.joined(separator: " "), privacy: .public) apple=\(apple, privacy: .public)"
-                )
+                let line = "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
+                HaloLog.speech.notice("speech status \(line, privacy: .public)")
             } catch {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
+            observeCleanupModel(coordinator: coordinator, speech: speech)
             #if DEBUG
-                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
+                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
             #endif
         }
 
@@ -229,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .listening, .paused, .finalizing: true
                     case .idle, .inserted, .failed: false
                     }
-                }))
+                }),
+            cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
         // Showing Dictations by any path clears the recovered flag (D4).
@@ -286,7 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.retention = retention
         retention.start()
-        let recovery = DictationRecovery(store: store, retry: retry, history: history, settings: historySettings)
+        let recovery = DictationRecovery(
+            store: store, retry: retry, history: history, settings: historySettings, cleanup: dictation?.retryCleanup)
         self.recovery = recovery
         Task { await recovery.run() }
     }
@@ -445,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                cleanup: dictation.cleanupSettings,
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,
                 report: { monitor.report },
@@ -492,27 +497,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     progress.downloadConsent = true
                     onboardingInstalls?.download(ids)
                 },
+                downloadModel: { [weak self] id in
+                    guard let self else { return }
+                    // A copy that failed its check is replaced through staging; otherwise the download starts or
+                    // resumes the way Download Models does.
+                    if case .failed = coordinator?.readiness[id] {
+                        _ = coordinator?.redownload(id)
+                        return
+                    }
+                    progress.downloadConsent = true
+                    onboardingInstalls?.download([id])
+                },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
                     Task {
-                        await Self.resetSettings(dictation: dictation.settings, alwaysOn: alwaysOn, history: history)
+                        await Self.resetSettings(
+                            dictation: dictation.settings, cleanup: dictation.cleanupSettings, alwaysOn: alwaysOn,
+                            history: history)
                         // A reset that would delete dictations waits for its question, which Privacy shows.
                         if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
                     }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
-                openBrowser: { NSWorkspace.shared.open($0) }))
+                openBrowser: { NSWorkspace.shared.open($0) },
+                apps: .live,
+                lowPower: LowPowerState()))
     }
 
-    /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults. History goes through its
-    /// Settings model, so a reset that would delete dictations states how many and asks first (D5).
+    /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), Always-on and dictation history
+    /// defaults. History goes through its Settings model, so a reset that would delete dictations states how many and
+    /// asks first (add-dictation-history D5).
     static func resetSettings(
-        dictation: DictationSettings, alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+        dictation: DictationSettings, cleanup: CleanupSettings, alwaysOn: AlwaysOnSettings,
+        history: HistorySettingsModel
     ) async {
         dictation.resetDictation()
+        cleanup.resetCleanup()
         alwaysOn.reset()
         await history.reset()
     }
@@ -594,6 +617,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
                 copyLast: { controller.copyLast() },
+                pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
+                copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
                 recordMeeting: {},
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
@@ -631,6 +656,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 speech: speechStatus, language: dictation.settings.language,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
                 keepsDictations: history?.isKeeping ?? false))
+    }
+
+    /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
+    /// cleanup starts without a relaunch (add-dictation-cleanup task 8.1). A launch's own `prepare` covers a copy that
+    /// was already installed, so only a change to ready after it counts.
+    private func observeCleanupModel(
+        coordinator: ResourceCoordinator, speech: SpeechServiceClient, wasReady: Bool? = nil
+    ) {
+        let id = ModelRegistry.s1MiniQ4KM.id
+        let ready = Self.isReady(coordinator.readiness[id])
+        withObservationTracking {
+            _ = coordinator.readiness[id]
+        } onChange: { [weak self, weak coordinator] in
+            Task { @MainActor in
+                guard let self, let coordinator else { return }
+                self.observeCleanupModel(coordinator: coordinator, speech: speech, wasReady: ready)
+            }
+        }
+        guard Self.cleanupModelBecameReady(wasReady: wasReady, isReady: ready) else { return }
+        Task {
+            guard let status = try? await speech.prepare() else { return }
+            speechStatus = status
+            updateDictationStatus()
+        }
+    }
+
+    static func isReady(_ readiness: ModelReadiness?) -> Bool {
+        if case .ready = readiness { true } else { false }
+    }
+
+    /// Only a change to ready after the first observation asks the service to prepare; a model already ready at
+    /// launch (`wasReady` nil) and a ready that stays ready do not.
+    static func cleanupModelBecameReady(wasReady: Bool?, isReady: Bool) -> Bool {
+        isReady && wasReady == false
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service

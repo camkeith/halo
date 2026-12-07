@@ -42,7 +42,7 @@
         static func report(
             major: Int = 26, minor: Int = 1, microphone: MicrophoneAccess = .notDetermined,
             device: InputDevice? = builtIn, trusted: Bool = false, allApps: Bool = true, inputMonitoring: Bool = false,
-            fnUsage: Int? = 0
+            fnUsage: Int? = 0, secureInputHolder: String? = nil
         ) -> HealthReport {
             let protectionOverride = major > 27 || (major == 27 && minor >= 3)
             return HealthReport.check(
@@ -50,7 +50,8 @@
                     microphone: { microphone }, inputDevice: { device }, accessibilityTrusted: { trusted },
                     allAppsTrusted: { protectionOverride ? allApps : nil }, listenAccess: { inputMonitoring },
                     listenPreflight: { false }, postPreflight: { false }, fnUsage: { fnUsage },
-                    secureInput: { false }, pasteboard: { .default }),
+                    secureInput: { secureInputHolder != nil }, pasteboard: { .default },
+                    secureInputHolder: { secureInputHolder }),
                 facts: SystemFacts(
                     osVersion: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0),
                     signature: .certificate))
@@ -222,6 +223,17 @@
                     hallmark: TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: latency),
                     caption: nil))
         }
+        /// A result S1-mini cleaned (add-dictation-cleanup D15): the spoken correction applied, the words as spoken
+        /// under it, the hallmark naming both models and the time for transcription and cleanup.
+        static var tryCleaned: OnboardingInputs {
+            tryIt(
+                .result(
+                    text: "I need to send the report by Thursday.",
+                    hallmark: TryPhase.hallmark(
+                        engine: SpeechEngineID.ultra.displayName, cleanup: ModelRegistry.s1MiniQ4KM.displayName,
+                        seconds: 0.18),
+                    caption: nil, spoken: "um so I need to send the report by Wednesday actually Thursday"))
+        }
         static var tryFallbackEngine: OnboardingInputs {
             let engine = SpeechEngineID.appleSpeech.displayName
             return tryIt(
@@ -238,8 +250,12 @@
 
         /// The fixture end of speech to insertion time in seconds.
         static let anywhereLatency = 0.28
+        /// S1-mini cleaned the words, as it does once installed (add-dictation-cleanup D15), so the longest hallmark
+        /// is the one reviewed in the step and in the guide panel's narrow column.
         static var anywhereHallmark: String {
-            TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: anywhereLatency)
+            TryPhase.hallmark(
+                engine: SpeechEngineID.ultra.displayName, cleanup: ModelRegistry.s1MiniQ4KM.displayName,
+                seconds: anywhereLatency)
         }
 
         static func anywhere(
@@ -352,10 +368,18 @@
                 speechAnswered: true, checkedAt: checkedAt)
         }
 
+        /// Everything ready except S1-mini, which is verified on disk but the speech service could not load
+        /// (add-dictation-cleanup D10): the state Settings' "AI cleanup could not start" row sends the user to.
+        static var diagnosticsCleanupFailed: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.speech?.cleanup = .failed(description: "load")
+            return inputs
+        }
+
         /// Microphone denied, typing off, Fn off, the Globe key on its default, S1-mini failed and Ultra loading.
         static var diagnosticsAttention: DiagnosticsInputs {
             DiagnosticsInputs(
-                report: report(microphone: .denied, fnUsage: nil),
+                report: report(microphone: .denied, fnUsage: nil, secureInputHolder: "1Password"),
                 readiness: [
                     ultra.id: .ready(storeFolder), s1Mini.id: .failed(.download(description: "offline")),
                 ],
