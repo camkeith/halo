@@ -23,6 +23,17 @@ let usage = """
           fixture of <dir> frontmost with web-textarea focused
       capture --runs <n> [--uid <device>] [--pause] [--pid <n>]
           prepared capture start latency and pause continuity
+      capture --hub --runs <n> [--uid <device> | --builtin | --nondefault] [--pause]
+          the same on a dictation client of the capture hub, with finish-through times
+          and a check that the system default input did not change
+      capture --paired --runs <n> [--uid <device> | --builtin | --nondefault]
+          the legacy capture and a hub dictation client, alternating run by run, and
+          a device-mode verdict from the paired check's gate
+      capture --verdict-real-app <hub.log> <legacy.log>
+          the real-app verdict of the paired check from each path's `log show` output
+          (keyToAudioMs and endToInsertMs); exits 1 when it fails
+      capture --is-running-input [--pid <n>]
+          whether the process (default: this one) is running audio input
 
     """
 

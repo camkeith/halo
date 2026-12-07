@@ -99,7 +99,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
         self.history = history
         retry = DictationRetry.live(speech)
-        let wiring = DictationWiring(monitor: monitor, speech: speech, history: history.sink)
+        // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
+        let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
         dictation = wiring
         if let retry {
             makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
@@ -350,10 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
+        let hub = dictation.hub
         let model = OnboardingModel(
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
-            makeCapture: { MicrophoneCapture() }, installs: installs,
+            makeCapture: { hub.client() }, installs: installs,
             prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
@@ -410,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor: HealthMonitor, dictation: DictationWiring, speech: SpeechServiceClient
     ) -> SettingsWindowController {
         let controller = dictation.controller
+        let hub = dictation.hub
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
         let alwaysOn = AlwaysOnSettings(defaults: .standard)
@@ -438,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     default: false
                     }
                 },
-                makeCapture: { MicrophoneCapture() },
+                makeCapture: { hub.client() },
                 loginItem: .live,
                 recorder: { shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
