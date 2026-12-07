@@ -312,3 +312,14 @@ public struct PersonalizationCounts: Sendable, Equatable {
             snippetFallback: snippetFallback, contextRead: contextRead, learnRead: learnRead)
     }
 }
+
+/// The last verified insertion, kept in memory for learning from the same field at the next dictation (D12): never
+/// written to disk or logged.
+struct InsertionRecord {
+    var pid: pid_t
+    var bundleID: String?
+    var token: ElementToken
+    var text: LearnRecord
+    /// The insertion clock's time when it was kept.
+    var time: Duration
+}

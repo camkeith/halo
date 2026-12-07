@@ -132,6 +132,8 @@ public struct InputEnvironment: Sendable, Equatable {
         /// The clipboard's plain text for a snippet's `{clipboard}`, nil when the clipboard policy skips the read or
         /// the item is concealed or transient (D14).
         public var snippetClipboard: @MainActor () -> String?
+        /// Pairs learned from the same field at the next dictation, for the store to record (D12).
+        public var learned: @MainActor (UUID, [LearnedPair]) -> Void
 
         public init(
             source: any KeyEventSource,
@@ -157,7 +159,8 @@ public struct InputEnvironment: Sendable, Equatable {
             commonWords: SpellCheckerCommonWords,
             glossary: @escaping @MainActor () -> AppGlossary = { .empty },
             snippets: @escaping @MainActor () -> SnippetSet = { .empty },
-            snippetClipboard: @escaping @MainActor () -> String? = { nil }
+            snippetClipboard: @escaping @MainActor () -> String? = { nil },
+            learned: @escaping @MainActor (UUID, [LearnedPair]) -> Void = { _, _ in }
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -183,8 +186,14 @@ public struct InputEnvironment: Sendable, Equatable {
             self.glossary = glossary
             self.snippets = snippets
             self.snippetClipboard = snippetClipboard
+            self.learned = learned
         }
     }
+
+    /// How long the last insertion is remembered for learning from the same field (add-personalization D12).
+    public static let learnWindow: Duration = .seconds(600)
+    /// The UTF-16 units of text kept on each side of an insertion to find it again.
+    static let anchorLength = 40
 
     /// The messaging apps whose conversation the context read walks for names (add-personalization D8).
     public static let threadApps: Set<String> = [
@@ -309,6 +318,9 @@ public struct InputEnvironment: Sendable, Equatable {
         /// The vocabulary send; `transcribe` waits for it before `finish`, so it reaches the service first.
         var vocabulary: Task<Void, Never>?
         var counts = PersonalizationCounts()
+        /// The element the context read read and what it found, for the insertion record (D12).
+        var readToken: ElementToken?
+        var readResult: ContextRead?
 
         init(number: SessionNumber, mode: DictationMode, language: DictationLanguage, keyMachTime: UInt64) {
             self.number = number
@@ -352,6 +364,9 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let glossary: @MainActor () -> AppGlossary
     @ObservationIgnored private let snippets: @MainActor () -> SnippetSet
     @ObservationIgnored private let snippetClipboard: @MainActor () -> String?
+    @ObservationIgnored private let learned: @MainActor (UUID, [LearnedPair]) -> Void
+    /// The last verified insertion, in memory only and never logged (D12).
+    @ObservationIgnored private var insertionRecord: InsertionRecord?
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -409,6 +424,7 @@ public struct InputEnvironment: Sendable, Equatable {
         glossary = dependencies.glossary
         snippets = dependencies.snippets
         snippetClipboard = dependencies.snippetClipboard
+        learned = dependencies.learned
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -475,6 +491,7 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The Mac is going to sleep: a running session ends without inserting (`notInserted(.interrupted)`).
     public func systemWillSleep() {
+        insertionRecord = nil
         feed(.sleep)
     }
 
@@ -1056,6 +1073,7 @@ public struct InputEnvironment: Sendable, Equatable {
                             proceed: { allowed.withLock { $0 } })
                         insertion = inserted
                         outcome = inserted.outcome
+                        remember(session, words: words, target: now, outcome: inserted.outcome)
                     }
                 } else {
                     outcome = .failed(.notInserted(.focusChanged, appName: nil))
@@ -1107,13 +1125,18 @@ public struct InputEnvironment: Sendable, Equatable {
             sendVocabulary(session)
         }
         guard let target, let element = target.element else { return nil }
-        let options = contextOptions(for: target)
+        let record = learningRecord(for: target)
+        var options = contextOptions(for: target)
         guard !options.isEmpty else { return nil }
+        options.learn = record != nil
+        if record != nil { insertionRecord = nil }
         session.counts.contextRead = true
         let signposter = HaloLog.signposter
         let interval = signposter.beginInterval("contextRead", id: signposter.makeSignpostID())
         let read = await accessibility.contextRead(token: element.token, window: element.window, options: options)
         signposter.endInterval("contextRead", interval)
+        session.readToken = element.token
+        session.readResult = read
         if options.screenNames {
             let candidates = ScreenNames.candidates(
                 windowTitle: read.windowTitle, around: read.around, thread: read.thread)
@@ -1123,7 +1146,49 @@ public struct InputEnvironment: Sendable, Equatable {
             session.glossary = session.glossary.adding(screenNames: names)
             session.commonWords = session.commonWords.merging(answers)
         }
+        if let record, let region = read.fieldRegion { learn(session, from: region, record: record) }
         return read
+    }
+
+    /// The insertion record when this key-down is in the same app and element, within the window, with learning on;
+    /// a record for another app, an expired one or one kept while learning is off is dropped (D12).
+    private func learningRecord(for target: InsertionTarget) -> InsertionRecord? {
+        guard let record = insertionRecord else { return nil }
+        guard personalization.learn, clock.now - record.time <= Self.learnWindow, record.pid == target.app.pid else {
+            insertionRecord = nil
+            return nil
+        }
+        return record.token == target.element?.token ? record : nil
+    }
+
+    /// Finds the inserted text again between its anchors and reports what the user changed in it (D12).
+    private func learn(_ session: Session, from region: String, record: InsertionRecord) {
+        session.counts.learnRead = true
+        guard let edited = LearnRules.locate(record: record.text, fieldRegion: region) else { return }
+        let words = SnapPass.lookupWords(record.text.inserted).union(SnapPass.lookupWords(edited))
+        let answers = commonWords.answers(for: words, language: session.language)
+        let pairs = LearnRules.pairs(
+            inserted: record.text.inserted, edited: edited, commonWords: answers,
+            tombstones: session.glossary.tombstones)
+        if !pairs.isEmpty { learned(session.id, pairs) }
+    }
+
+    /// Keeps the one insertion record after a verified insertion into the element the context read read, with the
+    /// text around the caret as anchors (D12).
+    private func remember(_ session: Session, words: String, target: InsertionTarget, outcome: DictationOutcome) {
+        guard case .inserted(.verified) = outcome, personalization.learn, let token = session.readToken,
+            token == target.element?.token, let read = session.readResult, let around = read.around,
+            let caret = read.aroundCaret
+        else { return }
+        let units = Array(around.utf16)
+        let caretAt = min(max(caret, 0), units.count)
+        let before = ContextReadWalker.whole(
+            Array(units[max(0, caretAt - Self.anchorLength)..<caretAt]), caretAt: 0)
+        let after = ContextReadWalker.whole(
+            Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
+        insertionRecord = InsertionRecord(
+            pid: target.app.pid, bundleID: target.app.bundleID, token: token,
+            text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
     }
 
     /// D8's gates: a trusted target where typing is allowed, not a password field, a terminal or Halo, and the

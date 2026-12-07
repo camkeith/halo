@@ -470,6 +470,8 @@ final class DictationRig {
     var snippetSet = SnippetSet.empty
     /// The clipboard text a `{clipboard}` snippet reads.
     var clipboardText: String?
+    /// What the controller reported learning from the same field.
+    var learnedPairs: [(id: UUID, pairs: [LearnedPair])] = []
     var announcements: [String] = []
     var scope = ControlScope.full
     /// Whether the frontmost app is trusted for Halo (the per-target check the context read needs).
@@ -532,7 +534,8 @@ final class DictationRig {
                         languages: { ["en"] }, isCorrect: { word, _ in Self.commonWords.contains(word) })),
                 glossary: { [weak self] in self?.appGlossary ?? .empty },
                 snippets: { [weak self] in self?.snippetSet ?? .empty },
-                snippetClipboard: { [weak self] in self?.clipboardText }))
+                snippetClipboard: { [weak self] in self?.clipboardText },
+                learned: { [weak self] id, pairs in self?.learnedPairs.append((id, pairs)) }))
     }
 
     /// The words the fake spell checker knows; every other word is a name.
