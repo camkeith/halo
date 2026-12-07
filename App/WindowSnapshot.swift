@@ -173,6 +173,10 @@
             ("settings-dictionary", { S.dictionaryWindow() }),
             ("settings-dictionary-empty", { S.dictionaryWindow(DictionarySettingsViewState(now: S.personalNow)) }),
             ("settings-dictionary-learned", { S.dictionaryWindow(S.dictionaryLearnedState) }),
+            (
+                "settings-dictionary-suggestions-only",
+                { S.dictionaryWindow(S.dictionarySuggestionsOnlyState) }
+            ),
             ("settings-dictionary-search", { S.dictionaryWindow(S.dictionarySearchState) }),
             (
                 "settings-dictionary-duplicate",

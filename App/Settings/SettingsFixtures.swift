@@ -265,6 +265,12 @@
             return state
         }
 
+        /// No entry yet, one suggestion from a first sighting: All points to Learned.
+        static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
+            DictionarySettingsViewState(
+                suggestions: [.init(id: "s1", wrong: "Nev", right: "Niamh")], boosting: .ready, now: personalNow)
+        }
+
         /// The search "sio": Siobhan by her name.
         static var dictionarySearchState: DictionarySettingsViewState {
             var state = dictionaryState
@@ -345,6 +351,11 @@
                 row("2", "my address", "1 Harbour Street\nApartment 4\nDublin D02 X285", uses: 17),
                 row("3", "sign off", "Thanks,\nAlex", uses: 9),
                 row("4", "booked", "Booked for {date} at {time}.", uses: 3),
+                // Wider than the column: it ends at a word, with the whole text on hover.
+                row(
+                    "5", "follow up",
+                    "Thanks for your time today. I'll send the notes and the action items we agreed on by the end "
+                        + "of the week.", uses: 1),
             ])
         }
 
