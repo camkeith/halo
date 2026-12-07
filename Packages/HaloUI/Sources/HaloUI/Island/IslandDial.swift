@@ -81,7 +81,7 @@ public struct DialControl: Sendable, Equatable, Identifiable {
     }
 }
 
-public enum DialCatalog {
+public enum IslandV1DialCatalog {
     public static func rest(chord: String) -> [DialControl] {
         [
             DialControl(id: "dictate", help: "Start dictation, \(chord)", symbol: nil, labelled: true),
@@ -165,8 +165,8 @@ public struct DialModel: Sendable, Equatable {
 
     public var controls: [DialControl] {
         switch layout {
-        case .rest: DialCatalog.rest(chord: chord)
-        case .capturing: DialCatalog.capturing(paused: paused)
+        case .rest: IslandV1DialCatalog.rest(chord: chord)
+        case .capturing: IslandV1DialCatalog.capturing(paused: paused)
         }
     }
 

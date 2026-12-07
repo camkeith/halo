@@ -443,7 +443,7 @@ enum IslandFixtures {
 
 @Suite struct DialSnapshotTests {
     @Test func controlsMatchMenuLabels() {
-        let controls = DialCatalog.all(chord: "Fn")
+        let controls = IslandV1DialCatalog.all(chord: "Fn")
         let titles = Set(controls.map(\.menuTitle))
         for control in controls {
             #expect(!control.help.isEmpty)

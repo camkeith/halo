@@ -226,7 +226,7 @@ import Testing
             menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.recordItem, menu.modeItem,
             menu.hideItem, menu.insertItem, menu.cancelItem,
         ].compactMap { $0.accessibilityLabel() }
-        let helps = DialCatalog.all(chord: "Fn").map(\.help)
+        let helps = IslandV1DialCatalog.all(chord: "Fn").map(\.help)
         for help in helps {
             #expect(labels.contains(help))
             #expect(!help.isEmpty)

@@ -1,0 +1,465 @@
+import CoreGraphics
+import Foundation
+
+/// The dial's controls (improve-notch-island D12, report 17 §4.3). Every id has an SF Symbol; the chrome ids
+/// `more`, `close`, `noticeAction`, `statusFigure` and `recent` have no status menu twin (D21).
+public enum DialControlID: String, Sendable, CaseIterable {
+    case start, insert, pause, cancel, paste, copy, pasteSpoken
+    /// A More and status menu item, never a slot (D13).
+    case undoAIEdit
+    case dictations, recent, microphone, more, close, noticeAction, statusFigure
+}
+
+/// What a control does when chosen. There is no do-nothing case: an id that cannot act is left out of its slot.
+public enum DialAction: Sendable, Equatable {
+    case startDictation
+    case insertNow
+    case togglePause
+    case cancelDictation
+    /// Writing's "Don't insert": cancel and keep the words for Paste Last.
+    case cancelKeepingWords
+    case pasteLast
+    case copyLast
+    case pasteLastAsSpoken
+    case copyLastAsSpoken
+    case toggleAIEdit
+    case openDictations
+    case toggleRecent
+    case chooseMicrophone
+    case showMore
+    case closeNotice
+    case notice(HaloNotice.Action.Effect)
+    /// Swap the status figure's notice in place.
+    case showPendingNotice
+}
+
+/// One filled slot of the controls row: a 28 × 28 icon button (40 × 28 for the graphite primary).
+public struct DialSlot: Sendable, Equatable {
+    public var id: DialControlID
+    public var symbol: String
+    /// The help tag, the VoiceOver label and the hover caption; the reason when disabled.
+    public var label: String
+    /// Shown after the label in the hover caption (Martian Mono 11).
+    public var chord: String?
+    public var enabled: Bool
+    public var primary: Bool
+    /// Recent while the hub is open (`control-pressed-dark`).
+    public var pressed: Bool
+    public var action: DialAction
+    /// The Option-click action, if any.
+    public var alternate: DialAction?
+
+    public init(
+        id: DialControlID, symbol: String, label: String, chord: String? = nil, enabled: Bool = true,
+        primary: Bool = false, pressed: Bool = false, action: DialAction, alternate: DialAction? = nil
+    ) {
+        self.id = id
+        self.symbol = symbol
+        self.label = label
+        self.chord = chord
+        self.enabled = enabled
+        self.primary = primary
+        self.pressed = pressed
+        self.action = action
+        self.alternate = alternate
+    }
+
+    /// The hover caption: the label, then the chord when one is bound and the control can act.
+    public var caption: String {
+        guard enabled, let chord else { return label }
+        return "\(label) \(chord)"
+    }
+}
+
+/// The last dictation as the dial may use it (D14). The App maps `DictationOutcome`, `LastTranscript` and history
+/// events into this HaloUI value (D25).
+public struct LastDictationInput: Sendable, Equatable {
+    public enum Status: Sendable, Equatable {
+        /// Its words may be pasted. `prefix` names a non-inserted outcome for the meta row within 120 s
+        /// (`DialCatalog.Prefix`); nil for an ordinary insert.
+        case pasteable(prefix: String?)
+        /// Refused by a password field: never shown, never pasted.
+        case passwordField
+        /// The user deleted it, so its words leave the notch at once.
+        case deleted
+        /// Transcription failed: nothing to paste (D10, D11).
+        case notTranscribed
+    }
+
+    public var status: Status
+    /// Cleanup changed the words, so Paste as Spoken applies.
+    public var cleanedDiffers: Bool
+    /// Where the words went ("Slack"), or nil when there was no destination to name.
+    public var destination: String?
+    /// The time it ended, already formatted ("14:02").
+    public var time: String
+    /// When it ended, on the same clock as `DialInputs.now`.
+    public var endedAt: TimeInterval
+
+    public init(
+        status: Status, cleanedDiffers: Bool = false, destination: String? = nil, time: String,
+        endedAt: TimeInterval
+    ) {
+        self.status = status
+        self.cleanedDiffers = cleanedDiffers
+        self.destination = destination
+        self.time = time
+        self.endedAt = endedAt
+    }
+
+    public var mayBePasted: Bool {
+        if case .pasteable = status { return true }
+        return false
+    }
+}
+
+/// Everything the slot table reads, all HaloUI values (D25).
+public struct DialInputs: Sendable, Equatable {
+    public enum Layout: Sendable, Equatable {
+        case rest
+        /// Listening or paused; push-to-talk has no Insert or Pause.
+        case capturing(pushToTalk: Bool, paused: Bool)
+        case writing
+        case notice(HaloNotice)
+    }
+
+    public enum Speech: Sendable, Equatable {
+        case ready, downloading, notReady
+    }
+
+    /// Bound chords as display strings; nil when unbound.
+    public struct Chords: Sendable, Equatable {
+        /// The dictation key ("Fn").
+        public var dictationKey: String
+        public var toggleDictation: String?
+        public var pauseDictation: String?
+        public var pasteLast: String?
+        public var copyLast: String?
+        public var openDictations: String?
+
+        public init(
+            dictationKey: String = "Fn", toggleDictation: String? = nil, pauseDictation: String? = nil,
+            pasteLast: String? = nil, copyLast: String? = nil, openDictations: String? = nil
+        ) {
+            self.dictationKey = dictationKey
+            self.toggleDictation = toggleDictation
+            self.pauseDictation = pauseDictation
+            self.pasteLast = pasteLast
+            self.copyLast = copyLast
+            self.openDictations = openDictations
+        }
+    }
+
+    public var layout: Layout
+    public var lastDictation: LastDictationInput?
+    public var historyOn: Bool
+    /// "Show recent dictations in the notch".
+    public var showRecent: Bool
+    /// Rows the hub would list now (the cache's rows before the last dictation, at most the metrics' n).
+    public var shelfRowCount: Int
+    public var hubOpen: Bool
+    public var speech: Speech
+    /// "Hold to talk" (else tap to start), for the rest hint.
+    public var holdToTalk: Bool
+    /// The frontmost app's name, or nil when unknown.
+    public var frontmostApp: String?
+    /// The selected input's name, or nil when unknown.
+    public var microphone: String?
+    /// Copy was chosen less than 1 s ago.
+    public var copyConfirmed: Bool
+    public var chords: Chords
+    /// On the same clock as `LastDictationInput.endedAt`.
+    public var now: TimeInterval
+
+    public init(
+        layout: Layout = .rest, lastDictation: LastDictationInput? = nil, historyOn: Bool = true,
+        showRecent: Bool = false, shelfRowCount: Int = 0, hubOpen: Bool = false, speech: Speech = .ready,
+        holdToTalk: Bool = true, frontmostApp: String? = nil, microphone: String? = nil,
+        copyConfirmed: Bool = false, chords: Chords = Chords(), now: TimeInterval = 0
+    ) {
+        self.layout = layout
+        self.lastDictation = lastDictation
+        self.historyOn = historyOn
+        self.showRecent = showRecent
+        self.shelfRowCount = shelfRowCount
+        self.hubOpen = hubOpen
+        self.speech = speech
+        self.holdToTalk = holdToTalk
+        self.frontmostApp = frontmostApp
+        self.microphone = microphone
+        self.copyConfirmed = copyConfirmed
+        self.chords = chords
+        self.now = now
+    }
+
+    /// Recent replaces Dictations in slot 5 only when the hub has a row to show (D15).
+    public var recentAvailable: Bool { historyOn && showRecent && shelfRowCount > 0 }
+}
+
+/// The slot table, labels and menu titles (D12, D13, D14, D21). Pure.
+public enum DialCatalog {
+    public static let slotCount = 8
+    /// The words stay outcome-labelled this long after the dictation (the menu line's window).
+    public static let freshWindow: TimeInterval = NoticeQueue.menuLineLife
+
+    /// Meta row prefixes for a non-inserted outcome within 120 s (D14).
+    public enum Prefix {
+        public static let copied = "Copied, not typed"
+        public static let saved = "Saved to Dictations"
+        public static let notInserted = "Not inserted"
+        public static let cancelled = "Cancelled, not typed"
+        public static let notTranscribed = "Not transcribed"
+        public static let passwordField = "Not typed into a password field"
+    }
+
+    /// The leading x and width of each slot in the 296 pt content width.
+    public static func slotFrame(_ index: Int) -> (x: CGFloat, width: CGFloat) {
+        (NotchLayout.slotX[index], index == 0 ? 40 : 28)
+    }
+
+    /// Eight entries; nil is an empty, reserved slot.
+    public static func slots(for inputs: DialInputs) -> [DialSlot?] {
+        var row = [DialSlot?](repeating: nil, count: slotCount)
+        switch inputs.layout {
+        case .rest:
+            row[0] = start(inputs)
+            if let last = inputs.lastDictation, last.mayBePasted {
+                row[1] = paste(inputs)
+                row[2] = copy(inputs)
+                if last.cleanedDiffers { row[3] = pasteSpoken(inputs) }
+            }
+            row[4] = inputs.recentAvailable ? recent(inputs) : dictations(inputs)
+            row[5] = microphone(inputs, capturing: false)
+            row[7] = more
+        case .capturing(let pushToTalk, let paused):
+            if !pushToTalk {
+                row[0] = DialSlot(
+                    id: .insert, symbol: "checkmark", label: "Insert now", chord: inputs.chords.toggleDictation,
+                    primary: true, action: .insertNow)
+                row[1] = DialSlot(
+                    id: .pause, symbol: paused ? "play.fill" : "pause.fill",
+                    label: paused ? "Resume dictation" : "Pause dictation", chord: inputs.chords.pauseDictation,
+                    action: .togglePause)
+            }
+            row[5] = microphone(inputs, capturing: true)
+            row[6] = DialSlot(
+                id: .cancel, symbol: "xmark", label: "Cancel dictation", chord: "Esc", action: .cancelDictation)
+            row[7] = more
+        case .writing:
+            row[5] = microphone(inputs, capturing: true)
+            row[6] = DialSlot(
+                id: .cancel, symbol: "xmark", label: "Don't insert", chord: "Esc", action: .cancelKeepingWords)
+            row[7] = more
+        case .notice(let notice):
+            if let action = notice.action {
+                row[6] = DialSlot(
+                    id: .noticeAction, symbol: action.symbol, label: action.verb, action: .notice(action.effect))
+            }
+            row[7] = DialSlot(id: .close, symbol: "xmark", label: "Close", action: .closeNotice)
+        }
+        return row
+    }
+
+    /// The meta row at rest (D14, report 17 §3.3): the outcome within 120 s, else "destination · time", else
+    /// the dictation hint.
+    public static func metaRow(for inputs: DialInputs) -> String {
+        let hint = "\(inputs.holdToTalk ? "Hold" : "Press") \(inputs.chords.dictationKey) to dictate"
+        guard let last = inputs.lastDictation else { return hint }
+        let fresh = inputs.now - last.endedAt < freshWindow
+        let plain = [last.destination, last.time].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        switch last.status {
+        case .deleted:
+            return hint
+        case .passwordField:
+            return fresh ? Prefix.passwordField : plain
+        case .notTranscribed:
+            return fresh ? "\(Prefix.notTranscribed) \u{00B7} \(last.time)" : plain
+        case .pasteable(let prefix):
+            guard fresh, let prefix else { return plain }
+            return "\(prefix) \u{00B7} \(plain)"
+        }
+    }
+
+    /// The meta row for 4 s after Undo AI Edit or Redo AI Edit (D13).
+    public static func aiEditConfirmation(undone: Bool) -> String {
+        undone ? "Paste and Copy now use your words as spoken" : "Paste and Copy now use Halo's cleanup"
+    }
+
+    /// The status menu's title for a parity id (D21), or nil for the exempt chrome ids.
+    public static func menuTitle(_ id: DialControlID, paused: Bool = false, aiEditUndone: Bool = false) -> String? {
+        switch id {
+        case .start: "Start Dictation"
+        case .insert: "Insert Now"
+        case .pause: paused ? "Resume Dictation" : "Pause Dictation"
+        case .cancel: "Cancel Dictation"
+        case .paste: "Paste Last Transcript"
+        case .copy: "Copy Last Transcript"
+        case .pasteSpoken: "Paste Last Transcript as Spoken"
+        case .undoAIEdit: aiEditUndone ? "Redo AI Edit" : "Undo AI Edit"
+        case .dictations: "Open Dictations"
+        case .microphone: "Microphone"
+        case .more, .close, .noticeAction, .statusFigure, .recent: nil
+        }
+    }
+
+    /// Undo AI Edit as a More and status menu item: history on and the words may be pasted and were changed (D13).
+    public static func undoAIEdit(for inputs: DialInputs, undone: Bool) -> DialSlot? {
+        guard inputs.historyOn, let last = inputs.lastDictation, last.mayBePasted, last.cleanedDiffers else {
+            return nil
+        }
+        return DialSlot(
+            id: .undoAIEdit, symbol: undone ? "arrow.uturn.forward" : "arrow.uturn.backward",
+            label: undone ? "Redo AI Edit" : "Undo AI Edit", action: .toggleAIEdit)
+    }
+
+    // MARK: Controls
+
+    private static let more = DialSlot(id: .more, symbol: "ellipsis", label: "More", action: .showMore)
+
+    private static func start(_ inputs: DialInputs) -> DialSlot {
+        let chord = inputs.chords.toggleDictation ?? inputs.chords.dictationKey
+        let label: String =
+            switch inputs.speech {
+            case .ready: "Start dictation"
+            case .downloading: "Start dictation: model downloading"
+            case .notReady: "Start dictation: speech model isn't ready"
+            }
+        return DialSlot(
+            id: .start, symbol: "mic.fill", label: label, chord: chord, enabled: inputs.speech == .ready,
+            primary: true, action: .startDictation)
+    }
+
+    private static func paste(_ inputs: DialInputs) -> DialSlot {
+        let label = inputs.frontmostApp.map { "Paste into \($0)" } ?? "Paste last dictation"
+        return DialSlot(
+            id: .paste, symbol: "text.insert", label: label, chord: inputs.chords.pasteLast, action: .pasteLast)
+    }
+
+    private static func copy(_ inputs: DialInputs) -> DialSlot {
+        DialSlot(
+            id: .copy, symbol: inputs.copyConfirmed ? "checkmark" : "doc.on.doc",
+            label: inputs.copyConfirmed ? "Copied" : "Copy last dictation", chord: inputs.chords.copyLast,
+            action: .copyLast)
+    }
+
+    private static func pasteSpoken(_ inputs: DialInputs) -> DialSlot {
+        let label = inputs.frontmostApp.map { "Paste as spoken into \($0)" } ?? "Paste last dictation as spoken"
+        return DialSlot(
+            id: .pasteSpoken, symbol: "text.quote", label: label, action: .pasteLastAsSpoken,
+            alternate: .copyLastAsSpoken)
+    }
+
+    private static func dictations(_ inputs: DialInputs) -> DialSlot {
+        DialSlot(
+            id: .dictations, symbol: "tray.full", label: "Open Dictations", chord: inputs.chords.openDictations,
+            action: .openDictations)
+    }
+
+    private static func recent(_ inputs: DialInputs) -> DialSlot {
+        DialSlot(
+            id: .recent, symbol: "rectangle.stack",
+            label: inputs.hubOpen ? "Hide recent dictations" : "Show recent dictations", pressed: inputs.hubOpen,
+            action: .toggleRecent)
+    }
+
+    private static func microphone(_ inputs: DialInputs, capturing: Bool) -> DialSlot {
+        let label =
+            capturing
+            ? "Change the microphone after this dictation"
+            : inputs.microphone.map { "Microphone: \($0)" } ?? "Microphone"
+        return DialSlot(
+            id: .microphone, symbol: "mic.and.signal.meter", label: label, enabled: !capturing,
+            action: .chooseMicrophone)
+    }
+}
+
+/// The one item in the band right of the housing in an open dial or hub (D12, report 17 §4.5).
+public enum StatusFigure: Sendable, Equatable {
+    case notice(HaloNotice)
+    case download(modelName: String, percent: Int)
+
+    public var symbol: String {
+        switch self {
+        case .notice(let notice): notice.role.badgeSymbol
+        case .download: "arrow.down.circle"
+        }
+    }
+
+    /// The short figure drawn instead of the glyph ("62%").
+    public var figure: String? {
+        switch self {
+        case .notice: nil
+        case .download(_, let percent): "\(percent)%"
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .notice(let notice): notice.title
+        case .download(let name, let percent): "\(name) \(percent)% downloaded"
+        }
+    }
+
+    /// An unresolved P2 first, then an unseen P1 (the queue keeps only those within 120 s), then a download.
+    public static func pick(pending: [HaloNotice], download: (modelName: String, percent: Int)?) -> StatusFigure? {
+        if let p2 = pending.first(where: { $0.tier == .p2 }) { return .notice(p2) }
+        if let p1 = pending.first(where: { $0.tier == .p1 }) { return .notice(p1) }
+        if let download { return .download(modelName: download.modelName, percent: download.percent) }
+        return nil
+    }
+}
+
+/// The pinned dial's keyboard focus ring over enabled slots and, in the hub, the shelf rows (D17). Pure.
+public struct PinnedFocus: Sendable, Equatable {
+    public enum Position: Sendable, Equatable {
+        /// An index into the eight slots (0 is slot 1).
+        case slot(Int)
+        case shelfRow(Int)
+    }
+
+    public enum Move: Sendable, Equatable {
+        case left, right, up, down
+    }
+
+    public private(set) var position: Position?
+    private var lastSlot: Int?
+
+    /// Starts on the first enabled slot.
+    public init(slots: [DialSlot?]) {
+        lastSlot = Self.enabled(slots).first
+        position = lastSlot.map { .slot($0) }
+    }
+
+    public mutating func move(_ move: Move, slots: [DialSlot?], shelfRows: Int) {
+        let enabled = Self.enabled(slots)
+        switch (position, move) {
+        case (.slot(let index), .right):
+            if let next = enabled.first(where: { $0 > index }) { focusSlot(next) }
+        case (.slot(let index), .left):
+            if let previous = enabled.last(where: { $0 < index }) { focusSlot(previous) }
+        case (.slot, .down):
+            if shelfRows > 0 { position = .shelfRow(0) }
+        case (.shelfRow(let row), .down):
+            if row + 1 < shelfRows { position = .shelfRow(row + 1) }
+        case (.shelfRow(let row), .up):
+            if row > 0 {
+                position = .shelfRow(row - 1)
+            } else if let slot = lastSlot ?? enabled.first {
+                position = .slot(slot)
+            }
+        case (nil, _):
+            if let first = enabled.first { focusSlot(first) }
+        case (.slot, .up), (.shelfRow, .left), (.shelfRow, .right):
+            break
+        }
+    }
+
+    private mutating func focusSlot(_ index: Int) {
+        lastSlot = index
+        position = .slot(index)
+    }
+
+    private static func enabled(_ slots: [DialSlot?]) -> [Int] {
+        slots.indices.filter { slots[$0]?.enabled == true }
+    }
+}
