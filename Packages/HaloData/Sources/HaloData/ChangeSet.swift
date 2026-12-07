@@ -30,12 +30,14 @@ enum ChangeJournal {
     private static let pinMonths = 12
 
     /// Inserts the note, an empty undo base, the body version, and one `created-note` change set.
-    /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party.
+    /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party. A
+    /// `folderID` that names no folder throws `invalidFolder`.
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
-        dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
+        folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
+        try Folders.requireFolder(db, id: folderID)
         let taint =
             try runs.map {
                 TaintRuns.encode(
@@ -45,11 +47,13 @@ enum ChangeJournal {
         let noteID = UUID().uuidString.lowercased()
         try db.execute(
             sql: """
-                INSERT INTO note (id, created_at, title, body, title_key, daily_date, is_template, indexed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO note (
+                  id, created_at, title, body, title_key, folder_id, daily_date, is_template, indexed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
-                noteID, createdAt, title, body, NoteTitles.key(title), dailyDate, isTemplate ? 1 : 0, indexedAt,
+                noteID, createdAt, title, body, NoteTitles.key(title), folderID, dailyDate, isTemplate ? 1 : 0,
+                indexedAt,
             ]
         )
         let beforeID: String

@@ -160,7 +160,8 @@ enum Folders {
         return row["parent_id"]
     }
 
-    private static func requireFolder(_ db: Database, id: String?) throws {
+    /// Throws `invalidFolder` unless `id` is nil or names a folder.
+    static func requireFolder(_ db: Database, id: String?) throws {
         guard let id else { return }
         _ = try parent(db, of: id)
     }

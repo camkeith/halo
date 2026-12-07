@@ -28,6 +28,7 @@ enum NoteGraph {
         try ensureNode(db, key: noteKey(noteID), kind: "note", noteID: noteID, label: nil, at: instant)
         let aliasKeys = try writeAliases(db, noteID: noteID, aliases: input.aliases)
         try writeProperties(db, noteID: noteID, properties: input.properties)
+        try writeTags(db, noteID: noteID, paths: input.tagPaths, at: instant)
         let titleKey = try String.fetchOne(db, sql: "SELECT title_key FROM note WHERE id = ?", arguments: [noteID])
         for key in [titleKey ?? ""] + aliasKeys where !key.isEmpty {
             try adoptGhost(db, key: key, noteID: noteID)
@@ -96,6 +97,42 @@ enum NoteGraph {
         try db.execute(
             sql: "DELETE FROM change_field WHERE object_kind = 'property' AND object_id IN (\(marks))",
             arguments: arguments)
+    }
+
+    // MARK: Tags
+
+    /// Rebuilds the note's `note_tag` rows from its text (D13: the body is the source of truth), creating a `tag`
+    /// row for a new path and pruning tags no note uses. A path Obsidian's rules reject is not indexed.
+    private static func writeTags(_ db: Database, noteID: String, paths: [String], at instant: String) throws {
+        var wanted: [String] = []
+        for raw in paths {
+            guard let path = try? Tags.validPath(raw) else { continue }
+            let key = Tags.key(path)
+            let id: String
+            if let existing = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [key]) {
+                id = existing
+            } else {
+                id = UUID().uuidString.lowercased()
+                try db.execute(
+                    sql: "INSERT INTO tag (id, path, path_key, created_at) VALUES (?, ?, ?, ?)",
+                    arguments: [id, path, key, instant])
+            }
+            if !wanted.contains(id) { wanted.append(id) }
+        }
+        let current = try String.fetchAll(db, sql: "SELECT tag_id FROM note_tag WHERE note_id = ?", arguments: [noteID])
+        for id in current where !wanted.contains(id) {
+            try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ? AND tag_id = ?", arguments: [noteID, id])
+        }
+        for id in wanted where !current.contains(id) {
+            try db.execute(sql: "INSERT INTO note_tag (note_id, tag_id) VALUES (?, ?)", arguments: [noteID, id])
+        }
+        try pruneTags(db)
+    }
+
+    /// Deletes `tag` rows no note uses, trashed notes included, so a removed or purged tag path does not stay.
+    static func pruneTags(_ db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM note_tag WHERE note_tag.tag_id = tag.id)")
     }
 
     // MARK: Edges
@@ -310,7 +347,8 @@ enum NoteGraph {
     }
 
     /// Removes the note's outgoing edges, points incoming edges at ghosts built from their stored link text, and
-    /// drops the note's aliases, properties and node. Runs before the note row is deleted.
+    /// drops the note's aliases, properties, tag memberships and node, pruning what no note uses any more. Runs
+    /// before the note row is deleted.
     static func purge(_ db: Database, noteID: String) throws {
         let node = noteKey(noteID)
         try db.execute(
@@ -333,6 +371,9 @@ enum NoteGraph {
         try db.execute(sql: "DELETE FROM note_alias WHERE note_id = ?", arguments: [noteID])
         try db.execute(sql: "DELETE FROM note_property WHERE note_id = ?", arguments: [noteID])
         try pruneProperties(db)
+        // The note's memberships go first; its row's delete would cascade them only after this handler.
+        try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ?", arguments: [noteID])
+        try pruneTags(db)
     }
 
     // MARK: Reads

@@ -11,7 +11,7 @@ public protocol NoteIndexing: Sendable {
 public struct NoteIndexInput: Sendable, Equatable {
     /// Every link occurrence, in source order.
     public var links: [IndexedLink]
-    /// Body `#tags` and front matter tags, normalized. Written to `note_tag` once library-views' table exists.
+    /// Body `#tags` and front matter `tags`, as paths without `#`. `note_tag` is rebuilt from them (D13).
     public var tagPaths: [String]
     /// Front matter `aliases`, as written.
     public var aliases: [String]

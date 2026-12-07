@@ -7,8 +7,8 @@ import os
 
 /// A small stand-in for HaloNotes' adapter, so store tests stay free of Markdown. It reads:
 /// front matter between `---` lines (`aliases: a, b`; `name: [[Target]]` is a link-valued property; other values
-/// are typed number, checkbox, date or text), `[[Target#anchor|display]]` links and `![[...]]` embeds anywhere
-/// after the front matter. It records whether each call ran inside a write transaction of `store`.
+/// are typed number, checkbox, date or text; `tags: a, b/c` are tags), `[[Target#anchor|display]]` links,
+/// `![[...]]` embeds and `#tag/path` tokens anywhere after the front matter. It records whether each call ran inside a write transaction of `store`.
 final class FakeNoteIndexer: NoteIndexing, Sendable {
     struct Call: Equatable {
         var body: String
@@ -48,6 +48,10 @@ final class FakeNoteIndexer: NoteIndexing, Sendable {
         }
         let pattern = try? NSRegularExpression(pattern: "(!?)\\[\\[([^\\]]+)\\]\\]")
         let range = NSRange(location: bodyStart, length: text.length - bodyStart)
+        let tagPattern = try? NSRegularExpression(pattern: "(?<![\\w#\\[])#([\\w/-]+)")
+        for match in tagPattern?.matches(in: body, range: range) ?? [] {
+            input.tagPaths.append(text.substring(with: match.range(at: 1)))
+        }
         for match in pattern?.matches(in: body, range: range) ?? [] {
             let embed = match.range(at: 1).length > 0
             let (target, anchor) = split(text.substring(with: match.range(at: 2)))
@@ -63,6 +67,11 @@ final class FakeNoteIndexer: NoteIndexing, Sendable {
         guard let colon = line.firstIndex(of: ":") else { return }
         let name = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
         let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+        if name == "tags" {
+            input.tagPaths += value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            input.properties.append(IndexedProperty(name: name, nameKey: TitleKey.make(name), inferredType: .list))
+            return
+        }
         if name == "aliases" {
             input.aliases += value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             input.properties.append(IndexedProperty(name: name, nameKey: TitleKey.make(name), inferredType: .list))
