@@ -476,6 +476,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .recordMeeting: break  // the meeting coordinator's (add-meeting-capture D18)
         }
     }
 

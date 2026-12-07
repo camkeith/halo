@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if WindowSnapshot.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
+            // Debug Meeting audio probe: runs the tap self-probe, writes its verdict to JSON and exits (add-meeting-capture D3).
+            if TapProbeLaunch.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },

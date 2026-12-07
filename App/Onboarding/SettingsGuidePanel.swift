@@ -101,6 +101,8 @@ final class SettingsGuidePanel: NSPanel {
         case .inputMonitoring: "Input Monitoring"
         case .keyboard: "Keyboard"
         case .sound: "Sound"
+        case .systemAudio: "System Audio Recording"
+        case .calendars: "Calendars"
         }
     }
 

@@ -1,10 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
 /// A Halo action the user can record a shortcut for (add-dictation D4).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
+    case recordMeeting
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -13,6 +16,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .recordMeeting: "Record meeting"
         }
     }
 }
@@ -53,6 +57,12 @@ public struct ShortcutLookup: Sendable {
 }
 
 public enum DictationShortcuts {
+    /// Record Meeting's default chord, Option-Command-R (synthesis 2.8 and 5.5, add-meeting-capture D18). As a global
+    /// chord it takes Option-Command-R from apps that bind it in-app (Safari's Reload Page From Origin); the
+    /// shortcut is configurable for owners who need the app's chord.
+    public static let recordMeetingDefault = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
+
     /// The refusal for recording `chord` for `action`, or nil when no other Halo action uses
     /// it (D4, D14). `others` holds the other actions' shortcuts.
     public static func refusal(
@@ -153,6 +163,7 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .recordMeeting: .recordMeeting
         }
     }
 }
@@ -166,4 +177,9 @@ extension KeyboardShortcuts.Name {
         "pasteLastTranscript", initial: .init(.v, modifiers: [.control, .command]))
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: .init(.c, modifiers: [.control, .command]))
+    fileprivate static let recordMeeting = Self(
+        "recordMeeting",
+        initial: .init(
+            carbonKeyCode: Int(DictationShortcuts.recordMeetingDefault.keyCode),
+            carbonModifiers: Int(DictationShortcuts.recordMeetingDefault.carbonModifiers)))
 }

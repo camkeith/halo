@@ -58,7 +58,26 @@ struct DictationShortcutsTests {
     }
 
     @Test func actionTitles() {
-        let titles = ["Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript"]
+        let titles = [
+            "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Record meeting",
+        ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
+    }
+
+    private static let optionCommandR = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
+
+    @Test func recordMeetingDefaultsToOptionCommandR() {
+        #expect(DictationShortcuts.recordMeetingDefault == Self.optionCommandR)
+    }
+
+    @Test func optionCommandRIsRefusedForAnotherAction() {
+        let others: [ShortcutAction: SessionHotkey] = [.recordMeeting: DictationShortcuts.recordMeetingDefault]
+        #expect(
+            DictationShortcuts.refusal(for: Self.optionCommandR, action: .toggleDictation, others: others)
+                == "Halo already uses this shortcut for Record meeting.")
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.optionCommandR, action: .recordMeeting, others: [.recordMeeting: Self.optionCommandR]) == nil)
     }
 }
