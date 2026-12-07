@@ -103,6 +103,7 @@ Conventions for every task:
 ## 11. Integration with add-dictation-history (D11)
 
 - [ ] 11.1 If `Packages/HaloPlatform/Sources/HaloPlatform/History/DictationHistorySink.swift` exists in this tree (history has merged into the base of this branch), move the sink's `transcribed` call in `DictationController` to just after `DictationCleanup.run` and pass `cleaned.historyFields` into `DictationHistoryText`; make history's Retry call `DictationCleanup.run(text:language:bundleID:context: nil, settings:cleaner:lowPower:clock:)` after re-transcription; add the history wording to the cleanup footnote (D10); add a `DictationControllerTests` case that the sink receives raw and cleaned text and `cleanupModel == "s1-mini-q4km"` on the model route and `"rules"` on the rules route. If the file does not exist, leave this box unchecked with the indented line `  Waiting for add-dictation-history to merge; the lead applies D11 at merge.` Verify (when applied): the `swift test` pattern with `--filter DictationControllerTests`.
+  Waiting for add-dictation-history to merge; the lead applies D11 at merge.
 - [ ] 11.2 After 11.1: in a Debug build with history, a dictation with fillers shows "Undo AI Edit" and a fineness line below 100% in its Dictations detail (check through history's snapshot fixture `dictations-detail-cleaned` fed from a real `CleanedTranscript`).
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
 
