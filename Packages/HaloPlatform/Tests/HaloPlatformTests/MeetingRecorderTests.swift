@@ -31,6 +31,13 @@ final class CollectingSink: MeetingTrackSink {
     var snapshot: State { state.withLock { $0 } }
 }
 
+/// A journal that opens but never takes a second, as a full or failing store would.
+final class FailingSink: MeetingTrackSink {
+    func begin(_ track: MeetingTrack, at index: Int) async throws {}
+    func append(_ samples: [Float], to track: MeetingTrack) async throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func finish(_ track: MeetingTrack) async throws {}
+}
+
 /// Answers every Me second with one speech flag; counts the updates per track.
 final class FlagCaptioner: MeetingCaptioner {
     private let counts = Mutex<[MeetingTrack: Int]>([:])
@@ -184,7 +191,8 @@ final class FixtureMic: MeetingMicSource {
         let id = UUID()
         rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: keyDown))
         rig.setNow(14)
-        rig.recorder.dictation(.settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
+        rig.recorder.dictation(
+            .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
         rig.setNow(20)
         rig.recorder.process(through: rig.at(20))
         await rig.recorder.stop()
@@ -294,6 +302,65 @@ final class FixtureMic: MeetingMicSource {
         #expect(state.samples[.me]?.count == 672_000)
         #expect(state.samples[.others] == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
         #expect(rig.gaps == [MeetingGap(track: .others, start: 0, end: 640_000, reason: .othersUnavailable)])
+    }
+
+    @Test func othersAllowedWhilePausedStartAtResume() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        #expect(await rig.placed(80_000, on: [.me]))
+        rig.setNow(5)
+        rig.recorder.process(through: rig.at(5))
+        rig.recorder.pause()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        system.step(80)
+        rig.recorder.startOthers(system)
+        #expect(!system.isRunning)
+        #expect(system.starts == 0)
+        #expect(!rig.recorder.othersRecording)
+        rig.setNow(8)
+        try rig.recorder.resume()
+        #expect(system.isRunning)
+        #expect(rig.recorder.othersRecording)
+        #expect(system.starts == 1)
+        mic.deliver(0.5, from: 8, to: 10, base: base)
+        system.step(20)
+        #expect(await rig.placed(160_000))
+        rig.setNow(10)
+        rig.recorder.process(through: rig.at(10))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let begin = try #require(state.begins[.others])
+        #expect(begin >= 80_000)
+        #expect(state.finished.contains(.others))
+        #expect(state.samples[.others]?.contains { $0 != 0 } == true)
+        #expect(rig.gaps.allSatisfy { !($0.track == .others && $0.reason == .paused) })
+    }
+
+    @Test func aJournalThatStopsTakingSecondsIsReportedOnce() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let clock = Locked(base)
+        let events = Locked<[MeetingRecorderEvent]>([])
+        let recorder = MeetingRecorder(
+            MeetingRecorder.Dependencies(
+                mic: mic, sink: FailingSink(), captioner: FlagCaptioner(), probe: FakeProbe(samples: [0, 0]),
+                timebase: Self.appleSilicon, now: { clock.value }, candidateRunsOutput: { false }),
+            system: nil)
+        recorder.onEvent = { events.append($0) }
+        try recorder.start()
+        mic.deliver(0.5, from: 0, to: 3, base: base)
+        #expect(await eventually { recorder.timeline.position(of: .me) >= 48_000 })
+        for second in 1...3 {
+            clock.set(base + SyntheticInput.ticks(seconds: Double(second)))
+            recorder.process(through: clock.value)
+        }
+        #expect(await eventually { events.value.contains(.journalFailed(.me)) })
+        await recorder.stop()
+        #expect(events.value.filter { $0 == .journalFailed(.me) }.count == 1)
     }
 
     @Test func inPersonCreatesNoSystemSource() async throws {

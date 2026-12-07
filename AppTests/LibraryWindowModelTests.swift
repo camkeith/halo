@@ -360,7 +360,7 @@ import Testing
             return
         }
         #expect(copy.title == "Couldn't open your library")
-        #expect(copy.sentence == "Your dictations are still on this Mac.")
+        #expect(copy.sentence == "Your meetings and dictations are still on this Mac.")
 
         // A query typed into the window still shows why, with Try Again, never a blank column.
         model.state.lens.query = "pricing"

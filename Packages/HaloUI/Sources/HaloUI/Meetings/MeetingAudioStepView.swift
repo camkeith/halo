@@ -76,12 +76,12 @@ public enum MeetingSetupButton: Equatable, Sendable {
 }
 
 /// The first meeting use window (D14): consent first, then Meeting audio, Calendar and the meeting models while the
-/// meeting records. From Settings › Meetings › Set Up Meetings... it shows everything on one page with Done.
+/// meeting records. From Settings › Meetings › Set Up Meetings… it shows everything on one page with Done.
 public struct MeetingAudioStepState: Equatable, Sendable {
     public enum Mode: Equatable, Sendable {
         /// A meeting is waiting for Continue.
         case firstUse
-        /// Set Up Meetings... from Settings: no meeting starts.
+        /// Set Up Meetings… from Settings: no meeting starts.
         case setUp
     }
 
@@ -127,6 +127,7 @@ public struct MeetingAudioStepState: Equatable, Sendable {
     public static let calendarSettingsPath = "Privacy & Security \u{203A} Calendars"
     public static let modelsTitle = "Meeting models"
     public static let continueTitle = "Continue"
+    public static let declineTitle = "Don't Record"
     public static let doneTitle = "Done"
 
     public var headline: String {
@@ -146,6 +147,9 @@ public struct MeetingAudioStepState: Equatable, Sendable {
 
     /// Continue starts the meeting; Done closes the window.
     public var primaryTitle: String { mode == .firstUse && phase == .consent ? Self.continueTitle : Self.doneTitle }
+
+    /// Beside Continue: closes the window and records nothing (Escape too).
+    public var declineButtonTitle: String? { mode == .firstUse && phase == .consent ? Self.declineTitle : nil }
 
     public var audioWords: String {
         switch audio {
@@ -218,15 +222,19 @@ public struct MeetingAudioStepState: Equatable, Sendable {
 public struct MeetingAudioStepActions: Sendable {
     /// Continue on the consent page, or Done.
     public var primary: @MainActor @Sendable () -> Void
+    /// Don't Record on the consent page.
+    public var decline: @MainActor @Sendable () -> Void
     public var perform: @MainActor @Sendable (MeetingSetupButton) -> Void
     public var download: @MainActor @Sendable (String) -> Void
 
     public init(
         primary: @escaping @MainActor @Sendable () -> Void = {},
+        decline: @escaping @MainActor @Sendable () -> Void = {},
         perform: @escaping @MainActor @Sendable (MeetingSetupButton) -> Void = { _ in },
         download: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.primary = primary
+        self.decline = decline
         self.perform = perform
         self.download = download
     }
@@ -275,8 +283,13 @@ public struct MeetingAudioStepView: View {
             .scrollBounceBehavior(.basedOnSize)
             .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
+                HStack(spacing: HaloTokens.Spacing.sm) {
                     Spacer()
+                    if let decline = state.declineButtonTitle {
+                        Button(decline) { actions.decline() }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .large))
+                            .keyboardShortcut(.cancelAction)
+                    }
                     Button(state.primaryTitle) { actions.primary() }
                         .buttonStyle(HaloButtonStyle(.primary, size: .large))
                         .keyboardShortcut(.defaultAction)
@@ -359,6 +372,9 @@ private struct SetupRow: View {
     let buttons: [MeetingSetupButton]
     let perform: @MainActor @Sendable (MeetingSetupButton) -> Void
 
+    /// The title's leading edge: the status glyph's 16 pt frame and the spacing after it.
+    private static let indent: CGFloat = 16 + HaloTokens.Spacing.sm
+
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
@@ -376,20 +392,20 @@ private struct SetupRow: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, HaloTokens.Spacing.xl)
+                .padding(.leading, Self.indent)
             if let hint {
                 Text(hint)
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .foregroundStyle(HaloTokens.Color.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, HaloTokens.Spacing.xl)
+                    .padding(.leading, Self.indent)
             }
             if let path {
                 Text(path)
                     .haloTextStyle(HaloTokens.Typography.caption)
                     .foregroundStyle(HaloTokens.Color.ink3.color)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, HaloTokens.Spacing.xl)
+                    .padding(.leading, Self.indent)
             }
             if !buttons.isEmpty {
                 HStack(spacing: HaloTokens.Spacing.sm) {
@@ -399,7 +415,7 @@ private struct SetupRow: View {
                                 HaloButtonStyle(button == buttons.first ? .secondary : .plain, size: .small))
                     }
                 }
-                .padding(.leading, HaloTokens.Spacing.xl)
+                .padding(.leading, Self.indent)
                 .padding(.top, HaloTokens.Spacing.xxs)
             }
         }

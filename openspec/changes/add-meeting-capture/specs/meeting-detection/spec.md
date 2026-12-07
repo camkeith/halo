@@ -107,6 +107,13 @@ After an automatic stop the bar SHALL show the reason's notice: "Recording stopp
 - **WHEN** a meeting stops with reason `diskFull`
 - **THEN** the notice reads "Recording stopped: your Mac is almost out of space." with Open and no Resume
 
+### Requirement: Save failure stop
+When a track's encrypted journal cannot open or take a second while a meeting records, the meeting SHALL stop with reason `saveFailed`, keep what was written, and the bar SHALL show "Recording stopped: Halo couldn't save the audio." with Open and no Resume.
+
+#### Scenario: Journal failure
+- **WHEN** a track's encrypted journal cannot open or take a second while a meeting records
+- **THEN** the meeting stops with reason `saveFailed`, keeps what was written, and the notice reads "Recording stopped: Halo couldn't save the audio." with Open and no Resume
+
 ### Requirement: Calendar link at start
 With Calendar full access granted, at a meeting's start the app SHALL pick the event in progress (started, or starting within 10 minutes; not ended; not all-day), preferring one whose URL, location or notes contain a meeting link host, and SHALL store its title as the meeting's initial title at creation, its `calendarItemExternalIdentifier` as `calendar_series_key`, its occurrence start as `occurrence_date`, and use its end for auto-stop.
 
@@ -148,22 +155,26 @@ The first time a meeting is started, the app SHALL show one window whose first p
 - **THEN** the Others track starts and an `othersUnavailable` span covers its first 40 s
 
 ### Requirement: First-use window after the first use
-After the first use the window SHALL NOT appear at a meeting start again, its rows SHALL be in Settings › Meetings, and Settings › Meetings › Set Up Meetings... SHALL open it without starting a meeting.
+After the first use the window SHALL NOT appear at a meeting start again, its rows SHALL be in Settings › Meetings, and Settings › Meetings › Set Up Meetings… SHALL open it without starting a meeting.
 
 #### Scenario: Second meeting
 - **WHEN** a second meeting starts
 - **THEN** no window appears and the bar shows the consent reminder if that setting is on
 
 #### Scenario: Set up ahead of time
-- **WHEN** the owner chooses Set Up Meetings... in Settings › Meetings
+- **WHEN** the owner chooses Set Up Meetings… in Settings › Meetings
 - **THEN** the window opens with Done in place of Continue and no meeting starts
 
 ### Requirement: Consent text
-The window's consent text SHALL say that Halo records your microphone and the call's audio on this Mac, that some places, including several US states, require everyone's consent before a call is recorded, and that you should let people know, with Continue. It SHALL be shown once.
+The window's consent text SHALL say that Halo records your microphone and the call's audio on this Mac, that some places, including several US states, require everyone's consent before a call is recorded, and that you should let people know, with Continue and Don't Record (also Escape). It SHALL be shown until the owner continues.
 
 #### Scenario: Shown once
 - **WHEN** the owner continues past the consent text
 - **THEN** `meetings.consentShown` is true and the text is not shown at later starts
+
+#### Scenario: Decline consent
+- **WHEN** the owner chooses Don't Record (or presses Escape) on the consent text
+- **THEN** the window closes, nothing records, `meetings.consentShown` stays false and the next start shows the consent text again
 
 ### Requirement: Meeting audio row
 The Meeting audio row SHALL have the states not requested, waiting, granted, not granted and skipped. Allow SHALL run the self-probe (which makes macOS ask for System Audio Recording on first use) and rerun it every 1 s while the window is visible and when the app becomes active. The row SHALL read "Allowed" only after the probe reads a non-zero sample. Not Now SHALL record your side only.

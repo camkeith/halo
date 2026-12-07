@@ -10,7 +10,8 @@
     /// prose, never user data.
     @MainActor enum MeetingFixtures {
         enum Page {
-            case recording, empty, final, mySideOnly, writing, failed, restored, languageNote, echoNote
+            case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, restored, languageNote
+            case echoNote
         }
 
         enum Step {
@@ -37,6 +38,8 @@
             switch page {
             case .recording:
                 return make(phase: .recording, duration: 754_000, segments: segments(final: false), gaps: [dictation])
+            case .paused:
+                return make(phase: .paused, duration: 754_000, segments: segments(final: false), gaps: [dictation])
             case .empty:
                 return make(phase: .recording, duration: 4_000, segments: [])
             case .final:
@@ -49,6 +52,9 @@
                 return input
             case .writing:
                 return make(phase: .writing, duration: 2_530_000, segments: segments(final: false), gaps: [paused])
+            case .writingLong:
+                // An hour of conversation: the final pass shows in the header, above rows that run past the window.
+                return make(phase: .writing, duration: 3_600_000, segments: segments(final: false, repeats: 40))
             case .failed:
                 return make(
                     phase: .failed(stoppedMilliseconds: 1_122_000), duration: 2_530_000,
@@ -95,11 +101,14 @@
             (.others, 83, "Agreed. I'll write that down as the plan and share it with the team this afternoon."),
         ]
 
-        private static func segments(final: Bool) -> [MeetingSegmentInput] {
-            lines.enumerated().map { index, line in
-                MeetingSegmentInput(
-                    id: "\(final ? "final" : "live")-\(index)", speaker: line.0,
-                    startMilliseconds: line.1 * 1_000, text: line.2, isFinal: final)
+        /// The sample lines, `repeats` times over, each pass 90 s after the last.
+        private static func segments(final: Bool, repeats: Int = 1) -> [MeetingSegmentInput] {
+            (0..<repeats).flatMap { pass in
+                lines.enumerated().map { index, line in
+                    MeetingSegmentInput(
+                        id: "\(final ? "final" : "live")-\(pass)-\(index)", speaker: line.0,
+                        startMilliseconds: (pass * 90 + line.1) * 1_000, text: line.2, isFinal: final)
+                }
             }
         }
 

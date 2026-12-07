@@ -455,6 +455,7 @@ import Testing
             (.stopped(.silence, nobodySpoke: true), "Recording stopped: no one spoke.", [.resume, .delete]),
             (.stopped(.sleep, nobodySpoke: false), "Recording stopped: your Mac went to sleep.", [.resume]),
             (.stopped(.diskFull, nobodySpoke: false), "Recording stopped: your Mac is almost out of space.", [.open]),
+            (.stopped(.saveFailed, nobodySpoke: false), "Recording stopped: Halo couldn't save the audio.", [.open]),
             (.othersSilent, "Halo can't hear the call.", [.openSettings]),
             (.othersUnavailable, "Halo lost the call audio. Your side is still recording.", []),
             (.consentReminder, "Let everyone know you're recording.", [.copyMessage]),
@@ -469,7 +470,7 @@ import Testing
             #expect(notice.message == text)
             #expect(notice.actions == actions)
             let model = FloatingBarModel(kind: .notice(.meeting(notice)))
-            #expect(model.size == FloatingBarFrame.noticeSize)
+            #expect(model.size == FloatingBarFrame.meetingNoticeSize)
             #expect(FloatingBarNotice.meeting(notice).message == text)
             #expect(FloatingBarNotice.meeting(notice).actionTitle == nil)
             #expect(!text.contains("\u{2014}"))

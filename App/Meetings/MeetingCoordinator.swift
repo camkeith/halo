@@ -127,6 +127,9 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var starting = false
+    /// Set while `stop` saves: a start or resume waits for it, so the save never releases a new recording's power
+    /// assertion or overwrites its activity.
+    @ObservationIgnored private var stopping = false
     @ObservationIgnored private var pendingStart: MeetingStartSource?
     @ObservationIgnored private var resumable: Resumable?
     @ObservationIgnored private var noticeMeetingID: String?
@@ -189,7 +192,7 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Starts a meeting. The first start opens the first-use window instead and waits for its Continue (D14).
     func start(source: MeetingStartSource) async {
-        guard live == nil, !starting, pendingStart == nil else { return }
+        guard live == nil, !starting, !stopping, pendingStart == nil else { return }
         guard dependencies.settings.consentShown else {
             pendingStart = source
             onFirstUse?()
@@ -280,8 +283,11 @@ enum MeetingStartSource: Sendable, Equatable {
     func stop(reason: MeetingStopReason) async {
         guard let live else { return }
         self.live = nil
+        stopping = true
+        defer { stopping = false }
         let id = live.id
         await live.recorder.stop()
+        HaloLog.app.notice("meeting skew count=\(live.recorder.skewCount, privacy: .public)")
         let tails = await live.captions.finishAll()
         for (track, segments) in tails { store(segments, of: track, in: live) }
         let end = live.milliseconds
@@ -299,7 +305,10 @@ enum MeetingStartSource: Sendable, Equatable {
         HaloLog.app.notice("meeting state=processing")
         if reason != .owner {
             HaloLog.app.notice("meeting autostop reason=\(reason.rawValue, privacy: .public)")
-            resumable = reason == .diskFull ? nil : Resumable(id: id, stoppedAt: now, durationMs: end)
+            // Resume would hit the same full disk or failing journal.
+            resumable =
+                reason == .diskFull || reason == .saveFailed
+                ? nil : Resumable(id: id, stoppedAt: now, durationMs: end)
             noticeMeetingID = id
             // The sleep notice waits for the wake.
             if reason != .sleep { notify(.stopped(reason, nobodySpoke: !live.anySpeech)) }
@@ -430,6 +439,7 @@ enum MeetingStartSource: Sendable, Equatable {
     // MARK: Starting
 
     private func begin(_ source: MeetingStartSource, firstUse: Bool) async {
+        guard live == nil, !starting, !stopping else { return }
         starting = true
         defer { starting = false }
         let free = dependencies.freeBytes()
@@ -485,14 +495,15 @@ enum MeetingStartSource: Sendable, Equatable {
     private func resumeStopped() async {
         let now = dependencies.now()
         guard let stopped = resumable, now.timeIntervalSince(stopped.stoppedAt) <= Self.resumeSeconds,
-            !starting
+            !starting, !stopping
         else { return }
+        // Before the first await, so a start cannot begin while the stopped meeting reopens.
+        starting = true
+        defer { starting = false }
         resumable = nil
         postPass.cancel(stopped.id)
         let store = dependencies.store
         guard let record = try? await store.meeting(id: stopped.id), record.trashedAt == nil else { return }
-        starting = true
-        defer { starting = false }
         let gap = max(0, Int((now.timeIntervalSince(stopped.stoppedAt) * 1_000).rounded()))
         let offset = stopped.durationMs + gap
         do {
@@ -526,9 +537,8 @@ enum MeetingStartSource: Sendable, Equatable {
                 timebase: dependencies.timebase, now: dependencies.hostNow,
                 candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
             system: tap ? dependencies.makeSystemAudio() : nil)
-        do {
-            try recorder.start()
-        } catch {
+        // Never two recordings at once; the start and resume guards keep this from happening.
+        if live != nil || (try? recorder.start()) == nil {
             HaloLog.app.notice("meeting state=notStarted")
             Task {
                 try? await store.setMeetingState(
@@ -643,6 +653,13 @@ enum MeetingStartSource: Sendable, Equatable {
             let id = live.id
             write { store in try await store.setOthersCaptured(id: id, .no) }
             notify(.othersSilent)
+        case .journalFailed:
+            // Audio is no longer saved: stop and keep what was written, with the reason on the bar.
+            HaloLog.app.notice("meeting journal failed reason=audio")
+            Task { [weak self, weak live] in
+                guard let self, let live, self.live === live else { return }
+                await self.stop(reason: .saveFailed)
+            }
         }
     }
 

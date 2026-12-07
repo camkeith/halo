@@ -57,39 +57,32 @@ A meeting that starts while the bar is hidden for 1 hour or until next launch SH
 - **THEN** the bar stays hidden, the status item shows its capture dot and its menu header reads "Recording" with the timer
 
 ### Requirement: Meeting notices
-The bar SHALL support, at 320 by 56 pt with the existing notice glyph and color rules (gold only for the recording dot in the consent reminder), the notices `meetingOffer`, `meetingStopped`, `othersSilent` ("Halo can't hear the call.", Open Settings), `othersUnavailable`, `consentReminder`, `meetingRecovered` ("Recovered 1 meeting." or "Recovered <n> meetings.", Open), `diskLow`, `diskTooLow` and `presentingHint`, with the texts of design.md D5, D12 and D15.
+The bar SHALL support, at 360 by 56 pt with no notice text truncated and the existing notice glyph and color rules (gold only for the recording dot in the consent reminder), the notices `meetingOffer`, `meetingStopped`, `othersSilent` ("Halo can't hear the call.", Open Settings), `othersUnavailable`, `consentReminder`, `meetingRecovered` ("Recovered 1 meeting." or "Recovered <n> meetings.", Open), `diskLow`, `diskTooLow` and `presentingHint`, with the texts of design.md D5, D12 and D15.
 
 #### Scenario: Recovered after a crash
 - **WHEN** the app opens a store that recovered one meeting
 - **THEN** the bar shows "Recovered 1 meeting." with Open, which opens that meeting
 
 ### Requirement: Meeting hosts
-With `add-library-views`' seam on the branch, the meeting's host SHALL be the main window's detail column, and Open note, Open Meeting and every notice's Open SHALL select the meeting there. Without the seam, the app SHALL open one titled window per meeting (first open 860 by 640 pt, minimum 720 by 480 pt) hosting `MeetingView`, with `ground` under the toolbar, content inside the safe area with at least 24 pt side insets, and no band or hairline.
+The meeting's host SHALL be the main window's detail column: the meeting page is pushed as `.item(.meeting, id)` in the Meetings section, and Open note, Open Meeting, every notice's Open and a Meetings row SHALL show the meeting there. The library's lists SHALL refresh when a meeting starts, stops, is renamed, trashed or restored.
 
-#### Scenario: One window per meeting
-- **WHEN** Open note is clicked twice for the same meeting on a build without the seam
-- **THEN** one window shows that meeting and comes to the front
-
-### Requirement: Develop main window meeting rows
-Without the seam, the main window's and Home's meeting rows SHALL open the meeting's window through an `openMeeting` action, and the lists SHALL refresh when a meeting starts, stops, is renamed, trashed or restored.
-
-#### Scenario: Row opens the meeting
-- **WHEN** the owner clicks a meeting row in the develop main window
-- **THEN** that meeting's window opens
+#### Scenario: Open the same meeting twice
+- **WHEN** Open note is clicked twice for the same meeting
+- **THEN** the main window shows Meetings with that meeting's page pushed once
 
 #### Scenario: Rename refreshes the list
-- **WHEN** a meeting is renamed
-- **THEN** the list row shows the new title
+- **WHEN** a meeting is renamed on its page
+- **THEN** the Meetings list row shows the new title
 
 ### Requirement: Meeting header and controls
-`MeetingView`'s header SHALL show the editable title in Archivo 28, the date, time and duration in Martian Mono 11, the source app, a language menu, and an In person switch, with Pause, Resume and Stop while the meeting is open and Resume for 2 minutes after a stop. Its toolbar menu SHALL offer Rename Call Audio... (hint "Best for one-to-one calls"), Redo Final Transcript (enabled while the meeting's audio is kept) and Delete Meeting....
+`MeetingView`'s header SHALL show the editable title in Archivo 28, the date, time and duration in Martian Mono 11, the source app, a language menu, and an In person switch, with Pause, Resume and Stop while the meeting is open and Resume for 2 minutes after a stop. Its toolbar menu SHALL offer Rename Call Audio… (hint "Best for one-to-one calls"), Redo Final Transcript (enabled while the meeting's audio is kept) and Delete Meeting….
 
 #### Scenario: Rename Others
 - **WHEN** the owner renames the call audio label to "Dana"
 - **THEN** every Others turn label reads "Dana", the change is journaled, and Edit › Undo restores "Others"
 
 #### Scenario: Delete
-- **WHEN** the owner chooses Delete Meeting... and confirms "Delete this meeting? Its audio is erased now. The transcript stays in Trash for 30 days."
+- **WHEN** the owner chooses Delete Meeting… and confirms "Delete this meeting? Its audio is erased now. The transcript stays in Trash for 30 days."
 - **THEN** the meeting moves to Trash, its audio is shredded and the meeting's host closes it
 
 #### Scenario: Language change after a stop
@@ -144,7 +137,7 @@ When `App/Library/LibraryOwnerViews.swift` exists, `LibraryOwnerViews.make()` SH
 
 #### Scenario: Open from the library
 - **WHEN** the owner selects a meeting in the Meetings section
-- **THEN** the detail column shows the same `MeetingView` as the meeting window
+- **THEN** the detail column pushes that meeting's page
 
 ### Requirement: Meetings section empty state
 With the seam on the branch, an empty Meetings section SHALL show DESIGN.md's empty state, "Your next call lands here. Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.", with Record Now (Option-Cmd-R) wired to `MeetingCoordinator.toggle()`.
@@ -172,7 +165,7 @@ The status menu SHALL show a disabled header "Recording <h:mm:ss>" or "Paused <h
 - **THEN** the status menu's first item reads "Recording 0:12:04" and is disabled
 
 ### Requirement: Meetings Settings pane
-Settings SHALL show a Meetings pane with Record meeting (shortcut recorder), Ask to record when a call starts (default on), Stop after 15 minutes without speech (default on), Remind me to tell people I'm recording (default on), a Meeting audio row (state with Turn On or Open System Settings), a Calendar row (state with Allow or Open System Settings), and Set Up Meetings....
+Settings SHALL show a Meetings pane with Record meeting (shortcut recorder), Ask to record when a call starts (default on), Stop after 15 minutes without speech (default on), Remind me to tell people I'm recording (default on), a Meeting audio row (state with Turn On or Open System Settings), a Calendar row (state with Allow or Open System Settings), and Set Up Meetings….
 
 #### Scenario: Defaults
 - **WHEN** Settings opens on a fresh defaults suite

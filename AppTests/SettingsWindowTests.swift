@@ -107,11 +107,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 7)
+        #expect(toolbar.items.count == 8)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 4
+        tabs.selectedTabViewItemIndex = 5
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -134,7 +134,7 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 3 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 4 }
         #expect(tabs.selection.label == "Models")
     }
 

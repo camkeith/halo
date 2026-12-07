@@ -184,7 +184,10 @@ public final class SystemAudioTap: SystemAudioSource {
             var procID: AudioDeviceIOProcID?
             try Self.check(
                 AudioDeviceCreateIOProcIDWithBlock(
-                    &procID, aggregateID, ioQueue, Self.ioBlock(ring: parts.ring, semaphore: signal.semaphore)))
+                    &procID, aggregateID, ioQueue,
+                    Self.ioBlock(
+                        ring: parts.ring, tapChannels: Int(format.mChannelsPerFrame),
+                        semaphore: signal.semaphore)))
             parts.ioProcID = procID
             // The first start of an aggregate device with a tap is what asks for System Audio Recording.
             try Self.check(AudioDeviceStart(aggregateID, procID))
@@ -210,18 +213,36 @@ public final class SystemAudioTap: SystemAudioSource {
     }
 
     /// The realtime IO block (D3), formed in a nonisolated static function so no actor check runs on the IO
-    /// thread: it mixes the cycle into `ring` and signals the drain. No lock, allocation, logging or await.
-    private nonisolated static func ioBlock(ring: StagingRing, semaphore: semaphore_t) -> AudioDeviceIOBlock {
+    /// thread: it mixes the tap's buffers of the cycle into `ring` and signals the drain. No lock, allocation,
+    /// logging or await.
+    private nonisolated static func ioBlock(
+        ring: StagingRing, tapChannels: Int, semaphore: semaphore_t
+    ) -> AudioDeviceIOBlock {
         { _, input, inputTime, _, _ in
-            let first = input.pointee.mBuffers
-            guard input.pointee.mNumberBuffers > 0, first.mNumberChannels > 0 else { return }
+            let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+            let tap = tapBuffers(in: list, channels: tapChannels)
+            guard let index = tap.first, list[index].mNumberChannels > 0 else { return }
+            let first = list[index]
             let frames = Int(first.mDataByteSize) / (Int(first.mNumberChannels) * MemoryLayout<Float>.size)
             guard frames > 0 else { return }
             let stamp = inputTime.pointee
             let hostTime = stamp.mFlags.contains(.hostTimeValid) ? stamp.mHostTime : mach_absolute_time()
-            ring.write(channels: input, frameCount: frames, hostTime: hostTime)
+            ring.write(channels: input, frameCount: frames, hostTime: hostTime, buffers: tap)
             semaphore_signal(semaphore)
         }
+    }
+
+    /// The tap's buffers in an aggregate device's input: the sub device's own input streams (a headset or built-in
+    /// microphone) come first and the tap's stream last, so the call audio is the trailing buffers that hold the
+    /// tap's `channels`. Never the microphone, which is the Me track's.
+    nonisolated static func tapBuffers(in list: UnsafeMutableAudioBufferListPointer, channels: Int) -> Range<Int> {
+        var lower = list.count
+        var held = 0
+        while lower > 0, held < max(channels, 1) {
+            lower -= 1
+            held += Int(list[lower].mNumberChannels)
+        }
+        return lower..<list.count
     }
 
     // MARK: Listeners
@@ -301,7 +322,6 @@ public final class SystemAudioTap: SystemAudioSource {
                 break
             case .rebuild:
                 HaloLog.app.notice("meeting tap stall")
-                events.append(.stalled)
                 rebuild(&state, reason: .stalled, events: &events, chunks: &chunks)
             case .unavailable:
                 HaloLog.app.notice("meeting tap stall")
@@ -500,6 +520,8 @@ extension SystemAudioTap {
             var tapID = AudioObjectID(kAudioObjectUnknown)
             try SystemAudioTap.check(AudioHardwareCreateProcessTap(description, &tapID))
             defer { AudioHardwareDestroyProcessTap(tapID) }
+            var format = AudioStreamBasicDescription()
+            try SystemAudioTap.check(SystemAudioTap.read(kAudioTapPropertyFormat, of: tapID, into: &format))
             var aggregateID = AudioObjectID(kAudioObjectUnknown)
             let composition: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Halo Meeting Audio Check",
@@ -519,7 +541,9 @@ extension SystemAudioTap {
             var created: AudioDeviceIOProcID?
             let queue = DispatchQueue(label: "halo.system-audio.probe", qos: .userInteractive)
             try SystemAudioTap.check(
-                AudioDeviceCreateIOProcIDWithBlock(&created, aggregateID, queue, Self.countingBlock(counts)))
+                AudioDeviceCreateIOProcIDWithBlock(
+                    &created, aggregateID, queue, Self.countingBlock(counts, tapChannels: Int(format.mChannelsPerFrame))
+                ))
             guard let procID = created else { throw SystemAudioTapError.status(kAudioHardwareUnspecifiedError) }
             defer { AudioDeviceDestroyIOProcID(aggregateID, procID) }
             try SystemAudioTap.check(AudioDeviceStart(aggregateID, procID))
@@ -532,13 +556,15 @@ extension SystemAudioTap {
                 nonZeroSamples: counts.nonZero.load(ordering: .relaxed))
         }
 
-        /// The probe's IO block: counts buffers and non-zero samples. No lock, allocation, logging or await.
-        private nonisolated static func countingBlock(_ counts: Counts) -> AudioDeviceIOBlock {
+        /// The probe's IO block: counts buffers and the tap's non-zero samples, never a microphone stream of the
+        /// output device (which would read as a false grant). No lock, allocation, logging or await.
+        private nonisolated static func countingBlock(_ counts: Counts, tapChannels: Int) -> AudioDeviceIOBlock {
             { _, input, _, _, _ in
                 counts.buffers.add(1, ordering: .relaxed)
                 let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
                 var nonZero = 0
-                for buffer in list {
+                for index in SystemAudioTap.tapBuffers(in: list, channels: tapChannels) {
+                    let buffer = list[index]
                     guard let data = buffer.mData else { continue }
                     let samples = data.assumingMemoryBound(to: Float.self)
                     for index in 0..<(Int(buffer.mDataByteSize) / MemoryLayout<Float>.size) where samples[index] != 0 {

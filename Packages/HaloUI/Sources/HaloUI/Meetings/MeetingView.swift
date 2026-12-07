@@ -49,7 +49,7 @@ public enum MeetingViewDialog: Sendable, Equatable {
 /// The meeting page (add-meeting-capture D16, DESIGN.md Transcript): the header, the notes, the transcript as rows in
 /// a `LazyVStack` inside the page's own scroll view, the live edge while recording, and the final pass's status and
 /// hallmark. `ground` runs under the toolbar; the content stays inside the safe area with 24 pt or more at the sides.
-/// The toolbar's menu holds Rename Call Audio..., Redo Final Transcript and Delete Meeting....
+/// The toolbar's menu holds Rename Call Audio…, Redo Final Transcript and Delete Meeting….
 public struct MeetingView: View {
     private typealias S = MeetingViewState
 
@@ -176,7 +176,7 @@ public struct MeetingView: View {
                 }
             }
             if state.isLive {
-                NowRule(empty: state.emptyLine)
+                NowRule(empty: state.emptyLine, token: state.nowToken)
             }
         }
     }
@@ -230,6 +230,18 @@ private struct MeetingHeader: View {
                 controls
             }
             .padding(.top, HaloTokens.Spacing.xs)
+            if let progress = state.progress {
+                // In the header, so a long meeting shows the final pass without scrolling to its end.
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    TranscribingMark(size: 16)
+                    Text(progress)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+                .padding(.top, HaloTokens.Spacing.xs)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(progress)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -408,25 +420,27 @@ private struct MeetingGapView: View {
     }
 }
 
-/// The live edge: a 1 pt gold-ink rule labelled "now", and "Nothing said yet." with the live dot before any row.
+/// The live edge: a 1 pt rule labelled "now", and "Nothing said yet." with the live dot before any row. Gold ink
+/// while recording, ink-3 while paused.
 private struct NowRule: View {
     let empty: String?
+    let token: ColorToken
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Text("now")
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .foregroundStyle(HaloTokens.Color.goldInk.color)
+                    .foregroundStyle(token.color)
                 Rectangle()
-                    .fill(HaloTokens.Color.goldInk.color)
+                    .fill(token.color)
                     .frame(height: 1)
             }
             .accessibilityHidden(true)
             if let empty {
                 HStack(spacing: HaloTokens.Spacing.sm) {
                     Circle()
-                        .fill(HaloTokens.Color.goldInk.color)
+                        .fill(token.color)
                         .frame(width: MeetingBarState.dotSize, height: MeetingBarState.dotSize)
                         .accessibilityHidden(true)
                     Text(empty)
@@ -443,17 +457,9 @@ private struct NowRule: View {
 private struct MeetingFooter: View {
     let state: MeetingViewState
 
+    /// The hallmark once the final pass is written; while it runs, the header says so.
     var body: some View {
-        if let progress = state.progress {
-            HStack(spacing: HaloTokens.Spacing.sm) {
-                TranscribingMark()
-                Text(progress)
-                    .haloTextStyle(HaloTokens.Typography.callout)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(progress)
-        } else if let hallmark = state.hallmark {
+        if let hallmark = state.hallmark {
             HallmarkView(text: hallmark)
         }
     }

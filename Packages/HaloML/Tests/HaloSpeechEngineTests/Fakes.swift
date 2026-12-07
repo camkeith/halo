@@ -476,7 +476,6 @@ final class MeetingModelLoader<Model: Sendable>: Sendable {
             self.directories.withLock { $0.append(directory) }
             return self.model
         }
-        }
     }
 }
 

@@ -345,6 +345,7 @@ import Testing
             (.stopped(.silence, nobodySpoke: true), "Recording stopped: no one spoke.", [.resume, .delete]),
             (.stopped(.sleep, nobodySpoke: false), "Recording stopped: your Mac went to sleep.", [.resume]),
             (.stopped(.diskFull, nobodySpoke: false), "Recording stopped: your Mac is almost out of space.", [.open]),
+            (.stopped(.saveFailed, nobodySpoke: false), "Recording stopped: Halo couldn't save the audio.", [.open]),
         ]
         for (notice, text, actions) in cases {
             #expect(notice.message == text)
@@ -421,7 +422,8 @@ import Testing
         #expect(rig.notices.isEmpty)
         #expect(rig.coordinator.offer != nil)
         rig.coordinator.dictationSignal(
-            .settled(sessionID: session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
+            .settled(
+                sessionID: session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
         #expect(rig.notices == [.offer(appName: "Zoom")])
     }
 
@@ -451,6 +453,42 @@ import Testing
         _ = await rig.until { rig.coordinator.postPass.isIdle }
     }
 
+    @Test func aJournalThatFailsStopsTheMeetingWithANotice() async throws {
+        let rig = try await MeetingRig(gateFinishes: true)
+        defer { rig.remove() }
+        try #require(rig.gated).failJournals()
+        await rig.coordinator.toggle()
+        let id = try #require(try await rig.store.meetingIDs(in: [.recording, .processing, .done, .failed]).first)
+        #expect(await rig.until { rig.coordinator.currentMeetingID == nil })
+        #expect(await rig.until { rig.notices.contains { $0 == .stopped(.saveFailed, nobodySpoke: true) } })
+        #expect(rig.power.calls == ["create", "release"])
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.autoStopReason == MeetingStopReason.saveFailed.rawValue)
+        // Resume would fail the same way.
+        #expect(rig.coordinator.resumeDeadline(for: id) == nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func aStartDuringTheSaveNeverTakesTheNewRecordingsAssertion() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startManual(rig)
+        let stopping = Task { await rig.coordinator.stop(reason: .owner) }
+        while rig.coordinator.currentMeetingID != nil { await Task.yield() }
+        await rig.coordinator.toggle()
+        await stopping.value
+        if let second = rig.coordinator.currentMeetingID {
+            // The start came after the save: the new recording keeps its assertion and its activity.
+            #expect(rig.power.calls == ["create", "release", "create"])
+            #expect(rig.coordinator.activity == .recording(second))
+            await stopAndSettle(rig, second)
+        } else {
+            #expect(rig.power.calls == ["create", "release"])
+            #expect(rig.coordinator.activity == .processing(first) || rig.coordinator.activity == .idle)
+            _ = await rig.until { rig.coordinator.postPass.isIdle }
+        }
+    }
+
     @Test func aLidCloseSavesBeforeAcknowledgingAndOffersResumeAfterWake() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
@@ -474,6 +512,27 @@ import Testing
         await rig.coordinator.perform(.resume)
         #expect(rig.coordinator.currentMeetingID == id)
         await stopAndSettle(rig, id)
+    }
+
+    /// Deleting a meeting while its final pass runs stops the pass: its session is cancelled and nothing is written
+    /// to the trashed meeting.
+    @Test func deletingAMeetingStopsItsFinalPass() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        await rig.coordinator.stop(reason: .owner)
+        #expect(await rig.until { rig.speech.heldRepasses == 1 })
+        try await rig.temporary.store.trashMeeting(id: id, at: Date())
+        rig.coordinator.postPass.cancel(id)
+        rig.speech.releaseRepass()
+        #expect(await rig.until { rig.coordinator.postPass.isIdle })
+        let repass = rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }
+        #expect(repass.count == 1)
+        #expect(rig.speech.snapshot.cancelled.contains { id in repass.contains { $0.sessionID == id } })
+        #expect(!rig.speech.snapshot.finished.contains { $0.kind == .meetingRepass })
+        #expect(try await rig.meeting(id)?.state == .processing)
     }
 
     @Test func aSaveCutOffBySleepIsRecoveredAtWake() async throws {

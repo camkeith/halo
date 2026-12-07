@@ -164,6 +164,13 @@ import Testing
         #expect(MeetingViewState.make(input()).emptyLine == nil)
     }
 
+    @Test func theNowRuleIsGoldOnlyWhileListening() {
+        #expect(MeetingViewState.make(input(phase: .recording)).nowToken == HaloTokens.Color.goldInk)
+        let paused = MeetingViewState.make(input(phase: .paused))
+        #expect(paused.isLive)
+        #expect(paused.nowToken == HaloTokens.Color.ink3)
+    }
+
     @Test func hallmarkAfterTheFinalPass() {
         let state = MeetingViewState.make(
             input {

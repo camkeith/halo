@@ -175,7 +175,8 @@ enum LibrarySearch {
     /// The ids of meetings whose title or spoken words match `fts`. A title-only query (`title:`) cannot name the
     /// transcript's column, so it searches titles alone.
     private static func meetingMatch(_ fts: String) -> (String, [(any DatabaseValueConvertible)?]) {
-        let titles = "SELECT meeting.id FROM meeting_fts JOIN meeting ON meeting.rowid = meeting_fts.rowid "
+        let titles =
+            "SELECT meeting.id FROM meeting_fts JOIN meeting ON meeting.rowid = meeting_fts.rowid "
             + "WHERE meeting_fts MATCH ?"
         guard !fts.contains("{title}") else { return (titles, [fts]) }
         let spoken = """

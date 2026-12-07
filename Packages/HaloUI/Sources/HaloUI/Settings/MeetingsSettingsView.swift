@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings › Meetings (add-meeting-capture D17, DESIGN.md Settings "Meetings"): the record shortcut, the three
-/// switches, the Meeting audio and Calendar rows, Set Up Meetings... and the meeting models' ledger.
+/// switches, the Meeting audio and Calendar rows, Set Up Meetings… and the meeting models' ledger.
 public struct MeetingsSettingsViewState: Sendable, Equatable {
     /// A permission row: words, status and at most one action.
     public struct Permission: Sendable, Equatable {
@@ -17,7 +17,7 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     }
 
     public enum Action: Sendable, Equatable {
-        /// Opens Set Up Meetings... on the Meeting audio row.
+        /// Opens Set Up Meetings… on the Meeting audio row.
         case turnOn
         case allow
         case openSettings
@@ -61,7 +61,7 @@ public struct MeetingsSettingsViewState: Sendable, Equatable {
     public static let permissionsTitle = "Permissions"
     public static let meetingAudioTitle = "Meeting audio"
     public static let calendarTitle = "Calendar"
-    public static let setUpTitle = "Set Up Meetings..."
+    public static let setUpTitle = "Set Up Meetings…"
     public static let modelsTitle = "Meeting models"
     public static let modelsFooter = "Downloads from huggingface.co. Meetings record without them."
     /// The voice detector's id in the ledger.

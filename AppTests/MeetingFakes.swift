@@ -50,6 +50,9 @@ final class FakeMeetingSpeech: MeetingSpeech {
     /// Repass sessions wait at `beginSession` until `releaseRepass()`.
     func holdRepass() { repassGate.withLock { $0.held = true } }
 
+    /// Repass sessions waiting at `beginSession`.
+    var heldRepasses: Int { repassGate.withLock { $0.waiting.count } }
+
     func releaseRepass() {
         let waiting = repassGate.withLock { gate in
             gate.held = false
@@ -251,8 +254,12 @@ final class GatedMeetingStore: MeetingStore {
 
     let base: LocalStore
     private let gate = Mutex(Gate())
+    private let journalsFail = Mutex(false)
 
     init(_ base: LocalStore) { self.base = base }
+
+    /// Every later `beginMeetingJournal` throws, as a full or failing store would.
+    func failJournals() { journalsFail.withLock { $0 = true } }
 
     func holdFinishes() { gate.withLock { $0.held = true } }
 
@@ -282,6 +289,7 @@ final class GatedMeetingStore: MeetingStore {
     func beginMeetingJournal(
         id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?
     ) async throws {
+        if journalsFail.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
         try await base.beginMeetingJournal(
             id: id, track: track, startOffsetMs: startOffsetMs, createdAt: createdAt, audioExpiresAt: audioExpiresAt)
     }

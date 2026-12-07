@@ -13,10 +13,9 @@ public enum SystemAudioRebuildReason: String, Sendable, Equatable {
 
 /// What the system audio source reports besides audio (add-meeting-capture D3).
 public enum SystemAudioEvent: Sendable, Equatable {
-    /// The tap was rebuilt; the next chunk is a discontinuity.
+    /// The tap was rebuilt; the next chunk is a discontinuity. `.stalled`: no IO cycle for 3 s while another
+    /// process played audio.
     case rebuilt(SystemAudioRebuildReason)
-    /// No IO cycle for 3 s while another process played audio.
-    case stalled
     /// A second stall within 10 s of the first: the source stopped and the Others track is lost.
     case unavailable
 }

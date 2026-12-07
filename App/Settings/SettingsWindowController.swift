@@ -7,10 +7,10 @@ import Observation
 import SwiftUI
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Always-on, Models, Privacy, Advanced, About), opening on Dictation. Titled,
-/// closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and
-/// paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs its own capture only
-/// while the window is key, Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Meetings with a library, Always-on, Models, Privacy, Advanced, About), opening on
+/// Dictation. Titled, closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns
+/// its scroll view and paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs
+/// its own capture only while the window is key, Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {

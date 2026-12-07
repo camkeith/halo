@@ -281,11 +281,11 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let othersLabelDefault = "Others"
     public static let othersHint =
         "Everyone you heard through your Mac. Halo keeps the audio so voices can be told apart later."
-    public static let renameCallAudio = "Rename Call Audio..."
+    public static let renameCallAudio = "Rename Call Audio…"
     public static let renameHint = "Best for one-to-one calls"
     public static let renameTitle = "Rename Call Audio"
     public static let renameButton = "Rename"
-    public static let deleteMeeting = "Delete Meeting..."
+    public static let deleteMeeting = "Delete Meeting…"
     public static let deleteQuestion = "Delete this meeting?"
     public static let deleteMessage = "Its audio is erased now. The transcript stays in Trash for 30 days."
     public static let deleteButton = "Delete Meeting"
@@ -335,6 +335,9 @@ public struct MeetingViewState: Equatable, Sendable {
             return nil
         }.first
     }
+
+    /// The now rule, its label and the live dot: gold while listening, ink-3 while paused (gold means listening).
+    public var nowToken: ColorToken { controls == .paused ? HaloTokens.Color.ink3 : HaloTokens.Color.goldInk }
 
     /// "Nothing said yet." with the live dot while recording with no row.
     public var emptyLine: String? {

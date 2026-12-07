@@ -180,7 +180,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let replaced = open.withLock { table -> OpenMeeting? in
             let replaced = table.vacate(slot).meeting
             engine.sessionOpened(request.kind)
-            let consumer = Task<OpenedMeeting, Never>(priority: .utility) {
+            // Weak: a dropped connection releases the responder, whose deinit closes every session (D8).
+            let consumer = Task<OpenedMeeting, Never>(priority: .utility) { [weak self] in
                 await engine.startLoadsIfNeeded()
                 let opened = await engine.beginMeetingSession(request)
                 switch opened {
@@ -198,6 +199,9 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                         }
                     }
                 case .failure(let error):
+                    // A session that never opened releases its slot and its P3 claim before the app hears (D8), even
+                    // if the app never cancels it; the calls already queued still get the failure.
+                    self?.cancelSession(sessionID: request.sessionID.uuidString)
                     Self.send(SessionStartOutcome.failed(error), to: reply)
                     for await operation in operations {
                         guard case .audio(_, let reply?) = operation else { continue }

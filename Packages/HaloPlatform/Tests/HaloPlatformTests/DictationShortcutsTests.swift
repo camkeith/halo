@@ -30,10 +30,11 @@ struct DictationShortcutsTests {
     @Test func defaultsAreTheGlobalChords() {
         let controlShiftSpace = SessionHotkey(
             keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
+        let optionCommandR = SessionHotkey(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
         #expect(
             DictationShortcuts.defaultChords == [
                 .pauseDictation: controlShiftSpace, .pasteLastTranscript: Self.controlCommandV,
-                .copyLastTranscript: Self.controlCommandC,
+                .copyLastTranscript: Self.controlCommandC, .recordMeeting: optionCommandR,
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
     }

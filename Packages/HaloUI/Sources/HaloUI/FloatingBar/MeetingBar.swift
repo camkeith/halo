@@ -43,6 +43,8 @@ public enum MeetingStopReason: String, Sendable, Equatable {
     case silence
     case sleep
     case diskFull
+    /// The encrypted journal stopped taking audio (add-meeting-capture D6).
+    case saveFailed
 }
 
 /// A button on a meeting notice.
@@ -92,6 +94,7 @@ public enum MeetingNotice: Sendable, Equatable {
                 nobodySpoke ? "Recording stopped: no one spoke." : "Recording stopped: 15 minutes without speech."
             case .sleep: "Recording stopped: your Mac went to sleep."
             case .diskFull: "Recording stopped: your Mac is almost out of space."
+            case .saveFailed: "Recording stopped: Halo couldn't save the audio."
             case .owner: "Recording stopped."
             }
         case .othersSilent:
@@ -116,7 +119,7 @@ public enum MeetingNotice: Sendable, Equatable {
         case .offer: [.record, .notNow]
         case .stopped(let reason, let nobodySpoke):
             switch reason {
-            case .diskFull: [.open]
+            case .diskFull, .saveFailed: [.open]
             case .silence where nobodySpoke: [.resume, .delete]
             case .owner: []
             default: [.resume]
@@ -139,8 +142,8 @@ public enum MeetingNotice: Sendable, Equatable {
         switch self {
         case .offer, .consentReminder, .recovered, .presentingHint: .info
         case .stopped(.diskFull, _), .othersUnavailable, .diskLow: .attention
+        case .stopped(.saveFailed, _), .othersSilent, .diskTooLow: .problem
         case .stopped: .info
-        case .othersSilent, .diskTooLow: .problem
         }
     }
 

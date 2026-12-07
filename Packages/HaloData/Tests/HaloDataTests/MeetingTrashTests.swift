@@ -84,6 +84,33 @@ import Testing
         #expect(try await store.meeting(id: id)?.recordings.map(\.frameCount) == [2])
     }
 
+    /// The library's Trash lists a trashed meeting beside notes; Restore gives Undo its change set; Empty Trash
+    /// purges it (add-meeting-capture task 10.6).
+    @Test func trashListsMeetingsAndEmptyTrashPurgesThem() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let named = try await finishedMeeting(store, at: Date(), title: "Vendor call")
+        let untitled = try await finishedMeeting(store, at: Date(), title: nil)
+        try await store.trashMeeting(id: named, at: Date())
+        try await store.trashMeeting(id: untitled, at: Date())
+        let rows = try await store.trashRows()
+        #expect(Set(rows.map(\.id)) == [named, untitled])
+        #expect(rows.allSatisfy { $0.kind == .meeting })
+        #expect(rows.first { $0.id == untitled }?.title == "Meeting")
+        #expect(rows.first { $0.id == named }?.title == "Vendor call")
+
+        let changeSet = try await store.restoreMeeting(id: named, at: Date())
+        #expect(!changeSet.isEmpty)
+        #expect(try await store.trashRows().map(\.id) == [untitled])
+
+        try await store.emptyTrash()
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.meeting(id: untitled) == nil)
+        #expect(try await store.meeting(id: named) != nil)
+    }
+
     @Test func deleteNowAndTheThirtyDayPurgeRemoveEverything() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

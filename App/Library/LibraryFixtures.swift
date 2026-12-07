@@ -6,7 +6,8 @@
 
     /// Fixed library states for whole-window snapshots and hosted tests (add-library-views D15): a fixed instant,
     /// time zone and locale, 30 items across three kinds with distinct dictation text, two nested folders, a
-    /// three-level tag tree, four trashed notes and two trashed meetings. Windows built from it show this data only, never the user's.
+    /// three-level tag tree, four trashed notes and two trashed meetings. Windows built from it show this data only,
+    /// never the user's.
     enum LibraryFixtures {
         /// 2026-12-04T15:00:00Z: Friday 4 December, 7:00 in Los Angeles.
         static let now = Date(timeIntervalSince1970: 1_796_396_400)
@@ -84,7 +85,8 @@
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot,
-                trash: registry.shipped.contains(.trash) ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
+                trash: registry.shipped.contains(.trash)
+                    ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
                 destination: destination, modes: [destination.section: mode], calendarPeriod: period,
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,

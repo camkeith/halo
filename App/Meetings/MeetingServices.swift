@@ -152,6 +152,8 @@ actor LiveCaptions: MeetingCaptioner {
             tracks[track]?.session = id
             if track == .me, gate { await speech.setMeetingGate(sessionID: id, on: true) }
         } catch {
+            // The service releases a session that failed to open; the cancel also covers a dropped reply (D8).
+            await speech.cancelSession(sessionID: id)
             tracks[track]?.unavailable = true
         }
     }

@@ -188,7 +188,8 @@ import Testing
 
     @Test func subtitleCountsShownItems() {
         var state = state(.shipping)
-        #expect(state.subtitle == "2 dictations")
+        // Home shows meetings and dictations, so it counts items.
+        #expect(state.subtitle == "2 items")
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
         #expect(self.state().subtitle == "4 items")
@@ -242,7 +243,7 @@ import Testing
         var state = state(.shipping)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.subtitle == "1 dictation")
+        #expect(state.subtitle == "1 item")
         state.select(.section(.dictations))
         #expect(state.availableModes == [.timeline, .list])
         #expect(

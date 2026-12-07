@@ -9,7 +9,7 @@ import Testing
 @testable import Halo
 
 /// The first meeting use window (add-meeting-capture D14) over the coordinator's fakes: consent first, then the
-/// Meeting audio row driven by a fake probe, the Calendar row and Settings' Set Up Meetings....
+/// Meeting audio row driven by a fake probe, the Calendar row and Settings' Set Up Meetings….
 @MainActor @Suite struct MeetingAudioStepTests {
     /// A probe whose answer the test switches.
     final class SwitchProbe: TapProbeRunner {
@@ -84,6 +84,27 @@ import Testing
         #expect(rig.firstUses == 1)
         #expect(rig.coordinator.currentMeetingID != nil)
         await stop(rig)
+    }
+
+    /// Spec "Decline consent": Don't Record (or Escape) closes the window and nothing records.
+    @Test func dontRecordClosesTheWindowAndRecordsNothing() async throws {
+        let rig = try await MeetingRig(consentShown: false, probe: nil)
+        defer { rig.remove() }
+        await rig.coordinator.toggle()
+        let step = model(rig, mode: .firstUse, probe: SwitchProbe(), clock: TestClock())
+        #expect(step.state.declineButtonTitle == "Don't Record")
+        step.decline()
+        #expect(step.finished)
+        // The window's close runs `closed()`.
+        step.closed()
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.mics.isEmpty)
+        #expect(!rig.settings.consentShown)
+        // A later start asks again.
+        await rig.coordinator.toggle()
+        #expect(rig.firstUses == 2)
+        let setUp = model(rig, mode: .setUp, probe: SwitchProbe(), clock: TestClock())
+        #expect(setUp.state.declineButtonTitle == nil)
     }
 
     /// Spec "Grant lands later" and "Granted".

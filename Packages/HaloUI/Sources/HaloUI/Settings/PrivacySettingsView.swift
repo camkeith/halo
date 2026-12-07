@@ -122,7 +122,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteMeetingAudioTitle = "Delete All Meeting Audio…"
     public static let deleteMeetingAudioConfirmTitle = "Delete All Meeting Audio"
     public static let deleteMeetingAudioConfirm =
-        "Delete the audio of every meeting from this Mac? Transcripts stay. This can't be undone."
+        "Delete the audio of every finished meeting from this Mac? Transcripts stay. This can't be undone."
     public static let deleteMeetingAudioFailed = "Couldn't delete the meeting audio. It is still on this Mac."
 
     /// Keep meeting audio, shortest to longest. Ids are `MeetingAudioRetention`'s raw values.

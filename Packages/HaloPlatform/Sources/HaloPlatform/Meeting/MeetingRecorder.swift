@@ -31,6 +31,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     case othersUnavailable
     /// The zeros rule fired and the self-probe read only zeros (D3): Meeting audio is not granted.
     case othersSilent
+    /// The track's journal could not open or take a second (D6): its audio is no longer saved. Reported once per
+    /// track; the owner stops the meeting.
+    case journalFailed(MeetingTrack)
 }
 
 /// Records one meeting (add-meeting-capture D2 to D4): the Me track from a `MeetingMicSource`, the Others track from
@@ -106,6 +109,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private var zeros = ZerosSignal()
     @ObservationIgnored private var meSpeech = false
     @ObservationIgnored private var started = false
+    /// An Others source given while paused: it starts at `resume()`, never while the microphone is stopped.
+    @ObservationIgnored private var othersAtResume = false
     @ObservationIgnored private var stopped = false
 
     /// A recorder for one meeting; `system` is nil in person and until Meeting audio is allowed.
@@ -120,6 +125,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// True between `pause()` and `resume()`.
     public var isPaused: Bool { pausedAt != nil }
+
+    /// Chunks whose overlap with the track's position was clock skew rather than jitter (D4).
+    public var skewCount: Int { timeline.skewCount }
 
     /// Milliseconds written to the journal so far (both tracks have this length).
     public var recordedMilliseconds: Int { timeline.takenThrough / 16 }
@@ -168,13 +176,21 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         for gap in timeline.padAll(to: index, reason: .paused) where journals(gap.track) {
             onEvent?(.gap(gap))
         }
+        if othersAtResume, let system {
+            othersAtResume = false
+            startSystem(system)
+        }
     }
 
-    /// Starts the Others track from `source` now (Meeting audio allowed, or In person turned off). The first start
-    /// opens its journal at the current second, with an `othersUnavailable` gap before it.
+    /// Starts the Others track from `source` now (Meeting audio allowed, or In person turned off), or at `resume()`
+    /// while paused. The first start opens its journal at that second, with an `othersUnavailable` gap before it.
     public func startOthers(_ source: any SystemAudioSource) {
         guard started, !stopped, !othersRecording else { return }
         system = source
+        guard pausedAt == nil else {
+            othersAtResume = true
+            return
+        }
         startSystem(source)
     }
 
@@ -280,8 +296,6 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         switch event {
         case .rebuilt(let reason):
             othersReason = reason == .stalled ? .stall : .rebuild
-        case .stalled:
-            othersReason = .stall
         case .unavailable:
             guard othersRecording else { return }
             system?.stop()
@@ -374,12 +388,14 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let captioner = dependencies.captioner
         let task = Task { [weak self] in
             var journaling = (try? await sink.begin(track, at: index)) != nil
+            if !journaling { self?.onEvent?(.journalFailed(track)) }
             for await (samples, start) in stream {
                 if journaling {
                     do {
                         try await sink.append(samples, to: track)
                     } catch {
                         journaling = false
+                        self?.onEvent?(.journalFailed(track))
                     }
                 }
                 if let update = await captioner.update(track, samples: samples, at: start) {

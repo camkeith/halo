@@ -1,7 +1,8 @@
 import Foundation
 import HaloCore
-import HaloSpeechEngine
 import Testing
+
+@testable import HaloSpeechEngine
 
 /// The responder behind a real in-process `NSXPCConnection`, with fake engines (add-speech-service D2, D12).
 @Suite(.timeLimit(.minutes(1))) struct SpeechServiceResponderTests {
@@ -20,6 +21,7 @@ import Testing
     let apple = FakeAppleBackend(languages: [.ja])
     let cleanupModel = FakeCleanupModel(
         reply: CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
+    let engine: SpeechEngine
     let responder: SpeechServiceResponder
     let delegate: ServiceListenerDelegate
     let listener: NSXPCListener
@@ -29,7 +31,7 @@ import Testing
         store = try FakeStore()
         try store.install(.ultra)
         loader = FakeLoader(runners: [.ultra: runner])
-        let engine = SpeechEngine(
+        engine = SpeechEngine(
             loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {})
         responder = SpeechServiceResponder(
             ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine, cleanup: cleanupModel)
@@ -294,6 +296,25 @@ import Testing
             try await client.beginSession(
                 SpeechSessionRequest(sessionID: UUID(), language: .zh, kind: .meetingLive, track: .me))
         }
+    }
+
+    @Test func aFailedLiveBeginReleasesThePostClassWithoutACancel() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let failed = UUID()
+        await #expect(throws: SpeechServiceError.noEngine(.zh)) {
+            try await client.beginSession(
+                SpeechSessionRequest(sessionID: failed, language: .zh, kind: .meetingLive, track: .me))
+        }
+        #expect(engine.blockingSessions == 0)
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.appendAudioForUpdate(sessionID: failed, samples: [0])
+        }
+        // The app never cancels the failed session; a post pass still runs.
+        let repass = try await beginMeeting(.meetingRepass, .others)
+        await client.appendAudio(sessionID: repass, samples: [Float](repeating: 0.5, count: 16_000))
+        _ = try await client.finishMeetingSession(sessionID: repass, kind: .meetingRepass)
+        #expect(runner.calls.withLock { $0.wordJobs } == [.meetingRepass])
     }
 
     @Test func meetingCallsOnAnUnknownSessionAreNotFound() async throws {

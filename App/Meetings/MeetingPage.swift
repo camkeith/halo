@@ -169,7 +169,7 @@ extension LocalStore: MeetingPageStore {}
         }
     }
 
-    /// Delete Meeting...: Trash, the audio shredded at once (D6); the page's host closes.
+    /// Delete Meeting…: Trash, the audio shredded at once (D6); the page's host closes.
     func delete() async {
         context.coordinator?.postPass.cancel(id)
         do {

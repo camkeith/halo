@@ -311,6 +311,8 @@ public enum FloatingBarFrame {
     public static let narrowWidth: CGFloat = 112
     public static let labeledWidth: CGFloat = 236
     public static let noticeSize = CGSize(width: 320, height: 56)
+    /// Meeting notices are wider, so each one's text fits two lines beside its buttons (`MeetingNoticeFitTests`).
+    public static let meetingNoticeSize = CGSize(width: 360, height: 56)
     /// Meeting recording and paused (DESIGN.md states table).
     public static let meetingSize = CGSize(width: 300, height: 36)
     public static let edgeMargin = HaloTokens.Spacing.md
@@ -325,6 +327,8 @@ public enum FloatingBarFrame {
             CGSize(width: labeled ? labeledWidth : narrowWidth, height: barHeight)
         case .paused:
             CGSize(width: labeledWidth, height: barHeight)
+        case .notice(.meeting):
+            meetingNoticeSize
         case .notice:
             noticeSize
         case .meeting:

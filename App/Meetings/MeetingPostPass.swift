@@ -44,8 +44,9 @@ import Observation
         return await withCheckedContinuation { waiters[id, default: []].append($0) }
     }
 
-    /// Drops a queued pass (the meeting resumed recording).
+    /// Drops a queued pass and stops a running one (the meeting resumed recording, or was deleted).
     func cancel(_ id: String) {
+        if running == id { task?.cancel() }
         guard queue.contains(id) else { return }
         queue.removeAll { $0 == id }
         resumeWaiters(id, written: false)
@@ -72,7 +73,8 @@ import Observation
 
     /// Runs the pass for one meeting; true when its final transcript was written and it is `done`.
     private func run(_ id: String) async -> Bool {
-        guard let record = try? await store.meeting(id: id), !Self.isJournaling(record.state) else { return false }
+        guard let record = try? await store.meeting(id: id), !Self.isJournaling(record.state), record.trashedAt == nil
+        else { return false }
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
         let tracks: [MeetingTrack: [Float]]
         do {
@@ -98,6 +100,10 @@ import Observation
                 _ = try await speech.beginSession(request)
                 var offset = 0
                 while offset < samples.count {
+                    if Task.isCancelled {
+                        await speech.cancelSession(sessionID: sessionID)
+                        return false
+                    }
                     let end = min(samples.count, offset + 16_000)
                     if let reference {
                         await speech.appendMeetingReference(
@@ -117,8 +123,11 @@ import Observation
                 await fail(id, stoppedMs: 0, code: "connection")
                 return false
             }
-            // Resume reopened the meeting while this track decoded: its next stop queues a new pass.
-            guard let now = try? await store.meeting(id: id), !Self.isJournaling(now.state) else { return false }
+            // Resume reopened the meeting while this track decoded (its next stop queues a new pass), or it was
+            // deleted.
+            guard !Task.isCancelled, let now = try? await store.meeting(id: id), !Self.isJournaling(now.state),
+                now.trashedAt == nil
+            else { return false }
             let drafts = transcript.segments.map {
                 MeetingSegmentDraft(
                     startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)

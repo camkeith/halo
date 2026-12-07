@@ -272,16 +272,15 @@ public final class CoreAudioProcessWatcher: AudioProcessWatcher, Sendable {
         state.withLock { $0.onChange }?()
     }
 
-    /// Adds listeners to new process objects and drops those of objects that are gone.
+    /// Adds listeners to new process objects and forgets those of objects that are gone. A gone object's listeners
+    /// went with it: removing them would only make Core Audio log an unknown object at every process exit.
     private func syncObjects() {
         let current = Set(CoreAudioProcessList.objectIDs())
-        let (added, removed) = state.withLock { state -> ([AudioObjectID], [(AudioObjectID, Listener)]) in
-            guard state.system != nil else { return ([], []) }
-            let gone = state.objects.filter { !current.contains($0.key) }
-            for object in gone.keys { state.objects[object] = nil }
-            return (current.filter { state.objects[$0] == nil }, gone.map { ($0.key, $0.value) })
+        let added = state.withLock { state -> [AudioObjectID] in
+            guard state.system != nil else { return [] }
+            state.objects = state.objects.filter { current.contains($0.key) }
+            return current.filter { state.objects[$0] == nil }
         }
-        for (object, block) in removed { Self.remove(block, from: object, queue: queue) }
         for object in added {
             let block: Listener = { [weak self] _, _ in self?.notify() }
             var registered = false

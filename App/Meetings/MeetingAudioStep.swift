@@ -57,6 +57,7 @@ import SwiftUI
     var actions: MeetingAudioStepActions {
         MeetingAudioStepActions(
             primary: { [weak self] in Task { await self?.primary() } },
+            decline: { [weak self] in self?.decline() },
             perform: { [weak self] button in Task { await self?.perform(button) } },
             download: { [weak self] id in self?.dependencies.download(id) })
     }
@@ -72,6 +73,11 @@ import SwiftUI
         continued = true
         if audio == .notGranted { startProbing() }
         await dependencies.coordinator?.consentContinued()
+    }
+
+    /// Don't Record: the window closes, and `closed()` cancels the waiting start, so nothing records.
+    func decline() {
+        finished = true
     }
 
     func perform(_ button: MeetingSetupButton) async {

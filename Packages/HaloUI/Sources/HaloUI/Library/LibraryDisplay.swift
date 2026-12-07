@@ -272,7 +272,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
             return dictations(keyName: keyName)
         case .meetings:
             return EmptyStateCopy(
-                title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.",
+                title: "Your next call lands here",
+                sentence: "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.",
                 action: .recordMeeting)
         case .notes:
             return EmptyStateCopy(
