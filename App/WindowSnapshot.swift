@@ -120,6 +120,8 @@
             ("settings-models", { S.modelsWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
+            ("settings-privacy-history", { S.privacyHistoryWindow() }),
+            ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
             (
                 "legal-privacy",
@@ -134,6 +136,27 @@
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
+            ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
+            ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("dictations-empty", { D.window(.empty) }),
+            ("dictations-history-off", { D.window(.historyOff) }),
+            ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
+            ("dictations-locked", { D.window(.locked) }),
+            ("dictations-loading", { D.window(.loading) }),
+            ("dictations-list", { D.window(.list) }),
+            ("dictations-detail", { D.window(.detail) }),
+            ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
+            ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
+            ("dictations-playing", { D.window(.playing) }),
+            ("dictations-recovered", { D.window(.recovered) }),
+            ("dictations-untranscribed", { D.window(.untranscribed) }),
+            ("dictations-audio-expired", { D.window(.audioExpired) }),
+            ("dictations-audio-unreadable", { D.window(.audioUnreadable) }),
+            ("dictations-retrying", { D.window(.retrying) }),
+            ("dictations-retry-failed", { D.window(.retryFailed) }),
+            ("dictations-no-matches", { D.window(.noMatches) }),
+            ("dictations-search-failed", { D.window(.searchFailed) }),
+            ("main-window-home-dictations", { D.homeWindow() }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -143,6 +166,7 @@
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
+        private typealias D = DictationsFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder

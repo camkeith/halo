@@ -85,14 +85,20 @@
 
         /// The main window showing `state`; `focusSearch` opens the toolbar search field once it appears. A query
         /// is typed once the window shows, in the appearance the snapshot gives it, as a person types it.
-        @MainActor static func window(_ state: LibraryWindowState, focusSearch: Bool = false) -> NSWindow {
-            guard focusSearch || state.isSearching else { return MainWindowController.makeWindow(state: state) }
+        /// `ownerView` supplies fixed owner views (`LibraryOwnerViews.fixed`).
+        @MainActor static func window(
+            _ state: LibraryWindowState, focusSearch: Bool = false,
+            ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
+        ) -> NSWindow {
+            guard focusSearch || state.isSearching else {
+                return MainWindowController.makeWindow(state: state, ownerView: ownerView)
+            }
             var first = state
             first.lens.query = ""
             first.search = nil
             var shown = state
             if focusSearch { shown.focusSearchRequest += 1 }
-            return MainWindowController.makeWindow(state: first, then: shown)
+            return MainWindowController.makeWindow(state: first, then: shown, ownerView: ownerView)
         }
 
         /// What users get in this build, on `destination` in `mode`.

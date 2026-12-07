@@ -2,9 +2,103 @@ import HaloUI
 import SwiftUI
 
 /// The main window's owner seam (design.md D3, D18): another change returns its view for an item or a section root
-/// here, so HaloUI never imports its types. Nil keeps the built-in view. Nothing in this change owns one.
+/// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
+/// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
-    static func make() -> @MainActor (LibraryItemRef) -> AnyView? {
-        { _ in nil }
+    /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
+    /// view.
+    static func make(library: LibraryWindowModel, dictations: DictationsModel?)
+        -> @MainActor (LibraryItemRef) -> AnyView?
+    {
+        guard let dictations else { return { _ in nil } }
+        let actions = actions(library: library, dictations: dictations)
+        let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
+        return { ref in
+            switch ref {
+            case .section(.dictations):
+                AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
+            case .item(.dictation, let id):
+                AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+            default:
+                nil
+            }
+        }
+    }
+
+    /// Fixed owners for snapshot entries and tests: `state` drawn with no-op actions, never a store.
+    static func fixed(_ state: DictationsViewState) -> @MainActor (LibraryItemRef) -> AnyView? {
+        { ref in
+            switch ref {
+            case .section(.dictations):
+                AnyView(DictationListView(state: state, actions: DictationsActions(), focusSearch: {}))
+            case .item(.dictation, let id):
+                AnyView(DictationDetailColumn(detail: state.detail?.id == id ? state.detail : nil))
+            default:
+                nil
+            }
+        }
+    }
+
+    /// The model's actions, with Open pushing the detail, Clear Search clearing the window's query (the list reads
+    /// it from the Lens) and a successful Delete popping the deleted dictation's detail.
+    private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
+        var actions = dictations.actions
+        actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
+        actions.search = { [weak library] text in library?.state.lens.query = text }
+        actions.delete = { [weak library, weak dictations] id in
+            Task {
+                guard let dictations else { return }
+                await dictations.delete(id: id)
+                guard !dictations.summaries.contains(where: { $0.id == id }) else { return }
+                library?.state.path.removeAll { $0 == .item(.dictation, id) }
+            }
+        }
+        return actions
+    }
+}
+
+/// The Dictations section root over the live model. The window's toolbar field is its search field: the query comes
+/// from the Lens, and ⌘F in the list focuses that field.
+private struct DictationsSectionRoot: View {
+    let model: DictationsModel
+    let actions: DictationsActions
+    let focusSearch: @MainActor () -> Void
+    @Environment(\.libraryLens) private var lens
+
+    var body: some View {
+        DictationListView(state: model.state, actions: actions, focusSearch: focusSearch)
+            .task(id: lens.query) { await model.search(lens.query) }
+    }
+}
+
+/// One dictation's detail, pushed over the list. It selects its dictation in the model, so the list keeps the
+/// selection on Back.
+private struct DictationItemRoot: View {
+    let model: DictationsModel
+    let id: String
+    let actions: DictationsActions
+
+    var body: some View {
+        let detail = model.state.detail
+        DictationDetailColumn(detail: detail?.id == id ? detail : nil, actions: actions)
+            .task(id: id) { await model.select(id: id) }
+    }
+}
+
+/// The detail, or the ground in its own scroll view while it loads (fix-main-window-chrome D3).
+struct DictationDetailColumn: View {
+    let detail: DictationDetailState?
+    var actions = DictationsActions()
+
+    var body: some View {
+        Group {
+            if let detail {
+                DictationDetailView(state: detail, actions: actions)
+                    .ignoresSafeArea()
+            } else {
+                DictationNoSelectionView()
+            }
+        }
+        .navigationTitle(ItemKind.dictation.title)
     }
 }

@@ -33,6 +33,11 @@ final class LibraryWindowModel {
         var openSettings: @MainActor (String?) -> Void = { _ in }
         var showDiagnostics: @MainActor () -> Void = {}
         var copyLastTranscript: @MainActor () -> Void = {}
+        /// Showing Dictations by any path, the sidebar included (add-dictation-history D4: the one rule that clears
+        /// the recovered flag).
+        var dictationsShown: @MainActor () -> Void = {}
+        /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
+        var storeReopened: @MainActor () -> Void = {}
     }
 
     /// How long a copied row's time shows the checkmark before it fades back (each fade takes `quick`, D3).
@@ -98,6 +103,7 @@ final class LibraryWindowModel {
             do {
                 try await store.open()
                 storeIsOpen = true
+                host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
                 state.load = .unavailable
@@ -170,6 +176,17 @@ final class LibraryWindowModel {
             runSearch()
         }
         if old.path != state.path { loadTexts() }
+        if old.destination != state.destination, state.destination == .section(.dictations) {
+            host.dictationsShown()
+        }
+    }
+
+    /// Shows Dictations, opening `id`'s detail when given: the status item, the bar's Open and the island's
+    /// (add-dictation-history D4, D10).
+    func showDictations(selecting id: String?) {
+        if state.destination == .section(.dictations) { host.dictationsShown() }
+        state.select(.section(.dictations))
+        if let id { state.open(.item(.dictation, id)) }
     }
 
     // MARK: Inputs from the App (D2, D10, D20)

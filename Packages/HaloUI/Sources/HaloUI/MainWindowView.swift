@@ -167,8 +167,8 @@ public struct MainWindowView: View {
     }
 }
 
-/// The stack's root: search results while a query is active, an owner's section root, Trash, or the collection in
-/// its mode with the load, empty and filtered-empty states (D3, D9, D20).
+/// The stack's root: an owner's section root (which searches itself), search results while a query is active,
+/// Trash, or the collection in its mode with the load, empty and filtered-empty states (D3, D9, D20).
 private struct LibraryDetailRoot: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
@@ -182,7 +182,7 @@ private struct LibraryDetailRoot: View {
         let owned = ownedRoot
         content(owned: owned)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if searchPresented && !state.isSearching && !state.searchHints.isEmpty {
+                if owned == nil && searchPresented && !state.isSearching && !state.searchHints.isEmpty {
                     SearchHintRow(hints: state.searchHints)
                 }
             }
@@ -226,16 +226,17 @@ private struct LibraryDetailRoot: View {
     }
 
     @ViewBuilder private func content(owned: AnyView?) -> some View {
-        if state.isSearching {
+        if let owned {
+            // An owner's section root reads the query from the Lens and searches itself (D3, D18).
+            owned
+        } else if state.isSearching {
             if let search = state.search {
                 SearchResultsView(
                     state: $state, results: search, actions: actions, canOpen: canOpen,
-                    asTimeline: owned == nil && state.mode == .timeline)
+                    asTimeline: state.mode == .timeline)
             } else {
                 Ground()
             }
-        } else if let owned {
-            owned
         } else if state.destination == .section(.trash) {
             TrashView(state: $state, actions: actions)
         } else {

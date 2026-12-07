@@ -6,18 +6,24 @@ import SwiftUI
 /// The main window: SwiftUI content in an AppKit-owned window (design.md D4). As the window's delegate it answers the
 /// library's menu commands while the window is in the responder chain, with its own model and its own window's
 /// first responder (add-library-views D14), and it returns focus to where it was when the palette closes (D10).
+/// With a Dictations model, `add-dictation-history`'s list is the Dictations section root and its detail is the
+/// pushed dictation item (D18, `LibraryOwnerViews`).
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation {
     let window: NSWindow
     let model: LibraryWindowModel
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
+    private let dictations: DictationsModel?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel) {
+    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
         self.model = model
+        self.dictations = dictations
         let window = Self.makeHosting(
-            MainWindowHost(model: model, actions: model.makeActions(), ownerView: LibraryOwnerViews.make()))
+            MainWindowHost(
+                model: model, actions: model.makeActions(),
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
@@ -25,6 +31,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         super.init()
         window.delegate = self
         model.undoManager = { [weak window] in window?.undoManager }
+        // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
+        dictations?.undoManager = window.undoManager
         observeOverlay()
     }
 
@@ -32,10 +40,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// and tests use it directly, so they never open the real library (fix-main-window-chrome D4); the default is
     /// the empty shipping state. `then` replaces `state` once the window appears, so a change that needs a shown
     /// window (focusing the toolbar search field, a query drawn in the window's own appearance) happens there.
-    static func makeWindow(state: LibraryWindowState = LibraryWindowState(), then: LibraryWindowState? = nil)
-        -> NSWindow
-    {
-        makeHosting(FixedWindowHost(initial: state, then: then))
+    /// `ownerView` supplies fixed owner views (`LibraryOwnerViews.fixed`).
+    static func makeWindow(
+        state: LibraryWindowState = LibraryWindowState(), then: LibraryWindowState? = nil,
+        ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
+    ) -> NSWindow {
+        makeHosting(FixedWindowHost(initial: state, then: then, ownerView: ownerView))
     }
 
     func show() {
@@ -92,6 +102,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
+    }
+
+    /// Playback stops when the window closes (add-dictation-history D8).
+    func windowWillClose(_ notification: Notification) {
+        dictations?.stopPlayback()
     }
 
     // MARK: Focus around the overlay (D10)
@@ -161,9 +176,10 @@ private struct MainWindowHost: View {
 private struct FixedWindowHost: View {
     @State var initial: LibraryWindowState
     let then: LibraryWindowState?
+    let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        MainWindowView(state: $initial)
+        MainWindowView(state: $initial, ownerView: ownerView)
             .task { if let then { initial = then } }
     }
 }

@@ -108,7 +108,7 @@ The detail column SHALL be a navigation stack whose root is the selected section
 
 ### Requirement: Owner views
 
-The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection; while it does, the view-mode picker and the Lens bar SHALL be hidden, the toolbar search field SHALL stay, and an active query SHALL show the shared search results.
+The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection, with no view-mode picker or Lens bar; the toolbar search field SHALL stay, and the root SHALL search with its query itself.
 
 #### Scenario: Owner item view wins
 - **WHEN** the App returns its own view for a dictation item
@@ -116,7 +116,7 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 #### Scenario: Owner section root
 - **WHEN** the App returns a view for the Dictations section root
-- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field shows the search results
+- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field filters that root, which stays on screen
 
 ### Requirement: Read-only dictation view
 

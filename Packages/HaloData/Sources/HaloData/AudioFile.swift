@@ -6,7 +6,9 @@ import HaloCore
 enum AudioFile {
     static let samplesPerFrame = SpeechAudioFormat.sampleRate
     private static let magic = Data("HALOAF01".utf8)
-    private static let headerLength = 40
+    static let headerLength = 40
+    /// Frame header (index, plain count, cipher count) plus the GCM tag.
+    static let frameOverhead = 12 + 16
 
     static func validateRelativePath(_ relative: String) throws {
         if relative.isEmpty || relative.hasPrefix("/") || relative.contains("\\") {
@@ -55,15 +57,7 @@ enum AudioFile {
 
     static func readSamples(from url: URL, fileKey: SymmetricKey) throws -> [Float] {
         let file = try Data(contentsOf: url)
-        guard file.count >= headerLength, file.prefix(8) == magic else { throw StoreError.invalidAudio }
-        let version = readUInt16(file, at: 8)
-        let length = readUInt16(file, at: 10)
-        guard version == 1, length == headerLength else { throw StoreError.invalidAudio }
-        let recordingID = file.subdata(in: 12..<28)
-        guard readUInt32(file, at: 28) == UInt32(SpeechAudioFormat.sampleRate) else { throw StoreError.invalidAudio }
-        guard readUInt16(file, at: 32) == 1, readUInt16(file, at: 34) == 1 else { throw StoreError.invalidAudio }
-        let noncePrefix = file.subdata(in: 36..<40)
-        let uuid = uuidFromBytes(recordingID)
+        let (uuid, noncePrefix) = try parseHeader(file)
         var offset = headerLength
         var samples: [Float] = []
         var expected: UInt32 = 0
@@ -101,11 +95,91 @@ enum AudioFile {
         return samples
     }
 
+    /// Bytes on disk for one frame of `samples` samples.
+    static func frameLength(samples: Int) -> Int {
+        frameOverhead + samples * MemoryLayout<Float>.size
+    }
+
+    /// Reads every complete frame of a file that may end mid-write. Reading stops at the first frame whose header,
+    /// length or tag fails. That is a torn tail (`tornTail`) unless a later frame authenticates where the journal
+    /// would have written it, which is corruption (`corrupt`). The journal forces only every 10th frame to the disk,
+    /// so after a power loss the tail can be several zero-filled or stale frames long. Every frame before the last
+    /// holds a full second, so frame `k` after the failed one starts `k` full frames later. `validLength` is the
+    /// header plus the frames returned.
+    static func readCompleteFrames(from url: URL, fileKey: SymmetricKey) throws -> (
+        samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool
+    ) {
+        let file = try Data(contentsOf: url)
+        let (uuid, noncePrefix) = try parseHeader(file)
+        var offset = headerLength
+        var samples: [Float] = []
+        var expected: UInt32 = 0
+        func open(at offset: Int, index: UInt32) -> (plain: Data, end: Int)? {
+            openFrame(file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey)
+        }
+        while offset < file.count {
+            guard let frame = open(at: offset, index: expected),
+                let decoded = try? SpeechAudioFormat.samples(from: frame.plain)
+            else {
+                let full = frameLength(samples: samplesPerFrame)
+                var later = offset + full
+                var index = expected + 1
+                while later + 12 <= file.count {
+                    if open(at: later, index: index) != nil { return (samples, offset, false, true) }
+                    later += full
+                    index += 1
+                }
+                return (samples, offset, true, false)
+            }
+            samples.append(contentsOf: decoded)
+            offset = frame.end
+            expected += 1
+        }
+        return (samples, offset, false, false)
+    }
+
+    /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.
+    private static func openFrame(
+        _ file: Data, at offset: Int, index: UInt32, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey
+    ) -> (plain: Data, end: Int)? {
+        guard file.count - offset >= 12 else { return nil }
+        let plainCount = Int(readUInt32(file, at: offset + 4))
+        let cipherCount = Int(readUInt32(file, at: offset + 8))
+        guard readUInt32(file, at: offset) == index, plainCount > 0, plainCount.isMultiple(of: 4),
+            plainCount <= samplesPerFrame * 4, cipherCount == plainCount + 16
+        else { return nil }
+        let end = offset + 12 + cipherCount
+        guard end <= file.count else { return nil }
+        let payload = file.subdata(in: (offset + 12)..<end)
+        guard
+            let box = try? AES.GCM.SealedBox(
+                nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
+                ciphertext: payload.prefix(payload.count - 16),
+                tag: payload.suffix(16)
+            ),
+            let plain = try? AES.GCM.open(
+                box, using: fileKey, authenticating: aad(recordingID: recordingID, index: index)),
+            plain.count == plainCount
+        else { return nil }
+        return (plain, end)
+    }
+
     static func synchronize(_ handle: FileHandle, frameNumber: Int) throws {
         try handle.synchronize()
         if frameNumber.isMultiple(of: 10) {
             _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
         }
+    }
+
+    private static func parseHeader(_ file: Data) throws -> (recordingID: UUID, noncePrefix: Data) {
+        guard file.count >= headerLength, file.prefix(8) == magic else { throw StoreError.invalidAudio }
+        let version = readUInt16(file, at: 8)
+        let length = readUInt16(file, at: 10)
+        guard version == 1, length == headerLength else { throw StoreError.invalidAudio }
+        let recordingID = file.subdata(in: 12..<28)
+        guard readUInt32(file, at: 28) == UInt32(SpeechAudioFormat.sampleRate) else { throw StoreError.invalidAudio }
+        guard readUInt16(file, at: 32) == 1, readUInt16(file, at: 34) == 1 else { throw StoreError.invalidAudio }
+        return (uuidFromBytes(recordingID), file.subdata(in: 36..<40))
     }
 
     private static func aad(recordingID: UUID, index: UInt32) -> Data {

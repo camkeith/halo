@@ -6,6 +6,9 @@ public enum AneJobKind: Sendable {
     case dictationFinal
     /// Sliding-window hops while an always-on stretch is open (9 s hop keeps Ultra resident).
     case alwaysOnLive
+    /// A history retry or crash-recovery pass over stored audio (add-dictation-history D9): queued, never dropped,
+    /// after finals and always-on live, so a live dictation's final never waits behind more than the job running.
+    case historyPass
     /// Diarization and SoundAnalysis after an always-on stretch closes.
     case alwaysOnPost
     /// Prewarm and re-warm.
@@ -14,15 +17,16 @@ public enum AneJobKind: Sendable {
     var priority: TaskPriority {
         switch self {
         case .dictationFinal: .userInitiated
-        case .alwaysOnLive, .background: .utility
+        case .alwaysOnLive, .historyPass, .background: .utility
         case .alwaysOnPost: .background
         }
     }
 }
 
 /// The one place Halo submits Core ML work for the Parakeet models (D7). One job runs at a time; queued finals run
-/// before always-on live, then post and background, in arrival order within a class; a background job is dropped,
-/// never queued, when any job is running or queued or when its engine was used inside the residency window (D6).
+/// before always-on live, then history passes, then post and background, in arrival order within a class; a
+/// background job is dropped, never queued, when any job is running or queued or when its engine was used inside
+/// the residency window (D6).
 public actor AneScheduler {
     /// A use under 2 s ago counts as warm (D6). Not the ANE's 9 to 11 s memory release: in `HaloSpeech.xpc` the
     /// encoder took 37 ms 2 to 2.8 s after its last call and 60 ms 6.5 s after (task 9.3).
@@ -80,8 +84,8 @@ public actor AneScheduler {
         return true
     }
 
-    /// Records the engine's use and hands the slot to the first queued final, else always-on live, else the first
-    /// queued job.
+    /// Records the engine's use and hands the slot to the first queued final, else always-on live, else a history
+    /// pass, else the first queued job.
     private func jobEnded(engine: SpeechEngineID) {
         lastUses[engine] = now()
         guard !waiting.isEmpty else {
@@ -91,6 +95,7 @@ public actor AneScheduler {
         let index =
             waiting.firstIndex { $0.kind == .dictationFinal }
             ?? waiting.firstIndex { $0.kind == .alwaysOnLive }
+            ?? waiting.firstIndex { $0.kind == .historyPass }
             ?? 0
         waiting.remove(at: index).resume.resume()
     }

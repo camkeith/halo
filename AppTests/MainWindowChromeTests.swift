@@ -1,13 +1,16 @@
 import AppKit
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
 
-/// A main window state the chrome is checked in: the empty shipping window, and the fixture library (registry with
-/// Notes) in Home Timeline, Home List, Home Calendar Month and Trash (add-library-views D15, K2).
+/// A main window state the chrome is checked in: the empty shipping window, the fixture library (registry with
+/// Notes) in Home Timeline, Home List, Home Calendar Month and Trash (add-library-views D15, K2), and Dictations'
+/// owner views: the list as the section root, its no-match state, and a pushed detail (D18).
 enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
-    case empty, homeTimeline, homeList, homeCalendarMonth, trash
+    case empty, homeTimeline, homeList, homeCalendarMonth, trash, dictationsList, dictationsNoMatches
+    case dictationsDetail
 
     var testDescription: String { rawValue }
 
@@ -18,6 +21,26 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         case .homeList: LibraryFixtures.state(mode: .list)
         case .homeCalendarMonth: LibraryFixtures.state(mode: .calendar, period: .month)
         case .trash: LibraryFixtures.state(destination: .section(.trash), mode: .list)
+        case .dictationsList, .dictationsNoMatches, .dictationsDetail:
+            DictationsFixtures.windowState(sample)
+        }
+    }
+
+    /// The owner views the window hosts: Dictations' fixed list and detail, or none.
+    @MainActor var ownerView: @MainActor (LibraryItemRef) -> AnyView? {
+        switch self {
+        case .dictationsList, .dictationsNoMatches, .dictationsDetail:
+            LibraryOwnerViews.fixed(DictationsFixtures.state(sample))
+        case .empty, .homeTimeline, .homeList, .homeCalendarMonth, .trash:
+            { _ in nil }
+        }
+    }
+
+    private var sample: DictationsFixtures.Sample {
+        switch self {
+        case .dictationsNoMatches: .noMatches
+        case .dictationsDetail: .detail
+        default: .list
         }
     }
 
@@ -32,7 +55,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
 @Suite @MainActor struct MainWindowChromeTests {
     @Test(arguments: ChromeCase.allCases)
     func detailScrollViewSpansWindow(_ chrome: ChromeCase) async throws {
-        let window = MainWindowController.makeWindow(state: chrome.state)
+        let window = MainWindowController.makeWindow(state: chrome.state, ownerView: chrome.ownerView)
         defer { window.close() }
         window.orderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -79,7 +102,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
     )
     func toolbarRegionMatchesDetail(_ chrome: ChromeCase, appearance: String) async throws {
         let name: NSAppearance.Name = appearance == "dark" ? .darkAqua : .aqua
-        let window = MainWindowController.makeWindow(state: chrome.state)
+        let window = MainWindowController.makeWindow(state: chrome.state, ownerView: chrome.ownerView)
         defer { window.close() }
         window.appearance = NSAppearance(named: name)
         window.center()

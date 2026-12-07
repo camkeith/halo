@@ -6,13 +6,13 @@ Folders and nested tags for notes, written through the change journal with Undo,
 
 ## ADDED Requirements
 
-### Requirement: Schema v3-library-views is append-only
+### Requirement: Schema v4-library-views is append-only
 
-The store SHALL register migration `v3-library-views` after `v2`. The v1 and v2 migration files SHALL remain unchanged and their digests SHALL stay pinned. The new file's SHA-256 SHALL be pinned in the store and in the migration tests.
+The store SHALL register migration `v4-library-views` after `add-dictation-history`'s `v3`. The v1, v2 and v3 migration files SHALL remain unchanged and their digests SHALL stay pinned. The new file's SHA-256 SHALL be pinned in the store and in the migration tests.
 
 #### Scenario: Identifiers
 - **WHEN** a new store is opened
-- **THEN** the migration identifiers are `v1`, `v2`, `v3-library-views`
+- **THEN** the migration identifiers are `v1`, `v2`, `v3`, `v4-library-views`
 
 #### Scenario: Existing notes
 - **WHEN** a store with notes from v2 is migrated

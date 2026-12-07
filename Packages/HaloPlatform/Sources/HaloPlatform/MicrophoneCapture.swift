@@ -41,6 +41,9 @@ public enum MicrophoneCaptureEvent: Sendable, Equatable {
     func beginRecording() -> AsyncStream<[Float]>
     /// Flushes the last chunk and ends the stream.
     func endRecording()
+    /// Ends the stream once it holds the audio up to `hostTime` (mach ticks), keeping nothing after it
+    /// (add-capture-hub D7).
+    func finishRecording(through hostTime: UInt64) async
 }
 
 /// An input device's level and, while recording, its audio as 16 kHz mono Float32 (add-permissions-onboarding D10,
@@ -204,6 +207,13 @@ public final class MicrophoneCapture: Sendable {
             state.recording = nil
             state.pending = []
         }
+    }
+
+    /// The legacy finish: waits the fixed 100 ms tail the dictation controller used to wait, then ends the stream
+    /// (add-capture-hub D7, D11). `hostTime` is not used; this path is the paired check's baseline.
+    public func finishRecording(through hostTime: UInt64) async {
+        try? await Task.sleep(for: .milliseconds(100))
+        endRecording()
     }
 
     /// Adds converted samples to the recording and yields every full chunk. Testable without a microphone.

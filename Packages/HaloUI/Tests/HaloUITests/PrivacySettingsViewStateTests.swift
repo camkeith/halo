@@ -1,0 +1,58 @@
+import HaloUI
+import Testing
+
+/// The Privacy pane's "Dictation history" section and the Advanced fineness switch (add-dictation-history D5, D6).
+@Suite struct PrivacySettingsViewStateTests {
+    private typealias S = PrivacySettingsViewState
+
+    @Test func optionsAreOrderedShortestToLongestWithTheSynthesisDefaults() {
+        #expect(S.keepOptions.map(\.title) == ["24 hours", "7 days", "30 days", "Forever", "Don't keep"])
+        #expect(
+            S.audioOptions.map(\.title) == [
+                "Until transcribed", "24 hours", "7 days", "30 days", "Same as dictations",
+            ])
+        #expect(S.defaultKeep == "thirtyDays")
+        #expect(S.defaultAudio == "sameAsDictations")
+        #expect(S.History.defaults.keep == "thirtyDays")
+        #expect(S.History.defaults.audio == "sameAsDictations")
+        #expect(S.History.defaults.confirmation == nil)
+        let state = S(permissions: [], hotkeyLine: nil)
+        #expect(state.history == .defaults)
+        #expect(state.shownAudioOptions.map(\.id) == S.audioOptions.map(\.id))
+    }
+
+    @Test func theAudioPickerShowsOnlyTheGivenChoicesInOrder() {
+        let history = S.History(
+            keep: "oneDay", audio: "sameAsDictations", audioChoices: ["sameAsDictations", "untilTranscribed"])
+        let state = S(permissions: [], hotkeyLine: nil, history: history)
+        #expect(state.shownAudioOptions.map(\.title) == ["Until transcribed", "Same as dictations"])
+    }
+
+    @MainActor @Test func copyMatchesTheDesign() {
+        #expect(S.historyTitle == "Dictation history")
+        #expect(S.keepTitle == "Keep dictations")
+        #expect(S.audioTitle == "Keep dictation audio")
+        #expect(S.historyFooter == "Encrypted on this Mac. Deleting removes the text, its index and its audio key.")
+        #expect(S.deleteAllTitle == "Delete All Dictations…")
+        #expect(S.shortenDictations(count: 12, window: "7 days") == "Delete 12 dictations older than 7 days now?")
+        #expect(S.shortenDictations(count: 1, window: "24 hours") == "Delete 1 dictation older than 24 hours now?")
+        #expect(
+            S.shortenAudio(count: 12, window: "24 hours")
+                == "Delete the audio of 12 dictations older than 24 hours now? The text stays.")
+        #expect(
+            S.shortenAudioUntilTranscribed(count: 3)
+                == "Delete the audio of 3 transcribed dictations now? The text stays.")
+        #expect(AdvancedSettingsView.finenessTitle == "Show how much Halo changed")
+        #expect(
+            AdvancedSettingsView.finenessLine == "Shows \"96% your words, 4% cleaned up\" under each dictation.")
+        #expect(AdvancedSettingsViewState().showFineness)
+        let copy = [
+            S.historyTitle, S.keepTitle, S.audioTitle, S.historyFooter, S.deleteAllTitle, S.deleteAllConfirm,
+            S.shortenConfirmTitle, AdvancedSettingsView.finenessTitle, AdvancedSettingsView.finenessLine,
+        ]
+        for line in copy {
+            #expect(!line.contains("\u{2014}"))
+            #expect(!line.localizedStandardContains("TODO"))
+        }
+    }
+}
