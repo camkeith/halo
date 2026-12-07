@@ -234,11 +234,13 @@ final class HourglassMarkView: NSView {
         }
     }
 
-    /// `frozenFill` is used only by the Reduce Motion still, which can be a new view that never sampled.
+    /// `frozenFill` is the last sampled fill, or the model's for a new view that never sampled (a Reduce Motion
+    /// change while paused builds one), so the frozen meter is never empty.
     private func showPaused(frozenFill: CGFloat) {
         stopLink()
         streakWanted = false
         stopStreak()
+        setFill(frozenFill)
         if reduced {
             removeColorFades()
             colorsAreGold = false
@@ -251,7 +253,6 @@ final class HourglassMarkView: NSView {
             gold.opacity = 1
             ink.opacity = 0
             CATransaction.commit()
-            setFill(frozenFill)
         } else {
             fadeFillsToInk()
         }

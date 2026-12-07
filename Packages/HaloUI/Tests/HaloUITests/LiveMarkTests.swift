@@ -144,6 +144,15 @@ import Testing
         #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-18) * 75) < 0.01)
     }
 
+    /// A view built while paused (a Reduce Motion change mid-pause, the family window) shows the frozen meter.
+    @Test(arguments: [false, true])
+    func newPausedViewShowsTheFrozenFill(reduceMotion: Bool) {
+        let view = plateView()
+        view.apply(
+            FloatingBarModel(kind: .paused(labeled: false), fill: 0.4, reduceMotion: reduceMotion, startedAt: t0))
+        #expect(abs(view.levelMask.bounds.height - 0.4 * 75) < 0.01)
+    }
+
     @Test(arguments: [false, true])
     func onlyListeningSamples(reduceMotion: Bool) {
         let others: [FloatingBarModel] = [

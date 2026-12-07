@@ -206,3 +206,16 @@ Plan review findings (2026-12-07), applied unless noted.
 - Try it gave no level feedback under Reduce Motion (nit): resolved by the first finding (the fill steps without easing under Reduce Motion).
 
 No finding was rejected.
+
+## Review
+
+Product review (2026-12-07, task 5.4), first-time-user lens and the quality bar, from the light and dark PNGs of `live-mark-family`, the `onboarding-microphone-*` and `onboarding-try-*` entries and `onboarding-welcome`.
+
+- Halo hears you: yes, from the plate alone. The mark fills from the bottom with the voice over a 25 percent ghost, so silence reads as an empty ribbon, not a missing one (`onboarding-microphone-quiet`, `-good`, `-loud`, `onboarding-try-listening`), and the level steps without easing under Reduce Motion.
+- Halo is writing: yes. The ribbon turns ink-3 with one gold streak on the figure-eight and no glow (`onboarding-try-writing`); under Reduce Motion it is the full matte gold ribbon, which never looks like the ink-3 failure still (`live-mark-family`).
+- Halo is done: yes. Gold settles into the lower chamber after one half turn and stays while the result shows (`onboarding-try-result`); a failed attempt is the ink-3 still with no gold (`onboarding-try-error`).
+- The status row says what to do and never contradicts itself: one line at a time in a fixed order. Too loud says "Move back a little." with the attention glyph, also after "Heard you" (`onboarding-microphone-heard-loud`); no sound after a quiet verdict shows only the no-sound line (`onboarding-microphone-no-sound-quiet`); the quiet and good lines are plain ink-2. The row wraps and is never cut.
+- VoiceOver on Too loud: the mark reads "Halo, Listening, too loud" and the row announces "Too loud. Move back a little." once it has stood for 1 s, so the user learns the reason and the fix; the step advances by itself once the level drops, and Continue stays available (`tooLoudHoldsTheAdvance`, `PlateAccessibilityTests`).
+- Placeholders or dead controls: none in the onboarding windows. One finding, fixed in this change: a live mark built while already paused (a Reduce Motion change mid-pause, the family window) drew an empty ink-3 ribbon, because only the Reduce Motion branch set the frozen fill; `HourglassMarkView.showPaused` now sets it for both renditions (`newPausedViewShowsTheFrozenFill`). The bar's Reduce Motion failed well in the family window is empty by design (the bar shows its notice card, not a mark), and its label says so.
+- Against the competitor's mic test (a level meter plus Change microphone, and an AirPods warning; research 01 sections 3.21 step 5 and 3.17): Halo has the picker and the Bluetooth line as well, the brand mark itself is the meter with the same motion the user then sees on the bar, and a verdict line says whether the level is right and what to do, which a bare meter does not.
+- The notch row in `live-mark-family` shows the island's waist-outward wing mark next to the bar's bottom fill, the gap D2 records for the notch redesign change.
