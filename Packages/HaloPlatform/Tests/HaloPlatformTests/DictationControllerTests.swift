@@ -545,6 +545,148 @@ struct DictationControllerTests {
         controller.copyLast()
         #expect(rig.world.snapshot.clip == .plain("hello there"))
     }
+
+    // MARK: Cleanup (add-dictation-cleanup D5, D9)
+
+    private static let terminal = FrontmostApp(
+        pid: 503, bundleID: "com.apple.Terminal", name: "Terminal", bundleURL: nil)
+    private static let xcode = FrontmostApp(pid: 504, bundleID: "com.apple.dt.Xcode", name: "Xcode", bundleURL: nil)
+
+    @Test func insertsTheCleanedText() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi Hello there.")
+        #expect(controller.insertionTiming.insertedText == "Hello there.")
+        #expect(rig.cleanup.requests.map(\.text) == ["hello there"])
+    }
+
+    @Test func pasteLastPastesTheCleanedTextAndKeepsTheRawWords() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.Hello there." })
+    }
+
+    @Test func aFillerOnlyDictationInsertsNothing() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um uh")
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.map(\.outcome) == [.failed(.nothingHeard)] })
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(controller.lastTranscript == nil)
+    }
+
+    @Test func aCancelledSessionKeepsTheCleanedText() async {
+        let log = SignalLog(controller.signals())
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled] })
+        #expect(await eventually { controller.lastTranscript?.cancelled == true })
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// One push-to-talk dictation into `app`; the caret reads it made.
+    private func caretReads(into app: FrontmostApp = DictationRig.notes) async -> Int {
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        rig.frontmost = app
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { if case .inserted = $0 { true } else { false } })
+        return rig.ax.caretReads
+    }
+
+    @Test func oneCaretReadPerSession() async {
+        #expect(await caretReads() == 1)
+        rig.advance(.seconds(2))
+        #expect(await rig.waitForIdle())
+        await dictate()
+        #expect(await eventually { rig.ax.caretReads == 2 })
+    }
+
+    @Test func noCaretReadWhenMatchingTheTextIsOff() async {
+        rig.cleanupSettings.matchContext = false
+        #expect(await caretReads() == 0)
+    }
+
+    @Test func noCaretReadWhenCleanupIsOff() async {
+        rig.cleanupSettings.enabled = false
+        #expect(await caretReads() == 0)
+    }
+
+    @Test func noCaretReadInATerminal() async {
+        rig.ax.setFocus(focus(.native, token: 9, window: 300), pid: Self.terminal.pid)
+        #expect(await caretReads(into: Self.terminal) == 0)
+    }
+
+    @Test func noCaretReadInARulesOnlyApp() async {
+        rig.ax.setFocus(focus(.native, token: 10, window: 400), pid: Self.xcode.pid)
+        #expect(await caretReads(into: Self.xcode) == 0)
+    }
+
+    @Test func noCaretReadInASecureField() async {
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: nil)) })
+        #expect(rig.ax.caretReads == 0)
+    }
+
+    @Test func theCaretContextShapesTheInsertedText() async {
+        rig.speech.setDefaultText("The launch moved.")
+        #expect(await caretReads() == 1)
+        #expect(rig.world.snapshot.value.value == "Hi the launch moved.")
+    }
+
+    @Test func aCaretReadFromAnotherElementIsDiscarded() async {
+        rig.speech.setDefaultText("The launch moved.")
+        rig.ax.setCaretContext(CaretContext(before: "Hi ", after: "", elementToken: ""))
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(await eventually { rig.ax.caretReads == 1 })
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.world.snapshot.value.value == "Hi The launch moved.")
+    }
+
+    @Test func theDoneLineCarriesTheCleanupCodesAndNoWords() {
+        let raw = "um so the launch moved to friday"
+        let cleaned = CleanedTranscript(
+            transcript: raw, text: "So the launch moved to Friday.", route: .rules, reason: .guardTripped,
+            trip: .novelWord, modelID: nil, milliseconds: 82)
+        let line = DictationController.doneLine(
+            mode: .pushToTalk, outcome: ("inserted", "none"), insertion: nil, engine: .ultra, audioMilliseconds: 900,
+            endToInsertMilliseconds: 140, pauses: 0, cleanup: cleaned)
+        #expect(line.contains("cleanup=rules cleanupReason=guardTripped cleanupTrip=novelWord cleanupMs=82"))
+        let words = Set(
+            (raw + " " + cleaned.text).lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        let lineWords = Set(line.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        #expect(words.isDisjoint(with: lineWords))
+        let none = DictationController.doneLine(
+            mode: .pushToTalk, outcome: ("failed", "nothingHeard"), insertion: nil, engine: nil, audioMilliseconds: 0,
+            endToInsertMilliseconds: nil, pauses: 0)
+        #expect(none.hasSuffix("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none"))
+    }
 }
 
 extension DictationState {

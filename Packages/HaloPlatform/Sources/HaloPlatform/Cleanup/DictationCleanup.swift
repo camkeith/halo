@@ -1,0 +1,97 @@
+import Foundation
+import HaloCore
+import os
+
+/// Cleans one dictation (add-dictation-cleanup D8, D9): the route, the control line, `CleanupPipeline.run` with the
+/// model call raced against the deadline, then the casing and spacing pass. The controller, the Debug transcribe
+/// trigger, onboarding's Try it and history's Retry call it.
+public enum DictationCleanup {
+    /// The app waits this much past the service's deadline for a reply, then uses the rules.
+    public static let replyGrace: Duration = .milliseconds(50)
+
+    /// - Parameters:
+    ///   - bundleID: the target app, for the rules-only list, the terminal rule and the email context.
+    ///   - context: the caret context read at key-down, nil when none was read or it belongs to another element.
+    ///   - lowPower: Low Power Mode is on.
+    @MainActor public static func run(
+        text: String, language: DictationLanguage, bundleID: String?, context: CaretContext?,
+        settings: CleanupSettings, cleaner: DictationCleaner, lowPower: Bool, clock: any InsertionClock
+    ) async -> CleanedTranscript {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rulesOnlyApp = CleanupRouting.isRulesOnly(bundleID: bundleID, effectiveList: settings.effectiveRulesOnly)
+        let terminal = bundleID.map(CleanupRouting.terminalBundleIDs.contains) ?? false
+        let (route, reason) = CleanupRouting.route(
+            enabled: settings.enabled, language: language, rulesOnlyApp: rulesOnlyApp, lowPower: lowPower,
+            words: CleanupRouting.wordCount(raw))
+        let style = settings.style
+        let control = CleanupControl(
+            style: style, lists: settings.lists, email: bundleID.map(CleanupRouting.emailBundleIDs.contains) ?? false)
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("cleanup", id: signposter.makeSignpostID())
+        let start = clock.now
+        let thrown = OSAllocatedUnfairLock(initialState: false)
+        var outcome = await CleanupPipeline.run(
+            transcript: raw, language: language, route: route, reason: reason, control: control, terminal: terminal
+        ) { request in
+            await reply(to: request, cleaner: cleaner, clock: clock, thrown: thrown)
+        }
+        if outcome.reason == .modelFailed, thrown.withLock({ $0 }) { outcome.reason = .serviceUnavailable }
+        let elapsed = clock.now - start
+        var cleaned = outcome.text.trimmingCharacters(in: .whitespaces)
+        // With cleanup off the words stay as spoken, apart from the line commands.
+        if route != .none {
+            cleaned = CasingPass.apply(
+                cleaned, context: context, language: language, style: style,
+                mode: reason == .rulesOnlyApp ? .spacingOnly : .full)
+        }
+        signposter.endInterval("cleanup", interval)
+        return CleanedTranscript(
+            transcript: raw, text: cleaned, route: outcome.route, reason: outcome.reason, trip: outcome.trip,
+            modelID: outcome.route == .model ? ModelRegistry.s1MiniQ4KM.id : nil,
+            milliseconds: route == .none ? nil : milliseconds(elapsed))
+    }
+
+    /// The model's reply, or `deadline` once the deadline plus `replyGrace` passes on `clock`. The race is
+    /// unstructured: `XPCConnection.call` ignores cancellation, so a task group would wait for a hung call. One
+    /// continuation is resumed by whichever task finishes first; the other is cancelled and its result ignored. A
+    /// thrown call sets `thrown` and answers `modelFailed`, which the caller reports as `serviceUnavailable`.
+    static func reply(
+        to request: CleanupModelRequest, cleaner: DictationCleaner, clock: any InsertionClock,
+        thrown: OSAllocatedUnfairLock<Bool>
+    ) async -> CleanupModelReply {
+        let wait = Duration.milliseconds(request.deadlineMilliseconds) + replyGrace
+        let slot = OSAllocatedUnfairLock<CheckedContinuation<CleanupModelReply, Never>?>(initialState: nil)
+        let finish: @Sendable (CleanupModelReply) -> Void = { reply in
+            let continuation = slot.withLock { slot in
+                defer { slot = nil }
+                return slot
+            }
+            continuation?.resume(returning: reply)
+        }
+        var racers: [Task<Void, Never>] = []
+        let reply = await withCheckedContinuation { (continuation: CheckedContinuation<CleanupModelReply, Never>) in
+            slot.withLock { $0 = continuation }
+            racers.append(
+                Task {
+                    do {
+                        finish(try await cleaner.generate(request))
+                    } catch {
+                        thrown.withLock { $0 = true }
+                        finish(CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil))
+                    }
+                })
+            racers.append(
+                Task {
+                    await clock.sleep(for: wait)
+                    finish(CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil))
+                })
+        }
+        for racer in racers { racer.cancel() }
+        return reply
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Int {
+        let parts = duration.components
+        return max(0, Int((Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15).rounded()))
+    }
+}

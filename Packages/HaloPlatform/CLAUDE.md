@@ -9,6 +9,14 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 
 `DictationSettings.speechPin` (`dictation.speechPin`) is nil for Automatic or a `SpeechEngineID`. `showHaloIn` (`dictation.showHaloIn`) is `automatic`, `notch` or `floatingBar`. `showLatency` (`dictation.showLatency`) and `showLastDictation` (`dictation.showLastDictation`) default on. `resetDictation()` restores the dictation defaults, including those three, and leaves the login item registration alone (`add-app-settings`, `add-notch-island`). `DictationController.cancelFromMenu()` feeds the same Escape path the dial's Cancel dictation uses.
 
+### Cleanup (`add-dictation-cleanup`)
+
+`Sources/HaloPlatform/Cleanup/` holds the app side of dictation cleanup (design.md D5, D8 to D11). `CleanupSettings` (`@MainActor @Observable` over `UserDefaults`) stores `cleanup.enabled` (default on), `cleanup.style` (`CleanupStyle`, default `standard`), `cleanup.lists` (default on), `cleanup.matchContext` (default on), and the rules-only list as `cleanup.rulesOnlyAdded` and `cleanup.rulesOnlyRemoved` against `CleanupRouting.defaultRulesOnlyBundleIDs`, so a later default reaches users who changed the list, except for apps they removed. `effectiveRulesOnly` is the default list plus additions minus removals; `remove(_:)` is a no-op for a terminal, which is never stored as removed; `restoreDefaultRulesOnly()` and `resetCleanup()` (Reset Settings). `DictationCleaner` is the model host seam (`live(_:)` over `SpeechServiceClient.cleanup`, `.passThrough` answers `modelNotReady`). `DictationCleanup.run(text:language:bundleID:context:settings:cleaner:lowPower:clock:)` decides the route (`CleanupRouting`), builds the control line (style, lists, `[Context: email]` for `CleanupRouting.emailBundleIDs`), runs `CleanupPipeline.run` with the model call raced unstructured against the deadline plus 50 ms on the injected `InsertionClock` (a late reply gives `deadline`, a thrown call `serviceUnavailable`), then `CasingPass` (`.spacingOnly` for rules-only apps, skipped when cleanup is off), inside a `cleanup` signpost interval. It returns `CleanedTranscript` (raw `transcript`, cleaned `text`, `route`, `reason`, `trip`, `modelID` set to `ModelRegistry.s1MiniQ4KM.id` only when the model's text was used, `milliseconds`), whose `historyFields` gives history's cleaned text, model ("rules" on the rules route) and milliseconds.
+
+The caret context read: `AccessibilityClient.caretContext(token:)` reads, on the AX queue with a 100 ms per-element messaging timeout, `kAXSelectedTextRangeAttribute`, `kAXNumberOfCharactersAttribute`, then `kAXStringForRangeParameterizedAttribute` for each range from the pure `CaretContext.ranges(selection:length:)` (`Cleanup/CaretContextRanges.swift`): at most 16 UTF-16 units before the caret and 8 after it, nil for a non-empty selection or an invalid range; `CaretContext.beforeText(_:)` and `afterText(_:)` move an edge that splits a surrogate pair inward by one unit. Nil on any error. `DictationController` starts it at key-down after the target read, once per session, only when cleanup and Match the text around the cursor are on, typing is allowed, the field is not secure and the target is neither a terminal nor a rules-only app; it uses the context only when its element token equals the element the text is inserted into. The characters live in the session's memory only: never logged, stored or sent over XPC.
+
+`DictationController.Dependencies` gains `cleaner`, `cleanupSettings` and `lowPower`; the existing `clock` times the cleanup deadline. `deliver` reads the insertion target, cleans, then keeps and inserts the cleaned text; a cancelled or held session is cleaned too, and `cancelKeepingTranscript` cleans before it keeps. A filler-only dictation whose cleaned text is empty inserts nothing and settles `failed(nothingHeard)`. `LastTranscript.text` is the cleaned text and `LastTranscript.rawText` the words as spoken (it defaults to `text`). The `dictation done` line ends with `cleanup=<route|none> cleanupReason=<code|none> cleanupTrip=<code|none> cleanupMs=<n|none>`, codes and numbers only. `AppClass.terminalBundleIDs` is `HaloCore`'s `CleanupRouting.terminalBundleIDs`, so the terminal class and the rules-only route use one list.
+
 ## Public types that exist today
 
 | Type | File | Role |
@@ -42,6 +50,11 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `AlwaysOnAudioRetention`, `AlwaysOnSettings` | `AlwaysOn/AlwaysOnSettings.swift` |
 | `DictationMode`, `InsertionVerification`, `CopyReason`, `HoldReason`, `DictationFailure`, `DictationState`, `DictationOutcome`, `DictationSignal` | `Dictation/DictationState.swift` |
 | `DictationTranscriber` | `Dictation/DictationTranscriber.swift` |
+| `CleanupSettings` | `Cleanup/CleanupSettings.swift` |
+| `CaretContext.ranges(selection:length:)`, `beforeText(_:)`, `afterText(_:)` (extension of `HaloCore`'s `CaretContext`) | `Cleanup/CaretContextRanges.swift` |
+| `DictationCleaner` | `Cleanup/DictationCleaner.swift` |
+| `CleanedTranscript` | `Cleanup/CleanedTranscript.swift` |
+| `DictationCleanup` | `Cleanup/DictationCleanup.swift` |
 | `LastTranscript` | `Dictation/LastTranscript.swift` |
 | `SessionHotkey`, `CarbonSessionHotkeys` | `Hotkeys/CarbonSessionHotkeys.swift` |
 | `SessionNumber`, `DictationKeyBehavior`, `MachineInput`, `MachineEffect`, `MachineSignal`, `ActiveSession`, `MachineSnapshot`, `DictationMachine` | `Hotkeys/DictationMachine.swift` |
@@ -70,7 +83,7 @@ Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshott
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
 
-Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`, `CaptureMeterTests`, `MeterLinkWakeTests`, `AXReaderPolicyTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
+Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`, `CaptureMeterTests`, `MeterLinkWakeTests`, `AXReaderPolicyTests`, `CleanupSettingsTests`, `CaretContextRangesTests`, `DictationCleanupTests` (with `FakeCleaner`), and the cleanup cases in `DictationControllerTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
 
 ## Rules
 
