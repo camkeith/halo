@@ -49,12 +49,19 @@ struct SearchResultsView: View {
     private func rows(_ rows: [SearchResultRow]) -> some View {
         ForEach(rows) { row in
             TimelineRowView(
-                time: row.time, title: row.title, detail: row.excerpt.map { .excerpt(Self.styled($0)) },
+                time: gutter(row), title: row.title, detail: row.excerpt.map { .excerpt(Self.styled($0)) },
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel
             )
             .tag(row.id)
             .draggable(row.id)
         }
+    }
+
+    /// Timeline's day headers carry the day, so its rows show the time. Grouped results are ordered by relevance
+    /// across days, so a row from another day shows its day ("3 Dec") instead, as Mail's list does.
+    private func gutter(_ row: SearchResultRow) -> String {
+        asTimeline || state.calendar.isDate(row.createdAt, inSameDayAs: state.now)
+            ? row.time : LibraryFormat.shortDay(row.createdAt, calendar: state.calendar)
     }
 
     /// The excerpt with its matched runs in semibold ink and the accessibility attribute "match" (D9, D21).

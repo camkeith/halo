@@ -328,6 +328,26 @@ Plan review findings of 2026-12-06, applied unless listed here.
 - **Dates in a localized numeric style (product, hard-coded formats): applied with a fixed width.** Times follow the user's hour cycle; dates use a localized fixed-width numeric style so the Martian Mono column stays aligned.
 - **Ordering of the duplicate findings.** The two collision findings, the two ⌘⌫ findings, the two ⌘[ findings, the two Dictations-shipped findings and the two cancellation findings are each applied once (D2, D9, D14).
 
+## Review notes
+
+Whole-window review of the 38 `library-*` entries and `main-window` (task 12.2, 2026-12-07), each in light and dark from `make snapshots`, as composited PNGs at 2x.
+
+Checked on every main-window entry: no band behind the toolbar (the ground runs under the toolbar in Timeline, List, Calendar Week and Month, search, Trash and the item view); the ground runs under the floating sidebar; content keeps the 20 pt inset on both sides; no gold anywhere (selection is neutral, today's day number is a graphite tab, matched search words are semibold ink); no glass on scrolling content; the palette and switcher are opaque `surface` with the popover shadow, top-centered at 64 pt; the toolbar shows only controls that can act (no mode picker over a load, an error, an empty library or results; the Organize menu and Trash toolbar only with Notes); dictation rows read as distinct text; the sidebar footer reads "Parakeet Ultra / On this Mac" or "Download a speech model". Sheets and the Custom range popover were checked at their own size with their inline errors ("A folder named 'Clients' already exists here.", "A tag named 'review' already exists."), and the two alerts with their D13 copy, the destructive style only on Empty Trash.
+
+Fixed during review, then rendered again:
+
+- Calendar month cells wrapped the time onto two lines ("2:02 / PM"). The time is now one fixed line and the title truncates first.
+- Calendar keyboard focus started on the first cell AppKit reached (the leading 29 November); it now starts on today, or on the period's first day when today is not shown.
+- Grouped search results (List and Calendar while searching) are ordered by relevance across days but showed only a time. A row from another day now shows its day ("3 Dec") in the gutter, as Mail's list does; today's rows keep the time.
+- The toolbar subtitle said "0 dictations" while the library was loading or could not be opened; it is now empty until a load succeeds.
+- Ledger rules (Timeline, results, Trash) ran into the window's trailing edge; they now stop at the trailing content inset, matching the leading one.
+- Tags…: autocomplete suggestions sat below the reserved error line, detached from the field; they now sit directly under the field.
+- Fixtures: trashed dates were in the future (the day offset was negated); search fixture hits now carry the dictation preview as their title, a snippet-length excerpt and whole-word marks, as `searchLibrary` returns them; sheet and popover windows are sized to their content, so no band of window color shows under them; a query is typed after the window takes its appearance, because a toolbar search field given text before the snapshot sets the dark appearance kept light-mode (black) text.
+
+Accepted as drawn: the List table's alternating rows and selection run edge to edge, as the system `Table` draws them in Finder and Mail; the alert windows are system `NSAlert` glass, captured over nothing, so their fill is lighter than over a real window; while searching, the subtitle still counts the collection (spec: "how many items the collection shows"), and the result count is the group header's.
+
+Capture note: other Halo worktrees were running hosted tests and a real-app acceptance run during this review, which took key status from some snapshot windows (`key=false`) in several runs. Every `library-*` entry was reviewed from a run in which it was key, and the final run, started once no other worktree's Halo was running, wrote all 78 `library-*` and `main-window` PNGs with `key=true` and passed `make snapshots`.
+
 ## Dependency pins
 
 No dependency is added. FTS5, `snippet()` and `bm25()` are part of the SQLite inside the vendored SQLCipher amalgamation, which `add-local-store` builds with FTS5 enabled (the v1 FTS tables prove it). SwiftUI `Table`, `NavigationStack`, `.searchable`, `.searchFocused` and `.inspector` are system frameworks on macOS 26.0.

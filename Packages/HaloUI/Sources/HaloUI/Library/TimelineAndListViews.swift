@@ -113,6 +113,7 @@ struct TimelineRowView: View {
         .padding(.vertical, HaloTokens.Spacing.sm)
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
+        .ledgerRuleInset()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
@@ -125,6 +126,12 @@ enum LedgerInsets {
 }
 
 extension View {
+    /// Ends the row's rule at the trailing content inset, as it starts at the leading one, so no rule runs into
+    /// the window's edge.
+    func ledgerRuleInset() -> some View {
+        alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
+    }
+
     /// One scroll view that fills the column: no list background of its own, `ground` under the floating sidebar
     /// and the toolbar, and no band (fix-main-window-chrome D2 and D3).
     func libraryListChrome() -> some View {

@@ -23,6 +23,11 @@ public enum LibraryFormat {
         return date.formatted(style)
     }
 
+    /// A short English day for a time gutter that spans days: "3 Dec".
+    public static func shortDay(_ date: Date, calendar: Calendar) -> String {
+        english(date, "d MMM", calendar: calendar)
+    }
+
     /// "Friday", "Friday, 4 December" or "Friday 4 December" in English, in the calendar's time zone.
     static func english(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
         let formatter = DateFormatter()

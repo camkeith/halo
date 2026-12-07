@@ -30,9 +30,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// The main window without a saved frame, showing `state` and never opening the library. The snapshot tool
     /// and tests use it directly, so they never open the real library (fix-main-window-chrome D4); the default is
-    /// the empty shipping state.
-    static func makeWindow(state: LibraryWindowState = LibraryWindowState()) -> NSWindow {
-        makeHosting(FixedWindowHost(initial: state))
+    /// the empty shipping state. `then` replaces `state` once the window appears, so a change that needs a shown
+    /// window (focusing the toolbar search field, a query drawn in the window's own appearance) happens there.
+    static func makeWindow(state: LibraryWindowState = LibraryWindowState(), then: LibraryWindowState? = nil)
+        -> NSWindow
+    {
+        makeHosting(FixedWindowHost(initial: state, then: then))
     }
 
     func show() {
@@ -157,8 +160,10 @@ private struct MainWindowHost: View {
 /// A window that never opens the library: the empty shipping state, navigable in place.
 private struct FixedWindowHost: View {
     @State var initial: LibraryWindowState
+    let then: LibraryWindowState?
 
     var body: some View {
         MainWindowView(state: $initial)
+            .task { if let then { initial = then } }
     }
 }

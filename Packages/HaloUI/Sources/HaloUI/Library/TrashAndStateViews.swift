@@ -91,8 +91,10 @@ private struct TrashRow: View {
             .foregroundStyle(HaloTokens.Color.ink2.color)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
+        .ledgerRuleInset()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
     }

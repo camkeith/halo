@@ -1,7 +1,8 @@
 #if DEBUG
-    import Foundation
+    import AppKit
     import HaloData
     import HaloUI
+    import SwiftUI
 
     /// Fixed library states for whole-window snapshots and hosted tests (add-library-views D15): a fixed instant,
     /// time zone and locale, 30 items across three kinds with distinct dictation text, two nested folders, a
@@ -50,13 +51,13 @@
             dictations: dictationSeeds.map { seed in
                 LibraryItem(
                     id: seed.id, title: "Dictation", createdAt: seed.at, kind: .dictation,
-                    preview: seed.text.split(separator: "\n").first.map(String.init))
+                    preview: preview(seed))
             },
             folders: folders, tags: tags)
 
         static let trash: [LibraryTrashItem] = [
-            trashed("trash-1", "Old roadmap", day: 3, hour: 16, minute: 20),
-            trashed("trash-2", "Scratch ideas", day: 1, hour: 9, minute: 5),
+            trashed("trash-1", "Old roadmap", day: -3, hour: 16, minute: 20),
+            trashed("trash-2", "Scratch ideas", day: -1, hour: 9, minute: 5),
             trashed("trash-3", "Draft announcement", day: -10, hour: 11, minute: 40),
             trashed("trash-4", "Untitled", day: -25, hour: 14, minute: 0),
         ]
@@ -78,6 +79,242 @@
                 state.snapshot.tags = []
             }
             return state
+        }
+
+        // MARK: Snapshot states (D15)
+
+        /// The main window showing `state`; `focusSearch` opens the toolbar search field once it appears. A query
+        /// is typed once the window shows, in the appearance the snapshot gives it, as a person types it.
+        @MainActor static func window(_ state: LibraryWindowState, focusSearch: Bool = false) -> NSWindow {
+            guard focusSearch || state.isSearching else { return MainWindowController.makeWindow(state: state) }
+            var first = state
+            first.lens.query = ""
+            first.search = nil
+            var shown = state
+            if focusSearch { shown.focusSearchRequest += 1 }
+            return MainWindowController.makeWindow(state: first, then: shown)
+        }
+
+        /// What users get in this build, on `destination` in `mode`.
+        @MainActor static func shipped(
+            _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline,
+            period: CalendarGrid.Period = .month
+        ) -> LibraryWindowState {
+            state(registry: shipping, destination: destination, mode: mode, period: period)
+        }
+
+        /// The shipping build with a library that loaded with no items.
+        @MainActor static func emptyLibrary(_ section: LibrarySection) -> LibraryWindowState {
+            var state = shipped(.section(section))
+            state.snapshot = .empty
+            return state
+        }
+
+        @MainActor static func load(_ load: LibraryLoadState) -> LibraryWindowState {
+            var state = shipped()
+            state.snapshot = .empty
+            state.load = load
+            return state
+        }
+
+        @MainActor static var noModel: LibraryWindowState {
+            var state = shipped()
+            state.footer = LibraryFooter()
+            return state
+        }
+
+        /// The two-line retro dictation pushed onto the stack.
+        @MainActor static var dictationItem: LibraryWindowState {
+            var state = shipped(.section(.dictations))
+            state.path = [.item(.dictation, "dictation-7")]
+            return state
+        }
+
+        /// Today in the fixture's time zone.
+        static var today: DateInterval { calendar.dateInterval(of: .day, for: now)! }
+
+        /// The Lens on a day with no dictations: the filtered-empty state.
+        @MainActor static var lensEmpty: LibraryWindowState {
+            var state = shipped()
+            state.lens.range = calendar.dateInterval(of: .day, for: local(day: -5, hour: 12, minute: 0))
+            return state
+        }
+
+        /// Notes and dictations this week tagged `project/halo` (with its descendants).
+        @MainActor static var lensed: LibraryWindowState {
+            var state = Self.state()
+            state.lens.range = calendar.dateInterval(of: .weekOfYear, for: now)
+            state.lens.tagPaths = ["project/halo"]
+            return state
+        }
+
+        @MainActor static var multiselect: LibraryWindowState {
+            var state = Self.state(mode: .list)
+            state.selection = ["dictation:dictation-1", "note:note-1", "dictation:dictation-2"]
+            return state
+        }
+
+        @MainActor static var emptyTrash: LibraryWindowState {
+            var state = Self.state(destination: .section(.trash))
+            state.trash = []
+            return state
+        }
+
+        @MainActor static func overlay(
+            _ mode: CommandOverlayState.Mode, registry: LibrarySectionRegistry = registry
+        ) -> LibraryWindowState {
+            var state = Self.state(registry: registry)
+            state.overlay = mode
+            return state
+        }
+
+        /// The shipping build searching dictation text for `text`. Hits are the dictations whose text holds the
+        /// query's first word, with that word marked as the store's `snippet()` marks it; problems come from the
+        /// real parser.
+        @MainActor static func searching(
+            _ text: String, range: DateInterval? = nil, mode: LibraryViewMode = .timeline
+        ) -> LibraryWindowState {
+            let state = shipped(mode: mode)
+            let word = String(text.split(separator: " ").first ?? "")
+            let hits = dictationSeeds.filter { wordRange(word, in: $0.text) != nil }
+                .filter { seed in range.map { $0.start <= seed.at && seed.at < $0.end } ?? true }
+                .map { seed in
+                    SearchHitValue(
+                        id: seed.id, kind: .dictation, title: preview(seed), createdAt: seed.at,
+                        excerpt: marked(seed.text, word))
+                }
+            return searchState(state, text: text, range: range, hits: hits, total: hits.count)
+        }
+
+        /// The store's 200-hit cap in grouped results: "Showing 200 of 1,204".
+        @MainActor static var searchCapped: LibraryWindowState {
+            let hits = (0..<200).map { index in
+                let seed = dictationSeeds[index % dictationSeeds.count]
+                return SearchHitValue(
+                    id: "\(seed.id)-\(index)", kind: .dictation, title: preview(seed),
+                    createdAt: seed.at.addingTimeInterval(-Double(index / dictationSeeds.count) * 7 * 86_400),
+                    excerpt: marked(seed.text, "the"))
+            }
+            return searchState(shipped(mode: .list), text: "the", range: nil, hits: hits, total: 1_204)
+        }
+
+        @MainActor private static func searchState(
+            _ state: LibraryWindowState, text: String, range: DateInterval?, hits: [SearchHitValue], total: Int
+        ) -> LibraryWindowState {
+            var state = state
+            state.lens.query = text
+            state.lens.range = range
+            let problems = SearchQuery.parse(
+                text, visibleKinds: LibraryWindowModel.scopes(state.registry.visibleKinds)
+            ).problems
+            state.search = SearchResultsState(
+                query: text, groups: hits.isEmpty ? [] : [SearchGroupValue(kind: .dictation, hits: hits, total: total)],
+                problems: problems, section: state.section, registry: state.registry, kinds: state.currentKinds,
+                range: range, calendar: calendar, now: now)
+            return state
+        }
+
+        /// What the store's `snippet()` returns: about 12 words around the first whole-word, case-insensitive
+        /// `word`, the match between the excerpt markers and an ellipsis where the text goes on.
+        private static func marked(_ text: String, _ word: String) -> String {
+            guard let found = wordRange(word, in: text) else { return text }
+            let marked =
+                String(text[..<found.lowerBound]) + String(Excerpt.matchStart) + String(text[found])
+                + String(Excerpt.matchEnd) + String(text[found.upperBound...])
+            let words = marked.split(whereSeparator: \.isWhitespace)
+            let hit = words.firstIndex { $0.contains(Excerpt.matchStart) } ?? 0
+            let start = max(0, min(hit - 4, words.count - 12))
+            let end = min(words.count, start + 12)
+            return (start > 0 ? "…" : "") + words[start..<end].joined(separator: " ") + (end < words.count ? "…" : "")
+        }
+
+        /// The first whole-word, case-insensitive occurrence of `word`, as FTS5 matches a token.
+        private static func wordRange(_ word: String, in text: String) -> Range<String.Index>? {
+            text.range(
+                of: "\\b" + NSRegularExpression.escapedPattern(for: word) + "\\b",
+                options: [.regularExpression, .caseInsensitive])
+        }
+
+        /// A dictation's row title: the first line of its text, as the store's preview reads it.
+        private static func preview(_ seed: Seed) -> String {
+            seed.text.split(separator: "\n").first.map(String.init) ?? "Dictation"
+        }
+
+        // MARK: Sheets, the Custom popover and alerts as their own windows (D15)
+
+        @MainActor static var customRange: NSWindow {
+            panel(
+                CustomRangePopover(
+                    initial: CustomRange(from: local(day: -5, hour: 12, minute: 0), to: now), calendar: calendar
+                ) { _ in },
+                title: "Custom range")
+        }
+
+        @MainActor static var moveToFolderSheet: NSWindow {
+            panel(MoveToFolderSheet(folders: folders, noteCount: 2) { _ in }, title: "Move to a Folder")
+        }
+
+        /// Two tags on the selection and a partly typed path offering a suggestion.
+        @MainActor static var tagsSheet: NSWindow {
+            panel(
+                TagsSheet(tags: tags, current: [tags[0], tags[2]], initialText: "project/ha") { _ in }, title: "Tags")
+        }
+
+        /// New Folder inside Work with the name of a folder already there.
+        @MainActor static var newFolderErrorSheet: NSWindow {
+            panel(
+                FolderNameSheet(
+                    title: "New Folder", confirm: "Create", initial: "Clients",
+                    siblings: folders.filter { $0.parentID == "folder-work" }, except: nil
+                ) { _ in },
+                title: "New Folder")
+        }
+
+        @MainActor static var renameFolderSheet: NSWindow {
+            panel(
+                FolderNameSheet(
+                    title: "Rename Folder", confirm: "Rename", initial: "Clients",
+                    siblings: folders.filter { $0.parentID == "folder-work" }, except: "folder-clients"
+                ) { _ in },
+                title: "Rename Folder")
+        }
+
+        /// Renaming `project/halo/launch` to a path another tag has.
+        @MainActor static var renameTagErrorSheet: NSWindow {
+            panel(RenameTagSheet(tags: tags, id: "tag-launch", initial: "review") { _ in }, title: "Rename Tag")
+        }
+
+        /// The confirmation as `MainWindowView` words it, in an `NSAlert`'s own window.
+        @MainActor static func alert(_ alert: LibraryAlert) -> NSWindow {
+            let copy = state().copy(for: alert)
+            let panel = NSAlert()
+            panel.messageText = copy.title
+            panel.informativeText = copy.message ?? ""
+            panel.addButton(withTitle: copy.confirm).hasDestructiveAction = copy.isDestructive
+            panel.addButton(withTitle: "Cancel")
+            panel.layout()
+            return panel.window
+        }
+
+        /// `content` in a window of its own size with no visible title bar, as a sheet or popover draws it.
+        @MainActor private static func panel(_ content: some View, title: String) -> NSWindow {
+            let root = content.ignoresSafeArea()
+            // The content's own size, measured outside a window. Inside one, the hosting controller would size the
+            // window to the content plus the hidden title bar, leaving a band under the sheet.
+            let size = NSHostingView(rootView: root).fittingSize
+            let hosting = NSHostingController(rootView: root)
+            hosting.sizingOptions = []
+            let window = NSWindow(
+                contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.title = title
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = true
+            }
+            window.contentViewController = hosting
+            window.setContentSize(size)
+            return window
         }
 
         // MARK: Seeds
@@ -115,7 +352,7 @@
         private static func trashed(_ id: String, _ title: String, day: Int, hour: Int, minute: Int)
             -> LibraryTrashItem
         {
-            let trashedAt = local(day: -day, hour: hour, minute: minute)
+            let trashedAt = local(day: day, hour: hour, minute: minute)
             return LibraryTrashItem(
                 id: id, title: title, trashedAt: trashedAt, eraseAt: trashedAt.addingTimeInterval(30 * 86_400))
         }

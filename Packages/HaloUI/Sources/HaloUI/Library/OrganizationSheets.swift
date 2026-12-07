@@ -302,7 +302,7 @@ public struct TagsSheet: View {
                 tokens
                 HaloField(placeholder: "Add a tag", text: $text, hasError: error != nil, onSubmit: add)
                     .accessibilityLabel("Add a tag")
-                InlineError(message: error)
+                // Suggestions sit right under the field they complete; the error line keeps its place below.
                 let suggestions = self.suggestions
                 if !suggestions.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
@@ -318,6 +318,7 @@ public struct TagsSheet: View {
                         }
                     }
                 }
+                InlineError(message: error)
             }
         }
     }

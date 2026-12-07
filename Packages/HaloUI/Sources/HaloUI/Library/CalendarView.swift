@@ -28,6 +28,9 @@ struct CalendarView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Keyboard focus starts on today when the period shows it, else on the period's first day, rather than on
+        // whichever cell AppKit's key view loop reaches first.
+        .onAppear { focusedDay = (grid.days.first(where: isToday) ?? grid.days.first(where: \.isInPeriod))?.date }
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .top, spacing: 0) { header(grid) }
     }
@@ -305,10 +308,13 @@ private struct CellItemLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
+            // The time keeps its one line; the title gives up width first.
             Text(item.time)
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .monospacedDigit()
                 .foregroundStyle(HaloTokens.Color.ink2.color)
+                .lineLimit(1)
+                .fixedSize()
             Text(item.title)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink.color)

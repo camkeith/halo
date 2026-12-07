@@ -12,6 +12,44 @@
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
             ("main-window", { MainWindowController.makeWindow() }),
+            ("library-shipping-home-timeline", { L.window(L.shipped()) }),
+            ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
+            ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
+            ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
+            ("library-shipping-dictations-timeline", { L.window(L.shipped(.section(.dictations))) }),
+            ("library-shipping-dictations-empty", { L.window(L.emptyLibrary(.dictations)) }),
+            ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
+            ("library-shipping-item-dictation", { L.window(L.dictationItem) }),
+            ("library-shipping-search-results", { L.window(L.searching("call")) }),
+            ("library-shipping-search-none", { L.window(L.searching("passport")) }),
+            ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
+            ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
+            ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
+            ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
+            ("library-shipping-lens-custom", { L.customRange }),
+            ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
+            ("library-shipping-footer-no-model", { L.window(L.noModel) }),
+            ("library-shipping-loading", { L.window(L.load(.loading)) }),
+            ("library-shipping-unavailable", { L.window(L.load(.unavailable)) }),
+            ("library-home-timeline", { L.window(L.state()) }),
+            ("library-home-timeline-lens", { L.window(L.lensed) }),
+            ("library-home-list", { L.window(L.state(mode: .list)) }),
+            ("library-home-list-multiselect", { L.window(L.multiselect) }),
+            ("library-home-calendar-month", { L.window(L.state(mode: .calendar)) }),
+            ("library-notes-timeline", { L.window(L.state(destination: .section(.notes))) }),
+            ("library-folder", { L.window(L.state(destination: .folder("folder-work"))) }),
+            ("library-tag", { L.window(L.state(destination: .tag("project/halo"))) }),
+            ("library-trash", { L.window(L.state(destination: .section(.trash))) }),
+            ("library-trash-empty", { L.window(L.emptyTrash) }),
+            ("library-switcher", { L.window(L.overlay(.switcher)) }),
+            ("library-sheet-move-to-folder", { L.moveToFolderSheet }),
+            ("library-sheet-tags", { L.tagsSheet }),
+            ("library-sheet-new-folder-error", { L.newFolderErrorSheet }),
+            ("library-sheet-rename-folder", { L.renameFolderSheet }),
+            ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
+            ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
+            ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -104,6 +142,7 @@
 
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
+        private typealias L = LibraryFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -129,9 +168,10 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller.
+            // A stuck capture never hangs the caller. Each window takes about 1.6 s per appearance, so the limit
+            // grows with the registry.
             Task {
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: .seconds(60 + windows.count * 2 * 4))
                 fail("timeout")
             }
             return true

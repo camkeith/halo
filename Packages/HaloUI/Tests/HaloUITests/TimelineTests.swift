@@ -161,6 +161,7 @@ import Testing
         #expect(LibraryFormat.time(instant, calendar: us) == "3:42 PM")
         #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
+        #expect(LibraryFormat.shortDay(instant, calendar: us) == "4 Dec")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {

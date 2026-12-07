@@ -312,8 +312,10 @@ public struct LibraryWindowState: Equatable, Sendable {
             }
     }
 
-    /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items").
+    /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"). Nothing while the
+    /// library loads or cannot be read, when there is no count to give.
     public var subtitle: String {
+        guard load == .ready else { return "" }
         if case .section(.trash) = destination { return ItemKind.note.count(trash.count) }
         let count = viewState.filtered(lens: effectiveLens, kinds: currentKinds).count
         let kinds = currentKinds

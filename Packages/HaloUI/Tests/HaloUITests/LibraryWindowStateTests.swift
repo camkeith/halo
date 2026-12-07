@@ -178,5 +178,9 @@ import Testing
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
         #expect(self.state().subtitle == "4 items")
+        state.load = .loading
+        #expect(state.subtitle.isEmpty)
+        state.load = .unavailable
+        #expect(state.subtitle.isEmpty)
     }
 }
