@@ -59,7 +59,7 @@ The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1
 - Smoke check 12 (`fluidaudio-confinement`): no FluidAudio symbols in the app executable, its Debug dylib or `HaloLLM.xpc`.
 - Smoke check 11: no frameworks embedded inside the services.
 - Smoke check 17 (`llama-confinement`): no ggml Metal symbol in any Mach-O, `llama_process` and `ggml_init` not defined in the app, its Debug dylib or `HaloLLM.xpc`, no shared ggml or llama library anywhere, llama.cpp's MIT `LICENSE` in `HaloSpeech.xpc`'s resources byte for byte, and in Debug `sdot` in the Q4_K dot product.
-- Pin dependencies by exact version or revision, and record license and source in the change's `design.md`.
+- Pin dependencies by exact version or revision, and record license and source in the change's `design.md`, and add a row to the root `LICENSING.md` and, when it ships in an app bundle, to About's acknowledgements (`AboutSettingsViewState.software`).
 - Models are never bundled. They are installed by `Halo.app` through `HaloModels` into `ModelStoreLocation` install directories (`<root>/<org>/<name>@<revision>/`, pinned by revision and SHA-256 in `HaloCore`'s `ModelRegistry`); the engines load only from those directories and never download (lint guard 6, `hubConfinement`: no `HuggingFace` import outside `Packages/HaloModels`, no `HaloModels` import under `Services/`).
 
 ## Build

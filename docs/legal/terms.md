@@ -19,7 +19,7 @@ You may use Halo if you are old enough to form a binding contract where you live
 
 ## Permission to use the app
 
-We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, for your own personal use, not for the benefit of a business or other organization, under these terms.
+We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, for your own personal use, not for the benefit of a business or other organization, under these terms. Use for the benefit of a company is covered by the license in the next paragraph.
 
 Halo's source code is published in the [Halo repository](https://github.com/camkeith/halo) and licensed under the PolyForm Small Business License 1.0.0 (the [LICENSE](https://github.com/camkeith/halo/blob/develop/LICENSE) file). Use of Halo for the benefit of a company is allowed under that license when the company qualifies as a small business under it; a company that does not qualify needs a commercial license from us. See [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) for how to ask. These terms do not grant any other license to the source code.
 

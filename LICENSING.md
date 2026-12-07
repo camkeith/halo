@@ -26,7 +26,7 @@ You may use Halo for free in these cases:
 These answers are part of the draft for counsel review, and the quoted license text above decides every case.
 
 - **Personal notes, messages and writing for yourself:** free, under the personal permission in the Terms of Service.
-- **A freelancer or sole proprietor:** free while the sole proprietorship, together with any organization it controls or is controlled by, is under both thresholds.
+- **A freelancer or sole proprietor:** free for work for your own business while the sole proprietorship, together with any organization it controls or is controlled by, is under both thresholds. A task for a client is work for that client too, so a client at or over either threshold needs a commercial license (see the next case).
 - **A work task for an organization at or over either threshold** (100 or more people, or the revenue figure), including a nonprofit, school or government body: needs a commercial license, even on your own Mac, because the license looks at the organization you work for, and the Terms' personal permission excludes use for its benefit.
 
 ## Commercial license

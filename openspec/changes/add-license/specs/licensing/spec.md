@@ -33,7 +33,7 @@ LICENSING.md SHALL quote the license's small business thresholds and its "Your c
 
 #### Scenario: Common cases
 - **WHEN** a reader wants to know whether their own situation is free
-- **THEN** LICENSING.md answers, marked as part of the draft for counsel review: personal notes and messages are free under the Terms; a freelancer or sole proprietor is free while under the thresholds; work for an organization at or over either threshold, including a nonprofit, school or government body, needs a commercial license, even on a personal Mac
+- **THEN** LICENSING.md answers, marked as part of the draft for counsel review: personal notes and messages are free under the Terms; a freelancer or sole proprietor is free for work for their own business while under the thresholds, but a task for a client at or over either threshold needs a commercial license; work for an organization at or over either threshold, including a nonprofit, school or government body, needs a commercial license, even on a personal Mac
 
 ### Requirement: Third-party licenses listed from the pins
 LICENSING.md SHALL list, with its pinned version and its license, each Swift package pinned in the committed `Package.resolved`, each vendored source tree, each model in `ModelRegistry`, the bundled fonts, and the website's direct npm dependencies, plus the website lock's package count by license. Each listed license SHALL match the component's upstream license at the pinned version.
