@@ -197,13 +197,6 @@ extension LocalStore {
         }
     }
 
-    /// Dictation ids whose text matches the FTS query.
-    public func searchDictations(query: String) async throws -> [String] {
-        try await exclusive {
-            try await self.searchNow(.dictation, query: query)
-        }
-    }
-
     /// Recovered dictations still waiting for text whose audio can be read, oldest first.
     public func recoveredDictationIDs() async throws -> [String] {
         try await exclusive {

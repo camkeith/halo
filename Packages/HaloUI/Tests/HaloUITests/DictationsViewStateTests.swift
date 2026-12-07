@@ -91,11 +91,11 @@ import Testing
         let old = Self.at1402.addingTimeInterval(-86_400 * 4)
         let gbClock = DictationsClock(now: Self.at1402, locale: Self.gb, timeZone: Self.gmt)
         let usClock = DictationsClock(now: Self.at1402, locale: Self.us, timeZone: Self.gmt)
-        #expect(DictationsViewState.dayTitle(old, clock: gbClock).0 == "Sunday 29 November")
-        #expect(DictationsViewState.dayTitle(old, clock: usClock).0 == "Sunday, November 29")
+        #expect(DictationsViewState.dayTitle(old, clock: gbClock) == "Sunday 29 November")
+        #expect(DictationsViewState.dayTitle(old, clock: usClock) == "Sunday, November 29")
         #expect(DictationsViewState.time(Self.at1402, clock: gbClock) == "14:02")
         let usTime = DictationsViewState.time(Self.at1402, clock: usClock)
-        #expect(usTime.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
+        #expect(usTime == "02:02 PM")
 
         let gb = detailState(detail())
         #expect(gb.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.21 s \u{00B7} 14:02")
@@ -103,17 +103,33 @@ import Testing
         #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
-        #expect(us.hallmark?.replacingOccurrences(of: "\u{202F}", with: " ").hasSuffix("2:02 PM") == true)
+        #expect(us.hallmark?.hasSuffix("02:02 PM") == true)
         #expect(us.title == "Thursday, December 3")
-        #expect(us.time.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
+        #expect(us.time == "02:02 PM")
     }
 
-    @Test func styledDayTitleMarksTheDateFields() {
-        let old = Self.at1402.addingTimeInterval(-86_400 * 4)
-        let styled = DictationsViewState.dayTitle(old, clock: Self.clockGB).1
-        #expect(String(styled.characters) == "Sunday 29 November")
-        let dated = styled.runs.filter { $0.foundation.dateField != nil && $0.foundation.dateField != .weekday }
-        #expect(!dated.isEmpty)
+    @Test func dayHeadersUseTheLibraryLedgerWords() {
+        let sections = DictationsViewState.group(
+            [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-86_400 * 4))], showFineness: false,
+            clock: Self.clockUS)
+        #expect(sections.map(\.header) == ["Today", "Sunday"])
+        #expect(sections.last?.date == "Sun, Nov 29")
+    }
+
+    /// The window's Lens range narrows the list: a day with no row left drops out, and a selection outside the
+    /// range clears with its detail.
+    @Test func lensRangeNarrowsTheRows() {
+        let older = Self.at1402.addingTimeInterval(-86_400 * 4)
+        let state = DictationsViewState.build(
+            rows: [row("a", Self.at1402), row("b", older)], selection: "b", detail: nil, clock: Self.clockUS)
+        #expect(state.rowCount == 2)
+        #expect(state.within(nil) == state)
+        let today = DateInterval(start: Self.at1402.addingTimeInterval(-60), duration: 3_600)
+        let narrowed = state.within(today)
+        #expect(narrowed.orderedIDs == ["a"])
+        #expect(narrowed.sections.map(\.header) == ["Today"])
+        #expect(narrowed.selection == nil)
+        #expect(narrowed.rowCount == 1)
     }
 
     // MARK: AI edit, audio, recovery
@@ -289,35 +305,17 @@ import Testing
         #expect(locked.emptyKind.action == .openDiagnostics)
         #expect(locked.emptyKind.actionTitle == "Open Diagnostics")
 
-        let none = DictationsViewState.build(
-            rows: [row("a", Self.at1402)], selection: nil, detail: nil, query: "q", searchResults: [],
-            clock: Self.clockGB)
-        #expect(none.emptyKind == .noMatches("q"))
-        #expect(none.emptyKind.title == "No matches")
-        #expect(none.emptyKind.sentence == "No matches for 'q' in dictations.")
-        #expect(none.emptyKind.actionTitle == "Clear Search")
-        #expect(none.emptyKind.showsSearch)
-        #expect(!none.emptyKind.fillsSection)
-
         let loading = DictationsViewState.build(
             rows: [], selection: nil, detail: nil, availability: .loading, clock: Self.clockGB)
         #expect(loading.emptyKind == .loading)
     }
 
-    /// No dead search field: it shows only where a query can change what is on screen, and the states with no list
-    /// take the whole section.
-    @Test func searchOnlyWhereItCanAct() {
-        let noList: [DictationsEmptyKind] = [
-            .empty(chord: "Fn", windowWords: "30 days"), .historyOff, .libraryLocked, .loading,
-        ]
-        for kind in noList { #expect(!kind.showsSearch, "\(kind)") }
-        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q")] {
-            #expect(kind.showsSearch, "\(kind)")
-        }
+    /// The states with no list take the whole section.
+    @Test func statesWithNoListFillTheSection() {
         for kind in [DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked] {
             #expect(kind.fillsSection, "\(kind)")
         }
-        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q"), .loading] {
+        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .loading] {
             #expect(!kind.fillsSection, "\(kind)")
         }
     }
@@ -330,38 +328,6 @@ import Testing
         var failed = detail()
         failed.deleteFailed = true
         #expect(detailState(failed).failureLine == DictationsCopy.deleteFailed)
-    }
-
-    @Test func aFailedSearchIsNotNoMatches() {
-        let state = DictationsViewState.build(
-            rows: [row("a", Self.at1402)], selection: "a", detail: nil, query: "q", searchResults: [],
-            searchFailed: true, clock: Self.clockGB)
-        #expect(state.emptyKind == .searchFailed)
-        #expect(state.emptyKind.title == "Search failed")
-        #expect(state.emptyKind.actionTitle == "Clear Search")
-        #expect(state.emptyKind.showsSearch)
-        #expect(!state.emptyKind.fillsSection)
-    }
-
-    /// A selection the search filtered out shows no detail, so Copy and Delete never act on a hidden row.
-    @Test func aSelectionTheSearchHidesShowsNoDetail() {
-        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
-        let state = DictationsViewState.build(
-            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["b"], clock: Self.clockGB)
-        #expect(state.orderedIDs == ["b"])
-        #expect(state.selection == nil)
-        #expect(state.detail == nil)
-        let shown = DictationsViewState.build(
-            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["a"], clock: Self.clockGB)
-        #expect(shown.detail?.id == "a")
-    }
-
-    @Test func searchFiltersToMatchingIDs() {
-        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
-        let state = DictationsViewState.build(
-            rows: rows, selection: nil, detail: nil, query: "report", searchResults: ["b"], clock: Self.clockGB)
-        #expect(state.orderedIDs == ["b"])
-        #expect(state.emptyKind == .none)
     }
 
     // MARK: Accessibility, keyboard and menu
@@ -383,7 +349,7 @@ import Testing
         typealias K = DictationsKeyCommand
         #expect(K.action(for: .down, focus: .list) == .selectNext)
         #expect(K.action(for: .up, focus: .list) == .selectPrevious)
-        #expect(K.action(for: .returnKey, focus: .list) == .copy)
+        #expect(K.action(for: .returnKey, focus: .list) == .open)
         #expect(K.action(for: .commandC, focus: .list) == .copy)
         #expect(K.action(for: .delete, focus: .list) == .confirmDelete)
         #expect(K.action(for: .space, focus: .list) == .playPause)
@@ -435,12 +401,12 @@ import Testing
         }
         let kinds: [DictationsEmptyKind] = [
             .empty(chord: "Fn", windowWords: "30 days"), .empty(chord: "Fn", windowWords: nil), .historyOff,
-            .historyOffWithRecovered, .libraryLocked, .noMatches("q"), .searchFailed,
+            .historyOffWithRecovered, .libraryLocked,
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
             DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
-            DictationsCopy.searchPrompt, DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
+            DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
             DictationsCopy.transcribed,
         ]
         for text in strings {

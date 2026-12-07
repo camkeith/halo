@@ -13,6 +13,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidPath
     case notOpen
     case invalidJournal
+    case invalidFolder
+    case invalidTag
+    case tagExists
     /// A dictionary entry or snippet with the same key exists. The term is for the UI only, never a log.
     case duplicate(existingTerm: String)
     /// A term, alias or trigger with no letter or digit, or over its length limit.
@@ -32,6 +35,9 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
         case .invalidJournal: "invalidJournal"
+        case .invalidFolder: "invalidFolder"
+        case .invalidTag: "invalidTag"
+        case .tagExists: "tagExists"
         case .duplicate: "duplicate"
         case .invalidText: "invalidText"
         }

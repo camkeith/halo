@@ -78,6 +78,120 @@ import Testing
         #expect(try await textHit(reopened, token: token) == nil)
         #expect(!contains(Data(token.utf8), in: try await decryptedPages(reopened)))
     }
+
+    @Test func deleteNowOfAFiledAndTaggedNoteLeavesNoTokenAndNoTagRows() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            let token = purgeToken()
+            let note = try await store.insertNote(title: nil, body: token, createdAt: when)
+            try await store.createFolder(name: "Clients", parentID: nil, at: when)
+            let clients = try #require(try await store.folders().first).id
+            try await store.fileNotes(ids: [note], folderID: clients, at: when)
+            try await store.tagNotes(ids: [note], path: "review", at: when)
+            try await store.tagNotes(ids: [note], path: "project/halo", at: when)
+            #expect(try await tagRowCount(store, noteID: note) == 2)
+            #expect(contains(Data(token.utf8), in: try await decryptedPages(store)))
+
+            try await store.deleteNoteNow(id: note)
+            #expect(try await tagRowCount(store, noteID: note) == 0)
+            #expect(try await tokensRemain(store, [token]) == false)
+        }
+    }
+
+    @Test func emptyTrashLeavesNoToken() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            var tokens: [String] = []
+            for _ in 0..<4 {
+                let token = purgeToken()
+                let note = try await store.insertNote(title: nil, body: token, createdAt: when)
+                try await store.trashNote(id: note, at: when)
+                tokens.append(token)
+            }
+            #expect(try await tokensRemain(store, tokens))
+
+            try await store.emptyTrash()
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await tokensRemain(store, tokens) == false)
+        }
+    }
+
+    @Test func expiredFolderNamesLeaveNoToken() async throws {
+        try await withStore { store in
+            let first = purgeToken()
+            let second = purgeToken()
+            let when = try at("2026-01-01T00:00:00Z")
+            try await store.createFolder(name: first, parentID: nil, at: when)
+            let folder = try #require(try await store.folders().first).id
+            try await store.renameFolder(id: folder, name: second, at: when)
+            try await store.deleteFolder(id: folder, at: when)
+            #expect(try await tokensRemain(store, [first, second]))
+
+            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
+            #expect(try await tokensRemain(store, [first, second]) == false)
+        }
+    }
+
+    /// Undoing a create deletes the folder, and its name expires like a deleted folder's.
+    @Test func undoneFolderCreateNameExpires() async throws {
+        try await withStore { store in
+            let name = purgeToken()
+            let when = try at("2026-01-01T00:00:00Z")
+            let created = try await store.createFolder(name: name, parentID: nil, at: when)
+            _ = try await store.undoChangeSet(id: created, at: when)
+            #expect(try await store.folders().isEmpty)
+            #expect(try await tokensRemain(store, [name]))
+
+            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
+            #expect(try await tokensRemain(store, [name]) == false)
+        }
+    }
+
+    /// Undoing a tagging that created its tag deletes the tag, and its path expires like a deleted tag's.
+    @Test func undoneTagCreatePathExpires() async throws {
+        try await withStore { store in
+            let path = purgeToken()
+            let when = try at("2026-01-01T00:00:00Z")
+            let note = try await store.insertNote(title: "Plan", body: "Goals", createdAt: when)
+            let tagging = try #require(try await store.tagNotes(ids: [note], path: path, at: when))
+            _ = try await store.undoChangeSet(id: tagging, at: when)
+            #expect(try await store.tags().isEmpty)
+            #expect(try await tokensRemain(store, [path]))
+
+            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
+            #expect(try await tokensRemain(store, [path]) == false)
+        }
+    }
+}
+
+private func withStore(_ body: (LocalStore) async throws -> Void) async throws {
+    let fixture = StoreFixture()
+    defer { fixture.remove() }
+    let store = fixture.store()
+    try await store.open()
+    try await body(store)
+}
+
+private func at(_ text: String) throws -> Date {
+    try #require(StoreTime.date(from: text))
+}
+
+private func tagRowCount(_ store: LocalStore, noteID: String) async throws -> Int {
+    try await store.withDatabase { db in
+        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note_tag WHERE note_id = ?", arguments: [noteID]) ?? 0
+    }
+}
+
+/// True when any token is in an application text column or a decrypted page. Truncates the WAL first.
+private func tokensRemain(_ store: LocalStore, _ tokens: [String]) async throws -> Bool {
+    let counts = try await store.walTruncateCounts()
+    #expect(counts.walFrameCount == 0)
+    let pages = try await decryptedPages(store)
+    for token in tokens {
+        if try await textHit(store, token: token) != nil { return true }
+        if contains(Data(token.utf8), in: pages) { return true }
+    }
+    return false
 }
 
 /// Every application table the scan reads, from `sqlite_master`.

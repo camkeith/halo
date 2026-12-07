@@ -19,20 +19,6 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .teachHalo: "Teach Halo the selected word"
         }
     }
-
-    /// The shortcut an action has before the user records one, or nil for none. The `KeyboardShortcuts` names take
-    /// their initial shortcut from here.
-    public var defaultChord: SessionHotkey? {
-        switch self {
-        // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
-        case .pauseDictation: SessionHotkey(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
-        case .pasteLastTranscript:
-            SessionHotkey(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: UInt32(controlKey | cmdKey))
-        case .copyLastTranscript:
-            SessionHotkey(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(controlKey | cmdKey))
-        case .toggleDictation, .teachHalo: nil
-        }
-    }
 }
 
 /// A recorded shortcut as an `NSMenuItem` shows it: the key equivalent and its modifiers.
@@ -71,13 +57,28 @@ public struct ShortcutLookup: Sendable {
 }
 
 public enum DictationShortcuts {
+    /// The default chords, from the same values as the `KeyboardShortcuts.Name` initials, so the
+    /// library's shortcut table can check its global rows against them (add-library-views D14).
+    /// Toggle has no default.
+    public static let defaultChords: [ShortcutAction: SessionHotkey] = {
+        var chords: [ShortcutAction: SessionHotkey] = [:]
+        for action in ShortcutAction.allCases {
+            if let shortcut = action.defaultShortcut { chords[action] = SessionHotkey(shortcut) }
+        }
+        return chords
+    }()
+
     /// The refusal for recording `chord` for `action`, or nil when no other Halo action uses
-    /// it (D4, D14). `others` holds the other actions' shortcuts.
+    /// it (D4, D14). `others` holds the other actions' shortcuts. `inApp` holds the chords
+    /// Halo's menus bind or reserve, with their meanings (add-library-views D14).
     public static func refusal(
-        for chord: SessionHotkey, action: ShortcutAction, others: [ShortcutAction: SessionHotkey]
+        for chord: SessionHotkey, action: ShortcutAction, others: [ShortcutAction: SessionHotkey],
+        inApp: [SessionHotkey: String] = [:]
     ) -> String? {
-        let taken = ShortcutAction.allCases.first { $0 != action && others[$0] == chord }
-        return taken.map { "Halo already uses this shortcut for \($0.title)." }
+        if let taken = ShortcutAction.allCases.first(where: { $0 != action && others[$0] == chord }) {
+            return "Halo already uses this shortcut for \(taken.title)."
+        }
+        return inApp[chord].map { "Halo uses this shortcut for \($0)." }
     }
 
     /// Shows `key` on `item`, or clears the item's key equivalent when `key` is nil.
@@ -135,10 +136,16 @@ public final class LiveShortcuts {
 /// imports `KeyboardShortcuts` itself.
 public struct ShortcutRecorder: View {
     private let action: ShortcutAction
+    private let inApp: [SessionHotkey: String]
     private let onChange: (@MainActor () -> Void)?
 
-    public init(_ action: ShortcutAction, onChange: (@MainActor () -> Void)? = nil) {
+    /// `inApp` holds the chords Halo's menus bind or reserve, refused with their meanings
+    /// (add-library-views D14).
+    public init(
+        _ action: ShortcutAction, inApp: [SessionHotkey: String] = [:], onChange: (@MainActor () -> Void)? = nil
+    ) {
         self.action = action
+        self.inApp = inApp
         self.onChange = onChange
     }
 
@@ -149,7 +156,9 @@ public struct ShortcutRecorder: View {
         }
         .shortcutValidation { shortcut in
             let others = DictationShortcuts.live.chords(except: action)
-            guard let reason = DictationShortcuts.refusal(for: SessionHotkey(shortcut), action: action, others: others)
+            guard
+                let reason = DictationShortcuts.refusal(
+                    for: SessionHotkey(shortcut), action: action, others: others, inApp: inApp)
             else { return .allow }
             return .disallow(reason: reason)
         }
@@ -174,20 +183,28 @@ extension ShortcutAction {
         case .teachHalo: .teachHalo
         }
     }
+}
 
-    /// The default chord as a `KeyboardShortcuts` shortcut.
-    fileprivate var initialShortcut: KeyboardShortcuts.Shortcut? {
-        defaultChord.map { .init(carbonKeyCode: Int($0.keyCode), carbonModifiers: Int($0.carbonModifiers)) }
+extension ShortcutAction {
+    /// The one source of the default chords: the names' initials and `defaultChords`.
+    fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
+        switch self {
+        case .toggleDictation, .teachHalo: nil
+        // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
+        case .pauseDictation: .init(.space, modifiers: [.control, .shift])
+        case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
+        case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        }
     }
 }
 
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
     fileprivate static let pauseDictation = Self(
-        "pauseDictation", initial: ShortcutAction.pauseDictation.initialShortcut)
+        "pauseDictation", initial: ShortcutAction.pauseDictation.defaultShortcut)
     fileprivate static let pasteLastTranscript = Self(
-        "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.initialShortcut)
+        "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
-        "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.initialShortcut)
+        "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
 }

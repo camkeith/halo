@@ -51,16 +51,51 @@ public enum SubjectKind: String, Sendable {
 }
 
 /// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
-/// that title is empty. It never carries transcript text.
+/// that title is empty. It never carries transcript text. `folderID` and `tagIDs` (sorted) are filled for notes only.
 public struct LibraryRow: Equatable, Sendable {
     public let id: String
     public let createdAt: Date
     public let title: String
+    public let folderID: String?
+    public let tagIDs: [String]
+    /// A dictation's app, length, state, outcome and recovered flag, for the row's second line; nil or false for
+    /// other kinds.
+    public let appName: String?
+    public let audioMilliseconds: Int?
+    public let state: DictationState?
+    public let outcome: DictationOutcomeCode?
+    public let recovered: Bool
 
-    public init(id: String, createdAt: Date, title: String) {
+    public init(
+        id: String, createdAt: Date, title: String, folderID: String? = nil, tagIDs: [String] = [],
+        appName: String? = nil, audioMilliseconds: Int? = nil, state: DictationState? = nil,
+        outcome: DictationOutcomeCode? = nil, recovered: Bool = false
+    ) {
         self.id = id
         self.createdAt = createdAt
         self.title = title
+        self.folderID = folderID
+        self.tagIDs = tagIDs
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.state = state
+        self.outcome = outcome
+        self.recovered = recovered
+    }
+}
+
+/// One note in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention` applies.
+public struct TrashRow: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let trashedAt: Date
+    public let eraseAt: Date
+
+    public init(id: String, title: String, trashedAt: Date) {
+        self.id = id
+        self.title = title
+        self.trashedAt = trashedAt
+        self.eraseAt = trashedAt.addingTimeInterval(StoreTime.retentionSeconds)
     }
 }
 
@@ -70,7 +105,8 @@ public actor LocalStore {
     private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
-    private static let migrationV4Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    private static let migrationV4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
+    private static let migrationV5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -94,6 +130,8 @@ public actor LocalStore {
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
+    /// Search statements run since open, for tests of cancellation.
+    private(set) var searchStatementCount = 0
 
     public init(root: URL, keys: any KeyStore) {
         self.init(root: root, keys: keys, migrationTarget: nil)
@@ -105,18 +143,33 @@ public actor LocalStore {
         self.migrationTarget = migrationTarget
     }
 
+    /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
+    /// dictation journal that is still recording. A failed open leaves the store closed, so the next call runs every
+    /// open step again.
     public func open() async throws {
         try await exclusive {
+            guard self.pool == nil else { return }
             do {
                 try await self.openNow()
             } catch let error as StoreError {
+                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
             } catch {
+                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=fileSystem")
                 throw StoreError.fileSystem
             }
         }
+    }
+
+    private func closeAfterFailedOpen() {
+        for key in Array(openJournals.keys) {
+            closeJournal(key)
+        }
+        pool = nil
+        databaseKey = nil
+        audioKey = nil
     }
 
     public func close() async {
@@ -185,7 +238,8 @@ public actor LocalStore {
         }
     }
 
-    /// Reverts one available change set against the current note. Expired, tombstone, and undone write nothing.
+    /// Reverts one available change set over every object it names. A field whose value changed since is kept and
+    /// reported. Expired, tombstone, and undone write nothing. Redo is undo of `recordedChangeSetID`.
     @discardableResult
     public func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
         try await exclusive {
@@ -200,15 +254,18 @@ public actor LocalStore {
         }
     }
 
-    /// Moves a note to Trash. Search hides it. The body stays readable until purge.
-    public func trashNote(id: String, at time: Date) async throws {
+    /// Moves a note to Trash and returns the change set id. Search hides it. The body stays readable until purge.
+    @discardableResult
+    public func trashNote(id: String, at time: Date) async throws -> String {
         try await exclusive {
             try await self.trashNoteNow(id: id, at: time)
         }
     }
 
-    /// Returns a trashed note to search. A missing note is not recreated.
-    public func restoreNote(id: String, at time: Date) async throws {
+    /// Returns a trashed note to search and returns the change set id. A missing note is not recreated. Only
+    /// `trashed_at` is cleared: the note's folder is a live folder or none, so it lands there.
+    @discardableResult
+    public func restoreNote(id: String, at time: Date) async throws -> String {
         try await exclusive {
             try await self.restoreNoteNow(id: id, at: time)
         }
@@ -218,6 +275,42 @@ public actor LocalStore {
     public func deleteNoteNow(id: String) async throws {
         try await exclusive {
             try await self.purgeNoteNow(id: id)
+            try await self.requireFullTruncate()
+        }
+    }
+
+    /// Trashed notes, newest trash first. An empty title is Note. The body is not read.
+    public func trashRows() async throws -> [TrashRow] {
+        try await exclusive {
+            try await self.read { db in
+                let rows = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, trashed_at,
+                          CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
+                        FROM note
+                        WHERE trashed_at IS NOT NULL
+                        ORDER BY trashed_at DESC, id DESC
+                        """)
+                return try rows.map { row in
+                    let stamp: String = row["trashed_at"]
+                    guard let trashedAt = StoreTime.date(from: stamp) else { throw StoreError.invalidJournal }
+                    return TrashRow(id: row["id"], title: row["title"], trashedAt: trashedAt)
+                }
+            }
+        }
+    }
+
+    /// Purges every trashed note now, then checks one full WAL truncate. Not undoable.
+    public func emptyTrash() async throws {
+        try await exclusive {
+            let ids = try await self.read { db in
+                try String.fetchAll(db, sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL")
+            }
+            for id in ids {
+                try await self.purgeNoteNow(id: id)
+            }
+            try await self.requireFullTruncate()
         }
     }
 
@@ -234,7 +327,7 @@ public actor LocalStore {
         derivedHandlers.append(handler)
     }
 
-    /// The change set's sentence, from its template key and the note's live title.
+    /// The change set's sentence, from its template key and the live note title, folder name or tag path.
     public func changeMessage(id: String) async throws -> String {
         try await exclusive {
             try await self.read { db in
@@ -261,11 +354,137 @@ public actor LocalStore {
         }
     }
 
+    /// Library search (D8, D9) over `kinds`, one statement per kind, hits grouped notes, meetings, dictations.
+    /// `range` is the Lens range, half-open. `calendar` and its time zone turn `after:` and `before:` into local day
+    /// starts. Returns `SearchResults.cancelled`, with no statement run, when the task is cancelled while it waits for
+    /// the store. Storage errors are thrown. Only an FTS5 query-syntax error becomes the unreadable problem.
+    public func searchLibrary(
+        _ query: SearchQuery, kinds: Set<SearchScope>, range: DateInterval? = nil, calendar: Calendar,
+        limit: Int = 200
+    ) async throws -> SearchResults {
+        try await exclusive {
+            try await self.searchLibraryNow(query, kinds: kinds, range: range, calendar: calendar, limit: limit)
+        }
+    }
+
+    /// The first line of each dictation's cleaned text, else its raw text, trimmed and cut to 120 characters in SQL.
+    public func dictationPreviews(ids: [String]) async throws -> [String: String] {
+        try await exclusive {
+            try await self.dictationColumn(LibrarySearch.previewSQL("dictation"), ids: ids)
+        }
+    }
+
+    /// Each dictation's cleaned text, else its raw text.
+    public func dictationTexts(ids: [String]) async throws -> [String: String] {
+        try await exclusive {
+            try await self.dictationColumn(
+                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
+                ids: ids)
+        }
+    }
+
     /// Library list rows, newest first. A dictation title is the word Dictation. An empty meeting title is Meeting
     /// and an empty note title is Note. Trashed notes are omitted. Transcript text is not read.
     public func libraryRows(_ scope: SearchScope) async throws -> [LibraryRow] {
         try await exclusive {
             try await self.libraryRowsNow(scope)
+        }
+    }
+
+    /// Every folder, ordered by case-folded name. Counts exclude trashed notes.
+    public func folders() async throws -> [FolderRow] {
+        try await exclusive {
+            try await self.read { db in try Folders.all(db) }
+        }
+    }
+
+    /// Creates a folder under `parentID`, or at the top level when nil. Throws `invalidFolder` for a name that is
+    /// empty after trimming, longer than 120 characters, contains `/`, or is taken by a sibling in any case.
+    @discardableResult
+    public func createFolder(name: String, parentID: String?, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try Folders.create(db, name: name, parentID: parentID, createdAt: stamp)
+            }
+        }
+    }
+
+    /// Renames a folder under the same rules as `createFolder`.
+    @discardableResult
+    public func renameFolder(id: String, name: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Folders.rename(db, id: id, name: name, createdAt: stamp) }
+        }
+    }
+
+    /// Deletes a folder. Its notes, trashed ones included, and its child folders move to its parent. No note is
+    /// trashed. Throws `invalidFolder`, writing nothing, when a child's name is taken in the parent.
+    @discardableResult
+    public func deleteFolder(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Folders.delete(db, id: id, createdAt: stamp) }
+        }
+    }
+
+    /// Files the notes into `folderID`, or at the top level when nil, in one change. Nil when every note is already
+    /// there, so nothing is recorded and there is nothing to undo.
+    @discardableResult
+    public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try Folders.file(db, noteIDs: ids, folderID: folderID, createdAt: stamp)
+            }
+        }
+    }
+
+    /// Every tag, ordered by case-folded path. Counts exclude trashed notes. Parent tags are implied by paths.
+    public func tags() async throws -> [TagRow] {
+        try await exclusive {
+            try await self.read { db in try Tags.all(db) }
+        }
+    }
+
+    /// Tags the notes with `path` in one change, creating the tag when needed. A leading `#` is stripped and the
+    /// case of an existing tag wins. Throws `invalidTag` for a path that breaks the tag rules. Nil when every note
+    /// already has the tag, so nothing is recorded.
+    /// Provisional (add-library-views D11): the notes editor will store tags in note text and own this API.
+    @discardableResult
+    public func tagNotes(ids: [String], path: String, at time: Date) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.tag(db, noteIDs: ids, path: path, createdAt: stamp) }
+        }
+    }
+
+    /// Removes the tag from the notes in one change; nil when no note has it. Provisional (add-library-views D11).
+    @discardableResult
+    public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID, createdAt: stamp) }
+        }
+    }
+
+    /// Renames the tag and its descendants. Throws `tagExists` when a new path is taken by another tag.
+    /// Provisional (add-library-views D11).
+    @discardableResult
+    public func renameTag(id: String, path: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.rename(db, id: id, path: path, createdAt: stamp) }
+        }
+    }
+
+    /// Deletes the tag and every membership it has. Provisional (add-library-views D11).
+    @discardableResult
+    public func deleteTag(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in try Tags.delete(db, id: id, createdAt: stamp) }
         }
     }
 
@@ -521,26 +740,26 @@ public actor LocalStore {
         }
     }
 
-    private func trashNoteNow(id: String, at time: Date) async throws {
+    private func trashNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await write { db in
+        return try await write { db in
             try ChangeJournal.trash(db, noteID: id, createdAt: stamp)
         }
     }
 
-    private func restoreNoteNow(id: String, at time: Date) async throws {
+    private func restoreNoteNow(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await write { db in
+        return try await write { db in
             try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
         }
     }
 
+    /// Purges one note. The caller checks the full WAL truncate once after its last purge.
     private func purgeNoteNow(id: String) async throws {
         let handlers = derivedHandlers
         try await write { db in
             try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
         }
-        try await requireFullTruncate()
     }
 
     private func removeNoteHistoryNow(id: String) async throws {
@@ -604,14 +823,69 @@ public actor LocalStore {
         }
     }
 
+    private func searchLibraryNow(
+        _ query: SearchQuery, kinds: Set<SearchScope>, range: DateInterval?, calendar: Calendar, limit: Int
+    ) async throws -> SearchResults {
+        if Task.isCancelled { return .cancelled }
+        guard pool != nil else { throw StoreError.notOpen }
+        guard !query.isEmpty else { return SearchResults(groups: [], problems: query.problems) }
+        let started = ContinuousClock.now
+        var groups: [SearchGroup] = []
+        for kind in SearchQuery.orderedKinds(kinds) {
+            if Task.isCancelled { return .cancelled }
+            guard let plan = query.plan(for: kind) else { continue }
+            let (hitsStatement, countStatement) = LibrarySearch.statements(
+                kind: kind, plan: plan, range: range, calendar: calendar, limit: limit)
+            searchStatementCount += 1
+            do {
+                let hits = try await read { db in try LibrarySearch.hits(db, hitsStatement, kind: kind) }
+                var total = hits.count
+                if hits.count >= limit {
+                    searchStatementCount += 1
+                    total = try await read { db in
+                        try Int.fetchOne(db, sql: countStatement.sql, arguments: countStatement.arguments) ?? 0
+                    }
+                }
+                if !hits.isEmpty { groups.append(SearchGroup(kind: kind, hits: hits, total: total)) }
+            } catch  where LibrarySearch.isQuerySyntaxError(error) {
+                return SearchResults(groups: [], problems: query.problems + [SearchResults.unreadableProblem])
+            }
+        }
+        let elapsed = ContinuousClock.now - started
+        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        let hitCount = groups.reduce(0) { $0 + $1.hits.count }
+        HaloLog.store.info("\(SearchLogLine(ms: ms, kinds: kinds.count, hits: hitCount).text, privacy: .public)")
+        return SearchResults(groups: groups, problems: query.problems)
+    }
+
+    private func dictationColumn(_ expression: String, ids: [String]) async throws -> [String: String] {
+        var values: [String: String] = [:]
+        var start = 0
+        while start < ids.count {
+            let chunk = Array(ids[start..<min(start + 500, ids.count)])
+            start += chunk.count
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+            let sql = "SELECT id, \(expression) AS value FROM dictation WHERE id IN (\(marks))"
+            let pairs = try await read { db in
+                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, String) in
+                    (row["id"], row["value"])
+                }
+            }
+            for (id, value) in pairs { values[id] = value }
+        }
+        return values
+    }
+
     private func libraryRowsNow(_ scope: SearchScope) async throws -> [LibraryRow] {
         let sql: String
         switch scope {
         case .dictation:
-            // The title is a literal. The transcript columns are not selected.
+            // The title is a literal. The transcript columns are not selected. A dictation still recording has no
+            // text yet and is not listed (add-dictation-history D2).
             sql = """
-                SELECT id, created_at, 'Dictation' AS title
+                SELECT id, created_at, 'Dictation' AS title, app_name, audio_ms, state, outcome, recovered
                 FROM dictation
+                WHERE state != 'recording'
                 ORDER BY created_at DESC, id DESC
                 """
         case .meeting:
@@ -624,7 +898,11 @@ public actor LocalStore {
         case .note:
             sql = """
                 SELECT id, created_at,
-                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title,
+                  folder_id,
+                  (SELECT group_concat(tag_id, ',') FROM (
+                    SELECT tag_id FROM note_tag WHERE note_tag.note_id = note.id ORDER BY tag_id
+                  )) AS tag_ids
                 FROM note
                 WHERE trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
@@ -639,7 +917,26 @@ public actor LocalStore {
                 let stamp: String = row["created_at"]
                 let title: String = row["title"]
                 guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
-                items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+                if scope == .dictation {
+                    let state: String = row["state"]
+                    let outcome: String? = row["outcome"]
+                    let recovered: Int = row["recovered"]
+                    items.append(
+                        LibraryRow(
+                            id: id, createdAt: createdAt, title: title, appName: row["app_name"],
+                            audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state),
+                            outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
+                    continue
+                }
+                guard scope == .note else {
+                    items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+                    continue
+                }
+                let tagIDs: String? = row["tag_ids"]
+                items.append(
+                    LibraryRow(
+                        id: id, createdAt: createdAt, title: title, folderID: row["folder_id"],
+                        tagIDs: tagIDs.map { $0.split(separator: ",").map(String.init) } ?? []))
             }
             return items
         }
@@ -822,6 +1119,7 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
+            try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             return (paths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
@@ -966,13 +1264,17 @@ public actor LocalStore {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
-        let v4 = try migrationSQL(name: "v4-personalization")
+        let v4 = try migrationSQL(name: "v4-library-views")
+        let v5 = try migrationSQL(name: "v5-personalization")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
-            v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest
+        let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
+        guard
+            v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
+            v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
+            v5Digest == Self.migrationV5Digest
         else {
             throw StoreError.cipherMismatch
         }
@@ -987,8 +1289,11 @@ public actor LocalStore {
         migrator.registerMigration("v3") { db in
             try db.execute(sql: v3)
         }
-        migrator.registerMigration("v4-personalization") { db in
+        migrator.registerMigration("v4-library-views") { db in
             try db.execute(sql: v4)
+        }
+        migrator.registerMigration("v5-personalization") { db in
+            try db.execute(sql: v5)
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)

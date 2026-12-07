@@ -340,14 +340,12 @@ import Testing
         menu.menu.performActionForItem(at: menu.menu.index(of: menu.recoveredItem))
         #expect(requested == ["newest"])
 
-        // The window opens on Dictations with that item selected, and showing Dictations clears the flag.
-        let navigation = MainWindowNavigation()
-        var selected: [String] = []
-        navigation.selectDictation = { selected.append($0) }
-        navigation.dictationsShown = { recovery.markSeen() }
-        navigation.showDictations(selecting: requested[0])
-        #expect(navigation.section == .dictations)
-        #expect(selected == ["newest"])
+        // The window opens on Dictations with that item open, and showing Dictations clears the flag.
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.host.dictationsShown = { recovery.markSeen() }
+        library.showDictations(selecting: requested[0])
+        #expect(library.state.destination == .section(.dictations))
+        #expect(library.state.path == [.item(.dictation, "newest")])
         #expect(!recovery.hasUnseenRecovered)
     }
 
@@ -357,12 +355,12 @@ import Testing
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
             history: history, settings: temporaryHistorySettings())
         await recovery.run()
-        let navigation = MainWindowNavigation()
-        navigation.dictationsShown = { recovery.markSeen() }
-        navigation.section = .notes
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.host.dictationsShown = { recovery.markSeen() }
+        library.state.select(.section(.home))
         #expect(recovery.hasUnseenRecovered)
-        // The sidebar's selection binding writes the section.
-        navigation.section = .dictations
+        // The sidebar's selection binding writes the destination.
+        library.state.select(.section(.dictations))
         #expect(!recovery.hasUnseenRecovered)
     }
 }

@@ -85,13 +85,13 @@ import Testing
             let created = try at("2026-01-01T00:00:00Z")
             let expired = try await replacedDictation(store, token: token, at: created)
             #expect(try await counts(store, derived) == [2, 2])
-            #expect(try await store.searchDictations(query: token).count == 2)
+            #expect(try await store.search(.dictation, query: token).count == 2)
 
             try await store.deleteDictation(id: deleted)
             try await store.runRetention(at: created.addingTimeInterval(31 * 86_400))
             #expect(try await store.dictation(id: expired) == nil)
             #expect(try await counts(store, derived) == [0, 0])
-            #expect(try await store.searchDictations(query: token).isEmpty)
+            #expect(try await store.search(.dictation, query: token).isEmpty)
             #expect(try await counts(store, library) == kept)
         }
     }

@@ -8,7 +8,7 @@ import Observation
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var mainWindowController: MainWindowController?
+    private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
@@ -29,7 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
+    /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
+    /// The main window's state. Created on first use, after `localStore` is set for a normal launch.
+    private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
@@ -43,8 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
     private var historyChanges: Task<Void, Never>?
-    /// The main window's section, shared by the sidebar, the status item and the bar's Open (D10).
-    private let navigation = MainWindowNavigation()
     /// Lets the launch's recovered notice show once (D4).
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
@@ -89,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
             return
         }
+        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+        localStore = LocalStore(
+            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
         // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
@@ -113,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
         }
         attachDictation(wiring)
+        observeLibraryInputs()
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)
@@ -175,23 +180,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        let store = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
-        localStore = store
+        guard let store = localStore else { return }
         do {
             try await store.open()
-            #if DEBUG
-                try await seedStoreIfRequested(store)
-            #endif
-            await refreshLibrary()
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
-            // locked state.
+            // locked state, and the library its unavailable state with Try Again (add-library-views D20).
+            libraryModel.storeOpenFailed()
             await dictations?.attach(nil)
             return
         }
+        #if DEBUG
+            do {
+                try await seedStoreIfRequested(store)
+            } catch {
+                HaloLog.store.notice("store seed failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        #endif
+        // The library first, so Home draws without waiting for the Dictations model's full reload.
+        await libraryModel.storeOpened()
+        await storeDidOpen(store)
+    }
+
+    /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
+    /// section use it (add-dictation-history D3, D10).
+    private func storeDidOpen(_ store: LocalStore) async {
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store
@@ -231,9 +246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
-        navigation.selectDictation = { [weak model] id in Task { await model?.select(id: id) } }
         // Showing Dictations by any path clears the recovered flag (D4).
-        navigation.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
+        libraryModel.host.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
         statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
     }
 
@@ -303,19 +317,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opens the main window on Dictations, selecting `id` when given.
     private func openDictations(selecting id: String?) {
-        navigation.showDictations(selecting: id)
         showMainWindow()
+        libraryModel.showDictations(selecting: id)
     }
 
     /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
-    /// (add-dictation-history D4, D5). The library list follows the history's changes.
+    /// (add-dictation-history D4, D5). The library list follows the history's changes. Runs once: a second open
+    /// report (Try Again racing the launch open) starts nothing again.
     private func startHistory(_ store: LocalStore) {
-        guard let history, let retry else { return }
+        guard historyChanges == nil, let history, let retry else { return }
         historyChanges = Task { [weak self] in
             await history.attach(store)
             for await change in await history.changes() {
                 switch change {
-                case .changed, .removed, .reloaded: await self?.refreshLibrary()
+                case .changed, .removed, .reloaded: await self?.libraryModel.reload()
                 case .transcribing: break
                 case .recoveredNotice(let count, let newestID):
                     guard let self, self.recoveredNotice.take() else { continue }
@@ -352,47 +367,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await recovery.run() }
     }
 
-    /// Loads the library list when a store is open. A test host and a snapshot run have no store, so the window
-    /// keeps the empty snapshot and the real library is never opened.
-    private func refreshLibrary() async {
-        guard let store = localStore else { return }
-        let snapshot: LibrarySnapshot
-        do {
-            snapshot = LibrarySnapshot(
-                meetings: try await Self.libraryItems(store, .meeting),
-                notes: try await Self.libraryItems(store, .note),
-                dictations: try await Self.dictationItems(store)
-            )
-        } catch StoreError.notOpen {
-            return
-        } catch {
-            HaloLog.store.notice("library list failed")
-            return
-        }
-        mainWindowController?.apply(snapshot)
+    private func makeLibraryModel() -> LibraryWindowModel {
+        let model = LibraryWindowModel(store: localStore)
+        model.host = LibraryWindowModel.Host(
+            openSettings: { [weak self] tab in
+                if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
+            },
+            showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+            copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            storeReopened: { [weak self] in
+                guard let self, let store = self.localStore else { return }
+                Task { await self.storeDidOpen(store) }
+            })
+        return model
     }
 
-    /// Home's dictation rows: each one's preview (or "Audio only" before it is transcribed), so a row says what was
-    /// said and opens that dictation. A dictation still recording has no summary yet and is not listed.
-    private static func dictationItems(_ store: LocalStore) async throws -> [HaloUI.LibraryItem] {
-        var items: [HaloUI.LibraryItem] = []
-        var cursor: DictationSummary?
-        while true {
-            let page = try await store.dictationSummaries(before: cursor, limit: DictationsModel.pageSize)
-            items += page.map { summary in
-                let words = summary.preview.split(whereSeparator: \.isNewline).joined(separator: " ")
-                let title = summary.state == .done && !words.isEmpty ? words : DictationsCopy.audioOnly
-                return HaloUI.LibraryItem(id: summary.id, title: title, createdAt: summary.createdAt)
-            }
-            guard page.count == DictationsModel.pageSize, let last = page.last else { return items }
-            cursor = last
+    /// Keeps the library's footer and dictation lines current: the installed speech model, the dictation key,
+    /// whether a last transcript exists (D2, D10, D20), and what the Dictations list shows, so Home draws the same rows
+    /// and the toolbar counts the rows shown.
+    private func observeLibraryInputs() {
+        withObservationTracking {
+            _ = libraryInputs()
+            _ = dictations?.libraryInputs
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeLibraryInputs() }
+        }
+        applyLibraryInputs()
+    }
+
+    /// Applies the inputs again; the shortcut recorder calls it, because recorded chords are not observable.
+    private func applyLibraryInputs() {
+        let inputs = libraryInputs()
+        libraryModel.setInputs(
+            modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
+            copyLastTranscriptHint: inputs.copyHint)
+        if let rows = dictations?.libraryInputs {
+            libraryModel.setDictationRows(
+                fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
         }
     }
 
-    private static func libraryItems(_ store: LocalStore, _ scope: SearchScope) async throws -> [HaloUI.LibraryItem] {
-        try await store.libraryRows(scope).map { row in
-            HaloUI.LibraryItem(id: row.id, title: row.title, createdAt: row.createdAt)
-        }
+    private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {
+        let modelName = LibraryWindowModel.speechModelName(readiness: resourceCoordinator?.readiness ?? [:])
+        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
+        let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
+        return (
+            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
+        )
+    }
+
+    /// A recorded shortcut as menus draw it ("⌃⌘C").
+    private static func chordDisplay(_ key: MenuKeyEquivalent) -> String {
+        var modifiers: KeyChord.Modifiers = []
+        if key.modifierMask.contains(.control) { modifiers.insert(.control) }
+        if key.modifierMask.contains(.option) { modifiers.insert(.option) }
+        if key.modifierMask.contains(.shift) { modifiers.insert(.shift) }
+        if key.modifierMask.contains(.command) { modifiers.insert(.command) }
+        return KeyChord(key.keyEquivalent, modifiers).display
     }
 
     #if DEBUG
@@ -525,7 +556,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 loginItem: .live,
                 recorder: { shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
-                    return AnyView(ShortcutRecorder(action) { [weak self] in self?.updateDictationStatus() })
+                    return AnyView(
+                        InAppShortcuts.recorder(action) { [weak self] in
+                            self?.updateDictationStatus()
+                            self?.applyLibraryInputs()
+                        })
                 },
                 openPane: { $0.open() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
@@ -786,10 +821,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
         let controller =
-            mainWindowController ?? MainWindowController(navigation: navigation, dictations: dictations)
+            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
         mainWindowController = controller
         controller.show()
         NSApp.activate()
-        Task { await refreshLibrary() }
+        Task { await libraryModel.reload() }
+    }
+
+    // MARK: Library menu commands (add-library-views D14)
+
+    /// Opens the main window when needed and forwards the command to it.
+    private func performLibrary(_ command: LibraryMenuCommand) {
+        showMainWindow()
+        mainWindowController?.perform(command)
+    }
+
+    @objc func showLibrarySection(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
+        performLibrary(.section(section))
+    }
+
+    @objc func showLibraryMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
+        performLibrary(.mode(mode))
+    }
+
+    @objc func libraryBack(_ sender: Any?) {
+        performLibrary(.back)
+    }
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        performLibrary(.palette)
+    }
+
+    @objc func searchLibrary(_ sender: Any?) {
+        performLibrary(.search)
+    }
+
+    @objc func openQuickly(_ sender: Any?) {
+        performLibrary(.openQuickly)
+    }
+
+    @objc func newLibraryFolder(_ sender: Any?) {
+        performLibrary(.newFolder)
+    }
+
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
+        performLibrary(.moveToTrash)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// The library's items while the main window is not in the responder chain (it is closed, or another app window
+    /// is key and main); otherwise `MainWindowController` answers them first (D14).
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }
