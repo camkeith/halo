@@ -50,6 +50,8 @@ final class LibraryWindowModel {
     @ObservationIgnored var host = Host()
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
+    /// A VoiceOver announcement; tests record it.
+    @ObservationIgnored var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
 
     @ObservationIgnored private let store: LocalStore?
     @ObservationIgnored private let search: LibrarySearch
@@ -127,7 +129,9 @@ final class LibraryWindowModel {
                 return try await store.libraryRows(Self.scope(kind)).map { row in
                     HaloUI.LibraryItem(
                         id: row.id, title: row.title, createdAt: row.createdAt, kind: kind, folderID: row.folderID,
-                        tagIDs: row.tagIDs)
+                        tagIDs: row.tagIDs, appName: row.appName, audioMilliseconds: row.audioMilliseconds,
+                        status: row.state == .untranscribed ? .untranscribed : .done,
+                        outcome: row.outcome.map(DictationsModel.outcome), recovered: row.recovered)
                 }
             }
             var dictations = try await rows(.dictation)
@@ -288,7 +292,8 @@ final class LibraryWindowModel {
     }
 
     /// Copies the dictations' text (cleaned, else raw) in the given row order, joined by one blank line, as a normal
-    /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast.
+    /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast, and
+    /// VoiceOver hears "Copied".
     func copyDictations(_ ids: [String]) async {
         guard let store, !ids.isEmpty else { return }
         let texts: [String: String]
@@ -303,6 +308,7 @@ final class LibraryWindowModel {
         pasteboard.clearContents()
         pasteboard.setString(joined, forType: .string)
         showCopied(ids.map { LibraryWindowState.rowID(.dictation, $0) })
+        announce(ids.count == 1 ? "Copied" : "Copied \(ids.count) dictations")
     }
 
     private func showCopied(_ rowIDs: [String]) {
@@ -405,14 +411,17 @@ final class LibraryWindowModel {
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },
             fileNotes: { [weak self] ids, folderID in
                 self?.write("Move to Folder") { store, now in
-                    [try await store.fileNotes(ids: ids, folderID: folderID, at: now)]
+                    [try await store.fileNotes(ids: ids, folderID: folderID, at: now)].compactMap { $0 }
                 }
             },
             tagNotes: { [weak self] ids, path in
-                self?.write("Tag") { store, now in [try await store.tagNotes(ids: ids, path: path, at: now)] }
+                self?.write("Tag") { store, now in
+                    [try await store.tagNotes(ids: ids, path: path, at: now)].compactMap { $0 }
+                }
             },
             untagNotes: { [weak self] ids, tagID in
-                self?.write("Remove Tag") { store, now in [try await store.untagNotes(ids: ids, tagID: tagID, at: now)]
+                self?.write("Remove Tag") { store, now in
+                    [try await store.untagNotes(ids: ids, tagID: tagID, at: now)].compactMap { $0 }
                 }
             },
             createFolder: { [weak self] name, parentID in
@@ -468,36 +477,62 @@ final class LibraryWindowModel {
 
     // MARK: Undo and Redo (D12)
 
+    /// What one Undo or Redo did: the change sets it recorded, and the alert to show when part or all of it could
+    /// not be reverted.
+    private struct RevertOutcome {
+        var recorded: [String] = []
+        var notice: LibraryAlert?
+    }
+
+    /// The registration's own target, so a Redo that would do nothing can be removed alone.
+    private final class UndoToken {}
+
     /// Registers an Undo that reverts the change sets `pending` yields. `LocalStore` is an actor, so the handler
     /// starts a task and, synchronously inside the handler, registers the inverse: NSUndoManager files a
     /// registration as Redo only while `isUndoing` is true. The inverse awaits that task and reverts the change sets
     /// it recorded, so Redo never waits on a registration made after an `await`.
-    private func registerUndo(name: String, _ pending: @escaping @MainActor () async throws -> [String]) {
-        guard let manager = undoManager() else { return }
-        manager.registerUndo(withTarget: self) { model in
-            model.revert(name: name, pending)
+    @discardableResult
+    private func registerUndo(name: String, _ pending: @escaping @MainActor () async throws -> [String])
+        -> UndoToken?
+    {
+        guard let manager = undoManager() else { return nil }
+        let token = UndoToken()
+        // The handler holds the token, so the target lives as long as the registration does.
+        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+            withExtendedLifetime(token) { self?.revert(name: name, pending) }
         }
         manager.setActionName(name)
+        return token
     }
 
+    /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
+    /// expired) or a field kept because it changed later is reported in an alert, and when nothing was recorded the
+    /// inverse registration is removed, so Redo never offers a step that does nothing.
     private func revert(name: String, _ pending: @escaping @MainActor () async throws -> [String]) {
         let store = self.store
-        let task = Task { () async throws -> [String] in
-            guard let store else { return [] }
-            var recorded: [String] = []
+        let task = Task { () async throws -> RevertOutcome in
+            guard let store else { return RevertOutcome() }
+            var outcome = RevertOutcome()
+            var kept = false
             // The newest change set first. The inverses are recorded in the order they ran, so the next revert
             // undoes them newest first too.
             for id in try await pending().reversed() {
                 let result = try await store.undoChangeSet(id: id, at: Date())
-                if let next = result.recordedChangeSetID { recorded.append(next) }
+                if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
+                if let reason = result.unavailableReason { outcome.notice = .undoUnavailable(reason) }
+                if !result.keptFields.isEmpty { kept = true }
             }
-            return recorded
+            if outcome.notice == nil, kept { outcome.notice = .undoKeptLaterChange }
+            return outcome
         }
-        registerUndo(name: name) { try await task.value }
+        let redo = registerUndo(name: name) { try await task.value.recorded }
         Task {
             do {
-                _ = try await task.value
+                let outcome = try await task.value
+                if outcome.recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
+                if let notice = outcome.notice { state.alert = notice }
             } catch {
+                if let redo { undoManager()?.removeAllActions(withTarget: redo) }
                 HaloLog.store.notice("library undo failed reason=\(Self.reason(error), privacy: .public)")
             }
             await reload()

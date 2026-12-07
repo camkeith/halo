@@ -148,7 +148,7 @@ import Testing
 
     @Test func tagAndFileWithOnlyDictations() {
         let tag = SearchQuery.parse("budget tag:work", visibleKinds: shipping)
-        #expect(tag.problems == ["tag: and path: arrive with Notes."])
+        #expect(tag.problems == ["Ignored tag: and path:, which only apply to notes."])
         #expect(tag.filters.isEmpty)
         #expect(tag.plan(for: .dictation)?.match == "\"budget\"")
 

@@ -2,29 +2,26 @@ import SwiftUI
 
 /// The Dictations section root (add-dictation-history D10, add-library-views D18): day sections of 48 pt rows in a
 /// `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the keyboard map
-/// from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked, history-off and no-match
+/// from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
 /// states replace the rows; loading shows skeleton rows only after 300 ms. Gold appears only in a transcribing row's
-/// Writing motion. With `focusSearch` the window's toolbar field supplies the query and ⌘F focuses it; without it
-/// the list has its own search field (only where a query can act).
+/// Writing motion. Search is the library's: the window's toolbar field supplies the query and ⌘F calls
+/// `focusSearch`.
 public struct DictationListView: View {
     private let state: DictationsViewState
     private let actions: DictationsActions
-    private let focusSearch: (@MainActor () -> Void)?
+    private let focusSearch: @MainActor () -> Void
 
     @State private var pendingDelete: String?
     @State private var showSkeleton = false
-    @FocusState private var searchFocused: Bool
 
-    public init(
-        state: DictationsViewState, actions: DictationsActions, focusSearch: (@MainActor () -> Void)? = nil
-    ) {
+    public init(state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void) {
         self.state = state
         self.actions = actions
         self.focusSearch = focusSearch
     }
 
     public var body: some View {
-        searchable(content)
+        content
             .confirmationDialog(
                 DictationsCopy.deleteTitle,
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
@@ -38,27 +35,13 @@ public struct DictationListView: View {
             }
     }
 
-    /// The search field, only where a query can change what is on screen (no dead control).
-    @ViewBuilder private func searchable(_ view: some View) -> some View {
-        if focusSearch == nil, state.emptyKind.showsSearch {
-            view
-                .searchable(
-                    text: Binding(get: { state.query }, set: { actions.search($0) }),
-                    prompt: Text(DictationsCopy.searchPrompt)
-                )
-                .searchFocused($searchFocused)
-        } else {
-            view
-        }
-    }
-
     @ViewBuilder private var content: some View {
         switch state.emptyKind {
         case .none, .historyOffWithRecovered:
             list
         case .loading:
             skeleton
-        case .noMatches, .searchFailed, .empty, .historyOff, .libraryLocked:
+        case .empty, .historyOff, .libraryLocked:
             DictationsEmptyStateView(kind: state.emptyKind, actions: actions)
         }
     }
@@ -198,7 +181,7 @@ public struct DictationListView: View {
             guard let selected, selected.menu.contains(.delete) else { return false }
             pendingDelete = selected.id
         case .search:
-            if let focusSearch { focusSearch() } else { searchFocused = true }
+            focusSearch()
         }
         return true
     }
@@ -215,7 +198,7 @@ public struct DictationListView: View {
     }
 }
 
-/// An empty, locked, history-off or no-match state of the section with its one action: in the list column, or across
+/// An empty, locked or history-off state of the section with its one action: in the list column, or across
 /// the whole section when there is no list (`DictationsEmptyKind.fillsSection`).
 public struct DictationsEmptyStateView: View {
     private let kind: DictationsEmptyKind
@@ -239,7 +222,6 @@ public struct DictationsEmptyStateView: View {
         switch action {
         case .openPrivacySettings: actions.openPrivacySettings()
         case .openDiagnostics: actions.openDiagnostics()
-        case .clearSearch: actions.search("")
         }
     }
 }
@@ -294,7 +276,8 @@ private struct DictationRowView: View {
 }
 
 /// A row's ink, resolved where it is drawn: `onGraphite` over the focused graphite selection, the token otherwise.
-private struct RowInk: ShapeStyle {
+/// The library's rows use it too, so every list reads the same on the selection.
+struct RowInk: ShapeStyle {
     let token: ColorToken
 
     func resolve(in environment: EnvironmentValues) -> Color {

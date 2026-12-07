@@ -2,6 +2,8 @@ import Foundation
 
 /// One stored row, as the window lists it. The title is already display text. A dictation's `preview` (the first
 /// line of its text, D3) is its title wherever rows are drawn. `folderID` and `tagIDs` are filled for notes only.
+/// A dictation also carries its app, length, status, outcome and recovered flag, so its row shows the same facts as
+/// the Dictations list.
 public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -10,10 +12,16 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var folderID: String?
     public var tagIDs: [String]
     public var preview: String?
+    public var appName: String?
+    public var audioMilliseconds: Int?
+    public var status: DictationItemStatus
+    public var outcome: DictationItemOutcome?
+    public var recovered: Bool
 
     public init(
         id: String, title: String, createdAt: Date, kind: ItemKind = .note, folderID: String? = nil,
-        tagIDs: [String] = [], preview: String? = nil
+        tagIDs: [String] = [], preview: String? = nil, appName: String? = nil, audioMilliseconds: Int? = nil,
+        status: DictationItemStatus = .done, outcome: DictationItemOutcome? = nil, recovered: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -22,6 +30,11 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
         self.folderID = folderID
         self.tagIDs = tagIDs
         self.preview = preview
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.status = status
+        self.outcome = outcome
+        self.recovered = recovered
     }
 
     /// The title rows show: a dictation's preview when it has one, otherwise the stored title.
@@ -101,81 +114,26 @@ public struct LibrarySnapshot: Equatable, Sendable {
     }
 }
 
-/// One visible list row: a title and a timestamp, newest first when produced by `LibraryViewState`.
-public struct LibraryListRow: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let title: String
-    public let timestamp: String
-
-    public init(id: String, title: String, timestamp: String) {
-        self.id = id
-        self.title = title
-        self.timestamp = timestamp
-    }
-}
-
 /// What one library section shows. Pure values: no store, no view. Only kinds the registry makes visible are
-/// listed, so a hidden section never leaks rows (D2).
+/// listed, so a hidden section never leaks rows (D2). The collection views read it through `LibraryCollection`.
 public struct LibraryViewState: Equatable, Sendable {
     public var section: LibrarySection
     public var snapshot: LibrarySnapshot
     public var registry: LibrarySectionRegistry
-    public var timeZone: TimeZone
 
-    public init(
-        section: LibrarySection, snapshot: LibrarySnapshot, registry: LibrarySectionRegistry = .shipping,
-        timeZone: TimeZone = .current
-    ) {
+    public init(section: LibrarySection, snapshot: LibrarySnapshot, registry: LibrarySectionRegistry = .shipping) {
         self.section = section
         self.snapshot = snapshot
         self.registry = registry
-        self.timeZone = timeZone
     }
 
     /// The section's visible items, in no particular order.
     public var items: [LibraryItem] { snapshot.items(of: registry.kinds(in: section)) }
-
-    /// Home is empty only when every visible kind is empty. Each other section follows its own list.
-    public var isEmpty: Bool { items.isEmpty }
-
-    public var navigationTitle: String { section.title }
-
-    /// The library-empty copy, built from the visible kinds and the configured dictation key (D20).
-    public func emptyCopy(keyName: String = "Fn") -> EmptyStateCopy {
-        .section(section, registry: registry, keyName: keyName)
-    }
-
-    public var emptyTitle: String { emptyCopy().title }
-
-    public var emptySentence: String { emptyCopy().sentence }
-
-    /// Title and timestamp, newest first. Home is every visible list together.
-    public var rows: [LibraryListRow] {
-        items
-            .sorted(by: Self.newestFirst)
-            .map { item in
-                LibraryListRow(
-                    id: "\(item.kind.rawValue):\(item.id)",
-                    title: item.displayTitle,
-                    timestamp: Self.timestamp(item.createdAt, timeZone: timeZone)
-                )
-            }
-    }
 
     /// Newest first; at the same instant the larger id first, then the later kind.
     static func newestFirst(_ lhs: LibraryItem, _ rhs: LibraryItem) -> Bool {
         if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
         if lhs.id != rhs.id { return lhs.id > rhs.id }
         return lhs.kind.rawValue > rhs.kind.rawValue
-    }
-
-    /// `yyyy-MM-dd HH:mm` in `timeZone`, fixed so a timestamp does not change with the user's locale.
-    public static func timestamp(_ date: Date, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
     }
 }

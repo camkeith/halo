@@ -15,7 +15,8 @@ struct LibraryTimelineView: View {
                 DayHeaderRow(header: day.header, date: day.date)
                 ForEach(day.rows) { row in
                     TimelineRowView(
-                        time: row.time, title: row.title, detail: .plain(row.detail),
+                        time: row.time, title: AttributedString(row.title),
+                        detail: row.detail.isEmpty ? nil : .plain(row.detail),
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel
                     )
                     .tag(row.id)
@@ -58,8 +59,9 @@ struct DayHeaderRow: View {
     }
 }
 
-/// One ledger row: the start time in a 64 pt Martian Mono gutter, the title on one line, and the second line (the
-/// kind, or the search excerpt). A copied row's time cross-fades to a checkmark for `quick` (D3).
+/// One ledger row: the start time in a Martian Mono gutter, the title on one line, and the second line (the
+/// row's facts, or the search excerpt) when there is one. A copied row's time cross-fades to a checkmark for `quick`
+/// (D3). The words turn `onGraphite` on the focused graphite selection (`RowInk`).
 struct TimelineRowView: View {
     enum Detail {
         case plain(String)
@@ -67,42 +69,49 @@ struct TimelineRowView: View {
     }
 
     let time: String
-    let title: String
+    /// Plain text, or a dictation's marked excerpt when its title would repeat the excerpt (D9).
+    let title: AttributedString
     let detail: Detail?
     let copied: Bool
     let label: String
+    /// True when the title is a marked excerpt: body type, so its semibold matches stand out, on up to two lines.
+    var excerptTitle = false
+
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
             ZStack(alignment: .leading) {
                 Text(time)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .monospacedDigit()
-                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
                     .opacity(copied ? 0 : 1)
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                     .opacity(copied ? 1 : 0)
             }
             .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
-            .frame(width: HaloTokens.Layout.transcriptTimestampGutter, alignment: .leading)
+            .frame(minWidth: HaloTokens.Layout.transcriptTimestampGutter, alignment: .leading)
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                Text(title)
-                    .haloTextStyle(HaloTokens.Typography.headline)
-                    .foregroundStyle(HaloTokens.Color.ink.color)
-                    .lineLimit(1)
+                Text(onSelection(title))
+                    .haloTextStyle(excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+                    .lineLimit(excerptTitle ? 2 : 1)
                     .truncationMode(.tail)
                 switch detail {
                 case .plain(let text):
                     Text(text)
                         .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 case .excerpt(let excerpt):
-                    Text(excerpt)
+                    Text(onSelection(excerpt))
                         .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(2)
                 case nil:
                     EmptyView()
@@ -116,6 +125,14 @@ struct TimelineRowView: View {
         .ledgerRuleInset()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
+    }
+
+    /// On the graphite selection a matched run's own ink gives way to the row's `onGraphite`.
+    private func onSelection(_ text: AttributedString) -> AttributedString {
+        guard prominence == .increased else { return text }
+        var text = text
+        text.foregroundColor = nil
+        return text
     }
 }
 
@@ -216,8 +233,10 @@ struct OrganizeMenu: View {
     }
 }
 
-/// List (design.md D6): a sortable, multi-select `Table` with Title, Kind and Created, plus Folder and Tags when
-/// Notes ship. The table owns its scroll view; the Lens bar is pinned above its header with a hard scroll edge.
+/// List (design.md D6): a sortable, multi-select `Table` with Title and Created; Kind only when the section shows
+/// more than one kind (a column repeating one word is clutter, D2); Details (a dictation's app, length and marker)
+/// when it shows dictations; Folder and Tags when Notes ship. Cell words turn `onGraphite` on the focused selection
+/// (`RowInk`). The table owns its scroll view; the Lens bar is pinned above its header with a hard scroll edge.
 struct LibraryTableView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
@@ -225,31 +244,43 @@ struct LibraryTableView: View {
 
     var body: some View {
         let showsNotes = state.registry.showsNoteActions
+        let kinds = state.currentKinds.intersection(state.registry.kinds(in: state.section))
         Table(of: ListRow.self, selection: $state.selection, sortOrder: sortOrder) {
             TableColumn("Title", value: \.title) { row in
                 Text(row.title)
                     .haloTextStyle(HaloTokens.Typography.headline)
-                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                     .lineLimit(1)
                     .accessibilityLabel(row.accessibilityLabel)
             }
-            .width(min: 200, ideal: 360)
-            TableColumn("Kind") { row in
-                Text(row.kindTitle)
-                    .haloTextStyle(HaloTokens.Typography.body)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            .width(min: 200, ideal: 420)
+            if kinds.count > 1 {
+                TableColumn("Kind") { row in
+                    Text(row.kindTitle)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                }
+                .width(min: 72, ideal: 88)
             }
-            .width(min: 72, ideal: 88)
+            if kinds.contains(.dictation) {
+                TableColumn("Details") { row in
+                    Text(row.details)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                        .lineLimit(1)
+                }
+                .width(min: 100, ideal: 180)
+            }
             TableColumn("Created", value: \.createdAt) { row in
                 ZStack(alignment: .leading) {
                     Text(row.created)
                         .haloTextStyle(HaloTokens.Typography.monoMeta)
                         .monospacedDigit()
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .opacity(state.copied.contains(row.id) ? 0 : 1)
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .opacity(state.copied.contains(row.id) ? 1 : 0)
                 }
                 .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
@@ -259,14 +290,14 @@ struct LibraryTableView: View {
                 TableColumn("Folder") { row in
                     Text(row.folder)
                         .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 }
                 .width(min: 80, ideal: 120)
                 TableColumn("Tags") { row in
                     Text(row.tags)
                         .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
                         .lineLimit(1)
                 }
                 .width(min: 80, ideal: 140)

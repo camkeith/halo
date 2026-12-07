@@ -46,11 +46,17 @@ struct SearchResultsView: View {
         }
     }
 
+    /// A dictation's title is its first line, so its excerpt would repeat it: the marked excerpt is the row's one
+    /// line instead. Kinds with real titles keep the title and the excerpt under it.
     private func rows(_ rows: [SearchResultRow]) -> some View {
         ForEach(rows) { row in
+            let excerptIsTitle = row.kind == .dictation && row.excerpt != nil
             TimelineRowView(
-                time: gutter(row), title: row.title, detail: row.excerpt.map { .excerpt(Self.styled($0)) },
-                copied: state.copied.contains(row.id), label: row.accessibilityLabel
+                time: gutter(row),
+                title: excerptIsTitle
+                    ? Self.styled(row.excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
+                detail: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
+                copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle
             )
             .tag(row.id)
             .draggable(row.id)
@@ -64,14 +70,17 @@ struct SearchResultsView: View {
             ? row.time : LibraryFormat.shortDay(row.createdAt, calendar: state.calendar)
     }
 
-    /// The excerpt with its matched runs in semibold ink and the accessibility attribute "match" (D9, D21).
-    static func styled(_ runs: [ExcerptRun]) -> AttributedString {
+    /// The excerpt with its matched runs in semibold ink at `style`'s size and the accessibility attribute "match"
+    /// (D9, D21).
+    nonisolated static func styled(_ runs: [ExcerptRun], style: TypeStyle = HaloTokens.Typography.caption)
+        -> AttributedString
+    {
         var result = AttributedString()
         for run in runs {
             var piece = AttributedString(run.text)
             if run.isMatch {
                 piece.accessibilityTextCustom = ["match"]
-                piece.font = .system(size: HaloTokens.Typography.caption.size, weight: .semibold)
+                piece.font = .system(size: style.size, weight: .semibold)
                 piece.foregroundColor = HaloTokens.Color.ink.color
             }
             result += piece

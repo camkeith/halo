@@ -7,7 +7,7 @@ import Testing
 
 /// VoiceOver in the main window (add-library-views D21): with fixture data in Home Timeline, List and Calendar
 /// Month, every item row is one element labeled "<time>, <title or preview>, <kind>", every day cell one element
-/// labeled "<weekday> <day> <month>, <counts>", and every button has a title.
+/// labeled "<weekday>, <month> <day>, <counts>" (en_US), and every button has a title.
 ///
 /// The tree is read as VoiceOver reads it, through the AX API on this process: AppKit fills table rows and SwiftUI
 /// fills scroll view contents only for a connected assistive client. That needs the Accessibility grant the
@@ -15,9 +15,9 @@ import Testing
 @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct LibraryAccessibilityTests {
     /// "3:42 PM, Send the pricing deck to Ana, dictation".
     private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting)$/
-    /// "Friday 4 December, 3 dictations" or "Sunday 6 December, nothing".
+    /// "Friday, December 4, 3 dictations" or "Sunday, December 6, nothing".
     private static let dayLabel =
-        /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) \d{1,2} [A-Z][a-z]+, (nothing|\d+ (dictation|note|meeting)s?(, \d+ (dictation|note|meeting)s?)*)$/
+        /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d{1,2}, (nothing|\d+ (dictation|note|meeting)s?(, \d+ (dictation|note|meeting)s?)*)$/
 
     @Test(arguments: [LibraryViewMode.timeline, .list])
     func rowsAreOneLabeledElement(_ mode: LibraryViewMode) async throws {
@@ -58,8 +58,8 @@ import Testing
             #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
             #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
         }
-        let friday = days.first { $0.label.hasPrefix("Friday 4 December") }
-        #expect(friday?.label == "Friday 4 December, 1 note, 2 dictations", "\(friday?.label ?? "none")")
+        let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
+        #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
         assertButtonsHaveTitles(elements)
     }
 

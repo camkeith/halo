@@ -96,6 +96,37 @@ import Testing
             #expect(try await tokensRemain(store, [first, second]) == false)
         }
     }
+
+    /// Undoing a create deletes the folder, and its name expires like a deleted folder's.
+    @Test func undoneFolderCreateNameExpires() async throws {
+        try await withStore { store in
+            let name = purgeToken()
+            let when = try at("2026-01-01T00:00:00Z")
+            let created = try await store.createFolder(name: name, parentID: nil, at: when)
+            _ = try await store.undoChangeSet(id: created, at: when)
+            #expect(try await store.folders().isEmpty)
+            #expect(try await tokensRemain(store, [name]))
+
+            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
+            #expect(try await tokensRemain(store, [name]) == false)
+        }
+    }
+
+    /// Undoing a tagging that created its tag deletes the tag, and its path expires like a deleted tag's.
+    @Test func undoneTagCreatePathExpires() async throws {
+        try await withStore { store in
+            let path = purgeToken()
+            let when = try at("2026-01-01T00:00:00Z")
+            let note = try await store.insertNote(title: "Plan", body: "Goals", createdAt: when)
+            let tagging = try #require(try await store.tagNotes(ids: [note], path: path, at: when))
+            _ = try await store.undoChangeSet(id: tagging, at: when)
+            #expect(try await store.tags().isEmpty)
+            #expect(try await tokensRemain(store, [path]))
+
+            try await store.runRetention(at: try at("2026-01-31T00:00:00Z"))
+            #expect(try await tokensRemain(store, [path]) == false)
+        }
+    }
 }
 
 private func withStore(_ body: (LocalStore) async throws -> Void) async throws {

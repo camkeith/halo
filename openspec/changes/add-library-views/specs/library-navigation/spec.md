@@ -60,7 +60,7 @@ Command-1 to Command-9 SHALL select the visible primary sections by their positi
 
 ### Requirement: Sidebar footer
 
-The sidebar SHALL end with a footer row showing the installed dictation model's display name in Martian Mono and the line "On this Mac". Activating the footer SHALL open Settings on the Models pane. With no speech model installed, the footer SHALL read "Download a speech model" and open the same pane.
+The sidebar SHALL end with a footer row showing the installed dictation model's display name in Martian Mono and the line "On this Mac". Activating the footer SHALL open Settings on the Models pane. With no speech model installed, the footer SHALL be a visible button reading "Download a speech model" that opens the same pane.
 
 #### Scenario: Model installed
 - **WHEN** Parakeet Ultra is installed
@@ -68,15 +68,27 @@ The sidebar SHALL end with a footer row showing the installed dictation model's 
 
 #### Scenario: No model
 - **WHEN** no speech model is installed
-- **THEN** the footer reads "Download a speech model" and activating it opens Settings on Models
+- **THEN** the footer is a button reading "Download a speech model" and activating it opens Settings on Models
 
 ### Requirement: Library load states
 
-The window SHALL distinguish loading, ready and unavailable. While loading it SHALL draw nothing for 300 ms and skeleton rows after that. When the store cannot be opened or read, it SHALL show "Couldn't open your library", the sentence "Your dictations are still on this Mac." (naming the visible kinds), and one action, Try Again, which re-opens the store and reloads. The library-empty copy SHALL be shown only after a load that succeeded with no items.
+The library SHALL distinguish loading, ready and unavailable on the roots it draws. While loading it SHALL draw nothing for 300 ms and skeleton rows after that. When the store cannot be opened or read, it SHALL show "Couldn't open your library", the sentence "Your dictations are still on this Mac." (naming the visible kinds), and one action, Try Again, which re-opens the store and reloads. The library-empty copy SHALL be shown only after a load that succeeded with no items.
 
 #### Scenario: Store error
-- **WHEN** the store open or a list read fails with a storage error
+- **WHEN** the store open or a list read fails with a storage error and Home is selected
 - **THEN** the window shows "Couldn't open your library" with Try Again, and never "No dictations yet"
+
+### Requirement: Owned section states
+
+A section whose root the App supplies (an owned section, such as Dictations with add-dictation-history) SHALL show its owner's loading, locked and empty states instead of the library's. The library's own Dictations copy SHALL be used only when no owner supplies the Dictations root.
+
+#### Scenario: Store error on an owned section
+- **WHEN** the store open fails and the owned Dictations section is selected
+- **THEN** the window shows add-dictation-history's locked state ("The library is locked." with Open Diagnostics), not the library's copy
+
+#### Scenario: Owned Dictations empty
+- **WHEN** Dictations is owned by add-dictation-history, the dictation key is Right Option and there are no dictations
+- **THEN** the window shows history's "No dictations yet" with a sentence naming Right Option and Open Privacy Settings
 
 #### Scenario: Try Again
 - **WHEN** Try Again is chosen and the store now opens
@@ -84,15 +96,11 @@ The window SHALL distinguish loading, ready and unavailable. While loading it SH
 
 ### Requirement: Empty states
 
-Empty-state copy SHALL name only visible kinds. Home and Dictations SHALL each offer one action, "Dictation Settings…", which opens Settings on the Dictation tab. The Dictations sentence SHALL name the configured dictation key.
+Empty-state copy SHALL name only visible kinds. Home SHALL offer one action, "Dictation Settings…", which opens Settings on the Dictation tab. Owned sections follow "Owned section states".
 
 #### Scenario: Shipping Home empty
 - **WHEN** Home is empty with the shipping registry
 - **THEN** the sentence reads "Dictations you make on this Mac appear here." and mentions neither meetings nor notes
-
-#### Scenario: Configured key
-- **WHEN** the dictation key is Right Option and Dictations is empty
-- **THEN** the sentence names Right Option rather than Fn
 
 ### Requirement: Detail navigation stack
 
@@ -148,11 +156,11 @@ A dictation row SHALL be titled with the first line of its cleaned text, or its 
 
 ### Requirement: Copy dictations
 
-Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their text (cleaned, else raw) joined by one blank line, in row order, to the general pasteboard as a normal copy. The rows SHALL confirm by motion and SHALL NOT show a toast.
+Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their text (cleaned, else raw) joined by one blank line, in row order, to the general pasteboard as a normal copy. The rows SHALL confirm by motion and SHALL NOT show a toast; VoiceOver SHALL hear "Copied" (or "Copied <n> dictations").
 
 #### Scenario: Copy two rows
 - **WHEN** two dictation rows are selected in Timeline and Command-C is pressed
-- **THEN** the pasteboard holds both texts in row order separated by a blank line
+- **THEN** the pasteboard holds both texts in row order separated by a blank line, and VoiceOver hears "Copied 2 dictations"
 
 ### Requirement: View modes per section
 
@@ -167,12 +175,16 @@ Each section SHALL offer only the view modes that apply to it: Home offers Timel
 Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. The last mode SHALL be remembered per section. The default SHALL be Timeline where it applies, otherwise List.
 
 #### Scenario: Remembered mode
-- **WHEN** Home is switched to Calendar, the user goes to Dictations and back to Home
-- **THEN** Home shows Calendar and Dictations shows its own last mode
+- **WHEN** Home is switched to Calendar, the user goes to Notes in a fixture registry and back to Home
+- **THEN** Home shows Calendar and Notes shows its own last mode
 
 #### Scenario: Not applicable
-- **WHEN** Dictations is selected
+- **WHEN** Notes is selected in a fixture registry
 - **THEN** the picker shows Timeline and List, and the View menu item "as Calendar" is disabled
+
+#### Scenario: Owned section has no mode
+- **WHEN** the owned Dictations section is selected
+- **THEN** no view-mode picker is shown and View › as Timeline, as List and as Calendar are disabled
 
 #### Scenario: Single mode
 - **WHEN** Trash is selected in a fixture registry
@@ -180,15 +192,23 @@ Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. T
 
 ### Requirement: Timeline day ledger
 
-Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the date in Martian Mono. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle, the title, and a second line with the kind; while a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
+Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the date in Martian Mono. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle, the title, and a second line of facts. While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
 
 #### Scenario: Daylight-saving day
 - **WHEN** items are created at 00:30 and 23:30 local time on 2026-11-01 in America/New_York
 - **THEN** both items are under the same day header
 
 #### Scenario: Search rows carry the excerpt
-- **WHEN** the query is `pricing` in Home Timeline
-- **THEN** each hit row's second line is its excerpt with "pricing" marked
+- **WHEN** the query is `pricing` in Home Timeline with Notes visible
+- **THEN** each note hit's second line is its excerpt with "pricing" marked, and each dictation hit shows its marked excerpt as its one line
+
+### Requirement: Timeline row facts
+
+A row's second line SHALL hold the kind only when the section shows more than one kind, a note's folder, and a dictation's app, length and marker as the Dictations list words them, and SHALL be absent when there is nothing to say. A dictation's title is its first line, so a dictation search hit SHALL show its marked excerpt as its only line. On the focused graphite selection, row text SHALL turn `onGraphite`.
+
+#### Scenario: One kind shows no kind line
+- **WHEN** Home shows only dictations
+- **THEN** no row's second line reads "Dictation"; a dictation spoken into Mail for 12 seconds reads "Mail · 0:12"
 
 ### Requirement: Shared Lens
 
@@ -220,7 +240,7 @@ The Lens SHALL be one window-wide value of range, tags and query. Its range and 
 
 ### Requirement: List mode
 
-List SHALL be a sortable table with the columns Title, Kind and Created, plus Folder and Tags when Notes is visible, sortable by Title and Created, with multiple selection. When Notes is visible, note actions (Move to Folder, Tags, Move to Trash) SHALL be disabled for a selection that holds no note.
+List SHALL be a sortable table with the columns Title and Created; Kind only when the section shows more than one kind; Details (a dictation's app, length and marker) when it shows dictations; plus Folder and Tags when Notes is visible, sortable by Title and Created, with multiple selection. When Notes is visible, note actions (Move to Folder, Tags, Move to Trash) SHALL be disabled for a selection that holds no note.
 
 #### Scenario: Sort by created
 - **WHEN** the Created column is sorted ascending
@@ -232,7 +252,7 @@ List SHALL be a sortable table with the columns Title, Kind and Created, plus Fo
 
 ### Requirement: Calendar Week and Month
 
-Calendar SHALL show the Lens range as a week of seven columns or a month of six rows of seven days, starting on the calendar's first weekday, with Today, Previous and Next controls. A month day cell SHALL list at most three items and then "+N more". Choosing "+N more" or a day number SHALL switch to Timeline with the Lens range set to that day. Navigating SHALL set the Lens range to the visible period.
+Calendar SHALL show the Lens range as a week of seven columns or a month of six rows of seven days, starting on the calendar's first weekday, with Today, Previous and Next controls. A month day cell SHALL list at most three item titles and then "+N more". Choosing "+N more" or a day number SHALL switch to Timeline with the Lens range set to that day. Navigating SHALL set the Lens range to the visible period.
 
 #### Scenario: Month grid shape
 - **WHEN** December 2026 is shown with Sunday as the first weekday
@@ -245,6 +265,14 @@ Calendar SHALL show the Lens range as a week of seven columns or a month of six 
 #### Scenario: Overflow
 - **WHEN** a day holds five items in Month
 - **THEN** the cell lists three and "+2 more", and choosing it shows Timeline with the Lens range set to that day
+
+### Requirement: Calendar fills the column
+
+The month rows and the week columns SHALL fill the column's height, scrolling only when the window is too short. A month cell SHALL show item titles without times, which the tooltip, the week columns and the day carry.
+
+#### Scenario: Week columns reach the bottom
+- **WHEN** a week is shown in a window taller than its items
+- **THEN** each day column and its rule run to the bottom of the column
 
 ### Requirement: Calendar keyboard
 
@@ -263,8 +291,8 @@ Each Timeline and List row SHALL be one accessibility element labeled with its t
 - **THEN** it reads one element "3:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale
 
 #### Scenario: Day cell label
-- **WHEN** VoiceOver reads the cell for Friday 4 December holding three dictations
-- **THEN** it reads one element "Friday 4 December, 3 dictations"
+- **WHEN** VoiceOver reads the cell for Friday, December 4 holding three dictations, under en_US
+- **THEN** it reads one element "Friday, December 4, 3 dictations"
 
 ### Requirement: Command palette contents
 
@@ -277,6 +305,14 @@ Command-K SHALL open an overlay that lists the commands available now (go to eac
 #### Scenario: No unavailable command
 - **WHEN** the palette is opened with the shipping registry
 - **THEN** it lists no Ask, Notes, Meetings, Board, Graph, Show Trash or New Folder command
+
+### Requirement: Palette prompt
+
+The palette field's prompt SHALL read "Type a command or a title" only when a titled kind (notes or meetings) is visible, and "Type a command or search" otherwise.
+
+#### Scenario: Shipping prompt
+- **WHEN** the palette is opened with the shipping registry
+- **THEN** its prompt reads "Type a command or search"
 
 #### Scenario: Search hand-off
 - **WHEN** "pricing" is typed and the last row is chosen

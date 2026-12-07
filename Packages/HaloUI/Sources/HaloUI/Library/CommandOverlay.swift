@@ -146,6 +146,14 @@ public struct CommandOverlayState: Sendable {
     public private(set) var selection = 0
     public private(set) var isOpen = true
 
+    /// The field's prompt. The palette names titles only when a titled kind (notes, meetings) is visible; with
+    /// dictations alone, which have no title, typed words end in "Search for ...".
+    public var prompt: String {
+        guard mode == .palette else { return "Open a note, folder or tag" }
+        let titled = !context.registry.visibleKinds.subtracting([.dictation]).isEmpty
+        return titled ? "Type a command or a title" : "Type a command or search"
+    }
+
     private let commands: [PaletteCommand]
     private let commandMatcher: TitleMatcher
     private let titleMatcher: TitleMatcher

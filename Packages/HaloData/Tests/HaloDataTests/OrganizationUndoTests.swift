@@ -18,7 +18,7 @@ import Testing
             try await store.fileNotes(ids: [first], folderID: inbox, at: now)
             try await store.fileNotes(ids: [second], folderID: ideas, at: now)
             let sets = try await changeSetCount(store)
-            let move = try await store.fileNotes(ids: [first, second, third], folderID: clients, at: now)
+            let move = try #require(try await store.fileNotes(ids: [first, second, third], folderID: clients, at: now))
             #expect(try await changeSetCount(store) == sets + 1)
             #expect(try await folderOf(store, first) == clients)
 
@@ -31,12 +31,33 @@ import Testing
         }
     }
 
+    /// Filing notes into the folder they are in, or tagging notes that have the tag, changes nothing and records
+    /// nothing, so there is nothing to undo.
+    @Test func aFilingOrTaggingThatChangesNothingRecordsNothing() async throws {
+        try await withStore { store in
+            let clients = try await folder(store, "Clients", parent: nil, at: now)
+            let note = try await store.insertNote(title: "a", body: "a", createdAt: now)
+            let sets = try await changeSetCount(store)
+            #expect(try await store.fileNotes(ids: [note], folderID: nil, at: now) == nil)
+            try await store.fileNotes(ids: [note], folderID: clients, at: now)
+            try await store.tagNotes(ids: [note], path: "review", at: now)
+            let review = try #require(try await store.tags().first).id
+            let after = try await changeSetCount(store)
+            #expect(after == sets + 2)
+            #expect(try await store.fileNotes(ids: [note], folderID: clients, at: now) == nil)
+            #expect(try await store.tagNotes(ids: [note], path: "Review", at: now) == nil)
+            let other = try await store.insertNote(title: "b", body: "b", createdAt: now)
+            #expect(try await store.untagNotes(ids: [other], tagID: review, at: now) == nil)
+            #expect(try await changeSetCount(store) == after + 1)
+        }
+    }
+
     @Test func aLaterMoveIsKeptAndReported() async throws {
         try await withStore { store in
             let clients = try await folder(store, "Clients", parent: nil, at: now)
             let archive = try await folder(store, "Archive", parent: nil, at: now)
             let note = try await store.insertNote(title: "a", body: "a", createdAt: now)
-            let first = try await store.fileNotes(ids: [note], folderID: clients, at: now)
+            let first = try #require(try await store.fileNotes(ids: [note], folderID: clients, at: now))
             try await store.fileNotes(ids: [note], folderID: archive, at: now)
             let result = try await store.undoChangeSet(id: first, at: now)
             #expect(result.state == .undone)
@@ -89,7 +110,7 @@ import Testing
                 notes.append(try await store.insertNote(title: "n\(index)", body: "b", createdAt: now))
             }
             let sets = try await changeSetCount(store)
-            let tagging = try await store.tagNotes(ids: notes, path: "review", at: now)
+            let tagging = try #require(try await store.tagNotes(ids: notes, path: "review", at: now))
             #expect(try await changeSetCount(store) == sets + 1)
             #expect(try await store.tags().first?.noteCount == 48)
             #expect(try await store.changeMessage(id: tagging) == "Tagged 48 notes with #review")
@@ -106,7 +127,7 @@ import Testing
             let first = try await store.insertNote(title: "a", body: "a", createdAt: now)
             let second = try await store.insertNote(title: "b", body: "b", createdAt: now)
             let third = try await store.insertNote(title: "c", body: "c", createdAt: now)
-            let tagging = try await store.tagNotes(ids: [first, second, third], path: "review", at: now)
+            let tagging = try #require(try await store.tagNotes(ids: [first, second, third], path: "review", at: now))
             try await store.deleteNoteNow(id: third)
 
             let result = try await store.undoChangeSet(id: tagging, at: now)
@@ -159,7 +180,7 @@ import Testing
             for index in 0..<3 {
                 notes.append(try await store.insertNote(title: "n\(index)", body: "b", createdAt: now))
             }
-            let move = try await store.fileNotes(ids: notes, folderID: clients, at: now)
+            let move = try #require(try await store.fileNotes(ids: notes, folderID: clients, at: now))
             #expect(try await store.changeMessage(id: move) == "Moved 3 notes to Clients")
             let refs = try await messageRefs(store, id: move)
             #expect(!refs.contains("Clients"))
@@ -175,7 +196,7 @@ import Testing
         try await withStore { store in
             let clients = try await folder(store, "Clients", parent: nil, at: now)
             let note = try await store.insertNote(title: "a", body: "a", createdAt: now)
-            let move = try await store.fileNotes(ids: [note], folderID: clients, at: now)
+            let move = try #require(try await store.fileNotes(ids: [note], folderID: clients, at: now))
             let undo = try await store.undoChangeSet(id: move, at: now)
             #expect(try await folderOf(store, note) == nil)
             let redo = try await store.undoChangeSet(id: try #require(undo.recordedChangeSetID), at: now)

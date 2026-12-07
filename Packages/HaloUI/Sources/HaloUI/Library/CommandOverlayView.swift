@@ -26,7 +26,7 @@ public struct CommandOverlay: View {
                 Image(systemName: model.mode == .palette ? "command" : "magnifyingglass")
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .accessibilityHidden(true)
-                TextField(prompt, text: Binding(get: { model.text }, set: { model.setText($0) }))
+                TextField(model.prompt, text: Binding(get: { model.text }, set: { model.setText($0) }))
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .foregroundStyle(HaloTokens.Color.ink.color)
@@ -63,14 +63,13 @@ public struct CommandOverlay: View {
         .frame(width: HaloTokens.Layout.paletteWidth)
         .background(HaloTokens.Color.surface.color, in: shape)
         .clipShape(shape)
+        // A 1 pt edge, as system popovers draw one: in Lydite the shadow alone does not part the panel from the
+        // content behind it.
+        .overlay { shape.strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1) }
         .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
         .onAppear { fieldFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-    }
-
-    private var prompt: String {
-        model.mode == .palette ? "Type a command or a title" : "Open a note, folder or tag"
     }
 
     private func send(_ key: CommandOverlayState.Key) -> KeyPress.Result {

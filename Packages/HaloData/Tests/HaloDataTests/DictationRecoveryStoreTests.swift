@@ -33,6 +33,27 @@ import Testing
         await store.close()
     }
 
+    /// A failure after the pool opened leaves the store closed, so Try Again runs every open step again instead of
+    /// reporting a half-opened store as open.
+    @Test func aFailedOpenRunsInFullOnRetry() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.close()
+        // A non-empty directory that cannot be emptied makes the open-time Exports cleanup throw after the pool opened.
+        let locked = fixture.root.appending(path: "Exports.tmp/locked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: locked.appending(path: "file"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
+        await #expect(throws: (any Error).self) { try await store.open() }
+        await #expect(throws: (any Error).self) { try await store.open() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
+        try await store.open()
+        #expect(!FileManager.default.fileExists(atPath: locked.path))
+        await store.close()
+    }
+
     @Test func aTornSeventhFrameRecoversSixSeconds() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -174,6 +174,8 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         let model = LibraryWindowModel(
             store: nil, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state()
+        // The library's own item view (D3), with no owner for Dictations.
+        model.state.ownedSections = []
         let controller = MainWindowController(model: model)
         let window = controller.window
         defer { window.close() }

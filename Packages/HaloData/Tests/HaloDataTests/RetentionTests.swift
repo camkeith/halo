@@ -142,7 +142,7 @@ import Testing
         #expect(!record.hasAudio)
         #expect(record.recordingID == nil)
         #expect(!FileManager.default.fileExists(atPath: audio.path))
-        #expect(try await store.searchDictations(query: "words") == [id])
+        #expect(try await store.search(.dictation, query: "words") == [id])
     }
 
     @Test func untilTranscribedKeepsUntranscribedAudio() async throws {

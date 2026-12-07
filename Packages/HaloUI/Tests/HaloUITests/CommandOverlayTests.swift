@@ -50,6 +50,12 @@ import Testing
         #expect(state.rows.contains { $0.target == .item(.note, "n") && $0.title == "Café notes" })
     }
 
+    /// The prompt promises titles only when a titled kind is visible.
+    @Test func promptNamesTitlesOnlyWhenTitledKindsShip() {
+        #expect(palette(.shipping).prompt == "Type a command or search")
+        #expect(palette(LibraryTestSupport.fixtureRegistry).prompt == "Type a command or a title")
+    }
+
     @Test func dictReturnSelectsDictationsAndCloses() {
         var state = palette(.shipping)
         state.setText("dict")

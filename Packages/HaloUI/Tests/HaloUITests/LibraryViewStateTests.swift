@@ -11,20 +11,20 @@ import Testing
     private let allKinds = LibrarySectionRegistry(shipped: [.home, .notes, .meetings, .dictations])
 
     @Test func homeIsEmptyOnlyWhenAllVisibleCountsAreZero() {
-        #expect(state(.home, .empty, allKinds).isEmpty)
+        #expect(isEmpty(state(.home, .empty, allKinds)))
         let meetings = LibrarySnapshot(meetings: [item("m", "Standup", older)])
-        #expect(!state(.home, meetings, allKinds).isEmpty)
+        #expect(!isEmpty(state(.home, meetings, allKinds)))
         let notes = LibrarySnapshot(notes: [item("n", "Shopping", older)])
-        #expect(!state(.home, notes, allKinds).isEmpty)
+        #expect(!isEmpty(state(.home, notes, allKinds)))
         let dictations = LibrarySnapshot(dictations: [item("d", "Dictation", older)])
-        #expect(!state(.home, dictations, allKinds).isEmpty)
+        #expect(!isEmpty(state(.home, dictations, allKinds)))
     }
 
     @Test func hiddenKindsDoNotFillHome() {
         let hidden = LibrarySnapshot(meetings: [item("m", "Standup", older)], notes: [item("n", "Shopping", older)])
         let home = state(.home, hidden, .shipping)
-        #expect(home.isEmpty)
-        #expect(home.rows.isEmpty)
+        #expect(isEmpty(home))
+        #expect(rows(home).isEmpty)
     }
 
     @Test func eachSectionIsEmptyOnItsOwnCount() {
@@ -33,42 +33,32 @@ import Testing
             notes: [],
             dictations: [item("d", "Dictation", newer)]
         )
-        #expect(!state(.meetings, snapshot, allKinds).isEmpty)
-        #expect(state(.notes, snapshot, allKinds).isEmpty)
-        #expect(!state(.dictations, snapshot, allKinds).isEmpty)
-        #expect(state(.meetings, .empty, allKinds).isEmpty)
-        #expect(state(.notes, .empty, allKinds).isEmpty)
-        #expect(state(.dictations, .empty, allKinds).isEmpty)
+        #expect(!isEmpty(state(.meetings, snapshot, allKinds)))
+        #expect(isEmpty(state(.notes, snapshot, allKinds)))
+        #expect(!isEmpty(state(.dictations, snapshot, allKinds)))
+        #expect(isEmpty(state(.meetings, .empty, allKinds)))
+        #expect(isEmpty(state(.notes, .empty, allKinds)))
+        #expect(isEmpty(state(.dictations, .empty, allKinds)))
     }
 
-    @Test func nonEmptySectionListsTitleAndTimestampNewestFirst() {
+    @Test func nonEmptySectionListsNewestFirst() {
         let middle = Date(timeIntervalSince1970: 1_700_000_100)
         let snapshot = LibrarySnapshot(
             meetings: [item("m", "Standup", middle), item("a", "Alpha", older), item("b", "Beta", older)],
             notes: [item("n", "Shopping", newer)],
             dictations: [item("d", "Dictation", older)]
         )
-        let home = state(.home, snapshot, allKinds)
-        #expect(home.rows.map(\.title) == ["Shopping", "Standup", "Dictation", "Beta", "Alpha"])
-        #expect(
-            home.rows.map(\.timestamp) == [
-                "2023-11-14 22:18", "2023-11-14 22:15", "2023-11-14 22:13", "2023-11-14 22:13", "2023-11-14 22:13",
-            ]
-        )
+        let home = rows(state(.home, snapshot, allKinds))
+        #expect(home.map(\.title) == ["Shopping", "Standup", "Dictation", "Beta", "Alpha"])
+        #expect(home.map(\.createdAt) == [newer, middle, older, older, older])
         // Same instant: id "d" before "b" before "a".
-        #expect(home.rows.map(\.id) == ["note:n", "meeting:m", "dictation:d", "meeting:b", "meeting:a"])
+        #expect(home.map(\.id) == ["note:n", "meeting:m", "dictation:d", "meeting:b", "meeting:a"])
 
-        let meetings = state(.meetings, snapshot, allKinds)
-        #expect(meetings.rows.map(\.title) == ["Standup", "Beta", "Alpha"])
-        #expect(meetings.rows.map(\.id) == ["meeting:m", "meeting:b", "meeting:a"])
-
-        let notes = state(.notes, snapshot, allKinds)
-        #expect(notes.rows.map(\.title) == ["Shopping"])
-        #expect(notes.rows.map(\.timestamp) == ["2023-11-14 22:18"])
-
-        let dictations = state(.dictations, snapshot, allKinds)
-        #expect(dictations.rows.map(\.title) == ["Dictation"])
-        #expect(dictations.rows.map(\.timestamp) == ["2023-11-14 22:13"])
+        let meetings = rows(state(.meetings, snapshot, allKinds))
+        #expect(meetings.map(\.title) == ["Standup", "Beta", "Alpha"])
+        #expect(meetings.map(\.id) == ["meeting:m", "meeting:b", "meeting:a"])
+        #expect(rows(state(.notes, snapshot, allKinds)).map(\.title) == ["Shopping"])
+        #expect(rows(state(.dictations, snapshot, allKinds)).map(\.title) == ["Dictation"])
     }
 
     @Test func itemsTakeTheirListsKindAndDictationsShowTheirPreview() {
@@ -76,7 +66,7 @@ import Testing
             dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: older, preview: "Send the pricing deck")])
         let dictation = state(.dictations, snapshot, .shipping)
         #expect(dictation.items.map(\.kind) == [.dictation])
-        #expect(dictation.rows.map(\.title) == ["Send the pricing deck"])
+        #expect(rows(dictation).map(\.title) == ["Send the pricing deck"])
         let item = LibraryItem(id: "n", title: "Plan", createdAt: older)
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
@@ -90,11 +80,11 @@ import Testing
             (.dictations, "No dictations yet", "Hold Fn in another app. The dictation appears here."),
         ]
         for (section, title, sentence) in copies {
-            let state = state(section, .empty, section == .home ? .shipping : allKinds)
-            #expect(state.emptyTitle == title)
-            #expect(state.emptySentence == sentence)
-            #expect(state.navigationTitle == section.title)
-            #expect(state.rows.isEmpty)
+            let registry = section == .home ? LibrarySectionRegistry.shipping : allKinds
+            let copy = EmptyStateCopy.section(section, registry: registry, keyName: "Fn")
+            #expect(copy.title == title)
+            #expect(copy.sentence == sentence)
+            #expect(rows(state(section, .empty, registry)).isEmpty)
         }
     }
 
@@ -149,8 +139,6 @@ import Testing
         let copy = EmptyStateCopy.section(.dictations, registry: .shipping, keyName: "Right Option")
         #expect(copy.sentence == "Hold Right Option in another app. The dictation appears here.")
         #expect(!copy.sentence.contains("Fn"))
-        #expect(
-            LibraryViewState(section: .dictations, snapshot: .empty).emptyCopy(keyName: "Right Option") == copy)
     }
 
     @Test func unavailableNeverShowsTheLibraryEmptyCopy() {
@@ -224,7 +212,8 @@ import Testing
                 ExcerptRun(text: "Send the ", isMatch: false), ExcerptRun(text: "pricing", isMatch: true),
                 ExcerptRun(text: " deck", isMatch: false),
             ])
-        let attributed = row.attributedExcerpt!
+        // The drawn excerpt: matched runs carry the "match" attribute VoiceOver announces (D21).
+        let attributed = SearchResultsView.styled(row.excerpt!)
         #expect(String(attributed.characters) == "Send the pricing deck")
         let matched = attributed.runs.filter { $0.accessibilityTextCustom == ["match"] }
         #expect(matched.map { String(attributed[$0.range].characters) } == ["pricing"])
@@ -242,14 +231,14 @@ import Testing
             LibraryItem(id: "b", title: "Dictation", createdAt: created.addingTimeInterval(-60), preview: "Two"),
             LibraryItem(id: "c", title: "Dictation", createdAt: created.addingTimeInterval(-120), preview: "Three"),
         ])
-        let state = LibraryViewState(section: .home, snapshot: snapshot, timeZone: enUS.timeZone)
+        let state = LibraryViewState(section: .home, snapshot: snapshot)
         let days = state.timeline(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
         #expect(days[0].rows[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let list = state.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: enUS)
         #expect(list[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let grid = CalendarGrid.month(containing: created, calendar: enUS, items: state.items)
         let cell = grid.days.first { $0.date == enUS.startOfDay(for: created) }!
-        #expect(cell.accessibilityLabel(calendar: enUS) == "Friday 4 December, 3 dictations")
+        #expect(cell.accessibilityLabel(calendar: enUS) == "Friday, December 4, 3 dictations")
         #expect(cell.overflowLabel(calendar: enUS) == nil)
         let empty = grid.days.first { $0.date != cell.date }!
         #expect(empty.accessibilityLabel(calendar: enUS).hasSuffix(", nothing"))
@@ -282,7 +271,7 @@ import Testing
             strings.append(FilteredEmpty(title: "", sentence: "", action: action).actionTitle)
         }
         let snapshot = LibrarySnapshot(dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: now)])
-        let home = LibraryViewState(section: .home, snapshot: snapshot, timeZone: enUS.timeZone)
+        let home = LibraryViewState(section: .home, snapshot: snapshot)
         let day = LensRangeOption.today.interval(now: now.addingTimeInterval(-7 * 24 * 3600), calendar: enUS)
         if case .filteredEmpty(let filtered) = home.content(
             lens: Lens(range: day), kinds: [.dictation], calendar: enUS, now: now)
@@ -301,7 +290,19 @@ import Testing
     private func state(
         _ section: LibrarySection, _ snapshot: LibrarySnapshot, _ registry: LibrarySectionRegistry
     ) -> LibraryViewState {
-        LibraryViewState(section: section, snapshot: snapshot, registry: registry, timeZone: zone)
+        LibraryViewState(section: section, snapshot: snapshot, registry: registry)
+    }
+
+    /// The List's rows, every kind asked for, as the window draws them.
+    private func rows(_ state: LibraryViewState) -> [ListRow] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return state.list(lens: .allTime, kinds: Set(ItemKind.allCases), sort: ListSort(), calendar: calendar)
+    }
+
+    /// The library-empty state: the section has no visible item at all.
+    private func isEmpty(_ state: LibraryViewState) -> Bool {
+        state.content(lens: .allTime, kinds: Set(ItemKind.allCases), calendar: .current) == .libraryEmpty
     }
 
     private func item(_ id: String, _ title: String, _ createdAt: Date) -> LibraryItem {

@@ -67,29 +67,6 @@ import Testing
         }
     }
 
-    @Test func moveIntoItselfOrADescendantThrows() async throws {
-        let fixture = StoreFixture()
-        defer { fixture.remove() }
-        let store = fixture.store()
-        try await store.open()
-        try await store.createFolder(name: "Work", parentID: nil, at: now)
-        let work = try await folderID(store, named: "Work")
-        try await store.createFolder(name: "Clients", parentID: work, at: now)
-        let clients = try await folderID(store, named: "Clients")
-        try await store.createFolder(name: "Acme", parentID: clients, at: now)
-        let acme = try await folderID(store, named: "Acme")
-
-        for target in [work, clients, acme] {
-            await #expect(throws: StoreError.invalidFolder) {
-                try await store.moveFolder(id: work, parentID: target, at: now)
-            }
-        }
-        #expect(try await store.folders().first { $0.id == work }?.parentID == nil)
-
-        try await store.moveFolder(id: acme, parentID: nil, at: now)
-        #expect(try await store.folders().first { $0.id == acme }?.parentID == nil)
-    }
-
     @Test func deleteKeepsNotesInTheParent() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

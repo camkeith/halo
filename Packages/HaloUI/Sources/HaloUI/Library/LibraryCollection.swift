@@ -1,7 +1,8 @@
 import Foundation
 
 /// One Timeline row (design.md D5): the start time for the gutter, the title (a dictation's preview), and the
-/// second line with the kind and, for a note in a folder, the folder.
+/// second line: the kind when the section shows more than one, then the item's facts (a dictation's app, length and
+/// marker as the Dictations list shows them, a note's folder). Empty when there is nothing to say.
 public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let itemID: String
@@ -34,6 +35,8 @@ public struct ListRow: Equatable, Sendable, Identifiable {
     public let created: String
     public let folder: String
     public let tags: String
+    /// A dictation's app, length and marker ("Mail · 0:12 · Recovered"); empty for other kinds.
+    public let details: String
     public let accessibilityLabel: String
 }
 
@@ -92,6 +95,7 @@ extension LibraryViewState {
     /// Items grouped by local day, newest day first and newest first within a day (D5).
     public func timeline(lens: Lens, kinds: Set<ItemKind>, calendar: Calendar, now: Date = Date()) -> [TimelineDay] {
         let items = filtered(lens: lens, kinds: kinds).sorted(by: Self.newestFirst)
+        let showsKind = kinds.intersection(registry.kinds(in: section)).count > 1
         var days: [TimelineDay] = []
         var current: (day: Date, rows: [TimelineRow])?
         func close() {
@@ -107,7 +111,7 @@ extension LibraryViewState {
                 close()
                 current = (day, [])
             }
-            current?.rows.append(timelineRow(item, calendar: calendar))
+            current?.rows.append(timelineRow(item, showsKind: showsKind, calendar: calendar))
         }
         close()
         return days
@@ -137,6 +141,7 @@ extension LibraryViewState {
                 created: LibraryFormat.numericDate(item.createdAt, calendar: calendar) + " " + time,
                 folder: item.folderID.flatMap { folders[$0] } ?? "",
                 tags: item.tagIDs.compactMap { paths[$0] }.sorted().map { "#" + $0 }.joined(separator: " "),
+                details: Self.dictationFacts(item).joined(separator: " · "),
                 accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
         }
     }
@@ -170,14 +175,29 @@ extension LibraryViewState {
         "\(time), \(title), \(kind.singular)"
     }
 
-    private func timelineRow(_ item: LibraryItem, calendar: Calendar) -> TimelineRow {
+    private func timelineRow(_ item: LibraryItem, showsKind: Bool, calendar: Calendar) -> TimelineRow {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
-        var detail = item.kind.title
-        if let folder = item.folderID.flatMap({ folderNames[$0] }) { detail += " · " + folder }
+        var parts = showsKind ? [item.kind.title] : []
+        if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }
+        parts += Self.dictationFacts(item)
         return TimelineRow(
             id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, createdAt: item.createdAt,
-            time: time, title: item.displayTitle, detail: detail,
+            time: time, title: item.displayTitle, detail: parts.joined(separator: " · "),
             accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
+    }
+
+    /// A dictation's app, length and marker, worded as the Dictations list words them (add-dictation-history D10).
+    static func dictationFacts(_ item: LibraryItem) -> [String] {
+        guard item.kind == .dictation else { return [] }
+        var facts: [String] = []
+        if let app = item.appName, !app.isEmpty { facts.append(app) }
+        if let milliseconds = item.audioMilliseconds { facts.append(DictationsViewState.duration(milliseconds)) }
+        if let marker = DictationsViewState.marker(
+            status: item.status, outcome: item.outcome, recovered: item.recovered)
+        {
+            facts.append(marker.title)
+        }
+        return facts
     }
 
     private var tagPaths: [String: String] {

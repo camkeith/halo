@@ -114,7 +114,7 @@ import Testing
             rawText: "budget review", cleanedText: nil, bundleID: nil, createdAt: december(1))
         let results = try await search(store, "budget tag:work", visible: Self.shipping)
         #expect(ids(results) == [budget])
-        #expect(results.problems == ["tag: and path: arrive with Notes."])
+        #expect(results.problems == ["Ignored tag: and path:, which only apply to notes."])
     }
 
     @Test func hiddenType() async throws {

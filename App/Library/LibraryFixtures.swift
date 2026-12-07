@@ -48,12 +48,16 @@
                     id: seed.id, title: seed.title, createdAt: seed.at, kind: .note, folderID: seed.folder,
                     tagIDs: seed.tags)
             },
-            dictations: dictationSeeds.map { seed in
+            dictations: dictationSeeds.enumerated().map { index, seed in
                 LibraryItem(
                     id: seed.id, title: "Dictation", createdAt: seed.at, kind: .dictation,
-                    preview: preview(seed))
+                    preview: preview(seed), appName: fixtureApps[index % fixtureApps.count],
+                    audioMilliseconds: 2_000 + seed.text.count * 70, recovered: index == 4)
             },
             folders: folders, tags: tags)
+
+        /// The apps the sample dictations were spoken into.
+        private static let fixtureApps = ["Mail", "Notes", "Slack", "Messages", "Safari"]
 
         static let trash: [LibraryTrashItem] = [
             trashed("trash-1", "Old roadmap", day: -3, hour: 16, minute: 20),
@@ -63,7 +67,8 @@
         ]
 
         /// A ready window state on `destination` in `mode`, with the fixture library and the footer naming the
-        /// installed model.
+        /// installed model. Dictations is owned by history, as in the live window (`LibraryOwnerViews.sections`);
+        /// its screens are the `dictations-*` entries, drawn through `LibraryOwnerViews.fixed`.
         @MainActor static func state(
             registry: LibrarySectionRegistry = registry, destination: LibraryDestination = .section(.home),
             mode: LibraryViewMode = .timeline, period: CalendarGrid.Period = .month
@@ -73,7 +78,7 @@
                 destination: destination, modes: [destination.section: mode], calendarPeriod: period,
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
-                fixedNow: now)
+                fixedNow: now, ownedSections: LibraryOwnerViews.sections)
             if !registry.showsNoteActions {
                 state.snapshot.folders = []
                 state.snapshot.tags = []
@@ -126,13 +131,6 @@
         @MainActor static var noModel: LibraryWindowState {
             var state = shipped()
             state.footer = LibraryFooter()
-            return state
-        }
-
-        /// The two-line retro dictation pushed onto the stack.
-        @MainActor static var dictationItem: LibraryWindowState {
-            var state = shipped(.section(.dictations))
-            state.path = [.item(.dictation, "dictation-7")]
             return state
         }
 

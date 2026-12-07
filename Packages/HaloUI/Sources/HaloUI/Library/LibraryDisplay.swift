@@ -86,18 +86,6 @@ public enum Excerpt {
         flush()
         return runs
     }
-
-    /// The runs as one string whose matched runs carry the accessibility custom attribute "match", so VoiceOver can
-    /// announce them (D21).
-    public static func attributed(_ runs: [ExcerptRun]) -> AttributedString {
-        var result = AttributedString()
-        for run in runs {
-            var piece = AttributedString(run.text)
-            if run.isMatch { piece.accessibilityTextCustom = ["match"] }
-            result += piece
-        }
-        return result
-    }
 }
 
 /// One result row: title, time and the excerpt (nil for a filters-only query, which has none).
@@ -110,8 +98,6 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
     public let time: String
     public let excerpt: [ExcerptRun]?
     public let accessibilityLabel: String
-
-    public var attributedExcerpt: AttributedString? { excerpt.map(Excerpt.attributed) }
 }
 
 /// The results of one kind, with "Showing 200 of 1,204" when the total is over the limit.

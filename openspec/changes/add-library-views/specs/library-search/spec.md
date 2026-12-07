@@ -44,11 +44,11 @@ Filters (`tag:`, `path:`, `type:`, `after:`, `before:`, `has:`) SHALL apply only
 
 ### Requirement: Operators and visible kinds
 
-An operator that can match no visible kind SHALL NOT fail silently. With Notes hidden, `tag:` and `path:` SHALL be dropped with the problem "tag: and path: arrive with Notes." When no visible kind has a title, `file:x` SHALL be searched as the plain term `x` with the problem "Dictations have no title. Try content:." A `type:` value naming a hidden kind SHALL be an unknown value. With the field empty and focused, a hint row SHALL list only operators that can match a visible kind.
+An operator that can match no visible kind SHALL NOT fail silently. With Notes hidden, `tag:` and `path:` SHALL be dropped with the problem "Ignored tag: and path:, which only apply to notes." When no visible kind has a title, `file:x` SHALL be searched as the plain term `x` with the problem "Dictations have no title. Try content:." A `type:` value naming a hidden kind SHALL be an unknown value. With the field empty and focused, a hint row SHALL list only operators that can match a visible kind.
 
 #### Scenario: Tag in the shipping build
 - **WHEN** the shipping registry is used and the query is `budget tag:work`
-- **THEN** dictations containing budget match and the problem line reads "tag: and path: arrive with Notes."
+- **THEN** dictations containing budget match and the problem line reads "Ignored tag: and path:, which only apply to notes."
 
 #### Scenario: Hidden type
 - **WHEN** the shipping registry is used and the query is `type:note`

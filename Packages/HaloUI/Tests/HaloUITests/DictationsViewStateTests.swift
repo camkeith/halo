@@ -289,35 +289,17 @@ import Testing
         #expect(locked.emptyKind.action == .openDiagnostics)
         #expect(locked.emptyKind.actionTitle == "Open Diagnostics")
 
-        let none = DictationsViewState.build(
-            rows: [row("a", Self.at1402)], selection: nil, detail: nil, query: "q", searchResults: [],
-            clock: Self.clockGB)
-        #expect(none.emptyKind == .noMatches("q"))
-        #expect(none.emptyKind.title == "No matches")
-        #expect(none.emptyKind.sentence == "No matches for 'q' in dictations.")
-        #expect(none.emptyKind.actionTitle == "Clear Search")
-        #expect(none.emptyKind.showsSearch)
-        #expect(!none.emptyKind.fillsSection)
-
         let loading = DictationsViewState.build(
             rows: [], selection: nil, detail: nil, availability: .loading, clock: Self.clockGB)
         #expect(loading.emptyKind == .loading)
     }
 
-    /// No dead search field: it shows only where a query can change what is on screen, and the states with no list
-    /// take the whole section.
-    @Test func searchOnlyWhereItCanAct() {
-        let noList: [DictationsEmptyKind] = [
-            .empty(chord: "Fn", windowWords: "30 days"), .historyOff, .libraryLocked, .loading,
-        ]
-        for kind in noList { #expect(!kind.showsSearch, "\(kind)") }
-        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q")] {
-            #expect(kind.showsSearch, "\(kind)")
-        }
+    /// The states with no list take the whole section.
+    @Test func statesWithNoListFillTheSection() {
         for kind in [DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked] {
             #expect(kind.fillsSection, "\(kind)")
         }
-        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q"), .loading] {
+        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .loading] {
             #expect(!kind.fillsSection, "\(kind)")
         }
     }
@@ -330,38 +312,6 @@ import Testing
         var failed = detail()
         failed.deleteFailed = true
         #expect(detailState(failed).failureLine == DictationsCopy.deleteFailed)
-    }
-
-    @Test func aFailedSearchIsNotNoMatches() {
-        let state = DictationsViewState.build(
-            rows: [row("a", Self.at1402)], selection: "a", detail: nil, query: "q", searchResults: [],
-            searchFailed: true, clock: Self.clockGB)
-        #expect(state.emptyKind == .searchFailed)
-        #expect(state.emptyKind.title == "Search failed")
-        #expect(state.emptyKind.actionTitle == "Clear Search")
-        #expect(state.emptyKind.showsSearch)
-        #expect(!state.emptyKind.fillsSection)
-    }
-
-    /// A selection the search filtered out shows no detail, so Copy and Delete never act on a hidden row.
-    @Test func aSelectionTheSearchHidesShowsNoDetail() {
-        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
-        let state = DictationsViewState.build(
-            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["b"], clock: Self.clockGB)
-        #expect(state.orderedIDs == ["b"])
-        #expect(state.selection == nil)
-        #expect(state.detail == nil)
-        let shown = DictationsViewState.build(
-            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["a"], clock: Self.clockGB)
-        #expect(shown.detail?.id == "a")
-    }
-
-    @Test func searchFiltersToMatchingIDs() {
-        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
-        let state = DictationsViewState.build(
-            rows: rows, selection: nil, detail: nil, query: "report", searchResults: ["b"], clock: Self.clockGB)
-        #expect(state.orderedIDs == ["b"])
-        #expect(state.emptyKind == .none)
     }
 
     // MARK: Accessibility, keyboard and menu
@@ -435,12 +385,12 @@ import Testing
         }
         let kinds: [DictationsEmptyKind] = [
             .empty(chord: "Fn", windowWords: "30 days"), .empty(chord: "Fn", windowWords: nil), .historyOff,
-            .historyOffWithRecovered, .libraryLocked, .noMatches("q"), .searchFailed,
+            .historyOffWithRecovered, .libraryLocked,
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
             DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
-            DictationsCopy.searchPrompt, DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
+            DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
             DictationsCopy.transcribed,
         ]
         for text in strings {

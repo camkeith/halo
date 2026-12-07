@@ -5,7 +5,7 @@ import Foundation
 public struct SearchQuery: Equatable, Sendable {
     public static let filterPlacementProblem = "Filters work outside parentheses and OR."
     public static let minusPlacementProblem = "Minus works outside parentheses and OR."
-    public static let notesProblem = "tag: and path: arrive with Notes."
+    public static let notesProblem = "Ignored tag: and path:, which only apply to notes."
     public static let titleProblem = "Dictations have no title. Try content:."
     public static let personProblem = "person: arrives with People."
     public static let audioProblem = "has: takes audio."

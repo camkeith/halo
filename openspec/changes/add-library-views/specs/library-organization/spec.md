@@ -20,15 +20,11 @@ The store SHALL register migration `v4-library-views` after `add-dictation-histo
 
 ### Requirement: Nested folders
 
-A note SHALL be in at most one folder. Folders SHALL nest. A folder name SHALL be trimmed, not empty, at most 120 characters, free of `/`, and unique among its siblings without regard to case. Moving a folder into itself or a descendant SHALL be refused. Deleting a folder SHALL move all its notes, trashed notes included, and its child folders to its parent, or to the top level, and SHALL NOT trash any note. Folder note counts SHALL exclude trashed notes.
+A note SHALL be in at most one folder. Folders SHALL nest. A folder name SHALL be trimmed, not empty, at most 120 characters, free of `/`, and unique among its siblings without regard to case. Deleting a folder SHALL move all its notes, trashed notes included, and its child folders to its parent, or to the top level, and SHALL NOT trash any note. Folder note counts SHALL exclude trashed notes.
 
 #### Scenario: Duplicate sibling
 - **WHEN** a folder "Work" exists and another "work" is created beside it
 - **THEN** the store throws `invalidFolder` and nothing is written
-
-#### Scenario: Cycle
-- **WHEN** folder Work is moved into its child Clients
-- **THEN** the store throws `invalidFolder`
 
 #### Scenario: Delete keeps notes
 - **WHEN** folder Clients inside Work holds two notes and Clients is deleted
@@ -76,7 +72,7 @@ Move to Folder, Tags, New Folder, Rename Folder and Rename Tag SHALL be sheets w
 
 ### Requirement: Journaled organization with Undo
 
-Every folder create, rename, move and delete, every filing of notes into a folder, and every tag, untag, rename and delete SHALL be written as one change set over all the objects it touches. Undo SHALL revert a field only when its current value equals the value that change wrote, and SHALL otherwise keep the later value and report it. Undoing a folder or tag deletion SHALL re-create it with the same id when its name or path is free.
+Every folder create, rename and delete, every filing of notes into a folder, and every tag, untag, rename and delete SHALL be written as one change set over all the objects it touches. Undo SHALL revert a field only when its current value equals the value that change wrote, and SHALL otherwise keep the later value and report it. Undoing a folder or tag deletion SHALL re-create it with the same id when its name or path is free.
 
 #### Scenario: Undo a move
 - **WHEN** three notes are moved to folder Clients and that change is undone
@@ -94,17 +90,29 @@ Every folder create, rename, move and delete, every filing of notes into a folde
 - **WHEN** a note is moved to Clients and Edit › Undo, Edit › Redo and Edit › Undo are chosen
 - **THEN** the note is back in its previous folder and Redo is available again
 
+### Requirement: No-op organization writes
+
+A filing, tagging or untagging that changes nothing SHALL record no change set and register no Undo. Through Edit › Undo, a kept field SHALL be reported in an alert ("Part of this change was kept").
+
+#### Scenario: Nothing to change
+- **WHEN** a note at the top level is moved to Top level, or notes that all have `review` are tagged `review`
+- **THEN** no change set is recorded and Edit › Undo offers nothing new
+
 ### Requirement: Undo after a purge
 
-When any note in a change set has been purged, Undo of that set SHALL report that it can no longer be undone and SHALL change nothing.
+When any note in a change set has been purged, Undo of that set SHALL report that it can no longer be undone and SHALL change nothing. Through Edit › Undo the window SHALL show that reason in an alert with OK, and SHALL leave no Redo for an Undo that recorded nothing.
 
 #### Scenario: Member purged
 - **WHEN** three notes are tagged `review` at once, one of them is deleted now, and the tagging is undone
 - **THEN** the undo reports that the change can no longer be undone, and the other two notes keep `review`
 
+#### Scenario: Member purged, through the window
+- **WHEN** two notes are tagged `review` from the window, one is deleted now, and Edit › Undo is chosen
+- **THEN** an alert reads "Nothing was undone" with "This change can't be undone because a note in it was erased.", the other note keeps `review`, and Edit › Redo is not offered
+
 ### Requirement: Organization messages and expiry
 
-A change message SHALL render from live names and SHALL fall back to a sentence with no name when the object is gone. Thirty days after a folder or tag is deleted, every name and path the journal holds for that folder or tag, in its create, rename and delete change sets alike, SHALL be erased.
+A change message SHALL render from live names and SHALL fall back to a sentence with no name when the object is gone. Thirty days after a folder or tag is deleted, whether by Delete or by undoing the change that created it, every name and path the journal holds for that folder or tag, in its create, rename, delete and undo change sets alike, SHALL be erased.
 
 #### Scenario: Message
 - **WHEN** three notes are moved to folder Clients
@@ -113,6 +121,10 @@ A change message SHALL render from live names and SHALL fall back to a sentence 
 #### Scenario: Name erased after 30 days
 - **WHEN** a folder is created with a unique token as its name, renamed to a second unique token, deleted, and retention runs 30 days later
 - **THEN** neither token is in any table or in the decrypted database pages
+
+#### Scenario: Undone create erased after 30 days
+- **WHEN** a folder named with a unique token is created and the creation is undone, or notes are tagged with a new unique tag and the tagging is undone, and retention runs 30 days later
+- **THEN** the token is in no table and in no decrypted database page
 
 ### Requirement: Purge removes organization rows
 

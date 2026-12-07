@@ -67,7 +67,9 @@
             items.map { item in
                 HaloUI.LibraryItem(
                     id: item.id, title: "Dictation", createdAt: item.createdAt, kind: .dictation,
-                    preview: item.status == .done ? item.shownText : DictationsCopy.audioOnly)
+                    preview: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
+                    appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
+                    outcome: item.outcome, recovered: item.recovered)
             }
         }
 

@@ -60,20 +60,6 @@ enum Folders {
             fields: [field(id, "name", previous, name)], createdAt: createdAt)
     }
 
-    /// `parentID` nil moves the folder to the top level. A move into itself or a descendant throws.
-    static func move(_ db: Database, id: String, parentID: String?, createdAt: String) throws -> String {
-        let previous = try parent(db, of: id)
-        try requireFolder(db, id: parentID)
-        guard try !wouldCycle(db, id: id, parentID: parentID) else { throw StoreError.invalidFolder }
-        guard let name = try String.fetchOne(db, sql: "SELECT name FROM folder WHERE id = ?", arguments: [id])
-        else { throw StoreError.invalidFolder }
-        try requireFreeName(db, name: name, parentID: parentID, except: id)
-        try db.execute(sql: "UPDATE folder SET parent_id = ? WHERE id = ?", arguments: [parentID, id])
-        return try ChangeJournal.recordOrganization(
-            db, messageKey: "moved-folder", subject: ref(id), count: 0,
-            fields: [field(id, "parent", previous, parentID)], createdAt: createdAt)
-    }
-
     /// Moves every note in the folder, trashed ones included, and every child folder to the folder's parent, then
     /// deletes the folder. No note is trashed. A child whose name is taken in the parent throws and nothing moves.
     static func delete(_ db: Database, id: String, createdAt: String) throws -> String {
@@ -99,8 +85,9 @@ enum Folders {
             createdAt: createdAt)
     }
 
-    /// `folderID` nil files the notes at the top level. Every note must exist; trashed notes may be filed.
-    static func file(_ db: Database, noteIDs: [String], folderID: String?, createdAt: String) throws -> String {
+    /// `folderID` nil files the notes at the top level. Every note must exist; trashed notes may be filed. Returns nil,
+    /// recording nothing, when every note is already there.
+    static func file(_ db: Database, noteIDs: [String], folderID: String?, createdAt: String) throws -> String? {
         let ids = Array(Set(noteIDs))
         guard !ids.isEmpty else { throw StoreError.invalidJournal }
         try requireFolder(db, id: folderID)
@@ -115,6 +102,7 @@ enum Folders {
             fields.append(
                 ChangeJournal.Field(objectID: row["id"], name: "folder", beforeValue: previous, afterValue: folderID))
         }
+        guard !fields.isEmpty else { return nil }
         var arguments: [(any DatabaseValueConvertible)?] = [folderID]
         arguments.append(contentsOf: ids)
         try db.execute(

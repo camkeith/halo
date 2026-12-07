@@ -18,8 +18,29 @@ import Testing
         #expect(days.map(\.date) == ["12/04/2026", "12/03/2026", "12/01/2026"])
         #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
         #expect(days[0].rows[0].time == "6:30 AM")
-        #expect(days[0].rows[0].detail == "Dictation")
+        // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
+        #expect(days[0].rows[0].detail == "")
         #expect(days[0].rows[0].accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
+    }
+
+    /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
+    @Test func dictationRowsCarryTheirFacts() {
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(
+                id: "a", title: "Dictation", createdAt: local(2026, 12, 4, 6, 30), kind: .dictation,
+                preview: "Send the pricing deck", appName: "Mail", audioMilliseconds: 12_400, recovered: true),
+            LibraryItem(
+                id: "b", title: "Dictation", createdAt: local(2026, 12, 4, 6, 0), kind: .dictation,
+                preview: "Audio only", audioMilliseconds: 3_000, status: .untranscribed),
+        ])
+        let alone = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(alone[0].rows.map(\.detail) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+        let mixed = fixture(.home, snapshot).timeline(
+            lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
+        #expect(mixed[0].rows.first?.detail == "Dictation · Mail · 0:12 · Recovered")
+        let list = state(.home, snapshot).list(
+            lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
+        #expect(list.map(\.details) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
     }
 
     @Test func daylightSavingDayIsOneDay() {
@@ -104,14 +125,24 @@ import Testing
             return
         }
         #expect(empty.title == "Nothing in this range")
-        #expect(empty.sentence == "Nothing on Friday, 4 December.")
+        #expect(empty.sentence == "Nothing on Friday, December 4.")
         #expect(empty.actionTitle == "Show All Time")
         #expect(home.content(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now) == .items)
 
         let week = DateInterval(start: local(2026, 12, 1, 0), end: local(2026, 12, 8, 0))
-        #expect(LibraryFormat.rangePhrase(week, calendar: losAngeles, now: now) == "from 1 to 7 December")
+        #expect(LibraryFormat.rangePhrase(week, calendar: losAngeles, now: now) == "from December 1 to 7")
         let span = DateInterval(start: local(2026, 11, 30, 0), end: local(2026, 12, 7, 0))
-        #expect(LibraryFormat.rangePhrase(span, calendar: losAngeles, now: now) == "from 30 November to 6 December")
+        #expect(LibraryFormat.rangePhrase(span, calendar: losAngeles, now: now) == "from November 30 to December 6")
+        // English words in the locale's order: day first in en_GB.
+        let britain = LibraryTestSupport.calendar("America/Los_Angeles", locale: "en_GB")
+        #expect(LibraryFormat.rangePhrase(week, calendar: britain, now: now) == "from 1 to 7 December")
+        #expect(LibraryFormat.rangePhrase(span, calendar: britain, now: now) == "from 30 November to 6 December")
+        #expect(
+            LibraryFormat.dayPhrase(local(2026, 11, 29, 12), calendar: losAngeles, now: now) == "Sunday, November 29")
+        let years = DateInterval(start: local(2026, 12, 30, 0), end: local(2027, 1, 3, 0))
+        #expect(
+            LibraryFormat.rangePhrase(years, calendar: losAngeles, now: now)
+                == "from December 30, 2026 to January 2, 2027")
 
         // The library-empty copy is only for an empty section.
         let emptyHome = state(.home, .empty)
@@ -161,7 +192,8 @@ import Testing
         #expect(LibraryFormat.time(instant, calendar: us) == "3:42 PM")
         #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
-        #expect(LibraryFormat.shortDay(instant, calendar: us) == "4 Dec")
+        #expect(LibraryFormat.shortDay(instant, calendar: us) == "Dec 4")
+        #expect(LibraryFormat.shortDay(instant, calendar: gb) == "4 Dec")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {
@@ -178,7 +210,7 @@ import Testing
             notes: [note("n", "Plan", local(2026, 12, 4, 6), folder: "f")],
             folders: [LibraryFolder(id: "f", name: "Work")])
         let rows = fixture(.notes, snapshot).timeline(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
-        #expect(rows.flatMap(\.rows).map(\.detail) == ["Note · Work"])
+        #expect(rows.flatMap(\.rows).map(\.detail) == ["Work"])
     }
 
     private func local(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
@@ -186,13 +218,11 @@ import Testing
     }
 
     private func state(_ section: LibrarySection, _ snapshot: LibrarySnapshot) -> LibraryViewState {
-        LibraryViewState(section: section, snapshot: snapshot, registry: .shipping, timeZone: losAngeles.timeZone)
+        LibraryViewState(section: section, snapshot: snapshot, registry: .shipping)
     }
 
     private func fixture(_ section: LibrarySection, _ snapshot: LibrarySnapshot) -> LibraryViewState {
-        LibraryViewState(
-            section: section, snapshot: snapshot, registry: LibraryTestSupport.fixtureRegistry,
-            timeZone: losAngeles.timeZone)
+        LibraryViewState(section: section, snapshot: snapshot, registry: LibraryTestSupport.fixtureRegistry)
     }
 
     private func dictation(_ id: String, _ date: Date, _ preview: String) -> LibraryItem {

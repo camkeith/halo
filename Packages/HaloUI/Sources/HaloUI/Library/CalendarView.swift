@@ -7,6 +7,11 @@ import SwiftUI
 struct CalendarView: View {
     @Binding var state: LibraryWindowState
     @FocusState private var focusedDay: Date?
+    /// The scroll view's visible height, so the six month rows and the week columns fill the column.
+    @State private var viewport: CGFloat = 0
+
+    /// The weekday names' row above the month grid.
+    private static let weekdayRow: CGFloat = 22
 
     var body: some View {
         let grid = state.calendarGrid
@@ -28,6 +33,11 @@ struct CalendarView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom
+        } action: { height in
+            viewport = height
+        }
         // Keyboard focus starts on today when the period shows it, else on the period's first day, rather than on
         // whichever cell AppKit's key view loop reaches first.
         .onAppear { focusedDay = (grid.days.first(where: isToday) ?? grid.days.first(where: \.isInPeriod))?.date }
@@ -76,7 +86,7 @@ struct CalendarView: View {
         .background(HaloTokens.Color.ground.color)
     }
 
-    /// "December 2026", or the week's days ("30 November to 6 December 2026").
+    /// "December 2026", or the week's days ("November 30 to December 6" in en_US).
     private func periodTitle(_ grid: CalendarGrid) -> String {
         switch grid.period {
         case .month:
@@ -97,7 +107,7 @@ struct CalendarView: View {
                     ForEach(grid.days[(week * 7)..<(week * 7 + 7)]) { day in
                         MonthCell(
                             day: day, calendar: state.calendar, isToday: isToday(day),
-                            focusedDay: $focusedDay
+                            focusedDay: $focusedDay, height: monthRowHeight
                         ) {
                             state.openDay(day.date)
                         } move: { move in
@@ -113,6 +123,12 @@ struct CalendarView: View {
         }
     }
 
+    /// A sixth of the height under the weekday names, never under 72 pt: the grid fills the column and scrolls only
+    /// when the window is too short for three item lines a day.
+    private var monthRowHeight: CGFloat {
+        max(72, (viewport - Self.weekdayRow - HaloTokens.Layout.contentInset) / 6)
+    }
+
     private func weekdayHeader(_ grid: CalendarGrid) -> some View {
         HStack(spacing: 0) {
             ForEach(grid.days.prefix(7)) { day in
@@ -125,6 +141,7 @@ struct CalendarView: View {
                     .accessibilityHidden(true)
             }
         }
+        .frame(height: Self.weekdayRow, alignment: .top)
     }
 
     // MARK: Week
@@ -133,7 +150,8 @@ struct CalendarView: View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(grid.days) { day in
                 WeekColumn(
-                    day: day, calendar: state.calendar, isToday: isToday(day), focusedDay: $focusedDay
+                    day: day, calendar: state.calendar, isToday: isToday(day), focusedDay: $focusedDay,
+                    height: max(320, viewport - HaloTokens.Layout.contentInset)
                 ) {
                     state.openDay(day.date)
                 } move: { move in
@@ -161,13 +179,15 @@ struct CalendarView: View {
     }
 }
 
-/// One month cell: the day number (opens the day), up to three items and "+N more". One focusable accessibility
-/// element labeled "Friday 4 December, 3 dictations" (D21); "+N more" is also offered as a named action.
+/// One month cell: the day number (opens the day), up to three item titles and "+N more". One focusable
+/// accessibility element labeled "Friday, December 4, 3 dictations" (D21); "+N more" is also offered as a named
+/// action.
 private struct MonthCell: View {
     let day: CalendarDay
     let calendar: Calendar
     let isToday: Bool
     var focusedDay: FocusState<Date?>.Binding
+    let height: CGFloat
     let open: @MainActor () -> Void
     let move: @MainActor (CalendarGrid.Move) -> Void
 
@@ -186,18 +206,19 @@ private struct MonthCell: View {
             Spacer(minLength: 0)
         }
         .padding(HaloTokens.Spacing.sm)
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
         .contentShape(Rectangle())
         .dayCellBehavior(day: day, calendar: calendar, focusedDay: focusedDay, open: open, move: move)
     }
 }
 
-/// One week column: the day number and every item of the day.
+/// One week column: the day number and every item of the day, as tall as the column so its rule reaches the bottom.
 private struct WeekColumn: View {
     let day: CalendarDay
     let calendar: Calendar
     let isToday: Bool
     var focusedDay: FocusState<Date?>.Binding
+    let height: CGFloat
     let open: @MainActor () -> Void
     let move: @MainActor (CalendarGrid.Move) -> Void
 
@@ -225,7 +246,7 @@ private struct WeekColumn: View {
             Spacer(minLength: 0)
         }
         .padding(HaloTokens.Spacing.sm)
-        .frame(maxWidth: .infinity, minHeight: 320, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
         .contentShape(Rectangle())
         .dayCellBehavior(day: day, calendar: calendar, focusedDay: focusedDay, open: open, move: move)
     }
@@ -302,25 +323,18 @@ private struct DayNumber: View {
     }
 }
 
-/// One item line in a month cell: the time in Martian Mono 11 and the title or preview in SF Pro 12, one line.
+/// One item line in a month cell: the title or preview in SF Pro 12, one line. A month cell is too narrow for a
+/// time beside the title, so the time is in the tooltip, and the week columns and the day itself show it.
 private struct CellItemLine: View {
     let item: CalendarCellItem
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
-            // The time keeps its one line; the title gives up width first.
-            Text(item.time)
-                .haloTextStyle(HaloTokens.Typography.monoMeta)
-                .monospacedDigit()
-                .foregroundStyle(HaloTokens.Color.ink2.color)
-                .lineLimit(1)
-                .fixedSize()
-            Text(item.title)
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
+        Text(item.title)
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(item.time + " " + item.title)
     }
 }
 

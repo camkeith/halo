@@ -32,8 +32,9 @@ enum Tags {
         return rows.map { row in TagRow(id: row["id"], path: row["path"], noteCount: row["notes"]) }
     }
 
-    /// Tags every note with `path`, creating the tag when no tag has its key. Every note must exist.
-    static func tag(_ db: Database, noteIDs: [String], path: String, createdAt: String) throws -> String {
+    /// Tags every note with `path`, creating the tag when no tag has its key. Every note must exist. Returns nil,
+    /// recording nothing, when every note already has the tag.
+    static func tag(_ db: Database, noteIDs: [String], path: String, createdAt: String) throws -> String? {
         let path = try validPath(path)
         let ids = try existingNotes(db, noteIDs)
         let tagID: String
@@ -54,13 +55,14 @@ enum Tags {
             try db.execute(sql: "INSERT INTO note_tag (note_id, tag_id) VALUES (?, ?)", arguments: [id, tagID])
             fields.append(try tagsField(id, from: current, to: current + [tagID]))
         }
+        guard !fields.isEmpty else { return nil }
         return try ChangeJournal.recordOrganization(
             db, messageKey: "tagged-notes", subject: ref(tagID), count: ids.count, fields: fields,
             createdAt: createdAt)
     }
 
-    /// Removes the tag from every note. The tag itself stays.
-    static func untag(_ db: Database, noteIDs: [String], tagID: String, createdAt: String) throws -> String {
+    /// Removes the tag from every note. The tag itself stays. Returns nil, recording nothing, when no note has it.
+    static func untag(_ db: Database, noteIDs: [String], tagID: String, createdAt: String) throws -> String? {
         try requireTag(db, id: tagID)
         let ids = try existingNotes(db, noteIDs)
         var fields: [ChangeJournal.Field] = []
@@ -70,6 +72,7 @@ enum Tags {
             try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ? AND tag_id = ?", arguments: [id, tagID])
             fields.append(try tagsField(id, from: current, to: current.filter { $0 != tagID }))
         }
+        guard !fields.isEmpty else { return nil }
         return try ChangeJournal.recordOrganization(
             db, messageKey: "untagged-notes", subject: ref(tagID), count: ids.count, fields: fields,
             createdAt: createdAt)

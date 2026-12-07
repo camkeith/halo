@@ -194,35 +194,40 @@ enum NoteDrag {
     }
 }
 
-/// The footer (D2): the installed dictation model in Martian Mono over "On this Mac", or "Download a speech model".
-/// Either opens Settings › Models.
+/// The footer (D2): the installed dictation model in Martian Mono over "On this Mac", which opens Settings › Models;
+/// with no model, a secondary button "Download a speech model" that opens it, since dictation needs one.
 private struct SidebarFooter: View {
     let footer: LibraryFooter
     let open: @MainActor () -> Void
 
     var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                if footer.modelName != nil {
-                    Text(footer.title)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .foregroundStyle(HaloTokens.Color.ink.color)
-                } else {
-                    Text(footer.title)
-                        .haloTextStyle(HaloTokens.Typography.label)
-                        .foregroundStyle(HaloTokens.Color.ink.color)
+        Group {
+            if footer.modelName != nil {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                        Text(footer.title)
+                            .haloTextStyle(HaloTokens.Typography.monoMeta)
+                            .foregroundStyle(HaloTokens.Color.ink.color)
+                        if let subtitle = footer.subtitle {
+                            Text(subtitle)
+                                .haloTextStyle(HaloTokens.Typography.caption)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                if let subtitle = footer.subtitle {
-                    Text(subtitle)
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                .buttonStyle(.plain)
+            } else {
+                Button(action: open) {
+                    Label(footer.title, systemImage: "arrow.down.circle")
+                        .lineLimit(1)
                 }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .padding(.vertical, HaloTokens.Spacing.md)
         .accessibilityLabel(footer.accessibilityLabel)

@@ -58,13 +58,29 @@ public struct LibraryRow: Equatable, Sendable {
     public let title: String
     public let folderID: String?
     public let tagIDs: [String]
+    /// A dictation's app, length, state, outcome and recovered flag, for the row's second line; nil or false for
+    /// other kinds.
+    public let appName: String?
+    public let audioMilliseconds: Int?
+    public let state: DictationState?
+    public let outcome: DictationOutcomeCode?
+    public let recovered: Bool
 
-    public init(id: String, createdAt: Date, title: String, folderID: String? = nil, tagIDs: [String] = []) {
+    public init(
+        id: String, createdAt: Date, title: String, folderID: String? = nil, tagIDs: [String] = [],
+        appName: String? = nil, audioMilliseconds: Int? = nil, state: DictationState? = nil,
+        outcome: DictationOutcomeCode? = nil, recovered: Bool = false
+    ) {
         self.id = id
         self.createdAt = createdAt
         self.title = title
         self.folderID = folderID
         self.tagIDs = tagIDs
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.state = state
+        self.outcome = outcome
+        self.recovered = recovered
     }
 }
 
@@ -127,20 +143,32 @@ public actor LocalStore {
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
-    /// dictation journal that is still recording.
+    /// dictation journal that is still recording. A failed open leaves the store closed, so the next call runs every
+    /// open step again.
     public func open() async throws {
         try await exclusive {
             guard self.pool == nil else { return }
             do {
                 try await self.openNow()
             } catch let error as StoreError {
+                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
             } catch {
+                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=fileSystem")
                 throw StoreError.fileSystem
             }
         }
+    }
+
+    private func closeAfterFailedOpen() {
+        for key in Array(openJournals.keys) {
+            closeJournal(key)
+        }
+        pool = nil
+        databaseKey = nil
+        audioKey = nil
     }
 
     public func close() async {
@@ -390,15 +418,6 @@ public actor LocalStore {
         }
     }
 
-    /// Moves a folder under `parentID`, or to the top level when nil. A cycle throws `invalidFolder`.
-    @discardableResult
-    public func moveFolder(id: String, parentID: String?, at time: Date) async throws -> String {
-        let stamp = StoreTime.string(from: time)
-        return try await exclusive {
-            try await self.write { db in try Folders.move(db, id: id, parentID: parentID, createdAt: stamp) }
-        }
-    }
-
     /// Deletes a folder. Its notes, trashed ones included, and its child folders move to its parent. No note is
     /// trashed. Throws `invalidFolder`, writing nothing, when a child's name is taken in the parent.
     @discardableResult
@@ -409,9 +428,10 @@ public actor LocalStore {
         }
     }
 
-    /// Files the notes into `folderID`, or at the top level when nil, in one change.
+    /// Files the notes into `folderID`, or at the top level when nil, in one change. Nil when every note is already
+    /// there, so nothing is recorded and there is nothing to undo.
     @discardableResult
-    public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String {
+    public func fileNotes(ids: [String], folderID: String?, at time: Date) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
@@ -428,19 +448,20 @@ public actor LocalStore {
     }
 
     /// Tags the notes with `path` in one change, creating the tag when needed. A leading `#` is stripped and the
-    /// case of an existing tag wins. Throws `invalidTag` for a path that breaks the tag rules.
+    /// case of an existing tag wins. Throws `invalidTag` for a path that breaks the tag rules. Nil when every note
+    /// already has the tag, so nothing is recorded.
     /// Provisional (add-library-views D11): the notes editor will store tags in note text and own this API.
     @discardableResult
-    public func tagNotes(ids: [String], path: String, at time: Date) async throws -> String {
+    public func tagNotes(ids: [String], path: String, at time: Date) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in try Tags.tag(db, noteIDs: ids, path: path, createdAt: stamp) }
         }
     }
 
-    /// Removes the tag from the notes in one change. Provisional (add-library-views D11).
+    /// Removes the tag from the notes in one change; nil when no note has it. Provisional (add-library-views D11).
     @discardableResult
-    public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String {
+    public func untagNotes(ids: [String], tagID: String, at time: Date) async throws -> String? {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in try Tags.untag(db, noteIDs: ids, tagID: tagID, createdAt: stamp) }
@@ -861,7 +882,7 @@ public actor LocalStore {
             // The title is a literal. The transcript columns are not selected. A dictation still recording has no
             // text yet and is not listed (add-dictation-history D2).
             sql = """
-                SELECT id, created_at, 'Dictation' AS title
+                SELECT id, created_at, 'Dictation' AS title, app_name, audio_ms, state, outcome, recovered
                 FROM dictation
                 WHERE state != 'recording'
                 ORDER BY created_at DESC, id DESC
@@ -895,6 +916,17 @@ public actor LocalStore {
                 let stamp: String = row["created_at"]
                 let title: String = row["title"]
                 guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+                if scope == .dictation {
+                    let state: String = row["state"]
+                    let outcome: String? = row["outcome"]
+                    let recovered: Int = row["recovered"]
+                    items.append(
+                        LibraryRow(
+                            id: id, createdAt: createdAt, title: title, appName: row["app_name"],
+                            audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state),
+                            outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
+                    continue
+                }
                 guard scope == .note else {
                     items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
                     continue

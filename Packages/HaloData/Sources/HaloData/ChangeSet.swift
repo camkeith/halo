@@ -369,9 +369,10 @@ enum ChangeJournal {
         return results
     }
 
-    /// Thirty days after a folder or tag was deleted (its latest `deleted-folder` or `deleted-tag` set is at or before
-    /// `cutoff`, and it was not brought back), nulls every stored value for that folder or tag in every set, creates
-    /// and renames included, and marks each available set that names it `expired`.
+    /// Thirty days after a folder or tag was deleted (its latest deletion is at or before `cutoff`, and it was not
+    /// brought back), nulls every stored value for that folder or tag in every set, creates and renames included, and
+    /// marks each available set that names it `expired`. A deletion is any set whose `name` or `path` field goes from
+    /// a value to nothing: `deleted-folder` and `deleted-tag`, and the `undone` set of an undone create.
     static func expireDeletedNames(_ db: Database, cutoff: String) throws {
         let due = try Row.fetchAll(
             db,
@@ -379,8 +380,7 @@ enum ChangeJournal {
                 SELECT change_field.object_kind AS kind, change_field.object_id AS id
                 FROM change_field
                 JOIN change_set ON change_set.id = change_field.change_set_id
-                WHERE change_set.message_key IN ('deleted-folder', 'deleted-tag')
-                  AND (
+                WHERE (
                     (change_field.object_kind = 'folder' AND change_field.field_name = 'name')
                     OR (change_field.object_kind = 'tag' AND change_field.field_name = 'path')
                   )
@@ -1026,7 +1026,6 @@ enum ChangeMessage {
         case "untagged-notes": return name.map { "Removed #\($0) from \(notes)" } ?? "Removed a tag from \(notes)"
         case "created-folder": return name.map { "Created the folder \($0)" } ?? "Created a folder"
         case "renamed-folder": return name.map { "Renamed a folder to \($0)" } ?? "Renamed a folder"
-        case "moved-folder": return name.map { "Moved the folder \($0)" } ?? "Moved a folder"
         case "deleted-folder": return name.map { "Deleted the folder \($0)" } ?? "Deleted a folder"
         case "created-tag": return name.map { "Created the tag #\($0)" } ?? "Created a tag"
         case "renamed-tag": return name.map { "Renamed a tag to #\($0)" } ?? "Renamed a tag"

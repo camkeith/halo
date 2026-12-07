@@ -100,6 +100,8 @@ import Testing
     @Test func backIsDisabledAtRootAndKeepsPlace() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)
+        // The library's own item push (D3), with no owner for Dictations; the owned route is tested above.
+        model.state.ownedSections = []
         let controller = MainWindowController(model: model)
         defer { controller.window.close() }
         let back = NSMenuItem(title: "Back", action: #selector(AppDelegate.libraryBack(_:)), keyEquivalent: "[")
@@ -157,6 +159,8 @@ import Testing
         let model = LibraryWindowModel(
             store: store.store, defaults: LibraryTestStore.defaults(), pasteboard: pasteboard,
             calendar: LibraryFixtures.calendar)
+        var announced: [String] = []
+        model.announce = { announced.append($0) }
         await model.storeOpened()
         #expect(model.state.load == .ready)
 
@@ -167,6 +171,7 @@ import Testing
         #expect(model.state.selectedDictationIDs == [newer, older])
         await model.copyDictations(model.state.selectedDictationIDs)
         #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.\n\nSend the deck to Ana.")
+        #expect(announced == ["Copied 2 dictations"])
         #expect(
             model.state.copied == [
                 LibraryWindowState.rowID(.dictation, newer), LibraryWindowState.rowID(.dictation, older),
@@ -237,6 +242,45 @@ import Testing
         undo.undo()
         try await waitUntil { try await folderOfNote() == nil }
         try await waitUntil { model.state.snapshot.notes.first?.folderID == nil }
+    }
+
+    /// A filing that changes nothing registers no Undo, so Edit › Undo never holds a step that does nothing.
+    @Test func aFilingThatChangesNothingRegistersNoUndo() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Q1 planning", body: "Goals", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+
+        model.makeActions().fileNotes([note], nil)
+        model.makeActions().tagNotes([note], "review")
+        try await waitUntil { undo.canUndo }
+        #expect(undo.undoActionName == "Tag")
+        undo.undo()
+        try await waitUntil { try await store.store.tags().isEmpty }
+        try await waitUntil { model.state.snapshot.notes.first?.tagIDs.isEmpty == true }
+        #expect(!undo.canUndo)
+    }
+
+    /// Undo of a tagging after one of its notes was erased changes nothing, says why, and leaves no Redo.
+    @Test func undoAfterAPurgeReportsItAndLeavesNoRedo() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let erased = try await store.store.insertNote(title: "Old", body: "a", createdAt: LibraryFixtures.now)
+        let kept = try await store.store.insertNote(title: "Plan", body: "b", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+
+        model.makeActions().tagNotes([erased, kept], "review")
+        try await waitUntil { undo.canUndo }
+        try await store.store.trashNote(id: erased, at: LibraryFixtures.now)
+        try await store.store.deleteNoteNow(id: erased)
+
+        undo.undo()
+        try await waitUntil { model.state.alert != nil }
+        #expect(model.state.alert == .undoUnavailable("This change can't be undone because a note in it was erased."))
+        #expect(model.state.alert?.isNotice == true)
+        #expect(model.state.copy(for: .undoKeptLaterChange).confirm == "OK")
+        #expect(!undo.canRedo)
+        #expect(try await store.store.tags().first?.noteCount == 1)
     }
 
     // MARK: Load states (D20)
