@@ -138,7 +138,7 @@
         private struct UnsupportedFormat: Error {}
 
         /// The file's samples; anything but 16 kHz mono is refused.
-        private static func readSamples(path: String) throws -> [Float] {
+        static func readSamples(path: String) throws -> [Float] {
             let file = try AVAudioFile(forReading: URL(filePath: path))
             let format = file.processingFormat
             guard format.sampleRate == Double(SpeechAudioFormat.sampleRate), format.channelCount == 1,

@@ -29,7 +29,8 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check
+	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
+	g0 g0-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -116,6 +117,39 @@ snapshots:
 
 test-core:
 	swift test --package-path Packages/HaloCore
+
+# The dictation load gate (add-dictation-cleanup D13, synthesis D21): an optimized Debug build, three spoken fixtures,
+# then G0_PAIRS ABBA pairs of idle and G0_LOAD dictations into Halo's own G0 Target window and the gate report. It
+# takes the screen for about 30 minutes, so the full run is the lead's idle-Mac run. `open` hides the exit status, so
+# the recipe checks the app's own output.
+G0_LOAD ?= spin
+G0_PAIRS ?= 200
+G0_DIR := build/g0
+g0:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: g0 is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
+	rm -rf $(G0_DIR) && mkdir -p $(G0_DIR)/fixtures
+	/usr/bin/say -r 180 -o $(G0_DIR)/fixtures/3s.aiff "Um, please send the final draft to Maya before lunch today."
+	/usr/bin/say -r 180 -o $(G0_DIR)/fixtures/6s.aiff \
+		"So I think we should, uh, move the design review to Thursday morning and keep the budget notes for the next team call."
+	/usr/bin/say -r 180 -o $(G0_DIR)/fixtures/10s.aiff \
+		"Okay, um, the plan for next week is to finish the onboarding copy, then test the new build on the older \
+		laptop, and, uh, send everyone a short summary on Friday afternoon."
+	for name in 3s 6s 10s; do \
+		afconvert -f WAVE -d LEI16@16000 -c 1 $(G0_DIR)/fixtures/$$name.aiff $(G0_DIR)/fixtures/$$name.wav || exit 1; \
+	done
+	printf '{"fixtures": ["%s", "%s", "%s"], "pairs": %d, "load": "%s", "gapMilliseconds": 1500, "output": "%s"}\n' \
+		"$(CURDIR)/$(G0_DIR)/fixtures/3s.wav" "$(CURDIR)/$(G0_DIR)/fixtures/6s.wav" \
+		"$(CURDIR)/$(G0_DIR)/fixtures/10s.wav" $(G0_PAIRS) $(G0_LOAD) "$(CURDIR)/$(G0_DIR)/g0.jsonl" > $(G0_DIR)/plan.json
+	open -W -n $(APP) --stdout "$(CURDIR)/$(G0_DIR)/g0.log" --args -HaloG0 "$(CURDIR)/$(G0_DIR)/plan.json"
+	@cat $(G0_DIR)/g0.log
+	@grep -qx 'g0 done' $(G0_DIR)/g0.log || { echo "error: the g0 run failed" >&2; exit 1; }
+	@status=0; $(PYTHON) -I Evals/dictation-load/g0.py report $(G0_DIR)/g0.jsonl > $(G0_DIR)/report.txt || status=$$?; \
+	cat $(G0_DIR)/report.txt; exit $$status
+
+# The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
+g0-check:
+	$(PYTHON) -I Evals/dictation-load/g0.py selftest
 
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:

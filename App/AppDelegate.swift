@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if WindowSnapshot.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
+            // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
+            if G0Runner.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
