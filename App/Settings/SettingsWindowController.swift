@@ -58,9 +58,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// A window over the panes; the live window, the snapshot fixtures and tests use it. `selectedIndex` 1 is Dictation.
     static func makeWindow(tabs panes: [Tab], selectedIndex: Int = 1) -> NSWindow {
         let size = contentSize
-        let tabs = NSTabViewController()
+        let tabs = SettingsTabViewController()
         tabs.tabStyle = .toolbar
         for pane in panes {
+            tabs.symbols[pane.label] = pane.symbol
             tabs.addTabViewItem(item(pane.view, label: pane.label, symbol: pane.symbol, size: size))
         }
         tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
@@ -87,6 +88,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         hosting.sizingOptions = []
         hosting.preferredContentSize = size
         let item = NSTabViewItem(viewController: hosting)
+        // The toolbar item takes this identifier; `SettingsTabViewController` finds the tab by it.
+        item.identifier = label
         item.label = label
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         return item
