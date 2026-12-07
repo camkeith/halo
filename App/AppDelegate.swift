@@ -8,7 +8,7 @@ import Observation
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var mainWindowController: MainWindowController?
+    private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
     /// The main window's state. Created on first use, after `localStore` is set for a normal launch.
-    private lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
+    private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -547,29 +547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuItemValidation {
-    /// Disables a mode the current section lacks, Back at the stack root, and Move to Trash while text is being
-    /// edited, the overlay is open or no note is selected (D14). These are transient states; a control this build
-    /// can never act on is not in the menu at all.
+    /// The library's items while the main window is not in the responder chain (it is closed, or another app window
+    /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let state = libraryModel.state
-        switch menuItem.action {
-        case #selector(showLibraryMode(_:)):
-            guard let raw = menuItem.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else {
-                return false
-            }
-            menuItem.state = state.mode == mode ? .on : .off
-            return state.availableModes.contains(mode)
-        case #selector(showLibrarySection(_:)):
-            let section = (menuItem.representedObject as? String).flatMap(LibrarySection.init(rawValue:))
-            menuItem.state = section.map { state.destination == .section($0) } == true ? .on : .off
-            return true
-        case #selector(libraryBack(_:)):
-            return state.canGoBack
-        case #selector(moveLibraryItemsToTrash(_:)):
-            let editing = NSApp.keyWindow?.firstResponder is NSText
-            return !editing && state.overlay == nil && !state.selectedNoteIDs.isEmpty
-        default:
-            return true
-        }
+        libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }

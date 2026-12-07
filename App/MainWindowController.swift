@@ -3,10 +3,15 @@ import HaloUI
 import Observation
 import SwiftUI
 
-/// The main window: SwiftUI content in an AppKit-owned window (design.md D4).
-final class MainWindowController {
+/// The main window: SwiftUI content in an AppKit-owned window (design.md D4). As the window's delegate it answers the
+/// library's menu commands while the window is in the responder chain, with its own model and its own window's
+/// first responder (add-library-views D14), and it returns focus to where it was when the palette closes (D10).
+@MainActor
+final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation {
     let window: NSWindow
-    private let model: LibraryWindowModel
+    let model: LibraryWindowModel
+    /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
+    private weak var responderBeforeOverlay: NSResponder?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(model: LibraryWindowModel) {
@@ -17,13 +22,17 @@ final class MainWindowController {
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
         self.window = window
+        super.init()
+        window.delegate = self
         model.undoManager = { [weak window] in window?.undoManager }
+        observeOverlay()
     }
 
-    /// The main window without a saved frame and with an empty library snapshot. The snapshot tool and tests use
-    /// it directly, so they never open the real library (fix-main-window-chrome D4).
-    static func makeWindow() -> NSWindow {
-        makeHosting(FixedWindowHost(initial: LibraryWindowState()))
+    /// The main window without a saved frame, showing `state` and never opening the library. The snapshot tool
+    /// and tests use it directly, so they never open the real library (fix-main-window-chrome D4); the default is
+    /// the empty shipping state.
+    static func makeWindow(state: LibraryWindowState = LibraryWindowState()) -> NSWindow {
+        makeHosting(FixedWindowHost(initial: state))
     }
 
     func show() {
@@ -33,6 +42,80 @@ final class MainWindowController {
     /// A menu command for this window (D14); the caller has shown it.
     func perform(_ command: LibraryMenuCommand) {
         model.perform(command)
+    }
+
+    // MARK: Menu commands (D14)
+
+    private func showAndPerform(_ command: LibraryMenuCommand) {
+        show()
+        perform(command)
+    }
+
+    @objc func showLibrarySection(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
+        showAndPerform(.section(section))
+    }
+
+    @objc func showLibraryMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
+        showAndPerform(.mode(mode))
+    }
+
+    @objc func libraryBack(_ sender: Any?) {
+        showAndPerform(.back)
+    }
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        showAndPerform(.palette)
+    }
+
+    @objc func searchLibrary(_ sender: Any?) {
+        showAndPerform(.search)
+    }
+
+    @objc func openQuickly(_ sender: Any?) {
+        showAndPerform(.openQuickly)
+    }
+
+    @objc func newLibraryFolder(_ sender: Any?) {
+        showAndPerform(.newFolder)
+    }
+
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
+        showAndPerform(.moveToTrash)
+    }
+
+    /// Text being edited in this window or in the key window keeps Command-Delete (D14).
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
+        return model.validate(menuItem, editingText: editing)
+    }
+
+    // MARK: Focus around the overlay (D10)
+
+    /// Remembers the first responder as the overlay opens and gives focus back to it after the overlay closes.
+    /// Observation reports before the change, so the responder is read while it still has focus.
+    private func observeOverlay() {
+        let before = model.state.overlay
+        withObservationTracking {
+            _ = model.state.overlay
+        } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                let responder = self?.window.firstResponder
+                Task { @MainActor [weak self] in self?.overlayChanged(from: before, responder: responder) }
+            }
+        }
+    }
+
+    private func overlayChanged(from before: CommandOverlayState.Mode?, responder: NSResponder?) {
+        let after = model.state.overlay
+        if before == nil, after != nil {
+            responderBeforeOverlay = responder
+        } else if before != nil, after == nil, let previous = responderBeforeOverlay {
+            responderBeforeOverlay = nil
+            if (previous as? NSView)?.window === window { window.makeFirstResponder(previous) }
+        }
+        observeOverlay()
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {

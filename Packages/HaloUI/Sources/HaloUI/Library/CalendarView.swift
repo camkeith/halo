@@ -11,15 +11,21 @@ struct CalendarView: View {
     var body: some View {
         let grid = state.calendarGrid
         ScrollView {
-            Group {
-                switch grid.period {
-                case .month: month(grid)
-                case .week: week(grid)
+            // In a plain stack, a row of labels at the top of the scroll view (the weekday names, a week of day
+            // numbers) makes macOS 26 draw a hard titlebar pocket in the window color: a band behind the toolbar
+            // that no scroll edge modifier removes. Inside a lazy stack the system keeps the soft edge, as for every
+            // other column (add-library-views task 11.2, fix-main-window-chrome D2).
+            LazyVStack(spacing: 0) {
+                Group {
+                    switch grid.period {
+                    case .month: month(grid)
+                    case .week: week(grid)
+                    }
                 }
+                .padding(.horizontal, HaloTokens.Layout.contentInset)
+                .padding(.bottom, HaloTokens.Layout.contentInset)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .padding(.horizontal, HaloTokens.Layout.contentInset)
-            .padding(.bottom, HaloTokens.Layout.contentInset)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)

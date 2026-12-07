@@ -318,6 +318,30 @@ final class LibraryWindowModel {
         }
     }
 
+    /// Disables a mode the current section lacks, Back at the stack root, and Move to Trash while text is being
+    /// edited, the overlay is open or no note is selected (D14). These are transient states; a control this build
+    /// can never act on is not in the menu at all.
+    func validate(_ menuItem: NSMenuItem, editingText: Bool) -> Bool {
+        switch menuItem.action {
+        case #selector(AppDelegate.showLibraryMode(_:)):
+            guard let raw = menuItem.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else {
+                return false
+            }
+            menuItem.state = state.mode == mode ? .on : .off
+            return state.availableModes.contains(mode)
+        case #selector(AppDelegate.showLibrarySection(_:)):
+            let section = (menuItem.representedObject as? String).flatMap(LibrarySection.init(rawValue:))
+            menuItem.state = section.map { state.destination == .section($0) } == true ? .on : .off
+            return true
+        case #selector(AppDelegate.libraryBack(_:)):
+            return state.canGoBack
+        case #selector(AppDelegate.moveLibraryItemsToTrash(_:)):
+            return !editingText && state.overlay == nil && !state.selectedNoteIDs.isEmpty
+        default:
+            return true
+        }
+    }
+
     // MARK: Organization and Trash (D6, D12, D13)
 
     func moveToTrash(_ ids: [String]) {

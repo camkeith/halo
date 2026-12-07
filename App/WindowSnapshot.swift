@@ -11,7 +11,7 @@
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
-            ("main-window", MainWindowController.makeWindow),
+            ("main-window", { MainWindowController.makeWindow() }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
