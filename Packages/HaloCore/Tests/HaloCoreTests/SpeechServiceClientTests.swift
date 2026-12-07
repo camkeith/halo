@@ -211,4 +211,24 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         #expect(responder.record.withLock { $0.prepares } == 1)
         withExtendedLifetime(delegate) {}
     }
+
+    /// add-personalization D6: a relaunched service is asked to load the boosting model again while it was enabled,
+    /// and not after it was disabled.
+    @Test func interruptionPreparesBoostingAgainWhileEnabled() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        await client.prepareBoosting(enabled: true)
+        await client.connectionInterrupted()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+        #expect(responder.record.withLock { $0.boostingPrepares } == [true, true])
+
+        await client.prepareBoosting(enabled: false)
+        await client.connectionInterrupted()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+        #expect(responder.record.withLock { $0.boostingPrepares } == [true, true, false])
+        withExtendedLifetime(delegate) {}
+    }
 }

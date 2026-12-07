@@ -10,6 +10,11 @@ public enum PersonalizationLogLine {
         case language
     }
 
+    /// A store operation of the app's personalization that failed.
+    public enum Operation: String, Sendable, CaseIterable {
+        case rebuild, use, learn, teach, undo, edit
+    }
+
     /// The service built a boosting session.
     public static func boostReady(terms: Int, milliseconds: Int) -> String {
         "boost ready terms=\(terms) ms=\(milliseconds)"
@@ -35,6 +40,11 @@ public enum PersonalizationLogLine {
 
     public static func imported(added: Int, skipped: Int) -> String {
         "personalization import added=\(added) skipped=\(skipped)"
+    }
+
+    /// `reason` is a code (a `StoreError` case name or `other`), never a message that could carry text.
+    public static func failed(_ operation: Operation, reason: String) -> String {
+        "personalization \(operation.rawValue) failed reason=\(reason)"
     }
 
     /// The personalization fields appended to the `dictation done` line.

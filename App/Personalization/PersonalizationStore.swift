@@ -1,0 +1,200 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+
+/// The app's side of the dictionary and snippets (add-personalization D3, D6, D12, D13): builds the glossary and the
+/// snippet set from the library at open and after every committed change, off the main actor, and publishes them to
+/// dictation; keeps the speech service's boosting model loaded only while a boostable term exists; records hits and
+/// snippet uses after a dictation settles; turns pairs seen in the same field into candidates and, at the second
+/// sighting, learned words with a notice. Every log line comes from `PersonalizationLogLine` (D18).
+actor PersonalizationStore {
+    /// What a rebuild hands to dictation; the main actor adds the term words' common-word answers (D5).
+    struct Published: Sendable {
+        let glossary: Glossary
+        let snippets: SnippetSet
+    }
+
+    struct Hooks: Sendable {
+        /// Hands the rebuilt glossary and snippets to dictation, on the main actor.
+        var publish: @MainActor @Sendable (Published) -> Void
+        /// `SpeechServiceClient.prepareBoosting(enabled:)`.
+        var prepareBoosting: @Sendable (Bool) async -> Void
+        /// A promotion of pairs seen in the same field: what to show, and the change set its Undo reverses (D12).
+        var learned: @MainActor @Sendable (_ term: String, _ alias: String?, _ changeSetID: String) -> Void
+        var log: @Sendable (String) -> Void
+
+        init(
+            publish: @escaping @MainActor @Sendable (Published) -> Void,
+            prepareBoosting: @escaping @Sendable (Bool) async -> Void,
+            learned: @escaping @MainActor @Sendable (String, String?, String) -> Void = { _, _, _ in },
+            log: @escaping @Sendable (String) -> Void = { HaloLog.store.notice("\($0, privacy: .public)") }
+        ) {
+            self.publish = publish
+            self.prepareBoosting = prepareBoosting
+            self.learned = learned
+            self.log = log
+        }
+    }
+
+    private let backend: LocalStore
+    private let hooks: Hooks
+    private let clock: @Sendable () -> ContinuousClock.Instant
+    /// Entry ids by `TermFold.key(term)` and snippet ids by `SnippetFold.key(trigger)`, from the last rebuild, so a
+    /// dictation's replacements find the rows whose use they count.
+    private var entryIDs: [String: String] = [:]
+    private var snippetIDs: [String: String] = [:]
+    /// Whether the last rebuild had a boostable term; nil before the first, so the first rebuild always tells the
+    /// service (launch).
+    private var boostable: Bool?
+    private var boostingModelReady = false
+    /// The entry and alias counts the last rebuild logged.
+    private(set) var lastRebuild: (entries: Int, aliases: Int)?
+
+    init(
+        backend: LocalStore, hooks: Hooks,
+        clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+        self.backend = backend
+        self.hooks = hooks
+        self.clock = clock
+    }
+
+    /// Reads the library and publishes the glossary and snippets; sends `prepareBoosting` when "has a boostable term"
+    /// changed (and on the first rebuild). A read that fails keeps what was published.
+    func rebuild() async {
+        let started = clock()
+        let entries: [DictionaryEntryRecord]
+        let aliases: [DictionaryAliasRecord]
+        let tombstones: [VocabularyTombstoneRecord]
+        let snippets: [SnippetRecord]
+        do {
+            entries = try await backend.dictionaryEntries()
+            aliases = try await backend.aliases(entryID: nil)
+            tombstones = try await backend.tombstones()
+            snippets = try await backend.snippets()
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.rebuild, reason: DictationHistory.reason(error)))
+            return
+        }
+        let glossary = Self.glossary(entries: entries, aliases: aliases, tombstones: tombstones)
+        let snippetSet = SnippetSet(snippets.map { Snippet(trigger: $0.trigger, expansion: $0.expansion) })
+        entryIDs = Dictionary(entries.map { ($0.key, $0.id) }, uniquingKeysWith: { first, _ in first })
+        snippetIDs = Dictionary(snippets.map { ($0.key, $0.id) }, uniquingKeysWith: { first, _ in first })
+        await hooks.publish(Published(glossary: glossary, snippets: snippetSet))
+        let elapsed = (clock() - started).components
+        let milliseconds = Int(elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000)
+        lastRebuild = (entries.count, aliases.count)
+        hooks.log(
+            PersonalizationLogLine.rebuild(entries: entries.count, aliases: aliases.count, milliseconds: milliseconds))
+        let hasBoostable = !BoostVocabulary.make(glossary: glossary, language: .en).isEmpty
+        if hasBoostable != boostable {
+            boostable = hasBoostable
+            await hooks.prepareBoosting(hasBoostable)
+        }
+    }
+
+    /// The `ResourceCoordinator` readiness of `parakeetCtc110m` (D6): becoming ready while a boostable term exists
+    /// asks the service to load it, so a download from Settings starts boosting without a relaunch.
+    func boostingModel(ready: Bool) async {
+        let becameReady = ready && !boostingModelReady
+        boostingModelReady = ready
+        guard becameReady, boostable == true else { return }
+        await hooks.prepareBoosting(true)
+    }
+
+    /// Counts the dictionary entries and snippets a settled dictation used (D3, D14). Usage is not an edit: no change
+    /// set and no rebuild. Screen names have no row.
+    func recordUses(_ replacements: [LoggedReplacement], at time: Date = Date()) async {
+        var entries: [String] = []
+        var snippets: [String] = []
+        for replacement in replacements {
+            switch replacement.kind {
+            case .snippet:
+                if let id = snippetIDs[SnippetFold.key(replacement.original)] { snippets.append(id) }
+            case .ctc, .exact, .alias, .fuzzy:
+                guard replacement.source != .screen, let id = entryIDs[TermFold.key(replacement.replacement)] else {
+                    continue
+                }
+                if !entries.contains(id) { entries.append(id) }
+            }
+        }
+        do {
+            if !entries.isEmpty { try await backend.recordUse(entryIDs: entries, at: time) }
+            if !snippets.isEmpty { try await backend.recordSnippetUse(ids: snippets) }
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.use, reason: DictationHistory.reason(error)))
+        }
+    }
+
+    /// Pairs found in the same field at the next dictation (D12): each is one sighting of a candidate; a candidate
+    /// seen twice becomes a learned word and alias in one change set, which the bar then offers to undo.
+    func learnedInField(_ pairs: [LearnedPair], at time: Date = Date()) async {
+        var promoted: [LearnedPair] = []
+        do {
+            for pair in pairs {
+                let count = try await backend.recordCandidate(wrong: pair.wrong, right: pair.right, at: time)
+                if count >= 2 { promoted.append(pair) }
+            }
+            guard !promoted.isEmpty,
+                let id = try await backend.learn(pairs: promoted, via: .field, author: .owner, turnID: nil, at: time)
+            else { return }
+            hooks.log(PersonalizationLogLine.learned(pairs: promoted.count))
+            await rebuild()
+            // Per-word pairs of one edit read back as that edit ("Eoin Mairéad" for "Owen Marid").
+            let term = promoted.map(\.right).joined(separator: " ")
+            let alias = promoted.map(\.wrong).joined(separator: " ")
+            await hooks.learned(term, alias, id)
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.learn, reason: DictationHistory.reason(error)))
+        }
+    }
+
+    /// Teach Halo's word and alias (D13): one change set, or nil when both were already there.
+    func teach(term: String, alias: String?) async throws -> String? {
+        let id = try await edit { try await $0.teach(term: term, alias: alias) }
+        if id != nil { hooks.log(PersonalizationLogLine.learned(pairs: 1)) }
+        return id
+    }
+
+    /// One journaled edit of the dictionary or snippets (Settings, D16): the write runs, and a committed change set
+    /// is published at once. Errors (a duplicate, for one) reach the caller.
+    func edit(_ write: @Sendable (LocalStore) async throws -> String?) async throws -> String? {
+        do {
+            let id = try await write(backend)
+            if id != nil { await rebuild() }
+            return id
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.edit, reason: DictationHistory.reason(error)))
+            throw error
+        }
+    }
+
+    /// The journal's Undo of one change set, then a rebuild.
+    @discardableResult func undo(_ changeSetID: String) async -> Bool {
+        do {
+            _ = try await backend.undoChangeSet(changeSetID)
+            await rebuild()
+            return true
+        } catch {
+            hooks.log(PersonalizationLogLine.failed(.undo, reason: DictationHistory.reason(error)))
+            return false
+        }
+    }
+
+    /// The glossary of the library's rows (D3): each entry with its aliases, and the tombstones.
+    static func glossary(
+        entries: [DictionaryEntryRecord], aliases: [DictionaryAliasRecord], tombstones: [VocabularyTombstoneRecord]
+    ) -> Glossary {
+        let byEntry = Dictionary(grouping: aliases, by: \.entryID)
+        return Glossary(
+            entries: entries.map { entry in
+                GlossaryEntry(
+                    canonical: entry.term, source: .dictionary, starred: entry.starred, lastUsed: entry.lastUsedAt,
+                    aliases: (byEntry[entry.id] ?? []).map {
+                        GlossaryAlias(text: $0.text, source: $0.source, learnedVia: $0.learnedVia)
+                    })
+            },
+            tombstones: Set(tombstones.map(\.pair)))
+    }
+}

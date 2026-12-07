@@ -41,6 +41,16 @@ import Testing
         #expect(!text.contains(NSHomeDirectory()))
         // The device name can carry the user's name.
         #expect(!text.contains("Built-in Microphone"))
+        // add-personalization D16: word boosting's state as a code; no dictionary word reaches the report.
+        #expect(text.contains("boosting=notInstalled"))
+        var failed = Self.inputs
+        failed.speech?.boosting = .failed(description: "\(NSHomeDirectory())/Models Siobhan")
+        let failedText = DiagnosticsInputs.reportText(failed)
+        #expect(failedText.contains("boosting=failed"))
+        #expect(!failedText.contains(NSHomeDirectory()))
+        for word in ["Siobhan", "pgvector", "Shivon"] {
+            #expect(!failedText.contains(word))
+        }
     }
 
     @Test func stateHasFourSectionsAndOneFixPerRow() {

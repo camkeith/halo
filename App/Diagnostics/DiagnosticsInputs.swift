@@ -287,6 +287,8 @@ struct DiagnosticsInputs: Equatable {
             lines.append(
                 "speech.\(engine.rawValue)=\(inputs.speech.map { engineCode($0.engines[engine]) } ?? "unknown")")
         }
+        // Word boosting's state in the service (add-personalization D16): a code, never a word.
+        lines.append("boosting=\(inputs.speech.map { engineCode($0.boosting) } ?? "unknown")")
         if let speech = inputs.speech {
             lines.append("appleLanguages=\(speech.appleLanguages.map(\.rawValue).joined(separator: ","))")
         }

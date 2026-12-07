@@ -126,6 +126,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var hideHalo: () -> Void = {}
         var insertNow: () -> Void = {}
         var cancelDictation: () -> Void = {}
+        /// Teach Halo the selected word (add-personalization D13), and whether there is an app to read it from.
+        var teachHalo: () -> Void = {}
+        var canTeach: () -> Bool = { false }
     }
 
     /// The menu itself, apart from the status bar so tests can build it (D11 order).
@@ -140,6 +143,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        let teachItem = NSMenuItem(
+            title: "Teach Halo the Selected Word", action: #selector(teachHalo), keyEquivalent: "")
         let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(recordMeeting), keyEquivalent: "")
         let modeItem = NSMenuItem(
             title: "Choose how Halo listens", action: #selector(chooseListening), keyEquivalent: "")
@@ -167,9 +172,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         override init() {
             super.init()
             let dictationItems = [
-                dictationItem, pauseItem, noticeItem, pasteItem, copyItem, recordItem, modeItem, hideItem, insertItem,
-                cancelItem, engineItem,
+                dictationItem, pauseItem, noticeItem, pasteItem, copyItem, teachItem, recordItem, modeItem, hideItem,
+                insertItem, cancelItem, engineItem,
             ]
+            teachItem.toolTip = "In apps Halo can't read, copy the word first."
             recordItem.setAccessibilityLabel(recordItem.title)
             modeItem.setAccessibilityLabel(modeItem.title)
             hideItem.setAccessibilityLabel(hideItem.title)
@@ -207,6 +213,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             noticeItem.isHidden = !dictation || content.notice == nil
             pasteItem.isHidden = !dictation
             copyItem.isHidden = !dictation
+            teachItem.isHidden = !dictation
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
@@ -214,6 +221,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.teachHalo), to: teachItem)
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
         }
@@ -222,6 +230,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch menuItem {
             case pasteItem, copyItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem: actions != nil
+            case teachItem: actions?.canTeach() ?? false
             default: true
             }
         }
@@ -234,6 +243,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { actions?.copyLast() }
+        @objc private func teachHalo() { actions?.teachHalo() }
         @objc private func recordMeeting() { actions?.recordMeeting() }
         @objc private func chooseListening() { actions?.chooseListening() }
         @objc private func hideHalo() { actions?.hideHalo() }

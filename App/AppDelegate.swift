@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    /// The dictionary and snippets over the open library (add-personalization D3); nil until it opens.
+    private var personalizationStore: PersonalizationStore?
+    /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
+    private var teachHalo: TeachHaloWiring?
+    private var teachHaloService: TeachHaloService?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -186,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         startHistory(store)
+        startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
     }
@@ -231,6 +237,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             floatingBar.showRecovered(count: count, newestID: newestID)
         }
+    }
+
+    /// The dictionary and snippets of the open library, published to dictation, with the boosting model kept in step
+    /// with them (add-personalization D3, D6).
+    private func startPersonalization(_ store: LocalStore) {
+        guard let dictation, let speechClient else { return }
+        let vocabulary = dictation.vocabulary
+        let personal = PersonalizationStore(
+            backend: store,
+            hooks: PersonalizationStore.Hooks(
+                publish: { vocabulary.publish($0) },
+                prepareBoosting: { await speechClient.prepareBoosting(enabled: $0) },
+                learned: { [weak self] term, alias, id in self?.showLearned(term: term, alias: alias, changeSetID: id) }
+            ))
+        personalizationStore = personal
+        vocabulary.store = personal
+        teachHalo?.store = personal
+        Task {
+            await personal.rebuild()
+            observeBoostingModel()
+        }
+    }
+
+    /// Tells the store when the boosting model's readiness changes, so a download starts boosting at once (D6).
+    private func observeBoostingModel() {
+        guard let coordinator = resourceCoordinator, let personal = personalizationStore else { return }
+        let id = ModelRegistry.parakeetCtc110m.id
+        let ready = withObservationTracking {
+            if case .ready = coordinator.readiness[id] { true } else { false }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeBoostingModel() }
+        }
+        Task { await personal.boostingModel(ready: ready) }
+    }
+
+    /// A learning or Teach Halo notice: the island's when it is the surface, otherwise the bar's (D17).
+    private func showPersonal(_ notice: PersonalNotice) {
+        guard let floatingBar else { return }
+        if floatingBar.showsOnIsland {
+            island?.showPersonal(notice)
+        } else {
+            floatingBar.showPersonal(notice)
+        }
+    }
+
+    /// What Halo learned, with Undo of that change set (D12, D13).
+    private func showLearned(term: String, alias: String?, changeSetID: String?) {
+        let personal = personalizationStore
+        var undo: (@MainActor () -> Void)?
+        if let changeSetID {
+            undo = { Task { await personal?.undo(changeSetID) } }
+        }
+        showPersonal(PersonalNotice(.learned(term: term, alias: alias), action: undo))
     }
 
     /// Opens the main window on Dictations, selecting `id` when given.
@@ -468,7 +527,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
                     Task {
-                        await Self.resetSettings(dictation: dictation.settings, alwaysOn: alwaysOn, history: history)
+                        await Self.resetSettings(
+                            dictation: dictation.settings, personalization: dictation.personalization,
+                            alwaysOn: alwaysOn, history: history)
                         // A reset that would delete dictations waits for its question, which Privacy shows.
                         if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
                     }
@@ -478,12 +539,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openBrowser: { NSWorkspace.shared.open($0) }))
     }
 
-    /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults. History goes through its
-    /// Settings model, so a reset that would delete dictations states how many and asks first (D5).
+    /// Settings › Reset Settings: the dictation, learning, Always-on and dictation history defaults. History goes
+    /// through its Settings model, so a reset that would delete dictations states how many and asks first (D5). The
+    /// dictionary and snippets are library data, not settings, and stay (add-personalization D16).
     static func resetSettings(
-        dictation: DictationSettings, alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+        dictation: DictationSettings, personalization: PersonalizationSettings, alwaysOn: AlwaysOnSettings,
+        history: HistorySettingsModel
     ) async {
         dictation.resetDictation()
+        personalization.reset()
         alwaysOn.reset()
         await history.reset()
     }
@@ -559,6 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
         let settings = wiring.settings
+        let teach = makeTeachHalo(wiring)
         statusItemController?.menu.chord = Self.chordName(settings.key)
         statusItemController?.attach(
             StatusItemController.Actions(
@@ -569,7 +634,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
                 insertNow: { controller.stop() },
-                cancelDictation: { controller.cancelFromMenu() }),
+                cancelDictation: { controller.cancelFromMenu() },
+                teachHalo: { Self.teach(teach, unless: controller) },
+                canTeach: { TeachHaloWiring.canTeach(FrontmostApp.current()) }),
             shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
@@ -581,6 +648,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.start()
         island.start()
         observeDictation()
+    }
+
+    /// Teach Halo over the live AX client, the shortcut's action and the Add to Halo Dictionary Service (D13).
+    private func makeTeachHalo(_ wiring: DictationWiring) -> TeachHaloWiring {
+        let controller = wiring.controller
+        let settings = wiring.settings
+        let teach = TeachHaloWiring(
+            environment: TeachHaloWiring.live(
+                accessibility: wiring.accessibility, spelling: wiring.commonWords, language: { settings.language },
+                lastText: { controller.lastTranscript?.text }),
+            show: { [weak self] in self?.showPersonal($0) })
+        teachHalo = teach
+        wiring.teachHalo = { Self.teach(teach, unless: controller) }
+        let service = TeachHaloService(teach: teach)
+        teachHaloService = service
+        NSApp.servicesProvider = service
+        NSUpdateDynamicServices()
+        return teach
+    }
+
+    /// Teach Halo runs outside a dictation only (D13): a press while one is capturing or finishing does nothing.
+    private static func teach(_ teach: TeachHaloWiring, unless controller: DictationController) {
+        switch controller.state {
+        case .listening, .paused, .finalizing: return
+        case .idle, .inserted, .failed: Task { await teach.run() }
+        }
     }
 
     private func observeDictation() {

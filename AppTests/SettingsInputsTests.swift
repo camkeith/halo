@@ -258,11 +258,17 @@ import Testing
 
     // MARK: Reset Settings
 
-    @Test func resetSettingsRestoresTheHistoryDefaults() async {
+    @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
         let name = "halo.settings.reset.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: name) }
         let defaults = UserDefaults(suiteName: name)!
         let dictation = DictationSettings(defaults: defaults, globe: { .doNothing })
+        let personalization = PersonalizationSettings(defaults: defaults)
+        personalization.learn = false
+        personalization.screenNames = false
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "Siobhan")
         let alwaysOn = AlwaysOnSettings(defaults: defaults)
         let history = DictationHistorySettings(defaults: defaults)
         history.keep = .forever
@@ -273,8 +279,14 @@ import Testing
         let counts = FakeHistoryCounts()
         let model = HistorySettingsModel(settings: history)
         model.store = counts
-        await AppDelegate.resetSettings(dictation: dictation, alwaysOn: alwaysOn, history: model)
+        await AppDelegate.resetSettings(
+            dictation: dictation, personalization: personalization, alwaysOn: alwaysOn, history: model)
         #expect(model.state.confirmation == nil)
+        // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
+        #expect(personalization.learn)
+        #expect(personalization.screenNames)
+        #expect(PersonalizationSettings(defaults: defaults).learn)
+        #expect(try await library.store.dictionaryEntries().map(\.term) == ["Siobhan"])
         #expect(history.keep == .thirtyDays)
         #expect(history.audio == .sameAsDictations)
         #expect(history.showFineness)

@@ -23,6 +23,12 @@ final class DictationWiring {
     let settings: DictationSettings
     /// Use names on screen and Learn from my corrections (add-personalization D16).
     let personalization: PersonalizationSettings
+    /// The dictionary and snippets dictation copies at key-down, and the way back to the store (D3, D12).
+    let vocabulary: PersonalizationSnapshot
+    /// The one spell checker memo, shared by dictation and Teach Halo (D5).
+    let commonWords: SpellCheckerCommonWords
+    /// The Teach Halo shortcut's action, set by the app once Teach Halo is wired (add-personalization D13).
+    var teachHalo: @MainActor () -> Void = {}
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -57,6 +63,10 @@ final class DictationWiring {
         self.settings = settings
         let personalization = PersonalizationSettings(defaults: .standard)
         self.personalization = personalization
+        let commonWords = SpellCheckerCommonWords()
+        self.commonWords = commonWords
+        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.language })
+        self.vocabulary = vocabulary
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -83,12 +93,18 @@ final class DictationWiring {
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
                 announcer: .live,
                 clock: SystemInsertionClock(),
-                history: history,
+                history: vocabulary.sink(wrapping: history),
                 personalization: personalization,
-                commonWords: SpellCheckerCommonWords()))
+                commonWords: commonWords,
+                glossary: { vocabulary.glossary },
+                snippets: { vocabulary.snippets },
+                snippetClipboard: { inserter.mayReadClipboard ? PasteboardReading.live.read().string : nil },
+                learned: { _, pairs in vocabulary.learned(pairs) }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
+        shortcuts.install { [weak self] action in
+            if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
+        }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
             wiring.hub.systemWillSleep()

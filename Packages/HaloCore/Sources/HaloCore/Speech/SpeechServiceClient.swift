@@ -10,6 +10,9 @@ public actor SpeechServiceClient {
     private let endpoint: NSXPCListenerEndpoint?
     private let latencyInterval: LatencyInterval
     private var connection: NSXPCConnection?
+    /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
+    /// while the user has a boostable term (add-personalization D6).
+    private var boostingEnabled: Bool?
 
     /// The speech service embedded in the running app.
     public static func embedded() -> SpeechServiceClient {
@@ -107,13 +110,17 @@ public actor SpeechServiceClient {
 
     /// One way: loads the boosting model while the user has a boostable dictionary term, unloads it otherwise.
     public func prepareBoosting(enabled: Bool) {
+        boostingEnabled = enabled
         proxy()?.prepareBoosting(enabled: enabled)
     }
 
-    /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption").
+    /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption"), boosting's
+    /// included when it was enabled.
     func connectionInterrupted() {
         HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
-        proxy()?.prepare { _ in }
+        let service = proxy()
+        service?.prepare { _ in }
+        if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
     /// Whether the held connection has an interruption handler; tests read it.

@@ -101,7 +101,7 @@ public final class LiveShortcuts {
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
+        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo] {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)

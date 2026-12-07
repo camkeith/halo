@@ -49,9 +49,9 @@ import Testing
         #expect(
             Self.titles(menu)
                 == [
-                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Record a meeting",
-                    "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
-                    "Parakeet Ultra · On this Mac",
+                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript",
+                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
+                    "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation(), now: Self.now)
         #expect(content.imageName == "halo-menubar-18")
@@ -64,8 +64,8 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Stop Dictation", "Pause Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Record a meeting", "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
-                    "Parakeet Ultra · On this Mac",
+                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
+                    "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation, now: Self.now)
         #expect(content.imageName == "halo-menubar-listening-18")
@@ -143,6 +143,42 @@ import Testing
         let stored = Self.menu(Dictation(transcript: Self.transcript))
         #expect(stored.pasteItem.isEnabled)
         #expect(stored.copyItem.isEnabled)
+    }
+
+    /// add-personalization D13: the item is there with its hint and recorded chord, enabled when there is an app
+    /// to read the word from, and it runs Teach Halo.
+    @Test func teachHaloItemFollowsTheFrontmostApp() {
+        var taught = 0
+        var readable = true
+        let menu = StatusItemController.Menu()
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {}, teachHalo: { taught += 1 },
+            canTeach: { readable })
+        let chords = ShortcutLookup.fixed(menuKeys: [
+            .teachHalo: MenuKeyEquivalent(keyEquivalent: "t", modifierMask: [.control, .option])
+        ])
+        menu.update(
+            layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+            content: Content.make(Dictation(), now: Self.now), shortcuts: chords)
+        menu.menu.update()
+        #expect(!menu.teachItem.isHidden)
+        #expect(menu.teachItem.isEnabled)
+        #expect(menu.teachItem.toolTip == "In apps Halo can't read, copy the word first.")
+        #expect(menu.teachItem.keyEquivalent == "t")
+        readable = false
+        menu.menu.update()
+        #expect(!menu.teachItem.isEnabled)
+        readable = true
+        menu.menu.update()
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.teachItem))
+        #expect(taught == 1)
+        #expect(!TeachHaloWiring.canTeach(nil))
+        let halo = FrontmostApp(
+            pid: ProcessInfo.processInfo.processIdentifier, bundleID: "io.github.camkeith.halo.dev", name: "Halo",
+            bundleURL: nil)
+        #expect(!TeachHaloWiring.canTeach(halo))
+        #expect(
+            TeachHaloWiring.canTeach(FrontmostApp(pid: 1, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)))
     }
 
     @Test func attentionLeadsAndDiagnosticsHides() {
