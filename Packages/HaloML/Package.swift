@@ -15,6 +15,7 @@ let package = Package(
         .package(path: "../HaloCore"),
         .package(url: "https://github.com/ml-explore/mlx-swift", exact: "0.31.4"),
         .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
+        .package(path: "Vendor/LlamaCPU"),
     ],
     targets: [
         .target(
@@ -27,6 +28,7 @@ let package = Package(
             dependencies: [
                 .product(name: "HaloCore", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "CLlama", package: "LlamaCPU"),
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
@@ -36,6 +38,7 @@ let package = Package(
                 "HaloSpeechEngine",
                 .product(name: "HaloCore", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "CLlama", package: "LlamaCPU"),
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
