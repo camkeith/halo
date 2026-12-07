@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var localStore: LocalStore?
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
+    /// Settings' history section: holds a shortening change until it is confirmed (D5).
+    private lazy var historySettingsModel = HistorySettingsModel(
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
@@ -181,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         startHistory(store)
+        historySettingsModel.store = store
         await dictations?.attach(store)
     }
 
@@ -385,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
                 alwaysOn: alwaysOn,
+                history: historySettingsModel,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },

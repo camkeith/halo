@@ -26,6 +26,7 @@ import Testing
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
+            history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },
