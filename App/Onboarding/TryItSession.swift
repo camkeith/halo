@@ -221,8 +221,11 @@ struct TryItConditions {
         sessionID = id
         recordingCapture = capture
         recordings += 1
-        // Recording starts at once so no audio is lost while the session opens; the stream buffers until the
-        // forwarding task sends it.
+        // The step's meter already runs this capture; starting it again marks the press as the instant the
+        // recording begins at, so no audio from before the press (or from an earlier attempt) is sent
+        // (add-capture-hub D6). Recording starts at once so no audio is lost while the session opens; the stream
+        // buffers until the forwarding task sends it.
+        try? capture.start()
         let chunks = capture.beginRecording()
         let request = SpeechSessionRequest(
             sessionID: id, language: language, preferredEngine: settings.speechPin)

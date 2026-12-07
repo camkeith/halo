@@ -9,7 +9,6 @@ import HaloCore
 /// demands input; otherwise they read the floor and the empty reading, as the legacy capture does after a
 /// pause or stop.
 @MainActor public final class CaptureClient: MicrophoneCapturing {
-    public let role: CaptureRole
     public let events: AsyncStream<MicrophoneCaptureEvent>
     private let hub: CaptureHub
     /// The hub's key for this client.
@@ -17,7 +16,6 @@ import HaloCore
 
     init(hub: CaptureHub, role: CaptureRole) {
         self.hub = hub
-        self.role = role
         (id, events) = hub.register(role: role)
     }
 
@@ -39,7 +37,7 @@ import HaloCore
     }
 
     public func prepare() throws {
-        try hub.prepare(id)
+        try hub.prepare()
     }
 
     public func start() throws {

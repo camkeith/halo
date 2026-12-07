@@ -29,6 +29,9 @@ let usage = """
       capture --paired --runs <n> [--uid <device> | --builtin | --nondefault]
           the legacy capture and a hub dictation client, alternating run by run, and
           a device-mode verdict from the paired check's gate
+      capture --verdict-real-app <hub.log> <legacy.log>
+          the real-app verdict of the paired check from each path's `log show` output
+          (keyToAudioMs and endToInsertMs); exits 1 when it fails
       capture --is-running-input [--pid <n>]
           whether the process (default: this one) is running audio input
 

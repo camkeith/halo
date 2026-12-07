@@ -22,7 +22,7 @@ struct CaptureTiming: Sendable {
     var stallTimeout: Duration = .milliseconds(500)
     /// A second stall within this window of a stall rebuild stops the input.
     var stallRepeatWindow: Duration = .seconds(2)
-    /// Wait before the one retry of a failed start.
+    /// Wait before the one retry of a failed start, which the drain runs (never the caller).
     var startRetryDelay: Duration = .milliseconds(250)
 
     static let standard = CaptureTiming()
@@ -116,6 +116,8 @@ public final class CaptureHub: Sendable {
         var events: AsyncStream<MicrophoneCaptureEvent>.Continuation
         var demanding = false
         var startInstant: UInt64 = 0
+        /// A recording already began at `startInstant`, so the next one starts at its own call (D6).
+        var startClaimed = false
         var firstBufferHostTime: UInt64?
         var hook: (@Sendable () -> Void)?
         var reader: Reader?
@@ -150,6 +152,8 @@ public final class CaptureHub: Sendable {
         /// Machine time of the last drained cycle or start, for the stall watchdog.
         var lastActivity: UInt64 = 0
         var lastStallRebuild: UInt64?
+        /// When the drain retries a start that failed (D9); nil when none is pending.
+        var retryAt: UInt64?
         var meter = CaptureMeter()
         var level = MicrophoneCapture.floor
         var reading = CaptureHub.emptyReading
@@ -217,6 +221,7 @@ public final class CaptureHub: Sendable {
                 client.events.finish()
             }
             state.clients = [:]
+            state.live?.ring.reset()
             state.live = nil
         }
         signal.released.store(true, ordering: .sequentiallyConsistent)
@@ -243,7 +248,8 @@ public final class CaptureHub: Sendable {
     public func systemWillSleep() {
         var effects = Effects()
         state.withLock { state in
-            if state.phase != .asleep { state.builtBeforeSleep = state.live != nil }
+            if state.phase != .asleep { state.builtBeforeSleep = state.live != nil || state.retryAt != nil }
+            state.retryAt = nil
             stopInput(&state, tearDown: true, effects: &effects)
             state.phase = .asleep
             effects.logs.append(.state(.asleep))
@@ -314,25 +320,25 @@ public final class CaptureHub: Sendable {
         run(effects)
     }
 
-    func prepare(_ id: Int) throws {
-        try prepare()
-    }
-
     func start(_ id: Int) throws {
         let instant = mach_absolute_time()
         var effects = Effects()
         defer { run(effects) }
         try state.withLock { state in
-            guard var client = state.clients[id], !client.demanding else { return }
+            guard var client = state.clients[id] else { return }
+            // A start on a client that already demands input (a re-press while the last session finishes, a Try it
+            // press on the step's running meter) moves only the instant the next recording starts at (D6).
+            let resuming = !client.demanding
             client.demanding = true
             client.startInstant = instant
+            client.startClaimed = false
             client.firstBufferHostTime = nil
-            if client.reader != nil {
+            if resuming, client.reader != nil {
                 client.reader?.suspended = false
                 client.reader?.placement = instant
             }
             state.clients[id] = client
-            guard state.phase != .asleep, !state.running else { return }
+            guard resuming, state.phase != .asleep, !state.running, state.retryAt == nil else { return }
             do {
                 if state.live == nil { try prepare(&state, effects: &effects) }
                 try startInput(&state, effects: &effects)
@@ -365,14 +371,17 @@ public final class CaptureHub: Sendable {
     func beginRecording(_ id: Int) -> AsyncStream<[Float]> {
         let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
         state.withLock { state in
-            guard let client = state.clients[id] else {
+            guard var client = state.clients[id] else {
                 continuation.finish()
                 return
             }
             if var old = client.reader { end(&old) }
-            state.clients[id]?.reader = Reader(
-                continuation: continuation, placement: client.demanding ? client.startInstant : mach_absolute_time(),
-                suspended: !client.demanding)
+            // At the start instant only for the first recording since that start; otherwise at this call, so no
+            // reader ever receives audio from before it asked for it (D6, no pre-roll).
+            let placement = client.demanding && !client.startClaimed ? client.startInstant : mach_absolute_time()
+            client.startClaimed = true
+            client.reader = Reader(continuation: continuation, placement: placement, suspended: !client.demanding)
+            state.clients[id] = client
         }
         return stream
     }
@@ -398,6 +407,8 @@ public final class CaptureHub: Sendable {
                     resume.resume()
                     return false
                 }
+                // A second finish on the same reader replaces the first, which returns now.
+                reader.finish?.resume.resume()
                 reader.finish = Finish(hostTime: hostTime, token: token, resume: resume)
                 let ended = advance(&reader, in: state, final: reader.suspended || !state.running)
                 state.clients[id]?.reader = ended ? nil : reader
@@ -459,6 +470,8 @@ public final class CaptureHub: Sendable {
     var drainWakes: Int { signal.wakes.load(ordering: .sequentiallyConsistent) }
     var drainSignal: CaptureDrainSignal { signal }
     var isRunningInput: Bool { state.withLock { $0.running } }
+    /// The current build's staging ring, so a test can hold it and check that it was zeroed.
+    var stagingRing: StagingRing? { state.withLock { $0.live?.ring } }
 
     var diagnostics: Diagnostics {
         state.withLock { state in
@@ -494,11 +507,23 @@ public final class CaptureHub: Sendable {
         thread.start()
     }
 
-    /// The stall timeout while running; nil (wait without a timeout) otherwise.
+    /// The time left to a pending start retry, else the stall timeout while running; nil (wait without a
+    /// timeout) otherwise.
     private var waitTimeout: mach_timespec_t? {
-        guard state.withLock({ $0.running }) else { return nil }
-        let (seconds, attoseconds) = timing.stallTimeout.components
-        return mach_timespec_t(tv_sec: UInt32(seconds), tv_nsec: clock_res_t(attoseconds / 1_000_000_000))
+        let (running, retryAt) = state.withLock { ($0.running, $0.retryAt) }
+        if let retryAt {
+            let now = mach_absolute_time()
+            let ticks = Double(retryAt > now ? retryAt - now : 0)
+            let nanoseconds = ticks * Double(timebase.numer) / Double(timebase.denom)
+            return timespec(seconds: nanoseconds / 1e9)
+        }
+        guard running else { return nil }
+        return timespec(seconds: seconds(timing.stallTimeout))
+    }
+
+    private func timespec(seconds: Double) -> mach_timespec_t {
+        let whole = seconds.rounded(.down)
+        return mach_timespec_t(tv_sec: UInt32(whole), tv_nsec: clock_res_t(((seconds - whole) * 1e9).rounded(.down)))
     }
 
     private func drainPass() {
@@ -506,6 +531,7 @@ public final class CaptureHub: Sendable {
         let changes = signal.changes.exchange(0, ordering: .sequentiallyConsistent)
         var effects = Effects()
         state.withLock { state in
+            if let retryAt = state.retryAt, mach_absolute_time() >= retryAt { retryStart(&state, effects: &effects) }
             if state.live != nil, state.phase != .asleep {
                 if changes & CaptureInputChange.serviceRestarted.bit != 0 {
                     rebuild(&state, reason: .serviceRestarted, effects: &effects)
@@ -682,8 +708,7 @@ public final class CaptureHub: Sendable {
         let target = state.selectedUID.flatMap(devices.resolve) ?? devices.defaultInput()
         if let live = state.live {
             if live.device == target { return }
-            input.tearDown()
-            state.live = nil
+            discardLive(&state)
             effects.logs.append(.rebuild(.deviceChanged))
             state.rebuilds.append(.deviceChanged)
         }
@@ -722,8 +747,9 @@ public final class CaptureHub: Sendable {
         state.overrunsSeen = 0
     }
 
-    /// Starts the built input; any failure other than `noInputDevice` is logged and retried once on a
-    /// fresh build after the retry delay (D9).
+    /// Starts the built input. Any failure other than `noInputDevice` is logged, the input is torn down and
+    /// the drain retries once on a fresh build after the retry delay (D9), so the caller (the hotkey path)
+    /// never waits; demands stay in place meanwhile.
     private func startInput(_ state: inout State, effects: inout Effects) throws {
         guard state.live != nil else { throw MicrophoneCaptureError.noInputDevice }
         do {
@@ -734,12 +760,33 @@ public final class CaptureHub: Sendable {
             let code = (error as NSError).code
             state.failureCodes.append(code)
             effects.logs.append(.failed(code))
-            Thread.sleep(forTimeInterval: seconds(timing.startRetryDelay))
-            input.tearDown()
-            state.live = nil
-            try build(&state)
-            try input.start()
+            discardLive(&state)
+            state.phase = .off
+            effects.logs.append(.state(.off))
+            state.retryAt = mach_absolute_time() + ticks(timing.startRetryDelay)
+            // Wake the drain so it waits for the retry from now on.
+            signal.signal()
+            return
         }
+        markRunning(&state, effects: &effects)
+    }
+
+    /// The one retry of a failed start (D9): a fresh build and a start while a client still demands input; a
+    /// second failure stops the input and tells every client the device is gone.
+    private func retryStart(_ state: inout State, effects: inout Effects) {
+        state.retryAt = nil
+        guard demanded(state), state.phase != .asleep, !state.running else { return }
+        do {
+            try prepare(&state, effects: &effects)
+            try input.start()
+        } catch {
+            lose(&state, effects: &effects)
+            return
+        }
+        markRunning(&state, effects: &effects)
+    }
+
+    private func markRunning(_ state: inout State, effects: inout Effects) {
         state.running = true
         state.phase = .running
         state.lastActivity = mach_absolute_time()
@@ -760,10 +807,11 @@ public final class CaptureHub: Sendable {
         deliver(&state, final: true, effects: &effects)
         state.running = false
         if tearDown {
-            input.tearDown()
-            state.live = nil
+            discardLive(&state)
+        } else {
+            state.live?.ring.reset()
         }
-        state.live?.ring.reset()
+        state.batch.zero()
         state.history.clear()
         state.anchorBase = 0
         state.inputFrames = 0
@@ -777,6 +825,14 @@ public final class CaptureHub: Sendable {
         }
     }
 
+    /// Tears the input down and zeroes its staging ring before dropping it (D5). The input no longer calls
+    /// the realtime block once torn down, so the reset races nothing.
+    private func discardLive(_ state: inout State) {
+        input.tearDown()
+        state.live?.ring.reset()
+        state.live = nil
+    }
+
     /// No demand is left: stop the input and return to Prepared.
     private func release(_ state: inout State, effects: inout Effects) {
         stopInput(&state, tearDown: false, effects: &effects)
@@ -786,6 +842,7 @@ public final class CaptureHub: Sendable {
 
     /// The device is gone: stop, drop every demand and tell every client.
     private func lose(_ state: inout State, effects: inout Effects) {
+        state.retryAt = nil
         stopInput(&state, tearDown: true, effects: &effects)
         state.phase = .off
         effects.logs.append(.state(.off))
@@ -810,10 +867,11 @@ public final class CaptureHub: Sendable {
             deliver(&state, final: false, effects: &effects)
             state.running = false
         }
-        input.tearDown()
-        state.live = nil
+        discardLive(&state)
+        let newFormat: CaptureFormat?
         do {
             try build(&state)
+            newFormat = state.live?.format
             if state.phase != .asleep { state.phase = .prepared }
             if wasRunning, demanded(state) { try startInput(&state, effects: &effects) }
         } catch {
@@ -821,7 +879,7 @@ public final class CaptureHub: Sendable {
             return
         }
         let logged: RebuildReason =
-            reason == .deviceChanged && oldFormat != nil && oldFormat != state.live?.format ? .formatChanged : reason
+            reason == .deviceChanged && oldFormat != nil && oldFormat != newFormat ? .formatChanged : reason
         state.rebuilds.append(logged)
         effects.logs.append(.rebuild(logged))
         if [.deviceChanged, .formatChanged, .selection].contains(logged) {

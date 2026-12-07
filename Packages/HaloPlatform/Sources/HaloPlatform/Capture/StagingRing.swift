@@ -11,6 +11,15 @@ struct StagedCycle: Equatable, Sendable {
 struct StagedBatch {
     var samples: [Float] = []
     var cycles: [StagedCycle] = []
+
+    /// Zeroes every sample the reused buffer has held (its whole capacity), then empties it (D5).
+    mutating func zero() {
+        let capacity = samples.capacity
+        samples.removeAll(keepingCapacity: true)
+        samples.append(contentsOf: repeatElement(0, count: capacity))
+        samples.removeAll(keepingCapacity: true)
+        cycles.removeAll(keepingCapacity: true)
+    }
 }
 
 /// Single-producer, single-consumer ring between the realtime sink block and the drain thread

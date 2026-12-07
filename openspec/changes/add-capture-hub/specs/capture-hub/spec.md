@@ -10,8 +10,8 @@ Defines Halo's one shared microphone input (`CaptureHub`), its independent reade
 `Halo.app` SHALL open the microphone only through one `CaptureHub` instance, created once by `AppDelegate`. Dictation, onboarding's Microphone step and Try it, and the Settings microphone meter SHALL each use a `CaptureClient` from that hub (a `MicrophoneCapturing`) obtained with `client(role:)`: dictation with the `.dictation` role, every other consumer with `.standard`. No app source SHALL construct `MicrophoneCapture` except the Debug-only legacy path of the paired check.
 
 #### Scenario: Two consumers share one input
-- **WHEN** the Settings meter is running and a dictation starts
-- **THEN** the process runs one input unit, both clients read from it, and the level the Settings meter shows comes from the same input
+- **WHEN** a `.standard` client (onboarding's meter during its step, or a later reader such as always-on) runs the input and a dictation starts
+- **THEN** the process runs one input unit, both clients read from it, and the `.standard` client's level comes from the same input
 
 #### Scenario: No private engine in the app
 - **WHEN** `grep -rn 'MicrophoneCapture()' App` runs on this change
@@ -51,8 +51,8 @@ The hub SHALL be Prepared (engine built, sink attached, `AVAudioEngine.prepare()
 - **THEN** the input stops, `kAudioProcessPropertyIsRunningInput` reads 0 within 500 ms, and the hub is Prepared again
 
 #### Scenario: Another reader keeps the input
-- **WHEN** a dictation ends while the Settings meter is running
-- **THEN** the input keeps running for the meter
+- **WHEN** a dictation ends while a `.standard` client demands input
+- **THEN** the input keeps running for that client
 
 ### Requirement: Realtime block discipline
 The sink receiver block SHALL be created in a `nonisolated` static function and SHALL only mix the cycle's channels to mono into a preallocated single-producer single-consumer staging ring, store the cycle's host time and frame count, publish the write index atomically and signal the hub's Mach semaphore. It SHALL NOT take a lock, allocate, create a Swift array, call Objective-C, log, or await. On a full ring it SHALL drop the cycle and count an overrun atomically.
@@ -83,7 +83,7 @@ One drain thread named `halo.capture` at user-interactive QoS SHALL wake on the 
 While the input is stopped the drain thread SHALL wait with no timeout. The thread SHALL hold its hub weakly and exit when the hub is released.
 
 #### Scenario: Idle costs nothing
-- **WHEN** the hub is Prepared for 60 s
+- **WHEN** the hub is Prepared and no client demands input for 1 s
 - **THEN** the drain thread has not woken
 
 #### Scenario: Hub released
@@ -97,16 +97,38 @@ The hub SHALL keep the last 30 s of converted audio (480,000 samples at 16 kHz) 
 - **WHEN** the input stops after a dictation
 - **THEN** every sample in the history reads 0 and a reader opened next receives no sample captured before the stop
 
+### Requirement: Staging buffers zeroed
+The staging ring SHALL be zeroed whenever the input stops and before a build is dropped (sleep, a lost device, a rebuild), and the drain's reused batch buffer SHALL be zeroed whenever the input stops.
+
+#### Scenario: Staging ring cleared when a build is dropped
+- **WHEN** the Mac sleeps, or a format change rebuilds the input, while it runs
+- **THEN** every sample of the dropped build's staging ring reads 0
+
 ### Requirement: Independent readers start at their own instant
-A client's recording SHALL be a reader with its own cursor that starts at the host time its `start()` was called (or its resume after a pause). A reader SHALL NOT receive a sample captured before that instant; samples inside the IO cycle that contains the instant SHALL be trimmed at sample precision. When the input is already running for another reader, the new reader's first sample SHALL be the one captured at its start instant.
+A client's recording SHALL be a reader with its own cursor that starts at its start instant (below). A reader SHALL NOT receive a sample captured before that instant; samples inside the IO cycle that contains the instant SHALL be trimmed at sample precision. When the input is already running for another reader, the new reader's first sample SHALL be the one captured at its start instant.
 
 #### Scenario: Dictation joins a running input
-- **WHEN** the Settings meter runs the input and a dictation starts at host time T
+- **WHEN** a `.standard` client runs the input and a dictation starts at host time T
 - **THEN** the dictation's first sample was captured at T (within one 16 kHz sample), and `firstBufferHostTime` minus the key-down time is at most one IO cycle
 
 #### Scenario: No pre-roll
 - **WHEN** a synthetic input plays a tone that ends 200 ms before a reader starts
 - **THEN** the reader receives none of the tone
+
+### Requirement: Which instant a recording starts at
+The first recording after a client's `start()` SHALL start at the host time that `start()` was called, and a resume after a pause SHALL move the open reader to the resume instant. Any other recording SHALL start at the host time its `beginRecording()` was called. A `start()` on a client that already demands input SHALL move the instant to the new call. Try it SHALL call `start()` on its client at each press before it records.
+
+#### Scenario: A press on a client that already runs
+- **WHEN** onboarding's Try it step started its client, the input captured a tone, and the user presses Try it twice in a row after the tone ended
+- **THEN** neither recording receives any of the tone, and the second receives nothing of the first
+
+#### Scenario: Re-press while the last dictation finishes
+- **WHEN** a dictation is pressed again while the previous session's `finishRecording(through:)` still waits, so its client still demands input
+- **THEN** the new recording starts at the new key-down and holds none of the previous utterance, and its `firstBufferHostTime` is not before the new key-down
+
+#### Scenario: Two readers, two instants
+- **WHEN** a `.standard` client and a `.dictation` client record from instants about 50 ms apart over one input
+- **THEN** each stream starts at its own instant and the samples both streams hold are identical
 
 #### Scenario: First phoneme kept
 - **WHEN** a synthetic input starts a burst at the same instant a reader starts
@@ -115,9 +137,9 @@ A client's recording SHALL be a reader with its own cursor that starts at the ho
 ### Requirement: Pause belongs to one reader
 `pauseInput()` on a client SHALL release that client's demand and suspend its reader, which drops the samples captured while it is paused and keeps its stream open; `start()` SHALL resume the same stream from the resume instant. Pausing one client SHALL NOT change what another client receives. When no other client demands input, the input SHALL stop while the client is paused.
 
-#### Scenario: Paused dictation with the meter running
-- **WHEN** a hands-free dictation pauses for 2 s while the Settings meter runs the input, then resumes
-- **THEN** the dictation stream holds no sample from the paused 2 s, the meter's level kept updating, and the dictation stream did not end
+#### Scenario: Paused dictation with another client running
+- **WHEN** a hands-free dictation pauses for 2 s while a `.standard` client runs the input, then resumes
+- **THEN** the dictation stream holds no sample from the paused 2 s, the other client's level kept updating, and the dictation stream did not end
 
 ### Requirement: A client's level follows its own demand
 A client SHALL expose the hub's `level` and `meterReading` only while it holds a demand. A client that holds no demand SHALL report the floor `level` and the empty `meterReading` (both bands at the floor, gate closed, no digital silence), as the legacy capture does after `pauseInput()` or `stop()`.
@@ -154,6 +176,10 @@ The finish SHALL take at most 25 ms at p95 from the `finishRecording(through:)` 
 
 ### Requirement: Finish at once when nothing can arrive
 When the reader is paused or the input is not running, `finishRecording(through:)` SHALL end the stream at once with what the reader has, without waiting for the deadline.
+
+#### Scenario: A second finish
+- **WHEN** a reader's finish waits and a second `finishRecording(through:)` is called on the same reader
+- **THEN** the first call returns at once and the second one replaces it
 
 #### Scenario: Paused at stop
 - **WHEN** a paused hands-free reader finishes through instant T
@@ -203,7 +229,7 @@ An `AVAudioEngineConfigurationChange` that moves the device or its format SHALL 
 - **THEN** the reader's stream stays open, its samples remain 16 kHz, and every client receives `deviceChanged`
 
 ### Requirement: Service restarts and stalls
-`kAudioHardwarePropertyServiceRestarted` SHALL rebuild the input. While running, no IO cycle for the stall timeout (500 ms) SHALL rebuild the input once; a second stall within the repeat window (2 s) of that rebuild SHALL stop the input and emit `noInputDevice`. A start that fails with any error other than `noInputDevice` SHALL be logged with its code and retried once after 250 ms before the error is thrown. These durations SHALL come from one internal timing value that tests can shorten.
+`kAudioHardwarePropertyServiceRestarted` SHALL rebuild the input. While running, no IO cycle for the stall timeout (500 ms) SHALL rebuild the input once; a second stall within the repeat window (2 s) of that rebuild SHALL stop the input and emit `noInputDevice`. These durations and the start retry's delay SHALL come from one internal timing value that tests can shorten.
 
 #### Scenario: Stall
 - **WHEN** a synthetic input stops delivering cycles for longer than the stall timeout while running
@@ -213,9 +239,16 @@ An `AVAudioEngineConfigurationChange` that moves the device or its format SHALL 
 - **WHEN** the rebuilt input also delivers nothing for the stall timeout
 - **THEN** the input stops and every client receives `noInputDevice`; a recording dictation marks the session `captureLost`, ends as `microphoneUnavailable` if it captured no samples, and otherwise transcribes what it had
 
+### Requirement: Start retry off the caller
+A start that fails with any error other than `noInputDevice` SHALL be logged with its code, and the drain thread SHALL retry it once on a fresh build after 250 ms. The caller's `start()` SHALL return at once with its demand in place, so the hotkey path never waits. If the retry fails too, the input SHALL stop and every client SHALL receive `noInputDevice`.
+
 #### Scenario: coreaudiod not running
 - **WHEN** the first start fails (for example with `kAudioHardwareNotRunningError`) and the retry succeeds
-- **THEN** the client's `start()` returns normally and the log holds one `capture failed code=<n>` line
+- **THEN** the client's `start()` returns normally before the retry, the input runs after it, and the log holds one `capture failed code=<n>` line
+
+#### Scenario: Retry fails
+- **WHEN** the first start fails with an error other than `noInputDevice` and the retry fails too
+- **THEN** the input is not running and every client receives `noInputDevice`
 
 ### Requirement: Meter per IO cycle
 The hub SHALL compute `level` (the existing one-pole smoothing) and `meterReading` (`CaptureMeter`, dual band, gate edge, digital silence) from every IO cycle's hardware-rate samples on the drain thread. The hub SHALL call each demanding client's gate-opened hook once on each closed-to-open edge, after releasing its lock.
@@ -229,11 +262,30 @@ The hub SHALL compute `level` (the existing one-pole smoothing) and `meterReadin
 - **THEN** the hook runs exactly once, and the read inside it returns without deadlock
 
 ### Requirement: Paired regression check
-The change SHALL ship a paired check that alternates the old capture path and the hub (ABAB, the first path swapped every pair) and reports per run `keyToAudioMs` (key-down to the first sample's host time), `keyToDeliveredMs` (key-down to the first chunk's arrival), `endToInsertMs` (stop to the inserter's result) and, for the hub, `finishMs`. It SHALL come in three forms: `PairedCaptureCheck`, `insbench capture --paired`, and the Debug-only `-HaloLegacyCapture YES` app argument.
+The change SHALL ship a paired check that alternates the old capture path and the hub (ABAB, the first path swapped every pair), in the three forms below. The metrics are `keyToAudioMs` (key-down, or start, to the first sample's host time), `keyToDeliveredMs` (key-down, or start, to the first chunk's arrival), `endToInsertMs` (stop to the inserter's result) and, for the hub, `finishMs` (the `finishRecording(through:)` call to the stream's end).
 
 #### Scenario: Device harness
 - **WHEN** `insbench capture --paired --runs 2` runs
 - **THEN** it prints two run lines, one `legacy` and one `hub`, and one summary line with a `verdict` field
+
+### Requirement: Metrics per form
+Each form SHALL report and gate only the metrics it can measure: the synthetic check all four in the cold and warm conditions, the device run the three that need no inserter, and the real app the two numbers its log carries, both cold.
+
+#### Scenario: Synthetic metrics
+- **WHEN** `PairedCaptureCheck` (in process) summarizes its sessions
+- **THEN** it gates `keyToAudioMs`, `keyToDeliveredMs`, `endToInsertMs` and the hub's `finishMs`, cold and warm
+
+#### Scenario: Device metrics
+- **WHEN** `insbench capture --paired` (the real device, no inserter) summarizes its runs
+- **THEN** it gates `keyToAudioMs` (start to first sample), `keyToDeliveredMs` and the hub's `finishMs`, cold
+
+#### Scenario: Real-app metrics
+- **WHEN** `insbench capture --verdict-real-app <hub.log> <legacy.log>` reads the app's logs from launches without and with the Debug-only `-HaloLegacyCapture YES`
+- **THEN** it gates `keyToAudioMs` and `endToInsertMs`, cold
+
+#### Scenario: Real-app verdict from logs
+- **WHEN** `insbench capture --verdict-real-app` reads two files of `log show` output, one per path
+- **THEN** it prints one summary line from `PairedVerdict` in real-app mode with the `keyToAudioMs` of the `dictation audio` lines and the `endToInsertMs` of the `dictation done` lines, and exits 1 when the verdict is fail
 
 ### Requirement: One verdict function
 The percentiles and the verdict of every form of the paired check SHALL be computed by one pure function, `PairedVerdict`, shared by `PairedCaptureCheck` and `insbench`, and tested in the normal suite with fixed sample sets.
@@ -261,14 +313,21 @@ Each session of `PairedCaptureCheck` SHALL record whether its first and its last
 - **THEN** every session line carries `firstBurst` and `lastBurst`, and the summary line carries `"recall":"pass"` only when both are true on every hub session
 
 ### Requirement: Dictation never gets slower
-Every form of the paired check SHALL pass only when hub `endToInsertMs` p50 is at most the old path's p50, hub `keyToAudioMs` and `keyToDeliveredMs` p50 are at most the old path's p50 plus 0.5 ms in the synthetic check and plus 2 ms in the real app (cold key-down to first audio is equal by construction, so a strict rule would pass or fail by scheduling noise), and for each latency hub p95 is at most the old path's p95 plus 2 ms (plus 3 ms for the real device's start, add-dictation task 5.4).
+Every form of the paired check SHALL pass only when, for each metric that form gates ("Metrics per form"), hub `endToInsertMs` p50 is at most the old path's p50, each latency's hub p95 is at most the old path's p95 plus 2 ms, and the start and delivery rules of "Start and delivery tolerances" hold. The real app SHALL also require hub `endToInsertMs` p50 at most 300 ms and p95 at most 500 ms.
 
 #### Scenario: Regression
 - **WHEN** a hub change makes `endToInsertMs` p50 exceed the old path's p50
 - **THEN** the summary line reads `"verdict":"fail"` and `PairedCaptureCheck` fails
 
+### Requirement: Start and delivery tolerances
+Hub `keyToAudioMs` and `keyToDeliveredMs` p50 SHALL be at most the old path's p50 plus 0.5 ms in the synthetic check, and hub `keyToAudioMs` p50 at most the old p50 plus 2 ms in the real app (cold key-down to first audio is equal by construction, so a strict rule would pass or fail by scheduling noise). On the device, the hub's start p95 SHALL be at most the legacy p95 plus 3 ms and at most 100 ms, and its delivery p50 SHALL be below the legacy p50.
+
+#### Scenario: Synthetic tolerance
+- **WHEN** a cold hub `keyToAudioMs` p50 is 0.4 ms above the old path's in synthetic mode, then 0.6 ms above
+- **THEN** the first verdict passes and the second fails
+
 ### Requirement: Warm and finish limits
-With another client already running the input, hub `keyToAudioMs` p95 SHALL be at most 12 ms and hub `keyToDeliveredMs` p95 at most 112 ms (one 100 ms chunk plus 12 ms). Hub `finishMs` p95 SHALL be at most 25 ms. The verdict SHALL be fail when any of these limits is exceeded.
+With another client already running the input, hub `keyToAudioMs` p95 SHALL be at most 12 ms and hub `keyToDeliveredMs` p95 at most 122 ms (one 100 ms chunk plus two 10.67 ms IO cycles: the cycle that holds the chunk's last sample, and the next one when the converter's look-ahead still holds it). Hub `finishMs` p95 SHALL be at most 25 ms. The verdict SHALL be fail when any of these limits is exceeded.
 
 #### Scenario: Warm limit exceeded
 - **WHEN** warm hub `keyToAudioMs` p95 is 13 ms

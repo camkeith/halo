@@ -40,8 +40,8 @@ import Testing
     }
 
     /// A capture whose recordings yield 1 s of zeros (ten 100 ms chunks) and end on `endRecording`. `start()`
-    /// throws `startError` while it is set; each successful start opens a new events stream that `emit` feeds,
-    /// like a new `MicrophoneCapture`.
+    /// throws `startError` while it is set; each successful start after a `stop()` opens a new events stream that
+    /// `emit` feeds, like a new capture client.
     @MainActor final class FakeCapture: MicrophoneCapturing {
         var level = -30.0
         var meterReading = CaptureMeterReading(
@@ -65,10 +65,16 @@ import Testing
             (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
+        /// Whether the capture holds a start that no `stop()` ended.
+        private var running = false
+
         func start() throws {
             startAttempts += 1
             if let startError { throw startError }
             started += 1
+            // A start on a running capture keeps its events, as a hub client's does (a Try it press).
+            guard !running else { return }
+            running = true
             (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
@@ -78,6 +84,7 @@ import Testing
 
         func stop() {
             stops += 1
+            running = false
             onStop()
         }
 

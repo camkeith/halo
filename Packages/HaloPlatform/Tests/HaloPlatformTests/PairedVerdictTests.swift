@@ -58,9 +58,11 @@ import Testing
         #expect(PairedVerdict(set, mode: .synthetic).failures == ["warm.keyToAudioMs.limit"])
     }
 
-    @Test func aWarmKeyToDeliveredP95Of113Fails() {
+    @Test func aWarmKeyToDeliveredP95Of123Fails() {
         var set = Self.passing()
-        set[Key(.hub, .warm, .keyToDeliveredMs)] = Self.samples(p50: 104, p95: 113)
+        set[Key(.hub, .warm, .keyToDeliveredMs)] = Self.samples(p50: 104, p95: 122)
+        #expect(PairedVerdict(set, mode: .synthetic).passed)
+        set[Key(.hub, .warm, .keyToDeliveredMs)] = Self.samples(p50: 104, p95: 123)
         #expect(PairedVerdict(set, mode: .synthetic).failures == ["warm.keyToDeliveredMs.limit"])
     }
 
@@ -87,6 +89,31 @@ import Testing
         set[Key(.old, .cold, .endToInsertMs)] = Self.samples(p50: 400, p95: 600)
         set[Key(.hub, .cold, .endToInsertMs)] = Self.samples(p50: 310, p95: 450)
         #expect(PairedVerdict(set, mode: .realApp).failures == ["cold.endToInsertMs.budget"])
+    }
+
+    /// `insbench capture --verdict-real-app` reads each path's `log show` output into the real-app gate.
+    @Test func realAppLogsAreReadIntoTheColdCondition() {
+        let prefix = "2026-12-07 09:00:00.000 Halo[512:9] [io.github.camkeith.halo:app]"
+        func log(audio: [String], done: [String]) -> String {
+            let audioLines = audio.map { "\(prefix) dictation audio keyToAudioMs=\($0)" }
+            let doneLines = done.map {
+                "\(prefix) dictation done mode=pushToTalk outcome=inserted reason=none route=paste class=native"
+                    + " verify=ok restore=ok receipt=no engine=ultra audioMs=2100 endToInsertMs=\($0) pauses=0"
+            }
+            return (audioLines + doneLines + ["\(prefix) capture state=running"]).joined(separator: "\n")
+        }
+        let hub = log(audio: ["48.1", "47.9", "48.3"], done: ["180", "175", "none", "190"])
+        let legacy = log(audio: ["48.0", "48.2", "48.1"], done: ["270", "265", "280"])
+        let verdict = PairedVerdict.realApp(hubLog: hub, legacyLog: legacy)
+        typealias Summary = PairedVerdict.Summary
+        #expect(verdict.summaries[Key(.hub, .cold, .keyToAudioMs)] == Summary(count: 3, p50: 48.1, p95: 48.3))
+        #expect(verdict.summaries[Key(.hub, .cold, .endToInsertMs)] == Summary(count: 3, p50: 180, p95: 190))
+        #expect(verdict.summaries[Key(.old, .cold, .endToInsertMs)]?.count == 3)
+        #expect(verdict.summaries.keys.allSatisfy { $0.condition == .cold })
+        #expect(verdict.passed)
+        let swapped = PairedVerdict.realApp(hubLog: legacy, legacyLog: hub)
+        #expect(swapped.failures.contains("cold.endToInsertMs.p50"))
+        #expect(PairedVerdict.realApp(hubLog: "", legacyLog: legacy).failures == ["noSamples"])
     }
 
     @Test func aDeviceStartP95ThreeMillisecondsAboveLegacyPasses() {

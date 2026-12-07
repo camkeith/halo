@@ -155,6 +155,117 @@ import Testing
         #expect(samples.allSatisfy { abs($0) < 1e-4 })
     }
 
+    /// 40 cycles captured after `start()` (host times one tick apart, so they ended about 10 ms later), the
+    /// first 30 a tone and the last 10 silence that flushes the converter's look-ahead, then a wait until real
+    /// time passed them.
+    private func toneAfterStart(_ rig: HubRig, _ client: CaptureClient) async throws {
+        let started = mach_absolute_time()
+        try client.start()
+        await rig.step(40, hostTimes: { started + 1 + UInt64($0) })
+        while milliseconds(from: started + 40 + Self.period, to: mach_absolute_time()) < 30 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    static let earlyTone: @Sendable (Int) -> Float = { $0 < 30 * 512 ? Float(sin(Double($0) * 0.13)) * 0.5 : 0 }
+
+    /// Try it's pattern: the step started the client long before the press, and each press starts it again and
+    /// records. Neither recording receives audio from before its own press.
+    @Test func aPressOnAStartedClientGetsNoEarlierAudio() async throws {
+        let rig = HubRig(signal: Self.earlyTone)
+        let client = rig.hub.client()
+        try await toneAfterStart(rig, client)
+        for _ in 0..<2 {
+            try client.start()
+            let recording = Recording(client.beginRecording())
+            await rig.step(20, hostTimes: HubRig.times(from: mach_absolute_time()))
+            await client.finishRecording(through: mach_absolute_time())
+            let samples = await recording.all()
+            #expect(!samples.isEmpty)
+            #expect(samples.allSatisfy { abs($0) < 1e-4 })
+        }
+        #expect(rig.input.starts == 1)
+    }
+
+    /// The first recording after a `start()` begins at the start instant (the key-down keeps its first phoneme);
+    /// a second one without a new `start()` begins at its own call, not at the instant the first already used.
+    @Test func aSecondRecordingWithoutAStartBeginsAtItsCall() async throws {
+        let rig = HubRig(signal: Self.earlyTone)
+        let client = rig.hub.client()
+        try await toneAfterStart(rig, client)
+        let first = Recording(client.beginRecording())
+        await rig.hub.settle()
+        let recording = Recording(client.beginRecording())
+        #expect(dbfs(await first.all()[...]) > -20)
+        await rig.step(20, hostTimes: HubRig.times(from: mach_absolute_time()))
+        client.stop()
+        let samples = await recording.all()
+        #expect(!samples.isEmpty)
+        #expect(samples.allSatisfy { abs($0) < 1e-4 })
+    }
+
+    /// A dictation re-pressed while the last session's finish waits (the controller stops its client only after
+    /// the finish) starts at the new key-down: the earlier utterance is not sent again.
+    @Test func aRePressDuringAPendingFinishStartsAtTheNewKeyDown() async throws {
+        let rig = HubRig(signal: Self.earlyTone)
+        let dictation = rig.hub.client(role: .dictation)
+        let started = mach_absolute_time()
+        try dictation.start()
+        let first = Recording(dictation.beginRecording())
+        await rig.step(40, hostTimes: { started + 1 + UInt64($0) })
+        // An instant no cycle covers yet, so the finish waits.
+        let finishing = Task { await dictation.finishRecording(through: mach_absolute_time() + 2 * Self.period) }
+        #expect(await eventually { rig.hub.diagnostics.finishing == 1 })
+        while milliseconds(from: started + 40 + Self.period, to: mach_absolute_time()) < 30 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let keyDown = mach_absolute_time()
+        try dictation.start()
+        let second = Recording(dictation.beginRecording())
+        await finishing.value
+        #expect(dbfs(await first.all()[...]) > -20)
+        await rig.step(20, hostTimes: HubRig.times(from: mach_absolute_time()))
+        dictation.stop()
+        let samples = await second.all()
+        #expect(!samples.isEmpty)
+        #expect(samples.allSatisfy { abs($0) < 1e-4 })
+        let firstBuffer = try #require(dictation.firstBufferHostTime)
+        #expect(milliseconds(from: keyDown, to: firstBuffer) >= -0.07)
+    }
+
+    /// Two recording clients over one input: each stream starts at its own instant and the samples they share
+    /// are identical (one conversion).
+    @Test func twoReadersGetTheSameSamplesFromTheirOwnInstants() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        let base = mach_absolute_time() - 2 * Self.period
+        try meter.start()
+        let early = Recording(meter.beginRecording())
+        try await Task.sleep(for: .milliseconds(50))
+        let before = mach_absolute_time()
+        try dictation.start()
+        let after = mach_absolute_time()
+        let late = Recording(dictation.beginRecording())
+        // Cycles from before the first start to about 500 ms after the second, however long the sleep took.
+        let cycles = Int(Self.frames(from: base, to: after) / 512) + 47
+        await rig.step(cycles, hostTimes: HubRig.times(from: base))
+        meter.stop()
+        dictation.stop()
+        let a = await early.all()
+        let b = await late.all()
+        let lateFirst = try #require(b.first)
+        let frame = Double(lateFirst) * 1_000_000
+        #expect(frame >= Self.frames(from: base, to: before) - 3)
+        #expect(frame <= Self.frames(from: base, to: after) + 3)
+        let offset = try #require(a.firstIndex(of: lateFirst))
+        // The later reader started at least 45 ms (720 samples at 16 kHz) after the earlier one.
+        #expect(offset >= 720)
+        let shared = min(a.count - offset, b.count)
+        #expect(shared > 7_500)
+        #expect(Array(a[offset..<(offset + shared)]) == Array(b[0..<shared]))
+    }
+
     @Test func aBurstStartingAtTheInstantKeepsItsOnset() async throws {
         let onset = Locked(Int.max)
         let rig = HubRig(signal: { $0 >= onset.value ? Float(sin(Double($0) * 0.13)) * 0.5 : 0 })
@@ -302,6 +413,22 @@ import Testing
         #expect(await recording.all().count >= 5 * 170 - 20)
     }
 
+    @Test func aSecondFinishOnTheSameReaderReturnsTheFirst() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(5)
+        let later = mach_absolute_time() + 1_000 * Self.period
+        let first = Task { await dictation.finishRecording(through: later) }
+        #expect(await eventually { rig.hub.diagnostics.finishing == 1 })
+        let second = Task { await dictation.finishRecording(through: later) }
+        await first.value
+        dictation.stop()
+        await second.value
+        #expect(await recording.all().count > 0)
+    }
+
     @Test func aPausedReaderFinishesAtOnce() async throws {
         let rig = HubRig(signal: { _ in 0.25 })
         let meter = rig.hub.client()
@@ -397,11 +524,14 @@ import Testing
         try dictation.start()
         let recording = Recording(dictation.beginRecording())
         await rig.step(5)
+        let ring = try #require(rig.hub.stagingRing)
+        #expect(ring.storageSnapshot().contains { $0 != 0 })
         rig.hub.systemWillSleep()
         #expect(!rig.input.isRunning)
         #expect(rig.input.tearDowns == 1)
         #expect(rig.hub.diagnostics.phase == .asleep)
         #expect(rig.hub.diagnostics.historyIsZero)
+        #expect(ring.storageSnapshot().allSatisfy { $0 == 0 })
         #expect(!recording.ended)
 
         rig.hub.systemDidWake()
@@ -432,8 +562,11 @@ import Testing
         try dictation.start()
         let recording = Recording(dictation.beginRecording())
         await rig.step(6)
+        let ring = try #require(rig.hub.stagingRing)
         rig.input.changeFormat(sampleRate: 24_000)
         await rig.hub.settle()
+        // The old build's staging ring was zeroed before it was dropped (D5).
+        #expect(ring.storageSnapshot().allSatisfy { $0 == 0 })
         #expect(rig.input.builds.count == 2)
         #expect(rig.hub.diagnostics.rebuilds == [.formatChanged])
         #expect(rig.input.isRunning)
@@ -508,14 +641,34 @@ import Testing
         dictation.stop()
     }
 
-    @Test func aFailedStartIsRetriedOnce() throws {
-        let rig = HubRig()
+    /// The retry runs on the drain after the delay, so the caller (the hotkey path) returns at once.
+    @Test func aFailedStartIsRetriedOnceOffTheCaller() async throws {
+        var timing = CaptureTiming.test
+        timing.startRetryDelay = .seconds(1)
+        let rig = HubRig(timing: timing)
         let meter = rig.hub.client()
         rig.input.failNextStart(with: NSError(domain: "test", code: 1_234))
         try meter.start()
+        #expect(!rig.input.isRunning)
+        #expect(rig.input.starts == 1)
+        #expect(await eventually { rig.input.isRunning })
         #expect(rig.input.starts == 2)
         #expect(rig.input.builds.count == 2)
-        #expect(rig.input.isRunning)
         #expect(rig.hub.diagnostics.failureCodes == [1_234])
+        #expect(rig.hub.diagnostics.phase == .running)
+    }
+
+    @Test func aFailedRetryTellsEveryClientTheDeviceIsGone() async throws {
+        let rig = HubRig()
+        let meter = rig.hub.client()
+        let events = EventLog(meter.events)
+        try meter.prepare()
+        rig.input.failNextStart(with: NSError(domain: "test", code: 1_234))
+        rig.input.failBuilds(with: NSError(domain: "test", code: 5))
+        try meter.start()
+        #expect(await eventually { events.all == [.noInputDevice] })
+        #expect(!rig.input.isRunning)
+        #expect(rig.hub.diagnostics.phase == .off)
+        #expect(meter.level == MicrophoneCapture.floor)
     }
 }

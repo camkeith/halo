@@ -15,6 +15,20 @@ func runCapture(_ arguments: [String]) -> Never {
         emitLine("{\"isRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
         exit(0)
     }
+    if let index = arguments.firstIndex(of: "--verdict-real-app") {
+        // Each file is `log show` output of one path's launches (add-capture-hub D12 item 3); only the numbers
+        // of the `dictation audio` and `dictation done` lines are read.
+        guard index + 2 < arguments.count,
+            let hub = try? String(contentsOfFile: arguments[index + 1], encoding: .utf8),
+            let legacy = try? String(contentsOfFile: arguments[index + 2], encoding: .utf8)
+        else {
+            printUsage()
+            exit(2)
+        }
+        let verdict = PairedVerdict.realApp(hubLog: hub, legacyLog: legacy)
+        emitLine(verdict.jsonLine())
+        exit(verdict.passed ? 0 : 1)
+    }
     guard let runsText = option("--runs", in: arguments), let runs = Int(runsText), runs > 0 else {
         printUsage()
         exit(2)

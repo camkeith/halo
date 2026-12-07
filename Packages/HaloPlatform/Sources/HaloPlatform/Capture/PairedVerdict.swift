@@ -2,15 +2,16 @@ import Foundation
 
 /// The gate of the paired regression check (add-capture-hub D12; spec "Dictation never gets slower" and "Warm
 /// and finish limits"): nearest-rank p50 and p95 per path, condition and metric, and one pass or fail. Used by
-/// `PairedCaptureCheck` (synthetic), `insbench capture --paired` (device) and the real-app comparison, so the
-/// three forms share one definition of the gate.
+/// `PairedCaptureCheck` (synthetic), `insbench capture --paired` (device) and `insbench capture --verdict-real-app`
+/// (the real app's logs), so the three forms share one definition of the gate.
 package struct PairedVerdict: Sendable {
     package enum Mode: Sendable {
         /// In process, synthetic input: p50 tolerance 0.5 ms for key-down to audio and delivery.
         case synthetic
         /// The real input device, no keys: start p95 plus 3 ms and at most 100 ms, delivery p50 below legacy.
         case device
-        /// The real app: p50 tolerance 2 ms, plus the headline end-of-speech budget.
+        /// The real app's logs, cold only: `keyToAudioMs` (p50 tolerance 2 ms) and `endToInsertMs`, plus the
+        /// headline end-of-speech budget.
         case realApp
     }
 
@@ -116,8 +117,10 @@ package struct PairedVerdict: Sendable {
                 if let audio = s[Key(.hub, c, .keyToAudioMs)] {
                     check(atMost(audio.p95, 12), "warm.keyToAudioMs.limit")
                 }
+                // One 100 ms chunk plus two 10.67 ms IO cycles: the cycle that holds the chunk's last sample, and
+                // the next one when the converter's look-ahead still holds that sample (D12).
                 if let delivered = s[Key(.hub, c, .keyToDeliveredMs)] {
-                    check(atMost(delivered.p95, 112), "warm.keyToDeliveredMs.limit")
+                    check(atMost(delivered.p95, 122), "warm.keyToDeliveredMs.limit")
                 }
             }
             if let finish = s[Key(.hub, c, .finishMs)] {
@@ -130,6 +133,29 @@ package struct PairedVerdict: Sendable {
             }
         }
         return failed
+    }
+
+    /// The real-app verdict (D12 item 3) from each path's `log show` output: `keyToAudioMs=` from the
+    /// `dictation audio` lines and `endToInsertMs=` from the `dictation done` lines (a `none` is skipped), all in
+    /// the cold condition.
+    package static func realApp(hubLog: String, legacyLog: String) -> PairedVerdict {
+        var samples: [Key: [Double]] = [:]
+        for (path, log) in [(Path.hub, hubLog), (Path.old, legacyLog)] {
+            for line in log.split(whereSeparator: \.isNewline) {
+                if line.contains("dictation audio "), let value = number(after: "keyToAudioMs=", in: line) {
+                    samples[Key(path, .cold, .keyToAudioMs), default: []].append(value)
+                }
+                if line.contains("dictation done "), let value = number(after: "endToInsertMs=", in: line) {
+                    samples[Key(path, .cold, .endToInsertMs), default: []].append(value)
+                }
+            }
+        }
+        return PairedVerdict(samples, mode: .realApp)
+    }
+
+    private static func number(after field: String, in line: Substring) -> Double? {
+        guard let range = line.range(of: field) else { return nil }
+        return Double(line[range.upperBound...].prefix { !$0.isWhitespace })
     }
 
     /// One JSON object: every summary as `"<path>.<condition>.<metric>":{"n":..,"p50":..,"p95":..}` (the old path
