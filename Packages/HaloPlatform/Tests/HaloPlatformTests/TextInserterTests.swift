@@ -282,12 +282,12 @@ struct TextInserterTests {
         }
         let result = await insertion.value
         #expect(snapshotter.isBlocked)
-        #expect(fastest < .milliseconds(10))
+        #expect(fastest < timingBudget(.milliseconds(10)))
         #expect(result.restore == .skippedLarge)
         #expect(result.verify == .verified)
         #expect(pending.isCancelled)
         let dispatched = try #require(result.dispatchedAt)
-        #expect(dispatched <= .milliseconds(100))
+        #expect(dispatched <= timingBudget(.milliseconds(100)))
         #expect(world.snapshot.restores == 0)
     }
 

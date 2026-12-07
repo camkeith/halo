@@ -20,7 +20,7 @@ import Testing
         wake.stop()
         #expect(box.fired)
         let elapsed = t0.duration(to: ContinuousClock.now)
-        #expect(elapsed < .milliseconds(16))
+        #expect(elapsed < timingBudget(.milliseconds(16)))
     }
 }
 
