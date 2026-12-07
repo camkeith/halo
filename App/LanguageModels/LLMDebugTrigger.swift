@@ -157,6 +157,12 @@
             _ condition: String, spec: ModelSpec?, installed: [ModelSpec], client: LLMServiceClient
         ) async {
             HaloLog.llm.notice("llm load condition=\(condition, privacy: .public) started")
+            // The condition runs until the app quits; the service ends with the app's connection.
+            _ = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { _ in
+                HaloLog.llm.notice("llm load condition=\(condition, privacy: .public) stopped")
+            }
             switch condition {
             case "background-prefill":
                 guard let spec, await activate(spec, loadNow: true, client: client) else { return }

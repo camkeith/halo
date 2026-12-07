@@ -99,8 +99,9 @@ Conventions for every task:
 
 ## 11. Dictation non-interference (`make g0`)
 
-- [ ] 11.1 Implement the D20 load conditions behind `-HaloLLMLoad` (task 7.3) and check each starts and stops cleanly. Verify: for each of `background-prefill`, `switch-loop`, `load-loop`, after the `pgrep` check, `open -n build/DerivedData/Build/Products/Debug/Halo.app --args -HaloLLMLoad <name>`, wait 60 s, quit Halo; the llm log shows `llm load condition=<name> started` and `stopped` and no `fault`.
+- [x] 11.1 Implement the D20 load conditions behind `-HaloLLMLoad` (task 7.3) and check each starts and stops cleanly. Verify: for each of `background-prefill`, `switch-loop`, `load-loop`, after the `pgrep` check, `open -n build/DerivedData/Build/Products/Debug/Halo.app --args -HaloLLMLoad <name>`, wait 60 s, quit Halo; the llm log shows `llm load condition=<name> started` and `stopped` and no `fault`.
 - [ ] 11.2 Register the conditions in row 11's harness. Verify: if `test -d Evals/dictation-load`, the harness lists the three conditions plus the first catalog download (`make -n g0` or the harness's list command shows them); otherwise add the dated line "make g0 registration pending: Evals/dictation-load not on this branch; lead registers after add-dictation-cleanup merges" under design.md "Integration with in-flight changes" and leave this box unchecked with the indented line `  Deferred (2026-12-06): waits for add-dictation-cleanup; lead-scheduled.`
+  Deferred (2026-12-06): waits for add-dictation-cleanup; lead-scheduled.
 - [ ] 11.3 Run G0 on the M4 Max for each registered condition (at least 200 pairs, p50 within 1.05x of idle, p95 inside the headline budget, p99 background step at most 150 ms).
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
 
