@@ -70,10 +70,12 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Halo turns your speech into text on this Mac."
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Halo names meetings from your calendar and stops recording when the event ends. Your calendar stays on this Mac."
         ASSETCATALOG_COMPILER_APPICON_NAME: Halo
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
