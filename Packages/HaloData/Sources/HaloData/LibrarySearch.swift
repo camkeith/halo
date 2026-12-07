@@ -109,6 +109,8 @@ enum LibrarySearch {
             arguments.append(match)
         }
         if kind == .note { clauses.append("note.trashed_at IS NULL") }
+        // A dictation still recording has no text yet (add-dictation-history D2).
+        if kind == .dictation { clauses.append("dictation.state != 'recording'") }
         for negation in plan.negations {
             clauses.append("\(table).rowid NOT IN (SELECT rowid FROM \(fts) WHERE \(fts) MATCH ?)")
             arguments.append(negation)

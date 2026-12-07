@@ -4,6 +4,26 @@ import Testing
 @testable import HaloData
 
 @Suite struct LibraryRowsTests {
+    /// A dictation still journaling has no text, so the library neither lists nor finds it until it finishes.
+    @Test func aRecordingDictationIsNotListedOrFound() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let session = UUID()
+        try await beginJournal(store, id: session)
+        let id = LocalStore.key(session)
+        let everything = SearchQuery.parse("type:dictation", visibleKinds: [.dictation])
+        #expect(try await store.libraryRows(.dictation).isEmpty)
+        #expect(
+            try await store.searchLibrary(everything, kinds: [.dictation], calendar: .current).groups.isEmpty)
+
+        try await store.finishDictationJournal(id: session, text: textFields("ship it today"))
+        #expect(try await store.libraryRows(.dictation).map(\.id) == [id])
+        let found = try await store.searchLibrary(everything, kinds: [.dictation], calendar: .current)
+        #expect(found.groups.flatMap(\.hits).map(\.id) == [id])
+    }
+
     @Test func listsNothingWhenEmpty() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

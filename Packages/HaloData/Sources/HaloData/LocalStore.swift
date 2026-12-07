@@ -855,10 +855,12 @@ public actor LocalStore {
         let sql: String
         switch scope {
         case .dictation:
-            // The title is a literal. The transcript columns are not selected.
+            // The title is a literal. The transcript columns are not selected. A dictation still recording has no
+            // text yet and is not listed (add-dictation-history D2).
             sql = """
                 SELECT id, created_at, 'Dictation' AS title
                 FROM dictation
+                WHERE state != 'recording'
                 ORDER BY created_at DESC, id DESC
                 """
         case .meeting:
