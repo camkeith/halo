@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
     private var onboardingInstalls: OnboardingInstalls?
     private var speechClient: SpeechServiceClient?
+    /// The language models' app side (add-llm-service D9, D12); nil for a test host.
+    private var languageModels: LanguageModelCoordinator?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -77,6 +79,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wiring = DictationWiring(monitor: monitor, speech: speech)
         dictation = wiring
         attachDictation(wiring)
+        // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
+        let signals = wiring.controller.signals()
+        Task {
+            for await signal in signals {
+                switch signal {
+                case .keyDown(let session, _): coordinator.keyDown(session: session)
+                case .settled(let session, _, _, _): coordinator.settled(session: session, at: .now)
+                }
+            }
+        }
+        let llmClient = LLMServiceClient.embedded()
+        let llm = LanguageModelCoordinator(client: llmClient, installs: coordinator, defaults: .standard)
+        languageModels = llm
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)
@@ -91,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Task {
             await coordinator.refresh()
+            llm.start()
             // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
             // resuming from the bytes kept in staging (D8). A model the user removed stays out.
             if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
@@ -105,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
                     let id = arguments[index + 1]
-                    if ModelRegistry.all.contains(where: { $0.id == id }) {
+                    if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
                         await coordinator.install(id)?.value
                     } else {
                         HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")
@@ -128,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
             #if DEBUG
+                // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
+                Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
                 await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
             #endif
         }

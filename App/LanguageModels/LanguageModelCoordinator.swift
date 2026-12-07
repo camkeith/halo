@@ -1,0 +1,587 @@
+import Darwin
+import Foundation
+import HaloCore
+import HaloModels
+import Metal
+import Observation
+
+/// The language model service as the coordinator drives it; `LLMServiceClient` in the app, a fake in tests.
+nonisolated protocol LanguageModelService: Sendable {
+    var hasLiveConnection: Bool { get async }
+    func status() async throws -> LLMServiceStatus
+    func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome
+    func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult
+    func speedCheck(_ spec: ModelSpec) async throws -> SpeedMeasurement
+    /// Stores the guard; sends it only over a live connection (add-llm-service D9).
+    func setGuard(held: Bool) async
+}
+
+extension LLMServiceClient: LanguageModelService {}
+
+/// The model store and the app-wide dictation guard as the coordinator sees them; `ResourceCoordinator` is the
+/// real one (D9, D12).
+protocol LanguageModelInstalls: AnyObject {
+    var readiness: [ModelSpec.ID: ModelReadiness] { get }
+    var isGuardHeld: Bool { get }
+    func register(_ specs: [ModelSpec])
+    func guardChanges() -> AsyncStream<Bool>
+}
+
+extension ResourceCoordinator: LanguageModelInstalls {}
+
+/// What the coordinator reads about this Mac without launching the service (D5, D10, D12).
+nonisolated struct LanguageModelProbes: Sendable {
+    /// `hw.memsize`; nil when unreadable.
+    var memoryBytes: UInt64?
+    /// Metal's `recommendedMaxWorkingSetSize`; nil without a Metal device.
+    var workingSetBytes: @Sendable () -> UInt64?
+    /// Free plus inactive pages from `host_statistics64`.
+    var freeBytes: @Sendable () -> Int64
+    var lowPowerMode: @Sendable () -> Bool
+    /// `ProcessInfo.thermalState` at serious or critical.
+    var thermalSerious: @Sendable () -> Bool
+    /// The app's own memory-pressure notices, mask `[.normal, .warning, .critical]`.
+    var pressure: @Sendable () -> AsyncStream<LLMPressure>
+
+    static let live = LanguageModelProbes(
+        memoryBytes: ProcessInfo.processInfo.physicalMemory,
+        workingSetBytes: { MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize },
+        freeBytes: freeAndInactiveBytes,
+        lowPowerMode: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+        thermalSerious: {
+            switch ProcessInfo.processInfo.thermalState {
+            case .serious, .critical: true
+            default: false
+            }
+        },
+        pressure: pressureNotices)
+
+    private static func freeAndInactiveBytes() -> Int64 {
+        var info = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return (Int64(info.free_count) + Int64(info.inactive_count)) * Int64(getpagesize())
+    }
+
+    private static func pressureNotices() -> AsyncStream<LLMPressure> {
+        let (stream, continuation) = AsyncStream<LLMPressure>.makeStream()
+        let source = PressureSource { continuation.yield($0) }
+        continuation.onTermination = { _ in source.cancel() }
+        return stream
+    }
+}
+
+/// A memory-pressure dispatch source; the mask includes `.normal`, so paused checks resume (D10).
+private nonisolated final class PressureSource: @unchecked Sendable {
+    // Set once in init; a dispatch source is safe to use from any thread.
+    private let source: any DispatchSourceMemoryPressure
+
+    init(handler: @escaping @Sendable (LLMPressure) -> Void) {
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.normal, .warning, .critical], queue: .global(qos: .utility))
+        source.setEventHandler { [weak source] in
+            guard let event = source?.data else { return }
+            handler(event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal)
+        }
+        self.source = source
+        source.activate()
+    }
+
+    func cancel() { source.cancel() }
+}
+
+/// The app's side of the language models (add-llm-service D9, D12 to D17): registers them with the store, forwards
+/// the dictation guard to the service, keeps the main-model selection, quick check results, speed measurements and
+/// load rates, runs the quick check and the speed check after an install, and switches the main model. It owns no
+/// guard and never launches the service for Settings or for a key-down.
+@MainActor @Observable final class LanguageModelCoordinator {
+    static let mainModelKey = "llm.mainModel"
+    static let quickChecksKey = "llm.quickChecks"
+    static let speedsKey = "llm.speedMeasurements"
+    static let loadRatesKey = "llm.loadRates"
+    /// Settings › Models polls `status` this often while visible and the connection is live.
+    static let statusPollInterval: Duration = .seconds(2)
+    /// Checks wait this long after a `.normal` notice that follows `.warning` or `.critical` (D10).
+    static let pressureSettle: Duration = .seconds(10)
+    /// How often a check held by Low Power Mode or thermal state, or a switch queued for memory, looks again.
+    static let conditionRetry: Duration = .seconds(30)
+    static let queuedSwitchPoll: Duration = .seconds(2)
+
+    /// A check in flight, for the row's progress words.
+    enum Check: Equatable {
+        case quick(ModelSpec.ID)
+        case speed(ModelSpec.ID)
+    }
+
+    /// The end of a Use as Main Model... request.
+    enum SwitchResult: Equatable {
+        case switched
+        case queued(neededBytes: Int64, freeBytes: Int64)
+        case quickCheckFailed(String)
+        case refused(LLMServiceError)
+    }
+
+    /// A switch the service queued until memory frees up (D6 step 4).
+    struct QueuedSwitch: Equatable {
+        var modelID: ModelSpec.ID
+        var neededBytes: Int64
+        var freeBytes: Int64
+    }
+
+    /// Language models in registry order, then catalog builds.
+    let specs: [ModelSpec]
+    let catalog: ModelCatalog?
+    /// The assigned main model (`llm.mainModel`), nil until the selection rule picks one (D16, D17).
+    private(set) var selectedModelID: ModelSpec.ID?
+    private(set) var serviceStatus: LLMServiceStatus?
+    private(set) var runningCheck: Check?
+    private(set) var queuedSwitch: QueuedSwitch?
+    /// The last switch the service refused, by model id; cleared by a later switch to that model.
+    private(set) var refusals: [ModelSpec.ID: LLMServiceError] = [:]
+    /// True from a `.warning` or `.critical` notice until 10 s of `.normal`.
+    private(set) var pressureHeld = false
+    private var quickCheckRecords: [String: QuickCheckResult]
+    private var speedRecords: [String: SpeedMeasurement]
+    private var loadRates: [String: Double]
+
+    @ObservationIgnored private let client: any LanguageModelService
+    @ObservationIgnored private let installs: any LanguageModelInstalls
+    @ObservationIgnored private let probes: LanguageModelProbes
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private var workingSet: UInt64??
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var queuedSwitchTask: Task<Void, Never>?
+    /// Checks that ended with an error other than a dropped connection; not retried in this run.
+    @ObservationIgnored private var erroredChecks: Set<String> = []
+
+    init(
+        client: any LanguageModelService, installs: any LanguageModelInstalls, catalog: ModelCatalog? = nil,
+        probes: LanguageModelProbes = .live, defaults: UserDefaults,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        var specs = ModelRegistry.languageModels
+        for entry in catalog?.entries ?? [] where !specs.contains(where: { $0.id == entry.spec.id }) {
+            specs.append(entry.spec)
+        }
+        self.specs = specs
+        self.catalog = catalog
+        self.client = client
+        self.installs = installs
+        self.probes = probes
+        self.defaults = defaults
+        self.sleep = sleep
+        selectedModelID = defaults.string(forKey: Self.mainModelKey)
+        quickCheckRecords = Self.load(Self.quickChecksKey, defaults) ?? [:]
+        speedRecords = Self.load(Self.speedsKey, defaults) ?? [:]
+        loadRates = Self.load(Self.loadRatesKey, defaults) ?? [:]
+        installs.register(specs)
+    }
+
+    isolated deinit {
+        for task in tasks { task.cancel() }
+        checkTask?.cancel()
+        retryTask?.cancel()
+        settleTask?.cancel()
+        pollTask?.cancel()
+        queuedSwitchTask?.cancel()
+    }
+
+    /// Starts forwarding the guard, watching pressure and installs, and runs any due check. Call after the store's
+    /// launch refresh, so a model still being verified is not taken for missing.
+    func start() {
+        let client = client
+        let changes = installs.guardChanges()
+        let heldNow = installs.isGuardHeld
+        tasks.append(
+            Task {
+                if heldNow { await client.setGuard(held: true) }
+                for await held in changes { await client.setGuard(held: held) }
+            })
+        let notices = probes.pressure()
+        tasks.append(
+            Task { [weak self] in
+                for await level in notices { self?.pressureChanged(level) }
+            })
+        observeReadiness()
+        runDueChecks()
+    }
+
+    // MARK: Reading
+
+    /// The tier default for this Mac (D10).
+    var tierDefaultID: ModelSpec.ID {
+        HardwareModelTiers.recommend(memoryBytes: probes.memoryBytes ?? 0).assistantModelID
+    }
+
+    /// Installed, ready language models in `specs` order.
+    var installedIDs: [ModelSpec.ID] {
+        specs.compactMap { spec in
+            if case .ready = installs.readiness[spec.id] { return spec.id }
+            return nil
+        }
+    }
+
+    /// This engine's quick check results by model id.
+    var quickChecks: [ModelSpec.ID: QuickCheckResult] {
+        var results: [ModelSpec.ID: QuickCheckResult] = [:]
+        for spec in specs {
+            if let result = quickCheckRecords[Self.checkKey(spec)] { results[spec.id] = result }
+        }
+        return results
+    }
+
+    /// This engine's latest speed measurement for each model id, any power class.
+    var speeds: [ModelSpec.ID: SpeedMeasurement] {
+        var latest: [ModelSpec.ID: SpeedMeasurement] = [:]
+        for measurement in speedRecords.values where measurement.engine == .current {
+            if let known = latest[measurement.modelID], known.date >= measurement.date { continue }
+            latest[measurement.modelID] = measurement
+        }
+        return latest
+    }
+
+    /// Halo's pick from the bundled catalog, nil without lab results (D15).
+    var pick: MainModelPick? {
+        guard let catalog, let memory = probes.memoryBytes else { return nil }
+        let chip = Self.chipProfile(Self.chipName)
+        return CatalogRanking.mainModel(
+            catalog: catalog, memoryBytes: memory, budgetBytes: budgetBytes, chip: chip, quickChecks: quickChecks,
+            speeds: speeds)
+    }
+
+    /// The main model in use: the assigned one when installed and ready, else the selection rule's fallback (D16).
+    var mainModelID: ModelSpec.ID? {
+        MainModelSelection.resolve(
+            selected: selectedModelID, installed: installedIDs, quickChecks: quickChecks, tierDefault: tierDefaultID,
+            pick: pick)
+    }
+
+    /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.
+    var budgetBytes: Int64? {
+        guard let memory = probes.memoryBytes, let workingSet = workingSetBytes() else { return nil }
+        return LLMBudget.bytes(memoryBytes: memory, workingSetBytes: workingSet)
+    }
+
+    func freeBytes() -> Int64 { probes.freeBytes() }
+
+    /// Bytes per second of the last measured load of that class on this Mac, nil before one (D14).
+    func loadRate(_ initiator: LoadInitiator) -> Double? { loadRates[initiator.rawValue] }
+
+    private func workingSetBytes() -> UInt64? {
+        if let workingSet { return workingSet }
+        let value = probes.workingSetBytes()
+        workingSet = .some(value)
+        return value
+    }
+
+    // MARK: Settings › Models
+
+    /// Polls `status` every 2 s while the pane is visible, only while the client already has a live connection.
+    func setModelsPaneVisible(_ visible: Bool) {
+        pollTask?.cancel()
+        pollTask = nil
+        guard visible else { return }
+        let client = client
+        let sleep = sleep
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if await client.hasLiveConnection, let status = try? await client.status() {
+                    self?.serviceStatus = status
+                }
+                do { try await sleep(Self.statusPollInterval) } catch { return }
+            }
+        }
+    }
+
+    /// Use as Main Model...: the quick check first when it has not run on this engine, never `activate` after a
+    /// failed one, then the service's switch transaction (D6, D13, D16). A refusal keeps the previous selection.
+    @discardableResult func useAsMainModel(_ id: ModelSpec.ID) async -> SwitchResult {
+        guard let spec = specs.first(where: { $0.id == id }) else { return .refused(.malformedSpec) }
+        if queuedSwitch?.modelID != id { cancelQueuedSwitch() }
+        if quickCheckRecords[Self.checkKey(spec)] == nil {
+            do {
+                try await runQuickCheck(spec)
+            } catch {
+                return refuse(id, error as? LLMServiceError ?? .cancelled)
+            }
+        }
+        if let result = quickCheckRecords[Self.checkKey(spec)], !result.passed {
+            return .quickCheckFailed(result.failure ?? "")
+        }
+        let outcome: SwitchOutcome
+        do {
+            outcome = try await client.activate(ActivateRequest(spec: spec, slot: .main, initiator: .owner))
+        } catch {
+            return refuse(id, error as? LLMServiceError ?? .cancelled)
+        }
+        switch outcome {
+        case .ready(let milliseconds, _):
+            recordOwnerLoad(spec, milliseconds: milliseconds)
+            select(id)
+            return .switched
+        case .selected:
+            select(id)
+            return .switched
+        case .queued(let needed, let free):
+            queuedSwitch = QueuedSwitch(modelID: id, neededBytes: needed, freeBytes: free)
+            watchQueuedSwitch()
+            return .queued(neededBytes: needed, freeBytes: free)
+        case .refused(let error):
+            return refuse(id, error)
+        }
+    }
+
+    /// Cancel on a queued switch's row.
+    func cancelQueuedSwitch() {
+        queuedSwitchTask?.cancel()
+        queuedSwitchTask = nil
+        queuedSwitch = nil
+    }
+
+    private func select(_ id: ModelSpec.ID) {
+        refusals[id] = nil
+        if queuedSwitch?.modelID == id { cancelQueuedSwitch() }
+        selectedModelID = id
+        defaults.set(id, forKey: Self.mainModelKey)
+        HaloLog.llm.notice("llm main model=\(id, privacy: .public)")
+    }
+
+    private func refuse(_ id: ModelSpec.ID, _ error: LLMServiceError) -> SwitchResult {
+        if queuedSwitch?.modelID == id { cancelQueuedSwitch() }
+        refusals[id] = error
+        HaloLog.llm.notice("llm switch refused model=\(id, privacy: .public)")
+        return .refused(error)
+    }
+
+    /// Retries the queued switch once free plus inactive memory covers it, read locally with no XPC call.
+    private func watchQueuedSwitch() {
+        queuedSwitchTask?.cancel()
+        let sleep = sleep
+        queuedSwitchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await sleep(Self.queuedSwitchPoll) } catch { return }
+                guard let self, let queued = queuedSwitch else { return }
+                if probes.freeBytes() >= queued.neededBytes {
+                    queuedSwitchTask = nil
+                    await useAsMainModel(queued.modelID)
+                    return
+                }
+            }
+        }
+    }
+
+    // MARK: Selection
+
+    /// Assigns the selection rule's pick when nothing is assigned yet, so the first model that passes its quick
+    /// check becomes the main model without a click (D16). An assigned model that is unavailable stays assigned
+    /// while `mainModelID` falls back.
+    private func applySelection() {
+        guard selectedModelID == nil, let pick = mainModelID else { return }
+        select(pick)
+    }
+
+    // MARK: Checks after an install (D12, D13, D14)
+
+    private func observeReadiness() {
+        withObservationTracking {
+            _ = installs.readiness
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.observeReadiness()
+                self.applySelection()
+                self.runDueChecks()
+            }
+        }
+    }
+
+    /// The next check due: a ready model without a quick check on this engine, then one that passed without a
+    /// speed measurement on this engine.
+    private func nextCheck() -> (ModelSpec, Check)? {
+        for spec in specs {
+            guard case .ready = installs.readiness[spec.id] else { continue }
+            let key = Self.checkKey(spec)
+            guard let result = quickCheckRecords[key] else {
+                if erroredChecks.contains("quick|\(key)") { continue }
+                return (spec, .quick(spec.id))
+            }
+            if result.passed, speeds[spec.id] == nil, !erroredChecks.contains("speed|\(key)") {
+                return (spec, .speed(spec.id))
+            }
+        }
+        return nil
+    }
+
+    /// Checks wait during pressure (until 10 s of `.normal`), in Low Power Mode and at thermal serious.
+    private var conditionsAllowChecks: Bool {
+        !pressureHeld && !probes.lowPowerMode() && !probes.thermalSerious()
+    }
+
+    private func runDueChecks() {
+        guard checkTask == nil, nextCheck() != nil else { return }
+        guard !pressureHeld else { return }
+        guard conditionsAllowChecks else {
+            retryLater()
+            return
+        }
+        checkTask = Task { [weak self] in
+            await self?.drainChecks()
+        }
+    }
+
+    private func drainChecks() async {
+        defer {
+            checkTask = nil
+            runningCheck = nil
+        }
+        while conditionsAllowChecks, let next = nextCheck() {
+            let (spec, check) = next
+            runningCheck = check
+            do {
+                switch check {
+                case .quick: try await runQuickCheck(spec)
+                case .speed: try await runSpeedCheck(spec)
+                }
+            } catch LLMServiceError.cancelled {
+                // The service exited (for example under critical pressure); look again later.
+                retryLater()
+                return
+            } catch {
+                let kind = if case .quick = check { "quick" } else { "speed" }
+                erroredChecks.insert("\(kind)|\(Self.checkKey(spec))")
+                HaloLog.llm.notice("llm check failed model=\(spec.id, privacy: .public) kind=\(kind, privacy: .public)")
+            }
+            if Task.isCancelled { return }
+        }
+        if nextCheck() != nil, !pressureHeld { retryLater() }
+    }
+
+    private func retryLater() {
+        guard retryTask == nil else { return }
+        let sleep = sleep
+        retryTask = Task { [weak self] in
+            try? await sleep(Self.conditionRetry)
+            guard let self, !Task.isCancelled else { return }
+            retryTask = nil
+            runDueChecks()
+        }
+    }
+
+    /// Runs and records the quick check. A load that fails is a failed check; a dropped connection throws.
+    private func runQuickCheck(_ spec: ModelSpec) async throws {
+        let result: QuickCheckResult
+        do {
+            result = try await client.quickCheck(spec)
+        } catch let error as LLMServiceError {
+            guard let reason = Self.quickCheckReason(error) else { throw error }
+            result = QuickCheckResult(passed: false, failure: reason)
+        }
+        quickCheckRecords[Self.checkKey(spec)] = result
+        save(quickCheckRecords, Self.quickChecksKey)
+        applySelection()
+    }
+
+    private func runSpeedCheck(_ spec: ModelSpec) async throws {
+        let measurement = try await client.speedCheck(spec)
+        speedRecords["\(spec.id)|\(Self.engineKey)|\(Self.powerClass(measurement))"] = measurement
+        save(speedRecords, Self.speedsKey)
+        if measurement.loadBytesPerSecond > 0 {
+            loadRates[LoadInitiator.background.rawValue] = measurement.loadBytesPerSecond
+            save(loadRates, Self.loadRatesKey)
+        }
+    }
+
+    /// An owner load's rate over the text weights the loader reads, when the catalog knows them (D14).
+    private func recordOwnerLoad(_ spec: ModelSpec, milliseconds: Int) {
+        guard milliseconds > 0,
+            let bytes = catalog?.entries.first(where: { $0.spec.id == spec.id })?.geometry.textWeightBytes
+        else { return }
+        loadRates[LoadInitiator.owner.rawValue] = Double(bytes) / (Double(milliseconds) / 1_000)
+        save(loadRates, Self.loadRatesKey)
+    }
+
+    /// The failure words for a load the quick check could not make (stage B0, D7, D13); nil for errors that are
+    /// not the model's fault.
+    static func quickCheckReason(_ error: LLMServiceError) -> String? {
+        switch error {
+        case .quickCheckFailed(let reason): reason
+        case .needsConversion: "needs an MLX conversion"
+        case .unsupportedArchitecture(let type): "Halo's engine doesn't run \(type) models"
+        case .loadFailed: "it didn't load"
+        case .unsupportedRole, .malformedSpec, .integrity, .notEnoughMemory, .cancelled: nil
+        }
+    }
+
+    // MARK: Pressure (D10)
+
+    private func pressureChanged(_ level: LLMPressure) {
+        switch level {
+        case .warning, .critical:
+            pressureHeld = true
+            settleTask?.cancel()
+            settleTask = nil
+        case .normal:
+            guard pressureHeld, settleTask == nil else { return }
+            let sleep = sleep
+            settleTask = Task { [weak self] in
+                do { try await sleep(Self.pressureSettle) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                settleTask = nil
+                pressureHeld = false
+                runDueChecks()
+            }
+        }
+    }
+
+    // MARK: Persistence (D17)
+
+    /// Quick check results are kept per model id, revision and engine version.
+    static func checkKey(_ spec: ModelSpec) -> String {
+        "\(spec.id)@\(spec.revision)|\(engineKey)"
+    }
+
+    private static var engineKey: String {
+        let engine = EngineVersion.current
+        return "\(engine.mlxSwift)+\(engine.mlxSwiftLM)+\(engine.swiftTransformers)+\(engine.swiftJinja)"
+    }
+
+    private static func powerClass(_ measurement: SpeedMeasurement) -> String {
+        measurement.lowPower ? "lowPower" : measurement.onCharger ? "charger" : "battery"
+    }
+
+    /// The table's profile for this chip; an unlisted Pro, Max or Ultra uses its base chip's figures, which is
+    /// conservative, and an unknown chip the slowest listed one.
+    static func chipProfile(_ name: String) -> ChipProfile {
+        if let exact = ChipProfile.named(name) { return exact }
+        let family = name.split(separator: " ").prefix(2).joined(separator: " ")
+        return ChipProfile.named(family) ?? .m1
+    }
+
+    private static let chipName: String = {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var chars = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("machdep.cpu.brand_string", &chars, &size, nil, 0)
+        return String(decoding: chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }()
+
+    private static func load<Value: Decodable>(_ key: String, _ defaults: UserDefaults) -> Value? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Value.self, from: data)
+    }
+
+    private func save<Value: Encodable>(_ value: Value, _ key: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: key)
+    }
+}
