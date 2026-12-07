@@ -340,6 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
+                languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: {
                     dictation.settings.resetDictation()

@@ -126,6 +126,12 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case refused(LLMServiceError)
     }
 
+    /// Bytes a refused download still needed and the bytes free when it was refused.
+    struct DiskRefusal: Equatable {
+        var neededBytes: Int64
+        var freeBytes: Int64
+    }
+
     /// A switch the service queued until memory frees up (D6 step 4).
     struct QueuedSwitch: Equatable {
         var modelID: ModelSpec.ID
@@ -145,6 +151,10 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     private(set) var refusals: [ModelSpec.ID: LLMServiceError] = [:]
     /// True from a `.warning` or `.critical` notice until 10 s of `.normal`.
     private(set) var pressureHeld = false
+    /// Downloads refused before any request because the disk lacks room (D12), by model id.
+    private(set) var diskRefusals: [ModelSpec.ID: DiskRefusal] = [:]
+    /// The no-model row's checkbox in Settings › Models (D16); not persisted.
+    var pickChecked = true
     private var quickCheckRecords: [String: QuickCheckResult]
     private var speedRecords: [String: SpeedMeasurement]
     private var loadRates: [String: Double]
@@ -339,6 +349,21 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case .refused(let error):
             return refuse(id, error)
         }
+    }
+
+    /// Records the result of a Download or Resume: a refusal for lack of disk, or nil when it was queued.
+    func downloadRequested(_ id: ModelSpec.ID, refusal: DiskRefusal?) {
+        diskRefusals[id] = refusal
+    }
+
+    /// Remove... on a language model: an assigned main model that is removed is no longer assigned, so the selection
+    /// rule picks the next one without a click (D16).
+    func removing(_ id: ModelSpec.ID) {
+        diskRefusals[id] = nil
+        guard selectedModelID == id else { return }
+        if queuedSwitch?.modelID == id { cancelQueuedSwitch() }
+        selectedModelID = nil
+        defaults.removeObject(forKey: Self.mainModelKey)
     }
 
     /// Cancel on a queued switch's row.

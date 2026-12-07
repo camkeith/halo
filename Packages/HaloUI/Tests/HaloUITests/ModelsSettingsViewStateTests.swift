@@ -119,6 +119,7 @@ import Testing
         #expect(!text.localizedStandardContains("search"))
         #expect(!text.localizedStandardContains("leaderboard"))
         #expect(!text.localizedStandardContains("Get Models"))
-        #expect(ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co.")
+        #expect(
+            ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co and its download network.")
     }
 }

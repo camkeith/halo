@@ -80,6 +80,19 @@
             ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-llm-offer-off", { S.modelsWindow(language: L.offerOff) }),
+            ("settings-models-llm", { S.modelsWindow(language: L.installed) }),
+            ("settings-models-llm-downloading", { S.modelsWindow(language: L.downloading) }),
+            ("settings-models-llm-none", { S.modelsWindow(language: L.none) }),
+            // Scrolled to Best for this Mac, below the two installed rows.
+            ("settings-models-llm-16gb", { S.modelsWindow(language: L.sixteen, scrollTo: 440) }),
+            ("settings-models-llm-8gb", { S.modelsWindow(language: L.eightGB) }),
+            // Scrolled past This Mac, so the five stacked rows show.
+            ("settings-models-llm-states", { S.modelsWindow(language: L.states, scrollTo: 300) }),
+            ("settings-models-llm-restarted", { S.modelsWindow(language: L.restarted) }),
+            ("settings-models-switch", { L.switchWindow() }),
+            ("settings-models-catalog", { L.catalogWindow() }),
+            ("settings-models-remove", { L.removeWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-about", { S.aboutWindow() }),
@@ -104,6 +117,7 @@
 
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
+        private typealias L = LanguageModelFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -131,7 +145,7 @@
             }
             // A stuck capture never hangs the caller.
             Task {
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: .seconds(600))
                 fail("timeout")
             }
             return true

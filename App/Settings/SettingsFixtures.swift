@@ -2,6 +2,7 @@
     import AppKit
     import Foundation
     import HaloCore
+    import HaloModels
     import HaloPlatform
     import HaloUI
     import SwiftUI
@@ -16,7 +17,8 @@
 
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
-            loginItem: GeneralSettingsViewState.LoginItem = .enabled
+            loginItem: GeneralSettingsViewState.LoginItem = .enabled, language: LanguageModelFacts? = nil,
+            scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -30,7 +32,11 @@
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
-            let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
+            let models = ModelsSettingsView(
+                state: modelsState(
+                    chip: LanguageModelFixtures.chip(language?.memoryBytes),
+                    memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
+                actions: ModelsSettingsActions(), languageModels: language?.input)
             let privacy = PrivacySettingsView(state: privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
@@ -44,7 +50,19 @@
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ])
             if startsAtBottom { scrollToEnd(window) }
+            if let offset { scroll(window, to: offset) }
             return window
+        }
+
+        /// Scrolls the form so `offset` points of its content sit above the visible area.
+        private static func scroll(_ window: NSWindow, to offset: CGFloat) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let content = window.contentView, let scroll = firstScrollView(in: content) else { return }
+                let clip = scroll.contentView
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
+                scroll.reflectScrolledClipView(clip)
+            }
         }
 
         /// Scrolls the form to its end once SwiftUI has measured every row (the snapshot settles for 1.5 s), because
@@ -71,18 +89,22 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
-        static func modelsWindow() -> NSWindow { paneWindow(3) }
+        static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
+            paneWindow(3, language: language, scrollTo: offset)
+        }
         static func privacyWindow() -> NSWindow { paneWindow(4) }
         static func advancedWindow() -> NSWindow { paneWindow(5) }
         static func aboutWindow() -> NSWindow { paneWindow(6) }
 
-        private static func paneWindow(_ index: Int) -> NSWindow {
-            let window = SettingsFixtures.window(dictation)
+        private static func paneWindow(
+            _ index: Int, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+        ) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, language: language, scrollTo: offset)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }
 
-        static var modelsState: ModelsSettingsViewState {
+        static func modelsState(chip: String, memoryBytes: UInt64) -> ModelsSettingsViewState {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
                 phase: ModelsSettingsInput.Phase, checked: Bool = true
@@ -94,7 +116,7 @@
             }
             return ModelsSettingsViewState.make(
                 ModelsSettingsInput(
-                    chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
+                    chip: chip, memoryBytes: memoryBytes, freeBytes: 120_400_000_000,
                     choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
                     routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
                     models: [
@@ -232,5 +254,285 @@
                     RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
                         .strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1))
         }
+    }
+
+    /// Language model fixtures for Settings › Models (add-llm-service D16): the facts pass through the real mapping
+    /// (`LanguageModelFacts.input`, then `LanguageModelsViewState.make`), with the offer injected on for the gated
+    /// views. Two fixture-only catalog builds (`Qwen3-8B-4bit`, `Qwen3.5-2B-MLX-4bit`) fill the stacked states;
+    /// their revisions are placeholders and they never ship.
+    @MainActor
+    enum LanguageModelFixtures {
+        typealias Facts = LanguageModelFacts
+
+        static let mac48: UInt64 = 51_539_607_552
+        static let mac16: UInt64 = 17_179_869_184
+        static let mac8: UInt64 = 8_589_934_592
+        /// 48 GB: min(40,201,000,000, 40 GiB) - 2 GiB, shown "38.1 GB" (D5).
+        static let budget48: Int64 = 38_053_516_352
+        /// 16 GB: min(working set, 8 GiB) - 2 GiB.
+        static let budget16: Int64 = 6_442_450_944
+        static let labDate = Date(timeIntervalSince1970: 1_796_515_200)
+        static let now = Date(timeIntervalSince1970: 1_796_601_600)
+
+        static let small = ModelRegistry.qwen35_4B
+        static let mid = ModelRegistry.qwen35_9B
+        static let large = ModelRegistry.qwen36_35BA3B
+        static let eight = build("mlx-community/Qwen3-8B-4bit", bytes: 4_610_000_000)
+        static let two = build("mlx-community/Qwen3.5-2B-MLX-4bit", bytes: 1_230_000_000)
+
+        static func chip(_ memory: UInt64?) -> String {
+            switch memory {
+            case mac8?: "Apple M2"
+            case mac16?: "Apple M4"
+            default: "Apple M4 Max"
+            }
+        }
+
+        private static func build(_ repo: String, bytes: Int64) -> ModelSpec {
+            ModelSpec(
+                id: repo, repo: repo, revision: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+                files: [
+                    ModelFile(
+                        path: "model.safetensors", size: bytes,
+                        sha256: "9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c2e")
+                ],
+                license: "Apache-2.0", attribution: "Fixture.")
+        }
+
+        private static func entry(
+            _ spec: ModelSpec, text: Int64, decode: Int64, moe: Bool = false, ask: Int, f1: Double
+        ) -> CatalogEntry {
+            func result(_ job: GateJob, _ score: Score) -> LabResult {
+                LabResult(
+                    job: job, promptVersion: 1, gateVersion: 1, chip: "Apple M4 Max", runDate: labDate,
+                    build: "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s", passed: true,
+                    deviceProbe: score, referenceSet: score, referenceSetID: "reference-1", speed: nil)
+            }
+            return CatalogEntry(
+                base: spec.name, displayName: spec.displayName, spec: spec, license: spec.license, openSource: true,
+                modelType: moe ? "qwen3_5_moe" : "qwen3_5",
+                geometry: ModelGeometry(
+                    textWeightBytes: text, decodeBytesPerToken: decode, kvBytesPerToken: 36_864,
+                    fixedStateBytes: 50_000_000, maxContext: 262_144),
+                results: [
+                    result(.ask, Score(passed: ask, total: 11)),
+                    result(.notes, Score(passed: 5, total: 6, f1: f1)),
+                ])
+        }
+
+        static let catalog = ModelCatalog(
+            sequence: 1, generatedAt: labDate, promptVersion: 1, gateVersion: 1,
+            selectionRule: "Fixture.",
+            entries: [
+                entry(small, text: 2_370_000_000, decode: 3_030_000_000, ask: 8, f1: 0.78),
+                entry(mid, text: 5_000_000_000, decode: 5_950_000_000, ask: 9, f1: 0.83),
+                entry(large, text: 19_000_000_000, decode: 1_640_000_000, moe: true, ask: 10, f1: 0.91),
+                entry(eight, text: 4_300_000_000, decode: 4_610_000_000, ask: 7, f1: 0.74),
+                entry(two, text: 1_000_000_000, decode: 1_230_000_000, ask: 7, f1: 0.70),
+            ])
+
+        private static func ready(_ spec: ModelSpec) -> ModelReadiness {
+            .ready(URL(filePath: "/fixture/\(spec.name)"))
+        }
+
+        private static let passed = QuickCheckResult(passed: true, stages: ["B": 1, "B0": 1, "C": 1])
+
+        private static func measured(_ spec: ModelSpec, decode: Double, prefill: Double) -> SpeedMeasurement {
+            SpeedMeasurement(
+                modelID: spec.id, chip: "Apple M4 Max", memoryGB: 48, onCharger: true, lowPower: false,
+                loadSeconds: 9, loadBytesPerSecond: 2_100_000_000, prefillTokPerSec: prefill, decodeTokPerSec: decode,
+                spreadPercent: 2, peakBytes: 22_000_000_000, date: labDate)
+        }
+
+        private static func base(memory: UInt64, budget: Int64?, offer: Bool, specs: [ModelSpec]) -> Facts {
+            var facts = Facts()
+            facts.offerEnabled = offer
+            facts.specs = specs
+            facts.memoryBytes = memory
+            facts.budgetBytes = budget
+            facts.chip = LanguageModelCoordinator.chipProfile(chip(memory))
+            facts.now = now
+            for spec in specs { facts.readiness[spec.id] = .missing }
+            facts.tierDefaultID = HardwareModelTiers.recommend(memoryBytes: memory).assistantModelID
+            return facts
+        }
+
+        /// The Release state today: the budget line and one installed row, offer off.
+        static var offerOff: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: false, specs: ModelRegistry.languageModels)
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.quickChecks[large.id] = passed
+            facts.speeds[large.id] = measured(large, decode: 104, prefill: 1_480)
+            return facts
+        }
+
+        /// 48 GB, offer on, three installed rows, the tier default as the main model on disk, Best collapsed.
+        static var installed: Facts {
+            var facts = offerOff
+            facts.offerEnabled = true
+            facts.catalog = catalog
+            facts.readiness[small.id] = ready(small)
+            facts.readiness[mid.id] = ready(mid)
+            facts.quickChecks[small.id] = passed
+            facts.quickChecks[mid.id] = passed
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id, small.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            facts.ownerLoadRate = 2_100_000_000
+            return facts
+        }
+
+        /// Queued, downloading, paused, checking the SHA-256 and checking that it runs.
+        static var downloading: Facts {
+            var facts = base(
+                memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels + [eight, two])
+            facts.catalog = catalog
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.runningCheck = .quick(large.id)
+            facts.backgroundLoadRate = 2_100_000_000
+            facts.readiness[small.id] = .downloading(completedBytes: 1_300_000_000, totalBytes: small.totalBytes)
+            facts.readiness[mid.id] = .queued(position: 0)
+            facts.readiness[eight.id] = .paused(completedBytes: 1_300_000_000, totalBytes: eight.totalBytes)
+            facts.readiness[two.id] = .verifying
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 48 GB, offer on, no language model yet: the pick as a checkbox row.
+        static var none: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id, small.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 16 GB: Best on disk but not the main model, with an alternative and See All.
+        static var sixteen: Facts {
+            var facts = base(memory: mac16, budget: budget16, offer: true, specs: [small, two, mid, eight, large])
+            facts.catalog = catalog
+            facts.readiness[small.id] = ready(small)
+            facts.readiness[two.id] = ready(two)
+            facts.quickChecks[small.id] = passed
+            facts.quickChecks[two.id] = passed
+            facts.selectedID = two.id
+            facts.mainID = two.id
+            facts.pick = MainModelPick(
+                best: small.id, alternatives: [two.id], moreCount: 1, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 8 GB with 3 GB free: the live sentence and no Best.
+        static var eightGB: Facts {
+            var facts = base(memory: mac8, budget: nil, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.freeMemoryBytes = 3_000_000_000
+            facts.readiness[small.id] = ready(small)
+            facts.quickChecks[small.id] = passed
+            facts.selectedID = small.id
+            facts.mainID = small.id
+            return facts
+        }
+
+        /// Stacked: unloaded to free memory, a failed quick check, a queued switch, an unavailable assigned model and
+        /// a failed download.
+        static var states: Facts {
+            var facts = base(
+                memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels + [eight, two])
+            facts.catalog = catalog
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 3_900_000_000,
+                lastExit: .memoryPressure)
+            facts.readiness[large.id] = ready(large)
+            facts.readiness[mid.id] = ready(mid)
+            facts.readiness[eight.id] = ready(eight)
+            facts.readiness[two.id] = .failed(.integrity(.checksumMismatch(path: "model.safetensors")))
+            facts.installedOnDisk = [two.id]
+            facts.readiness[small.id] = .failed(.download(description: "offline"))
+            facts.stagedBytes[small.id] = 1_300_000_000
+            facts.quickChecks[large.id] = passed
+            facts.quickChecks[eight.id] = passed
+            facts.quickChecks[mid.id] = QuickCheckResult(
+                passed: false, failure: "it answered with extra text", stages: ["B": 1, "B0": 1, "C": 0])
+            facts.selectedID = two.id
+            facts.mainID = large.id
+            facts.queuedSwitch = LanguageModelCoordinator.QueuedSwitch(
+                modelID: eight.id, neededBytes: 6_400_000_000, freeBytes: 3_900_000_000)
+            facts.speeds[large.id] = measured(large, decode: 104, prefill: 1_480)
+            return facts
+        }
+
+        /// The main model after the service restarted for a reason other than memory pressure.
+        static var restarted: Facts {
+            var facts = offerOff
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000, lastExit: .crash)
+            return facts
+        }
+
+        // MARK: Windows
+
+        /// A window at `size` holding content that is a popover, a sheet or a confirmation in the live pane.
+        static func contentWindow(_ view: some View, size: CGSize, title: String) -> NSWindow {
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            window.title = title
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.contentViewController = NSHostingController(rootView: view)
+            window.setContentSize(size)
+            return window
+        }
+
+        /// The Use as Main Model... popover's content: the 9B with the 35B-A3B in memory and a measured load rate.
+        static func switchWindow() -> NSWindow {
+            var facts = installed
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000,
+                residency: [LLMResidency(modelID: large.id, slot: .main, state: .resident(bytes: 21_900_000_000))])
+            let state = LanguageModelsViewState.make(facts.input)
+            guard let popover = state.rows.first(where: { $0.id == mid.id })?.popover else { return NSWindow() }
+            let view = SwitchConfirmView(popover: popover, cancel: {}, confirm: {})
+            let height = NSHostingView(rootView: view).fittingSize.height
+            return contentWindow(
+                view.frame(maxWidth: CGFloat.infinity, maxHeight: CGFloat.infinity, alignment: Alignment.topLeading)
+                    .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: Edge.Set.all),
+                size: CGSize(width: SwitchConfirmView.width, height: height + 28), title: "Use as Main Model")
+        }
+
+        /// The See All sheet's content on the 16 GB Mac.
+        static func catalogWindow() -> NSWindow {
+            var facts = sixteen
+            facts.specs = [small, mid, large, eight, two]
+            let state = LanguageModelsViewState.make(facts.input)
+            let view = CatalogListView(
+                rows: state.catalogRows, labLine: state.best?.labLine, download: { _ in }, done: {})
+            return contentWindow(view, size: CatalogListView.size, title: LanguageModelsViewState.catalogTitle)
+        }
+
+        /// Remove... on the main model, as the pane's confirmation presents it (an alert).
+        static func removeWindow() -> NSWindow {
+            var facts = installed
+            facts.specs = ModelRegistry.languageModels
+            let state = LanguageModelsViewState.make(facts.input)
+            let confirm = state.rows.first { $0.id == large.id }?.confirmRemove
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = confirm?.title ?? ""
+            alert.informativeText = confirm?.message ?? ""
+            alert.addButton(withTitle: confirm?.confirm ?? "Remove").hasDestructiveAction = true
+            alert.addButton(withTitle: LanguageModelsViewState.cancelTitle)
+            alert.layout()
+            alerts.append(alert)
+            return alert.window
+        }
+
+        /// Keeps each alert alive while the snapshot run holds its window.
+        private static var alerts: [NSAlert] = []
     }
 #endif
