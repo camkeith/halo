@@ -1,0 +1,111 @@
+import Foundation
+import HaloCore
+import HaloPlatform
+
+/// Transcribes stored audio again (add-dictation-history D9): a retry with another installed engine, or the first
+/// pass for an untranscribed item. One transcription runs at a time; a second request waits for the first. Each
+/// opens a `.history` session, so it never replaces a live dictation, and its timing logs as `historyPass`.
+/// It logs codes only, never the text.
+actor DictationRetry {
+    /// Why a pass produced no transcript.
+    enum Failure: String, Error, Sendable, Equatable {
+        case noAudio, noEngine, engineUnavailable, sessionNotFound, invalidAudio, engineFailed, connection
+    }
+
+    static let chunkSamples = SpeechAudioFormat.sampleRate
+
+    private let speech: DictationTranscriber
+    private let status: @Sendable () async -> SpeechServiceStatus?
+    /// The pass in flight; the next one awaits it.
+    private var tail: Task<Void, Never>?
+
+    init(speech: DictationTranscriber, status: @escaping @Sendable () async -> SpeechServiceStatus?) {
+        self.speech = speech
+        self.status = status
+    }
+
+    /// The app's speech client, finishing every session as a history pass.
+    static func live(_ client: SpeechServiceClient) -> DictationRetry {
+        DictationRetry(
+            speech: DictationTranscriber(
+                prewarm: { _, _ in },
+                begin: { try await client.beginSession($0) },
+                append: { await client.appendAudio(sessionID: $0, samples: $1) },
+                finish: { try await client.finishSession(sessionID: $0, kind: .history) },
+                cancel: { await client.cancelSession(sessionID: $0) }),
+            status: { try? await client.prepare() })
+    }
+
+    /// The engines other than `current` that can serve `language` now, in `SpeechEngineID` order. Empty when the
+    /// service has not answered or no other engine is ready.
+    func retryOptions(language: DictationLanguage, current: SpeechEngineID?) async -> [SpeechEngineID] {
+        guard let status = await status() else { return [] }
+        return SpeechEngineID.allCases.filter { engine in
+            engine != current
+                && SpeechServiceStatus.canServe(
+                    engine, language: language, ultra: status.engines[.ultra] ?? .notInstalled,
+                    v2: status.engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(status.appleLanguages))
+        }
+    }
+
+    /// Transcribes `samples` in `language` with `engine` (nil is Automatic), after any pass already running.
+    func transcribe(
+        samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
+        let previous = tail
+        let pass = Task { () -> Result<Transcript, Failure> in
+            await previous?.value
+            return await self.run(samples: samples, language: language, engine: engine)
+        }
+        tail = Task { _ = await pass.value }
+        return await pass.value
+    }
+
+    private func run(
+        samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
+        let label = engine?.rawValue ?? "auto"
+        guard !samples.isEmpty else { return failed(.noAudio, engine: label) }
+        let sessionID = UUID()
+        do {
+            let started = try await speech.begin(
+                SpeechSessionRequest(sessionID: sessionID, language: language, kind: .history, preferredEngine: engine))
+            // The service falls back to Automatic when the chosen engine can no longer serve; that is not a retry.
+            if let engine, started != engine {
+                await speech.cancel(sessionID)
+                return failed(.engineUnavailable, engine: label)
+            }
+        } catch {
+            return failed(Self.failure(error), engine: label)
+        }
+        var start = 0
+        while start < samples.count {
+            let end = min(start + Self.chunkSamples, samples.count)
+            await speech.append(sessionID, Array(samples[start..<end]))
+            start = end
+        }
+        do {
+            let transcript = try await speech.finish(sessionID)
+            HaloLog.app.notice("history retry engine=\(transcript.engine.rawValue, privacy: .public) ok=1")
+            return .success(transcript)
+        } catch {
+            return failed(Self.failure(error), engine: label)
+        }
+    }
+
+    private func failed(_ failure: Failure, engine: String) -> Result<Transcript, Failure> {
+        HaloLog.app.error(
+            "history retry engine=\(engine, privacy: .public) ok=0 reason=\(failure.rawValue, privacy: .public)")
+        return .failure(failure)
+    }
+
+    private static func failure(_ error: any Error) -> Failure {
+        switch error {
+        case SpeechServiceError.noEngine: .noEngine
+        case SpeechServiceError.sessionNotFound: .sessionNotFound
+        case SpeechServiceError.invalidAudio: .invalidAudio
+        case SpeechServiceError.engineFailed: .engineFailed
+        default: .connection
+        }
+    }
+}
