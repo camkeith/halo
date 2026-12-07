@@ -695,6 +695,8 @@ struct DictationControllerTests {
         controller.startListening()
         await dictate()
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        // The outcome timer is scheduled before the clock moves.
+        #expect(await eventually { rig.clock.sleepers == 1 })
         rig.advance(.seconds(2))
         #expect(await rig.waitForIdle())
         rig.speech.setDefaultText("um uh")
@@ -752,6 +754,7 @@ struct DictationControllerTests {
 
     @Test func oneCaretReadPerSession() async {
         #expect(await caretReads() == 1)
+        #expect(await eventually { rig.clock.sleepers == 1 })
         rig.advance(.seconds(2))
         #expect(await rig.waitForIdle())
         await dictate()

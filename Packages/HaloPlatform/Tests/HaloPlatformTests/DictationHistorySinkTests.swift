@@ -68,7 +68,8 @@ final class HistoryRecorder {
                         && snapshot.clip == .user
                 }
                 events.append(.transcribed(id, text: text.transcript.text, inserterUntouched: untouched ?? false))
-                #expect(text.cleanedText == nil && text.cleanupModel == nil && text.cleanupMilliseconds == nil)
+                // Cleanup ran before the hand-off, so its text comes with the raw words (add-dictation-cleanup D11).
+                #expect(text.cleanedText != nil)
             },
             settled: { [unowned self] id, outcome in events.append(.settled(id, outcome)) },
             untranscribed: { [unowned self] id in events.append(.untranscribed(id)) },
