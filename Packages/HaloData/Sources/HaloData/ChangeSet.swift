@@ -294,6 +294,9 @@ enum ChangeJournal {
         guard state == .available else {
             return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
         }
+        if try MeetingJournal.isMeetingSet(db, changeSetID: changeSetID) {
+            return try MeetingJournal.undo(db, changeSetID: changeSetID, createdAt: createdAt)
+        }
         let fields = try storedFields(db, changeSetID: changeSetID)
         guard let noteID = fields.first?.objectID else { throw StoreError.invalidJournal }
         guard fields.allSatisfy({ $0.objectKind == "note" && $0.objectID == noteID }) else {
@@ -354,7 +357,7 @@ enum ChangeJournal {
         return results
     }
 
-    /// Live title when the note row is still there. Does not read `before_value` or `after_value`.
+    /// Live title when the note or meeting row is still there. Does not read `before_value` or `after_value`.
     static func message(_ db: Database, changeSetID: String) throws -> String {
         guard
             let row = try Row.fetchOne(
@@ -365,7 +368,11 @@ enum ChangeJournal {
         else { throw StoreError.invalidJournal }
         let key: String = row["message_key"]
         let refs: String = row["message_refs"]
-        let noteID = try noteID(in: refs)
+        if let meetingID = try objectID(kind: "meeting", in: refs) {
+            let meeting = try Row.fetchOne(db, sql: "SELECT title FROM meeting WHERE id = ?", arguments: [meetingID])
+            return try ChangeMessage.text(key: key, noteExists: meeting != nil, title: meeting?["title"])
+        }
+        let noteID = try objectID(kind: "note", in: refs)
         var noteExists = false
         var title: String?
         if let noteID {
@@ -621,7 +628,7 @@ enum ChangeJournal {
         var id: String
     }
 
-    private static func noteID(in refs: String) throws -> String? {
+    private static func objectID(kind: String, in refs: String) throws -> String? {
         guard let data = refs.data(using: .utf8) else { throw StoreError.invalidJournal }
         let decoded: [ObjectRef]
         do {
@@ -629,7 +636,7 @@ enum ChangeJournal {
         } catch {
             throw StoreError.invalidJournal
         }
-        return decoded.first { $0.kind == "note" }?.id
+        return decoded.first { $0.kind == kind }?.id
     }
 }
 
@@ -652,6 +659,12 @@ enum ChangeMessage {
         case "removed-history": "Removed a note from history"
         case "marked-own": "Marked a note as their own"
         case "undone": "Undid a note"
+        case "meeting.rename": "Renamed a meeting"
+        case "meeting.renameSpeaker": "Renamed call audio in a meeting"
+        case "meeting.inPerson": "Changed In person for a meeting"
+        case "meeting.trash": "Deleted a meeting"
+        case "meeting.restore": "Restored a meeting"
+        case "meeting.undone": "Undid a meeting change"
         default: throw StoreError.invalidJournal
         }
     }

@@ -70,6 +70,9 @@ public actor LocalStore {
     private static let migrationV1Digest = "f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7"
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
+    /// `v4-meeting-capture.sql` (add-meeting-capture D6). Named by feature; the lead renumbers at merge.
+    static let meetingMigration = "v4-meeting-capture"
+    private static let migrationMeetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -88,7 +91,9 @@ public actor LocalStore {
     var synchronousLevels: [Int] = []
     /// What crash recovery found at the last open.
     public internal(set) var lastRecoveryCounts = DictationRecoveryCounts(recovered: 0, empty: 0)
-    private var derivedHandlers: [any DerivedDataHandler] = []
+    /// Meetings that the last open found journaling and set `interrupted` (add-meeting-capture D6).
+    public internal(set) var lastMeetingRecoveryCount = 0
+    var derivedHandlers: [any DerivedDataHandler] = []
     private var journalHandlerReady = false
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
@@ -261,7 +266,7 @@ public actor LocalStore {
     }
 
     /// Library list rows, newest first. A dictation title is the word Dictation. An empty meeting title is Meeting
-    /// and an empty note title is Note. Trashed notes are omitted. Transcript text is not read.
+    /// and an empty note title is Note. Trashed notes and meetings are omitted. Transcript text is not read.
     public func libraryRows(_ scope: SearchScope) async throws -> [LibraryRow] {
         try await exclusive {
             try await self.libraryRowsNow(scope)
@@ -572,6 +577,7 @@ public actor LocalStore {
 
     func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
         let sql: String
+        var arguments: StatementArguments = [query]
         switch scope {
         case .dictation:
             sql = """
@@ -580,11 +586,25 @@ public actor LocalStore {
                 WHERE dictation_fts MATCH ?
                 """
         case .meeting:
+            // The one meeting search path (add-meeting-capture D6): titles, or transcript text from the final pass,
+            // or from live captions while that track has no final pass. Trashed meetings are hidden.
             sql = """
                 SELECT meeting.id FROM meeting
                 JOIN meeting_fts ON meeting.rowid = meeting_fts.rowid
-                WHERE meeting_fts MATCH ?
+                WHERE meeting_fts MATCH ? AND meeting.trashed_at IS NULL
+                UNION
+                SELECT segment.meeting_id FROM transcript_segment AS segment
+                JOIN transcript_fts ON segment.rowid = transcript_fts.rowid
+                JOIN meeting ON meeting.id = segment.meeting_id
+                WHERE transcript_fts MATCH ? AND meeting.trashed_at IS NULL
+                  AND (
+                    segment.pass = 'final'
+                    OR NOT EXISTS (
+                      SELECT 1 FROM transcript_segment AS final
+                      WHERE final.meeting_id = segment.meeting_id AND final.track = segment.track
+                        AND final.pass = 'final'))
                 """
+            arguments = [query, query]
         case .note:
             sql = """
                 SELECT note.id FROM note
@@ -593,8 +613,9 @@ public actor LocalStore {
                 """
         }
         do {
+            let bound = arguments
             return try await read { db in
-                try String.fetchAll(db, sql: sql, arguments: [query])
+                try String.fetchAll(db, sql: sql, arguments: bound)
             }
         } catch let error as StoreError {
             throw error
@@ -618,6 +639,7 @@ public actor LocalStore {
                 SELECT id, created_at,
                   CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
                 FROM meeting
+                WHERE trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
                 """
         case .note:
@@ -749,9 +771,9 @@ public actor LocalStore {
         return outcome.report
     }
 
-    /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of meetings (the
-    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A `recording` dictation and
-    /// its journal are never touched.
+    /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of `done` meetings
+    /// (the text stays; untranscribed audio stays with its dictation or meeting), and due trashed notes and meetings.
+    /// A `recording` dictation, a journaling meeting and their journals are never touched.
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
@@ -798,21 +820,13 @@ public actor LocalStore {
                 arguments: [stamp]
             )
             paths += dictationAudio
-            paths += try String.fetchAll(
-                db,
-                sql: """
-                    SELECT relative_path FROM recording
-                    WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                    """,
-                arguments: [stamp]
-            )
-            try db.execute(
-                sql: """
-                    DELETE FROM recording
-                    WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                    """,
-                arguments: [stamp]
-            )
+            let meetingAudio = """
+                FROM recording
+                WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
+                """
+            paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp])
+            try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp])
             let trashedNotes = try String.fetchAll(
                 db,
                 sql: "SELECT id FROM note WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
@@ -820,6 +834,14 @@ public actor LocalStore {
             )
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
+            }
+            let trashedMeetings = try String.fetchAll(
+                db,
+                sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                arguments: [trashCutoff]
+            )
+            for meetingID in trashedMeetings {
+                paths += try MeetingJournal.purge(db, meetingID: meetingID, handlers: handlers)
             }
             return (paths, dictationIDs.count, dictationAudio.count)
         }
@@ -880,6 +902,8 @@ public actor LocalStore {
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
+        lastMeetingRecoveryCount = try await recoverMeetingsNow()
+        HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
@@ -965,11 +989,13 @@ public actor LocalStore {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
+        let meetings = try migrationSQL(name: Self.meetingMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
+        let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         guard v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
-            v3Digest == Self.migrationV3Digest
+            v3Digest == Self.migrationV3Digest, meetingDigest == Self.migrationMeetingDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -983,6 +1009,9 @@ public actor LocalStore {
         }
         migrator.registerMigration("v3") { db in
             try db.execute(sql: v3)
+        }
+        migrator.registerMigration(Self.meetingMigration) { db in
+            try db.execute(sql: meetings)
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)
@@ -1017,6 +1046,7 @@ public actor LocalStore {
     private func registerJournalHandler() {
         if journalHandlerReady { return }
         derivedHandlers.append(JournalDerivedData())
+        derivedHandlers.append(MeetingDerivedData())
         journalHandlerReady = true
     }
 

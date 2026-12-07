@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -42,6 +43,63 @@ import Testing
                 db, sql: "SELECT COUNT(*) FROM change_set WHERE undo_state = 'tombstone'") ?? 0
         }
         #expect(tombstones > 0)
+    }
+}
+
+extension PurgeScanTests {
+    /// Spec "Purge leaves no content": a renamed, labelled, trashed meeting purged at 30 days leaves no current or
+    /// old title, speaker label or transcript text in any column or decrypted page; tombstones with null values stay.
+    @Test func aPurgedMeetingLeavesNoContent() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let oldTitle = purgeToken()
+        let newTitle = purgeToken()
+        let label = purgeToken()
+        let spoken = purgeToken()
+        let live = purgeToken()
+        let start = try meetingDate("2026-04-01T09:00:00Z")
+        let id = try await finishedMeeting(store, at: start, title: oldTitle, state: .processing)
+        try await store.insertLiveSegments(
+            meetingID: id, track: .me, segments: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: live)],
+            onSpeakers: false)
+        try await store.replaceSegments(
+            meetingID: id, track: .others, with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: spoken)],
+            engine: "parakeetUltra", ms: 10)
+        try await store.setMeetingState(id: id, .done)
+        _ = try await store.renameMeeting(id: id, title: newTitle, at: start)
+        _ = try await store.renameOthersSpeaker(id: id, label: label, at: start)
+        let tokens = [oldTitle, newTitle, label, spoken, live]
+        let pagesBefore = try await decryptedPages(store)
+        for token in tokens {
+            #expect(contains(Data(token.utf8), in: pagesBefore), "\(token)")
+        }
+
+        try await store.trashMeeting(id: id, at: start)
+        try await store.runRetention(at: start.addingTimeInterval(30 * 86_400))
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await reopened.meeting(id: id) == nil)
+        let pages = try await decryptedPages(reopened)
+        for token in tokens {
+            #expect(try await textHit(reopened, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages), "\(token)")
+        }
+        let journal = try await reopened.withDatabase { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT change_field.before_value, change_field.after_value, change_set.undo_state
+                    FROM change_field JOIN change_set ON change_set.id = change_field.change_set_id
+                    WHERE change_field.object_kind = 'meeting' AND change_field.object_id = ?
+                    """,
+                arguments: [id]
+            ).map { row -> [String?] in [row["before_value"], row["after_value"], row["undo_state"]] }
+        }
+        #expect(journal.count == 3)
+        #expect(journal.allSatisfy { $0[0] == nil && $0[1] == nil && $0[2] == "tombstone" })
     }
 }
 

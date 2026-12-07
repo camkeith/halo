@@ -21,7 +21,7 @@ struct OpenJournal {
 }
 
 /// How a journal ended: a finished file in `Audio/`, or no audio to keep.
-private enum JournalEnd {
+enum JournalEnd {
     case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
     case noAudio(recordingID: String, relativePath: String)
 }
@@ -467,7 +467,8 @@ extension LocalStore {
         HaloLog.store.notice("history journal open")
     }
 
-    private func appendJournalNow(id: String, samples: [Float]) throws {
+    /// `log` is the line's first word: `history` for dictations, `meeting` for meeting tracks.
+    func appendJournalNow(id: String, samples: [Float], log: String = "history") throws {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { openJournals[id] = journal }
         if journal.failed { return }
@@ -481,7 +482,7 @@ extension LocalStore {
         } catch {
             journal.failed = true
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            HaloLog.store.notice("\(log, privacy: .public) journal failed reason=fileSystem")
             throw StoreError.fileSystem
         }
     }
@@ -528,7 +529,7 @@ extension LocalStore {
     }
 
     /// Ends the open journal: seals the pending samples, closes the file, moves it to `Audio/` and wipes the key.
-    private func endJournal(_ id: String) throws -> JournalEnd {
+    func endJournal(_ id: String, log: String = "history") throws -> JournalEnd {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
         let noAudio = JournalEnd.noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
@@ -553,7 +554,7 @@ extension LocalStore {
                 relativePath: finished, samples: journal.journaledSamples)
         } catch {
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            HaloLog.store.notice("\(log, privacy: .public) journal failed reason=fileSystem")
             return noAudio
         }
     }
@@ -566,13 +567,13 @@ extension LocalStore {
     }
 
     /// After a journal with no audio committed: truncate the WAL, then unlink its file.
-    private func settleNoAudio(_ end: JournalEnd) async throws {
+    func settleNoAudio(_ end: JournalEnd) async throws {
         guard case .noAudio(_, let relativePath) = end else { return }
         try await requireFullTruncate()
         try removeRelative(relativePath)
     }
 
-    private static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
+    static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
         switch end {
         case .audio(let recordingID, let frames, let bytes, let relativePath, _):
             try db.execute(
@@ -714,7 +715,7 @@ extension LocalStore {
         return true
     }
 
-    private func truncate(_ url: URL, to length: Int) throws {
+    func truncate(_ url: URL, to length: Int) throws {
         do {
             let size = try fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber
             guard size?.intValue != length else { return }
@@ -732,7 +733,7 @@ extension LocalStore {
 
     static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
 
-    private static func milliseconds(_ samples: Int) -> Int {
+    static func milliseconds(_ samples: Int) -> Int {
         samples * 1000 / SpeechAudioFormat.sampleRate
     }
 

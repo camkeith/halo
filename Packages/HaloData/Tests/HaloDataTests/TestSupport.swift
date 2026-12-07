@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import GRDB
+import HaloCore
+import Testing
 
 @testable import HaloData
 
@@ -132,4 +134,53 @@ func truncateFile(_ url: URL, to length: Int) throws {
     let handle = try FileHandle(forWritingTo: url)
     try handle.truncate(atOffset: UInt64(length))
     try handle.close()
+}
+
+// MARK: Meetings (add-meeting-capture)
+
+/// A `recording` meeting with fixed fixture fields.
+func startMeeting(
+    _ store: LocalStore, at date: Date = Date(), title: String? = nil, inPerson: Bool = false
+) async throws -> String {
+    try await store.createMeeting(
+        createdAt: date, title: title, sourceApp: "Zoom", inPerson: inPerson, language: "en",
+        calendarSeriesKey: nil, occurrenceDate: nil)
+}
+
+func appendMeetingInChunks(
+    _ store: LocalStore, id: String, track: MeetingTrack, samples: [Float], chunk: Int = 1_600
+) async throws {
+    var offset = 0
+    while offset < samples.count {
+        let end = min(offset + chunk, samples.count)
+        try await store.appendMeetingAudio(id: id, track: track, samples: Array(samples[offset..<end]))
+        offset = end
+    }
+}
+
+/// A second fixture that differs from `sineSamples` at every index, so a mixed-up track fails byte comparison.
+func rampSamples(_ count: Int) -> [Float] {
+    (0..<count).map { Float($0 % 1_000) / 1_000 - 0.75 }
+}
+
+/// A meeting with `seconds` of audio on both tracks, finished and in `state`.
+func finishedMeeting(
+    _ store: LocalStore, at date: Date, seconds: Int = 1, title: String? = nil, state: MeetingState = .done,
+    audioExpiresAt: Date? = nil
+) async throws -> String {
+    let id = try await startMeeting(store, at: date, title: title)
+    for track in MeetingTrack.allCases {
+        try await store.beginMeetingJournal(
+            id: id, track: track, startOffsetMs: 0, createdAt: date, audioExpiresAt: audioExpiresAt)
+        try await store.appendMeetingAudio(
+            id: id, track: track, samples: track == .me ? sineSamples(seconds * 16_000) : rampSamples(seconds * 16_000))
+        try await store.finishMeetingJournal(id: id, track: track)
+    }
+    try await store.setMeetingState(
+        id: id, state, endedAt: date.addingTimeInterval(TimeInterval(seconds)), durationMs: seconds * 1_000)
+    return id
+}
+
+func meetingDate(_ text: String) throws -> Date {
+    try #require(StoreTime.date(from: text))
 }

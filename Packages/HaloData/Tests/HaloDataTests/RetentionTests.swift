@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -189,6 +190,88 @@ import Testing
             #expect(try await store.dictation(id: id)?.hasAudio == (age < 1), "age \(age)")
         }
         #expect(try await store.dictation(id: waiting)?.hasAudio == true)
+    }
+
+    // MARK: Meeting audio (add-meeting-capture D6)
+
+    /// Spec "Thirty days": both recordings go, the meeting and its final segments stay.
+    @Test func meetingAudioGoesAfterThirtyDays() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Self.created, title: "Retro", state: .processing)
+        try await store.replaceSegments(
+            meetingID: id, track: .others, with: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Ship it")],
+            engine: "parakeetUltra", ms: 100)
+        try await store.setMeetingState(id: id, .done)
+        try await store.applyMeetingRetention(
+            audioSeconds: 30 * Self.day, untilTranscribed: false, at: Self.created.addingTimeInterval(29 * Self.day))
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+
+        try await store.applyMeetingRetention(
+            audioSeconds: 30 * Self.day, untilTranscribed: false, at: Self.created.addingTimeInterval(31 * Self.day))
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
+        #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.title == "Retro")
+        #expect(!record.hasAudio)
+        #expect(!record.audioErasedByDelete)
+        #expect(try await store.meetingSegments(id: id).map(\.text) == ["Ship it"])
+        #expect(try await store.search(.meeting, query: "ship") == [id])
+    }
+
+    /// Spec "Not yet transcribed": an `interrupted` meeting keeps its audio past the window, and so does a
+    /// `processing` or `failed` one.
+    @Test func meetingAudioWaitsForTheFinalPass() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        var ids: [String] = []
+        for state in [MeetingState.interrupted, .processing, .failed] {
+            ids.append(try await finishedMeeting(store, at: Self.created, state: state))
+        }
+        try await store.applyMeetingRetention(
+            audioSeconds: 30 * Self.day, untilTranscribed: false, at: Self.created.addingTimeInterval(60 * Self.day))
+        for id in ids {
+            #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        }
+    }
+
+    @Test func meetingAudioKeptForever() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Self.created)
+        try await store.applyMeetingRetention(
+            audioSeconds: nil, untilTranscribed: false, at: Self.created.addingTimeInterval(400 * Self.day))
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        try await store.runRetention(at: Self.created.addingTimeInterval(4_000 * Self.day))
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+    }
+
+    @Test func meetingAudioUntilTranscribedGoesWithTheFinalPass() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date(), state: .processing)
+        try await store.applyMeetingRetention(audioSeconds: 30 * Self.day, untilTranscribed: true, at: Date())
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        // A journal begun under Until transcribed expires at its start and waits for the final pass too.
+        let next = try await startMeeting(store)
+        try await store.beginMeetingJournal(
+            id: next, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: Date())
+        try await store.appendMeetingAudio(id: next, track: .me, samples: sineSamples(16_000))
+        try await store.runRetention(at: Date().addingTimeInterval(1))
+        #expect(regularFiles(under: fixture.root.appending(path: "Staging")).count == 1)
+
+        try await store.setMeetingState(id: id, .done)
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
+        #expect(try await store.meeting(id: id)?.state == .done)
+        #expect(regularFiles(under: fixture.root.appending(path: "Staging")).count == 1)
     }
 }
 
