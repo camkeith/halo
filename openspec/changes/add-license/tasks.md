@@ -44,9 +44,10 @@ Run every command from `/Users/cameronkeith/.paradev/projects/halo-worktrees/add
 
 ## 7. Checks
 
-- [ ] 7.1 `make lint`. Verify: exit 0, guards 7 (`brandCopies`) and 12 (`legalCopies`) report ok.
-- [ ] 7.2 `make build`, then `make smoke`. Verify: both exit 0; check 16 (`legal`) passes.
+- [x] 7.1 `make lint`. Verify: exit 0, guards 7 (`brandCopies`) and 12 (`legalCopies`) report ok.
+- [x] 7.2 `make build`, then `make smoke`. Verify: both exit 0; check 16 (`legal`) passes.
 - [ ] 7.3 `make test`. Verify: exit 0 (`PrivacyAndAboutTests` and `SettingsWindowTests` included).
-- [ ] 7.4 `make docs-check`. Verify: prints `ok docs-check`.
-- [ ] 7.5 `make site-check` and `make infra-check`. Verify: both pass.
-- [ ] 7.6 `openspec validate add-license --strict`. Verify: prints `Change 'add-license' is valid`.
+  Deferred (2026-12-07): runs when the Mac is idle; lead-scheduled. Three `make test` runs on the owner's in-use Mac, with up to three sibling worktrees' `make test` and another project's UI tests running at once, exited 65. `LibraryAccessibilityTests` failed all three times with an empty AX tree ("0 elements"; `add-model-self-test` failed it the same minute), and `MainWindowChromeTests` (ScreenCaptureKit -3811), `CaptureClientTests` and `AneSchedulerTests` (60 s time limit) each failed once and passed in the other runs. This change touches none of the library, main window, capture or scheduler code; `PrivacyAndAboutTests`, `SettingsWindowTests`, `LegalDocumentTests` and the other Settings suites passed in all three runs. Rerun `make test` alone on an idle Mac.
+- [x] 7.4 `make docs-check`. Verify: prints `ok docs-check`.
+- [x] 7.5 `make site-check` and `make infra-check`. Verify: both pass.
+- [x] 7.6 `openspec validate add-license --strict`. Verify: prints `Change 'add-license' is valid`.
