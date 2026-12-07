@@ -1,0 +1,240 @@
+import Foundation
+
+/// What the palette needs from the window to decide which commands can act now (design.md D10).
+public struct PaletteContext: Equatable, Sendable {
+    public var registry: LibrarySectionRegistry
+    public var section: LibrarySection
+    public var mode: LibraryViewMode
+    /// The recorded Copy Last Transcript chord as text, or nil when nothing is recorded.
+    public var copyLastTranscriptHint: String?
+    /// True while the dictation controller holds a last transcript.
+    public var hasLastTranscript: Bool
+
+    public init(
+        registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
+        hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
+    ) {
+        self.registry = registry
+        self.section = section
+        self.mode = mode
+        self.hasLastTranscript = hasLastTranscript
+        self.copyLastTranscriptHint = copyLastTranscriptHint
+    }
+}
+
+/// A palette command. Availability comes from the registry and the window state, so a command that cannot act in
+/// this build is never listed (D2). Paste Last Transcript is not a command: while the palette is open its target
+/// would be Halo's own closing field.
+public enum PaletteCommand: Hashable, Sendable {
+    case goTo(LibrarySection)
+    case viewAs(LibraryViewMode)
+    case searchLibrary
+    case showTrash
+    case newFolder
+    case previousPeriod
+    case nextPeriod
+    case today
+    case openSettings
+    case diagnostics
+    case copyLastTranscript
+
+    public var title: String {
+        switch self {
+        case .goTo(let section): "Go to \(section.title)"
+        case .viewAs(let mode): "View as \(mode.title)"
+        case .searchLibrary: "Search Library"
+        case .showTrash: "Show Trash"
+        case .newFolder: "New Folder…"
+        case .previousPeriod: "Previous Period"
+        case .nextPeriod: "Next Period"
+        case .today: "Today"
+        case .openSettings: "Open Settings"
+        case .diagnostics: "Halo Diagnostics"
+        case .copyLastTranscript: "Copy Last Transcript"
+        }
+    }
+
+    /// The shortcut hint on the row's trailing edge, from the shortcut table.
+    public func hint(in context: PaletteContext) -> String? {
+        switch self {
+        case .goTo(let section):
+            context.registry.primaryShortcutDigit(for: section).map { LibraryShortcuts.section(digit: $0).display }
+        case .viewAs(let mode): LibraryShortcuts.viewMode(mode).display
+        case .searchLibrary: LibraryShortcuts.searchLibrary.display
+        case .openSettings: LibraryShortcuts.settings.display
+        case .copyLastTranscript: context.copyLastTranscriptHint
+        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics: nil
+        }
+    }
+
+    /// The commands that can act in `context`, in table order.
+    public static func available(in context: PaletteContext) -> [PaletteCommand] {
+        let registry = context.registry
+        var commands = registry.visibleSections(in: .primary).map(PaletteCommand.goTo)
+        let modes = LibraryViewMode.modes(for: context.section)
+        if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
+        commands.append(.searchLibrary)
+        if registry.shipped.contains(.trash) { commands.append(.showTrash) }
+        if registry.shipped.contains(.folders) { commands.append(.newFolder) }
+        if context.mode == .calendar && modes.contains(.calendar) {
+            commands += [.previousPeriod, .nextPeriod, .today]
+        }
+        commands += [.openSettings, .diagnostics]
+        if context.hasLastTranscript { commands.append(.copyLastTranscript) }
+        return commands
+    }
+}
+
+/// One overlay row: a 32 pt line with the title, optional secondary text and a trailing hint.
+public struct OverlayRow: Equatable, Sendable, Identifiable {
+    public enum Target: Hashable, Sendable {
+        case command(PaletteCommand)
+        case item(ItemKind, String)
+        case folder(String)
+        case tag(String)
+        /// Runs the full search with this text (the toolbar field gets it).
+        case search(String)
+    }
+
+    public let target: Target
+    public let title: String
+    public let secondary: String?
+    public let hint: String?
+
+    public var id: Target { target }
+}
+
+/// What the overlay can list besides commands: items, folders and tags. Only visible kinds are kept.
+public struct OverlayCatalog: Sendable {
+    let items: [LibraryItem]
+    let folders: [LibraryFolder]
+    let tags: [LibraryTag]
+
+    public init(snapshot: LibrarySnapshot, registry: LibrarySectionRegistry) {
+        // Dictations have no title; search finds them.
+        items = snapshot.items(of: registry.visibleKinds.subtracting([.dictation]))
+        folders = registry.shipped.contains(.folders) ? snapshot.folders : []
+        tags = registry.shipped.contains(.tags) ? snapshot.tags : []
+    }
+}
+
+/// The palette (Command-K) and the quick switcher (Command-O) as one reducer (D10, K10). The view forwards Up, Down,
+/// Return and Escape here and applies the effect.
+public struct CommandOverlayState: Sendable {
+    public enum Mode: Sendable, Equatable { case palette, switcher }
+
+    public enum Key: Sendable, Equatable { case up, down, returnKey, escape }
+
+    public enum Effect: Equatable, Sendable {
+        case none
+        /// Run the target; the overlay has closed.
+        case run(OverlayRow.Target)
+        /// The overlay closed without running anything; focus returns to where it was.
+        case close
+    }
+
+    /// Item, folder and tag rows listed after the commands.
+    public static let resultLimit = 50
+
+    public let mode: Mode
+    public let context: PaletteContext
+    public private(set) var text = ""
+    public private(set) var rows: [OverlayRow] = []
+    public private(set) var selection = 0
+    public private(set) var isOpen = true
+
+    private let commands: [PaletteCommand]
+    private let commandMatcher: TitleMatcher
+    private let titleMatcher: TitleMatcher
+    private let targets: [String: (target: OverlayRow.Target, secondary: String?)]
+
+    public init(mode: Mode, context: PaletteContext, catalog: OverlayCatalog) {
+        self.mode = mode
+        self.context = context
+        commands = mode == .palette ? PaletteCommand.available(in: context) : []
+        commandMatcher = TitleMatcher(
+            commands.enumerated().map { index, command in
+                // Table order breaks ties: earlier commands count as newer.
+                TitleCandidate(
+                    id: "\(index)", title: command.title, createdAt: Date(timeIntervalSince1970: -Double(index)))
+            })
+        var candidates: [TitleCandidate] = []
+        var targets: [String: (target: OverlayRow.Target, secondary: String?)] = [:]
+        for item in catalog.items {
+            let key = "item:\(item.kind.rawValue):\(item.id)"
+            candidates.append(TitleCandidate(id: key, title: item.displayTitle, createdAt: item.createdAt))
+            targets[key] = (.item(item.kind, item.id), item.kind.title)
+        }
+        if mode == .switcher {
+            for folder in catalog.folders {
+                let key = "folder:\(folder.id)"
+                candidates.append(TitleCandidate(id: key, title: folder.name, createdAt: .distantPast))
+                targets[key] = (.folder(folder.id), "Folder")
+            }
+            for tag in catalog.tags {
+                let key = "tag:\(tag.id)"
+                candidates.append(TitleCandidate(id: key, title: "#" + tag.path, createdAt: .distantPast))
+                targets[key] = (.tag(tag.path), "Tag")
+            }
+        }
+        titleMatcher = TitleMatcher(candidates)
+        self.targets = targets
+        rebuild()
+    }
+
+    /// The field's text changed: rows are matched again and the first row is selected.
+    public mutating func setText(_ text: String) {
+        self.text = text
+        rebuild()
+    }
+
+    public var selectedRow: OverlayRow? { rows.indices.contains(selection) ? rows[selection] : nil }
+
+    /// Up and Down move, Return runs the selected row and closes, Escape closes.
+    public mutating func handle(_ key: Key) -> Effect {
+        guard isOpen else { return .none }
+        switch key {
+        case .up:
+            selection = max(0, selection - 1)
+            return .none
+        case .down:
+            selection = min(max(rows.count - 1, 0), selection + 1)
+            return .none
+        case .returnKey:
+            guard let row = selectedRow else { return .none }
+            isOpen = false
+            return .run(row.target)
+        case .escape:
+            isOpen = false
+            return .close
+        }
+    }
+
+    /// A click on a row runs it.
+    public mutating func run(_ row: OverlayRow) -> Effect {
+        guard isOpen, let index = rows.firstIndex(of: row) else { return .none }
+        selection = index
+        return handle(.returnKey)
+    }
+
+    private mutating func rebuild() {
+        selection = 0
+        let query = text.trimmingCharacters(in: .whitespaces)
+        var rows: [OverlayRow] = commandMatcher.rank(query).compactMap { candidate in
+            guard let index = Int(candidate.id) else { return nil }
+            let command = commands[index]
+            return OverlayRow(
+                target: .command(command), title: command.title, secondary: nil, hint: command.hint(in: context))
+        }
+        if !query.isEmpty || mode == .switcher {
+            rows += titleMatcher.rank(query, limit: Self.resultLimit).compactMap { candidate in
+                guard let target = targets[candidate.id] else { return nil }
+                return OverlayRow(target: target.target, title: candidate.title, secondary: target.secondary, hint: nil)
+            }
+        }
+        if mode == .palette && !query.isEmpty {
+            rows.append(OverlayRow(target: .search(query), title: "Search for '\(query)'", secondary: nil, hint: nil))
+        }
+        self.rows = rows
+    }
+}
