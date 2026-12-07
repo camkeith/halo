@@ -108,7 +108,8 @@ enum LibrarySearch {
             clauses.append("\(fts) MATCH ?")
             arguments.append(match)
         }
-        if kind == .note { clauses.append("note.trashed_at IS NULL") }
+        // Trashed notes and templates are not library results (add-notes-editor D16).
+        if kind == .note { clauses.append("note.trashed_at IS NULL AND note.is_template = 0") }
         // A dictation still recording has no text yet (add-dictation-history D2).
         if kind == .dictation { clauses.append("dictation.state != 'recording'") }
         for negation in plan.negations {

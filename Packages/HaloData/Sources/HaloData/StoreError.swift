@@ -19,6 +19,8 @@ public enum StoreError: Error, Equatable, Sendable {
     case titleTaken
     /// A note moved past the version a multi-note write expected; nothing was written.
     case conflict
+    /// A note not in Trash is already the daily note for that date.
+    case dailyNoteExists
 
     var reason: String {
         switch self {
@@ -39,6 +41,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .tagExists: "tagExists"
         case .titleTaken: "titleTaken"
         case .conflict: "conflict"
+        case .dailyNoteExists: "dailyNoteExists"
         }
     }
 }

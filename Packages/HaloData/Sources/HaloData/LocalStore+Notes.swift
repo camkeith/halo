@@ -93,6 +93,41 @@ extension LocalStore {
         }
     }
 
+    /// The daily note for `date` (`YYYY-MM-DD` in the local calendar) that is not in Trash, whatever its title now
+    /// is (add-notes-editor D16).
+    public func dailyNoteID(for date: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(
+                    db, sql: "SELECT id FROM note WHERE daily_date = ? AND trashed_at IS NULL", arguments: [date])
+            }
+        }
+    }
+
+    /// Templates not in Trash, by title (add-notes-editor D16). Templates are left out of `libraryRows(.note)`,
+    /// `searchLibrary` and `search(.note, ...)`.
+    public func templates() async throws -> [LibraryRow] {
+        try await exclusive {
+            try await self.read { db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, created_at, title, folder_id FROM note
+                        WHERE is_template = 1 AND trashed_at IS NULL
+                        ORDER BY title_key, id
+                        """
+                )
+                .map { row in
+                    let stamp: String = row["created_at"]
+                    guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+                    let title: String? = row["title"]
+                    return LibraryRow(
+                        id: row["id"], createdAt: createdAt, title: title ?? "", folderID: row["folder_id"])
+                }
+            }
+        }
+    }
+
     /// The note not in Trash that holds this key (`TitleKey.make` of a title), or nil.
     public func noteID(forTitleKey key: String) async throws -> String? {
         try await exclusive {

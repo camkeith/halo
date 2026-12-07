@@ -13,6 +13,8 @@ import Testing
 @Suite struct IndexCoverageTests {
     enum BodyWrite: String, CaseIterable {
         case createNote
+        case createDailyNote
+        case createTemplate
         case insertNote
         case commitNote
         case markNoteAsOwn
@@ -32,6 +34,10 @@ import Testing
             switch api {
             case .createNote:
                 note = try await store.createNote(title: "N", body: "[[Target]]", at: later)
+            case .createDailyNote:
+                note = try await store.createNote(title: "N", body: "[[Target]]", dailyDate: "2026-12-01", at: later)
+            case .createTemplate:
+                note = try await store.createNote(title: "N", body: "[[Target]]", isTemplate: true, at: later)
             case .insertNote:
                 note = try await store.insertNote(title: "N", body: "[[Target]]", createdAt: later)
             case .commitNote:

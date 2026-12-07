@@ -874,7 +874,7 @@ public actor LocalStore {
             sql = """
                 SELECT note.id FROM note
                 JOIN note_fts ON note.rowid = note_fts.rowid
-                WHERE note_fts MATCH ? AND note.trashed_at IS NULL
+                WHERE note_fts MATCH ? AND note.trashed_at IS NULL AND note.is_template = 0
                 """
         }
         do {
@@ -969,7 +969,7 @@ public actor LocalStore {
                     SELECT tag_id FROM note_tag WHERE note_tag.note_id = note.id ORDER BY tag_id
                   )) AS tag_ids
                 FROM note
-                WHERE trashed_at IS NULL
+                WHERE trashed_at IS NULL AND is_template = 0
                 ORDER BY created_at DESC, id DESC
                 """
         }
