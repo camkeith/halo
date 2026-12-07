@@ -123,7 +123,9 @@ enum ModelsPaneBuilder {
             return .ready
         case .failed(let failure):
             return .failed(failure.sentence)
-        case .missing, nil:
+        case .paused(let completed, _):
+            return .partial(stagedBytes: completed)
+        case .missing, .queued, nil:
             let staged = coordinator?.stagedByteCount(id) ?? 0
             if staged > 0 { return .partial(stagedBytes: staged) }
             return .missing

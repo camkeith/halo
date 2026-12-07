@@ -413,6 +413,8 @@ private struct ModelsHost: View {
                     switch sources.coordinator?.readiness[id] {
                     case .ready, .failed:
                         _ = sources.coordinator?.redownload(id)
+                    case .queued, .paused:
+                        _ = sources.coordinator?.resume(id)
                     case .missing, .downloading, .verifying, .none:
                         _ = sources.coordinator?.install(id)
                     }

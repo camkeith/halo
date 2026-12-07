@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
-        let coordinator = ResourceCoordinator(store: .live())
+        let coordinator = ResourceCoordinator(store: .live(), defaults: .standard)
         resourceCoordinator = coordinator
         let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs

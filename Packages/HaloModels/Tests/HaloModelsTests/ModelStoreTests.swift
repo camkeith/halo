@@ -287,4 +287,42 @@ import Testing
         #expect(fixture.store.stagedByteCount(Self.spec) == 0)
         #expect(await fixture.store.verifyInstalled(Self.spec) == .notInstalled)
     }
+
+    // MARK: - stamps (add-llm-service D11)
+
+    @Test func installWritesAStampOutsideTheInstallDirectory() async throws {
+        let fixture = Fixture()
+        let directory = try await fixture.install()
+        let stampFile = ModelStoreLocation.stampFile(for: Self.spec, root: fixture.root)
+        #expect(fixture.exists(stampFile))
+        #expect(!stampFile.standardizedFileURL.path.hasPrefix(directory.standardizedFileURL.path + "/"))
+        #expect(VerifiedStamp.read(from: stampFile)?.matches(spec: Self.spec, directory: directory) == true)
+    }
+
+    @Test func checkStampIsVerifiedWhenUntouchedAndNilAfterATouch() async throws {
+        let fixture = Fixture()
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+        let directory = try await fixture.install()
+        #expect(fixture.store.checkStamp(Self.spec) == .verified(directory))
+
+        let file = directory.appending(path: Self.paths[1])
+        let modified = try #require(
+            try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        try FileManager.default.setAttributes(
+            [.modificationDate: modified.addingTimeInterval(10)], ofItemAtPath: file.path)
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+    }
+
+    @Test func verifyInstalledWritesAStampAndRemoveDeletesIt() async throws {
+        let fixture = Fixture()
+        let directory = try await fixture.install()
+        let stampFile = ModelStoreLocation.stampFile(for: Self.spec, root: fixture.root)
+        try FileManager.default.removeItem(at: stampFile)
+        #expect(fixture.store.checkStamp(Self.spec) == nil)
+        #expect(await fixture.store.verifyInstalled(Self.spec) == .verified(directory))
+        #expect(fixture.store.checkStamp(Self.spec) == .verified(directory))
+
+        try await fixture.store.remove(Self.spec)
+        #expect(!fixture.exists(stampFile))
+    }
 }
