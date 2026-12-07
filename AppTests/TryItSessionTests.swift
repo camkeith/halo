@@ -20,7 +20,8 @@ import Testing
         let speech: FakeSpeech
         var conditions = TryItConditions(
             microphone: .granted,
-            status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
+            status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []),
+            wait: .loading(engine: "Parakeet Ultra"))
         /// False when the model found no usable input device, so it holds no capture.
         var captureRunning = true
         let suiteName = "TryItSessionTests.\(UUID().uuidString)"

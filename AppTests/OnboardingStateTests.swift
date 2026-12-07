@@ -83,7 +83,7 @@ import Testing
         Wait(
             readiness: installed, consent: true, engine: .loading,
             line: "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."),
-        Wait(readiness: installed, consent: true, engine: .failed, line: "Parakeet Ultra couldn't start."),
+        Wait(readiness: installed, consent: true, engine: .failed, line: "Parakeet Ultra couldn't start on this Mac."),
     ]
 
     @Test(arguments: waits)

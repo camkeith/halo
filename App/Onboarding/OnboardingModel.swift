@@ -146,7 +146,10 @@ import Observation
         tryIt = TryItSession(
             capture: { [weak self] in self?.capture }, transcriber: transcriber,
             conditions: { [weak self] in
-                self?.tryItConditions ?? TryItConditions(microphone: .notDetermined, status: nil, wait: .loading)
+                self?.tryItConditions
+                    ?? TryItConditions(
+                        microphone: .notDetermined, status: nil,
+                        wait: .loading(engine: ModelRegistry.parakeetUltra.displayName))
             },
             settings: dictation.settings,
             cleanup: TryItCleanup(

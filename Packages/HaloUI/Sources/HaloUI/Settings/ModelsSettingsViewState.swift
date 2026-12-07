@@ -46,6 +46,17 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         public var checked: Bool
         /// Role and size for a checkbox row.
         public var checkDetail: String
+        /// "0.07 s on this Mac" after "Ready" once the model passed its check with a measured time
+        /// (add-model-self-test D8).
+        public var measured: String?
+        /// The help tag of a passed check with a measured time.
+        public var help: String?
+        /// When the row draws the check track: its own check, or its fallback's while that runs.
+        public var checking: Date?
+        /// "Check Again" after a failed check; the row then reads the failure sentence in `status`.
+        public var checkAgainTitle: String?
+        /// The fallback button after a failed speech check, while no fallback check runs. Never on a cleanup row.
+        public var fallbackTitle: String?
 
         public var inUseText: String { "In use" }
     }
@@ -108,6 +119,16 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         case failed(String)
     }
 
+    /// A ready model's check on this Mac (add-model-self-test D8). `none` before the first check is known.
+    public enum Check: Sendable, Equatable {
+        case none, queued
+        case checking(since: Date)
+        /// The measured seconds; nil when the check passed without a time.
+        case passed(seconds: Double?)
+        /// The D8 sentence, the D9 fallback button's title, and when the fallback's own check began, while it runs.
+        case failed(String, fallbackTitle: String?, fallbackChecking: Date?)
+    }
+
     public struct Model: Sendable, Equatable, Identifiable {
         public var id: String
         public var name: String
@@ -124,10 +145,13 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         public var recommended: Bool
         /// The persisted checklist value. Ignored once the model is installed.
         public var checked: Bool
+        /// Read only while `phase` is `.ready`.
+        public var check: Check
 
         public init(
             id: String, name: String, kind: Kind, role: String, bytes: Int64, revision: String, hallmark: String,
-            requiredReason: String?, inUse: Bool, phase: Phase, recommended: Bool = false, checked: Bool = true
+            requiredReason: String?, inUse: Bool, phase: Phase, recommended: Bool = false, checked: Bool = true,
+            check: Check = .none
         ) {
             self.id = id
             self.name = name
@@ -141,6 +165,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
             self.phase = phase
             self.recommended = recommended
             self.checked = checked
+            self.check = check
         }
     }
 
@@ -154,6 +179,9 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     public var languageIsEnglish: Bool
     /// The engine name the routing table chose, or nil when nothing can serve the language.
     public var routedName: String?
+    /// With Automatic, the engine the routing table would have used, when English goes around it because it
+    /// didn't pass its check (add-model-self-test D9).
+    public var routedAroundName: String?
     public var appleLanguageNames: [String]
     public var models: [Model]
     /// False when `hw.memsize` could not be read.
@@ -162,7 +190,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     public init(
         chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
         pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
-        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true
+        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true, routedAroundName: String? = nil
     ) {
         self.chip = chip
         self.memoryBytes = memoryBytes
@@ -175,6 +203,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         self.appleLanguageNames = appleLanguageNames
         self.models = models
         self.memoryKnown = memoryKnown
+        self.routedAroundName = routedAroundName
     }
 }
 
@@ -237,6 +266,9 @@ extension ModelsSettingsViewState {
             return "\(input.choice.title) isn't available for \(language), and nothing else can transcribe it yet."
         }
         if input.choice == .automatic {
+            if let around = input.routedAroundName {
+                return "Automatic. \(language) uses \(routed) because \(around) didn't pass its check."
+            }
             return "Automatic. \(language) uses \(routed)."
         }
         if input.choice == .parakeetV2, !input.languageIsEnglish {
@@ -285,8 +317,39 @@ extension ModelsSettingsViewState {
             confirmDownload: downloadTitle == "Re-download" ? confirmDownload(model) : nil,
             showsCheckbox: showsCheckbox(model.phase),
             checked: model.checked,
-            checkDetail: "\(model.role) · \(ModelDownloadCopy.size(model.bytes))"
+            checkDetail: "\(model.role) · \(ModelDownloadCopy.size(model.bytes))",
+            measured: ready ? passedSeconds(model.check).map { "\(ModelCheckCopy.seconds($0)) on this Mac" } : nil,
+            help: ready
+                ? passedSeconds(model.check).map {
+                    ModelCheckCopy.passedHelp(seconds: $0, cleanup: model.kind == .cleanup)
+                } : nil,
+            checking: ready ? checking(model.check) : nil,
+            checkAgainTitle: ready && isCheckFailed(model.check) ? ModelCheckCopy.checkAgainTitle : nil,
+            fallbackTitle: ready && model.kind == .speech ? fallbackTitle(model.check) : nil
         )
+    }
+
+    private static func passedSeconds(_ check: ModelsSettingsInput.Check) -> Double? {
+        guard case .passed(let seconds?) = check else { return nil }
+        return seconds
+    }
+
+    private static func checking(_ check: ModelsSettingsInput.Check) -> Date? {
+        switch check {
+        case .checking(let since): since
+        case .failed(_, _, let fallback?): fallback
+        default: nil
+        }
+    }
+
+    private static func isCheckFailed(_ check: ModelsSettingsInput.Check) -> Bool {
+        if case .failed = check { return true }
+        return false
+    }
+
+    private static func fallbackTitle(_ check: ModelsSettingsInput.Check) -> String? {
+        guard case .failed(_, let title?, nil) = check else { return nil }
+        return title
     }
 
     private static func fit(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> String {
@@ -313,7 +376,13 @@ extension ModelsSettingsViewState {
         case .downloading(let completed, let total):
             "Downloading \(ByteWords.gigabytes(completed)) of \(ByteWords.gigabytes(total))"
         case .verifying: "Checking the SHA-256"
-        case .ready: "Ready"
+        case .ready:
+            switch model.check {
+            case .none, .passed: "Ready"
+            case .queued: ModelCheckCopy.waiting
+            case .checking: ModelCheckCopy.checking
+            case .failed(let sentence, _, _): sentence
+            }
         case .failed(let text): text
         }
     }
@@ -392,6 +461,10 @@ public struct ModelsSettingsActions: Sendable {
     public var remove: @MainActor @Sendable (String) -> Void
     public var toggle: @MainActor @Sendable (String) -> Void
     public var downloadSelected: @MainActor @Sendable () -> Void
+    /// Check Again after a failed check (add-model-self-test D8).
+    public var checkAgain: @MainActor @Sendable (String) -> Void
+    /// The fallback button of the failed speech model with this id (add-model-self-test D9).
+    public var useFallback: @MainActor @Sendable (String) -> Void
 
     public init(
         setChoice: @escaping @MainActor @Sendable (ModelsSettingsViewState.SpeechChoice) -> Void = { _ in },
@@ -400,7 +473,9 @@ public struct ModelsSettingsActions: Sendable {
         showInFinder: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         remove: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         toggle: @escaping @MainActor @Sendable (String) -> Void = { _ in },
-        downloadSelected: @escaping @MainActor @Sendable () -> Void = {}
+        downloadSelected: @escaping @MainActor @Sendable () -> Void = {},
+        checkAgain: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        useFallback: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.setChoice = setChoice
         self.download = download
@@ -409,5 +484,7 @@ public struct ModelsSettingsActions: Sendable {
         self.remove = remove
         self.toggle = toggle
         self.downloadSelected = downloadSelected
+        self.checkAgain = checkAgain
+        self.useFallback = useFallback
     }
 }

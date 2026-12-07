@@ -709,7 +709,8 @@ import Testing
             readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
             prepare: { SpeechServiceStatus(engines: [.ultra: .failed(description: "x")], appleLanguages: []) })
         defer { harness.cleanUp() }
-        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        let failed = LedgerRow.Phase.checkFailed(
+            message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
     }
 
@@ -722,9 +723,10 @@ import Testing
         defer { harness.cleanUp() }
         // The poll asked once and sleeps on the test clock; the row reads loading until the timeout.
         #expect(await eventually { clock.sleepers > 0 })
-        #expect(harness.model.state.ledger.first?.phase == .loading)
+        #expect(harness.model.state.ledger.first?.phase == .checkQueued)
         clock.advance(by: .seconds(181))
-        let failed = LedgerRow.Phase.failed(message: "Parakeet Ultra couldn't start.")
+        let failed = LedgerRow.Phase.checkFailed(
+            message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
     }
 

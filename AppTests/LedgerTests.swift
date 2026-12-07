@@ -46,8 +46,11 @@ import Testing
     @Test func verifyingAndReady() {
         #expect(row(ultra, .verifying) == .verifying)
         let directory = URL(filePath: "/nonexistent")
-        #expect(row(ultra, .ready(directory), engine: .loading) == .loading)
-        #expect(row(ultra, .ready(directory), engine: .failed) == .failed(message: "Parakeet Ultra couldn't start."))
+        #expect(row(ultra, .ready(directory), engine: .loading) == .checkQueued)
+        #expect(
+            row(ultra, .ready(directory), engine: .failed)
+                == .checkFailed(
+                    message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil))
         #expect(row(ultra, .ready(directory), engine: .ready) == .ready(hallmark: "on this Mac · SHA-256 315ba01f"))
         // S1-mini has no engine in this change: verified means ready, whatever Ultra's engine does.
         let s1Hallmark = LedgerRow.hallmark(for: s1)
@@ -81,8 +84,16 @@ import Testing
             ready.completionRow
                 == CompletionRow(name: "Parakeet Ultra", value: "on this Mac · SHA-256 315ba01f", kind: .hallmark))
         let engine = LedgerRow(
-            id: ultra.id, name: "Parakeet Ultra", phase: .failed(message: WaitReason.engineFailed.line))
-        #expect(engine.completionRow.value == "Couldn't start")
+            id: ultra.id, name: "Parakeet Ultra",
+            phase: .checkFailed(message: "m", fallbackTitle: nil, fallbackChecking: nil))
+        #expect(
+            engine.completionRow == CompletionRow(name: "Parakeet Ultra", value: "Didn't pass", kind: .status(.problem))
+        )
+        let download = LedgerRow(id: ultra.id, name: "Parakeet Ultra", phase: .failed(message: "m"))
+        #expect(download.completionRow.value == "Didn't download")
+        let checking = LedgerRow(id: ultra.id, name: "Parakeet Ultra", phase: .checking(since: .now))
+        #expect(
+            checking.completionRow == CompletionRow(name: "Parakeet Ultra", value: "Checking", kind: .status(.pending)))
         let later = LedgerRow(id: s1.id, name: "S1-mini", phase: .notDownloaded(totalBytes: 1))
         #expect(later.completionRow == CompletionRow(name: "S1-mini", value: "Not downloaded", kind: .status(.info)))
     }
@@ -98,7 +109,11 @@ import Testing
         #expect(
             WaitReason.from(ultra: .failed(.download(description: "x")), consent: true, engine: .loading)
                 == .downloadFailed)
-        #expect(WaitReason.from(ultra: .ready(directory), consent: true, engine: .loading) == .loading)
-        #expect(WaitReason.from(ultra: .ready(directory), consent: true, engine: .failed) == .engineFailed)
+        #expect(
+            WaitReason.from(ultra: .ready(directory), consent: true, engine: .loading)
+                == .loading(engine: "Parakeet Ultra"))
+        #expect(
+            WaitReason.from(ultra: .ready(directory), consent: true, engine: .failed)
+                == .engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
     }
 }

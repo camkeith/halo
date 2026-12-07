@@ -202,7 +202,9 @@
             tryIt(.waitingForModel(.notDownloaded), ledger: notDownloaded)
         }
         static var tryEngineFailed: OnboardingInputs {
-            tryIt(.waitingForModel(.engineFailed), ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
+            tryIt(
+                .waitingForModel(.engineFailed(engine: ultra.displayName, failure: .couldNotStart)),
+                ledger: [ultraEngineFailed, row(s1Mini, .ready(storeFolder))])
         }
         static var tryReady: OnboardingInputs { tryIt(.ready) }
         /// The Microphone is allowed but no input device is connected.

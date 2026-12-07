@@ -72,8 +72,9 @@ import Testing
                 "Hold Fn and say hello.", "Hold to Talk"
             ),
             (
-                state(.tryIt) { $0.tryPhase = .waitingForModel(.engineFailed) }, "Hold Fn and say hello.",
-                "Try Again"
+                state(.tryIt) {
+                    $0.tryPhase = .waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
+                }, "Hold Fn and say hello.", "Check Again"
             ),
             (
                 state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",
@@ -182,7 +183,7 @@ import Testing
                 == "The speech model didn't download. Try Again starts the download again."
         )
         #expect(
-            state(.tryIt) { $0.tryPhase = .waitingForModel(.loading) }.paragraph
+            state(.tryIt) { $0.tryPhase = .waitingForModel(.loading(engine: "Parakeet Ultra")) }.paragraph
                 == "Parakeet Ultra is starting on this Mac. The first start takes up to a minute."
         )
         #expect(state(.tryIt) { $0.tryPhase = .result(text: "a", hallmark: "h", caption: nil) }.paragraph == nil)
@@ -335,7 +336,8 @@ import Testing
 
     @Test func downloadedLedgerRowsOfferRemoval() {
         #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .ready(hallmark: "sha")).isDownloaded)
-        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .loading).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .checking(since: .now)).isDownloaded)
+        #expect(LedgerRow(id: "u", name: "Parakeet Ultra", phase: .checkQueued).isDownloaded)
         #expect(!LedgerRow(id: "s", name: "S1-mini", phase: .notDownloaded(totalBytes: 1)).isDownloaded)
         #expect(
             !LedgerRow(
@@ -389,7 +391,7 @@ import Testing
         #expect(downloading.rateText == "38.2 MB/s · 0:05 left")
         #expect(LedgerRow(id: "u", name: "U", phase: .notDownloaded(totalBytes: 632_100_000)).statusText == "632.1 MB")
         #expect(LedgerRow(id: "u", name: "U", phase: .verifying).statusText == "verifying SHA-256")
-        #expect(LedgerRow(id: "u", name: "U", phase: .loading).statusText == "loading")
+        #expect(LedgerRow(id: "u", name: "U", phase: .checking(since: .now)).statusText == nil)
         #expect(LedgerRow.duration(3725) == "1:02:05")
         #expect(LedgerRow(id: "u", name: "S1-mini", phase: .ready(hallmark: "h")).announcement == "S1-mini is ready.")
     }
@@ -453,8 +455,11 @@ import Testing
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
             (any(.microphoneNeeded(denied: true)), "Halo can't hear you yet.", "Open System Settings", [.skip]),
-            (any(.waitingForModel(.loading)), "Now try it in any app.", "Skip", []),
-            (any(.waitingForModel(.engineFailed)), "Now try it in any app.", "Try Again", [.skip]),
+            (any(.waitingForModel(.loading(engine: "Parakeet Ultra"))), "Now try it in any app.", "Skip", []),
+            (
+                any(.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))),
+                "Now try it in any app.", "Try Again", [.skip]
+            ),
         ]
         for (state, headline, primary, secondary) in cases {
             #expect(state.headline == headline, "\(state.anywherePhase)")
@@ -525,7 +530,7 @@ import Testing
                 == AnywherePanelContent(
                     line: "That was Halo's own window. Switch to another app, click into a text field, then hold Fn."))
         #expect(panel(.hotkeyOff) == nil)
-        #expect(panel(.waitingForModel(.loading)) == nil)
+        #expect(panel(.waitingForModel(.loading(engine: "Parakeet Ultra"))) == nil)
         #expect(state(.tryIt).anywherePanel == nil)
         #expect(AnywherePanelContent.backToHaloTitle == "Back to Halo")
     }
@@ -563,7 +568,10 @@ import Testing
 
     /// No shipped string is a TODO, and the trust copy never says "nothing you say leaves" (DESIGN.md).
     @Test func noPlaceholderOrOverPromise() {
-        var all: [String] = OnboardingButton.allCases.map(\.title) + WaitReason.allCases.map(\.line)
+        let reasons: [WaitReason] =
+            [.notDownloaded, .downloading, .loading(engine: "Parakeet Ultra"), .downloadFailed]
+            + WaitReason.Failure.allCases.map { .engineFailed(engine: "Parakeet Ultra", failure: $0) }
+        var all: [String] = OnboardingButton.allCases.map(\.title) + reasons.map(\.line)
         all += [TryPhase.tooShortMessage, TryPhase.silenceMessage, TryPhase.failureMessage]
         let phases: [TryPhase] = [
             .microphoneNeeded(denied: false), .microphoneNeeded(denied: true), .noInputDevice, .ready, .writing,

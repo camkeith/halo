@@ -178,47 +178,85 @@ private struct LedgerRowView: View {
     let row: LedgerRow
     let actions: OnboardingActions
     @State private var confirmingRemoval = false
+    /// The phase before the current one, so a check keeps the row's previous look for its first 300 ms.
+    @State private var previousPhase: LedgerRow.Phase?
 
     var body: some View {
-        if row.showsCheckbox {
-            ModelCheckRow(name: row.name, detail: row.checkDetail ?? row.name, checked: row.checked) {
-                actions.toggleModel(row.id)
+        Group {
+            if row.showsCheckbox {
+                ModelCheckRow(name: row.name, detail: row.checkDetail ?? row.name, checked: row.checked) {
+                    actions.toggleModel(row.id)
+                }
+            } else if let since = row.checkingSince {
+                CheckTimeline(since: since) { elapsed in
+                    statusBody(shown(elapsed: elapsed), elapsed: elapsed)
+                }
+            } else {
+                statusBody(row, elapsed: nil)
             }
-        } else {
-            statusBody
+        }
+        .onChange(of: row.announcement) { _, announcement in
+            if let announcement { AccessibilityNotification.Announcement(announcement).post() }
+        }
+        .onChange(of: row.phase) { old, _ in
+            confirmingRemoval = false
+            previousPhase = old
         }
     }
 
-    private var statusBody: some View {
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs) {
+    /// The row as drawn: during a check's first 300 ms, the previous phase's look (add-model-self-test D8).
+    private func shown(elapsed: TimeInterval) -> LedgerRow {
+        guard case .checking = row.phase, !ModelCheckCopy.showsTrack(elapsed: elapsed), let previousPhase else {
+            return row
+        }
+        var previous = row
+        previous.phase = previousPhase
+        return previous
+    }
+
+    /// `elapsed` is the seconds since the row's check (or its fallback's) began, nil when none runs.
+    private func statusBody(_ row: LedgerRow, elapsed: TimeInterval?) -> some View {
+        let checking = elapsed.map(ModelCheckCopy.showsTrack(elapsed:)) == true && row.checkingSince != nil
+        let timer = elapsed.flatMap { ModelCheckCopy.showsTimer(elapsed: $0) ? LedgerRow.duration($0) : nil }
+        return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs + HaloTokens.Spacing.xxs) {
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                     Text(row.name)
                         .haloTextStyle(HaloTokens.Typography.callout)
                         .foregroundStyle(HaloTokens.Color.ink.color)
-                    if let status = row.statusText {
+                    if let status = row.statusText ?? (row.checkingSince == nil ? nil : timer) {
                         Text(status)
                             .haloTextStyle(HaloTokens.Typography.monoMeta)
                             .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .monospacedDigit()
                     }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(row.name)
                 .accessibilityValue(row.accessibilityValue)
                 Spacer(minLength: HaloTokens.Spacing.sm)
-                button
+                button(row)
             }
             switch row.phase {
             case .ready(let hallmark):
+                // HallmarkView stamps in as it appears, which is when the row arrives from its check.
                 HallmarkView(text: hallmark, compact: true)
             case .failed(let message):
-                Text(message)
-                    .haloTextStyle(HaloTokens.Typography.caption)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
+                sentence(message)
+            case .checkFailed(let message, _, _):
+                sentence(message)
             default:
                 EmptyView()
+            }
+            if case .checkQueued = row.phase {
+                ProgressBar(fraction: 0)
+            } else if checking {
+                CheckTrack()
+            }
+            if let title = row.fallbackTitle {
+                Button(title) { actions.useFallback(row.id) }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .help(ModelCheckCopy.fallbackHelp(title) ?? "")
             }
             if let progress = row.progress {
                 ProgressBar(fraction: progress)
@@ -230,28 +268,44 @@ private struct LedgerRowView: View {
                     .accessibilityHidden(true)
             }
         }
-        .onChange(of: row.announcement) { _, announcement in
-            if let announcement { AccessibilityNotification.Announcement(announcement).post() }
-        }
-        .onChange(of: row.phase) { _, _ in confirmingRemoval = false }
+        .help(row.help ?? "")
     }
 
-    @ViewBuilder private var button: some View {
-        switch row.phase {
-        case .failed:
+    /// A failure sentence in SF Pro caption; a trailing measured time ("· 0.31 s") is set in Martian Mono.
+    private func sentence(_ message: String) -> some View {
+        let (words, figure) = ModelCheckCopy.splitFigure(message)
+        let mono = HaloFonts.font(HaloTokens.Typography.monoMeta)
+        let text = figure.map { Text("\(words)\(Text(" · \($0)").font(mono))") } ?? Text(words)
+        return
+            text
+            .haloTextStyle(HaloTokens.Typography.caption)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func button(_ row: LedgerRow) -> some View {
+        switch row.control {
+        case .tryAgain:
             Button(OnboardingButton.tryAgain.title) { actions.retryModel(row.id) }
                 .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-        case .ready, .loading:
-            removal
-        default:
+        case .checkAgain:
+            Button(ModelCheckCopy.checkAgainTitle) { actions.checkModelAgain(row.id) }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        case .remove(let glyph):
+            removal(glyph: glyph)
+        case .none:
             EmptyView()
         }
     }
 
-    /// A downloaded model shows a check and a remove control. The first click asks once; the second deletes.
-    private var removal: some View {
+    /// A downloaded model shows a remove control, with a check once it passed. The first click asks once; the
+    /// second deletes.
+    private func removal(glyph: Bool) -> some View {
         HStack(spacing: HaloTokens.Spacing.xs) {
-            StatusGlyph(.ready)
+            if glyph {
+                StatusGlyph(.ready)
+            }
             if confirmingRemoval {
                 Button("Remove") { actions.removeModel(row.id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
@@ -270,8 +324,8 @@ private struct LedgerRowView: View {
     }
 }
 
-/// The 2 pt download bar: `sunken` track, `graphite` fill (never gold).
-private struct ProgressBar: View {
+/// The 2 pt download bar: `sunken` track, `graphite` fill (never gold). `CheckTrack` draws its track with it.
+struct ProgressBar: View {
     let fraction: Double
 
     var body: some View {

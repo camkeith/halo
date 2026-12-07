@@ -1,3 +1,4 @@
+import Foundation
 import HaloUI
 import Testing
 
@@ -6,24 +7,25 @@ import Testing
         id: String = "speech", name: String = "Parakeet Ultra", kind: ModelsSettingsInput.Kind = .speech,
         role: String = "Dictation", bytes: Int64 = 632_000_000, required: String? = "Halo needs it.",
         inUse: Bool = true, phase: ModelsSettingsInput.Phase = .ready, recommended: Bool = false,
-        checked: Bool = true
+        checked: Bool = true, check: ModelsSettingsInput.Check = .none
     ) -> ModelsSettingsInput.Model {
         ModelsSettingsInput.Model(
             id: id, name: name, kind: kind, role: role, bytes: bytes,
             revision: "95eaa59a39d4394f047a4dc5cce480388a60d1b6", hallmark: "on this Mac · SHA-256 315ba01f",
-            requiredReason: required, inUse: inUse, phase: phase, recommended: recommended, checked: checked)
+            requiredReason: required, inUse: inUse, phase: phase, recommended: recommended, checked: checked,
+            check: check)
     }
 
     private func input(
         free: Int64 = 120_000_000_000, choice: ModelsSettingsViewState.SpeechChoice = .automatic,
         pinApplied: Bool = false, english: Bool = true, routed: String? = "Parakeet Ultra",
-        models: [ModelsSettingsInput.Model], memoryKnown: Bool = true
+        models: [ModelsSettingsInput.Model], memoryKnown: Bool = true, routedAround: String? = nil
     ) -> ModelsSettingsInput {
         ModelsSettingsInput(
             chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: free, choice: choice,
             pinApplied: pinApplied, languageName: english ? "English" : "German", languageIsEnglish: english,
             routedName: routed, appleLanguageNames: ["English", "German"], models: models,
-            memoryKnown: memoryKnown)
+            memoryKnown: memoryKnown, routedAroundName: routedAround)
     }
 
     @Test func memoryIsMarketedAndModelSizesAreDecimal() {
@@ -120,5 +122,101 @@ import Testing
         #expect(!text.localizedStandardContains("leaderboard"))
         #expect(!text.localizedStandardContains("Get Models"))
         #expect(ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co.")
+    }
+
+    // MARK: Checks (add-model-self-test D8, D9)
+
+    private static let since = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    @Test func eachCheckStateFillsItsRowFields() {
+        func speech(_ check: ModelsSettingsInput.Check) -> ModelsSettingsViewState.Row {
+            ModelsSettingsViewState.make(input(models: [model(check: check)])).speechRows[0]
+        }
+        let none = speech(.none)
+        #expect(none.status == "Ready")
+        #expect(
+            none.measured == nil && none.checking == nil && none.checkAgainTitle == nil && none.fallbackTitle == nil)
+
+        let queued = speech(.queued)
+        #expect(queued.status == "Waiting to check on this Mac")
+        #expect(queued.checking == nil)
+
+        let checking = speech(.checking(since: Self.since))
+        #expect(checking.status == "Checking on this Mac")
+        #expect(checking.checking == Self.since)
+        #expect(checking.checkAgainTitle == nil)
+
+        let passed = speech(.passed(seconds: 0.07))
+        #expect(passed.status == "Ready")
+        #expect(passed.measured == "0.07 s on this Mac")
+        #expect(
+            passed.help
+                == "Checked on this Mac with a built-in sentence; nothing was recorded. 0.07 seconds from end of "
+                + "speech to text.")
+        #expect(passed.hallmark == "on this Mac · SHA-256 315ba01f")
+
+        let untimed = speech(.passed(seconds: nil))
+        #expect(untimed.status == "Ready")
+        #expect(untimed.measured == nil && untimed.help == nil)
+    }
+
+    @Test func aFailedSpeechCheckOffersCheckAgainAndTheFallback() {
+        func speech(_ check: ModelsSettingsInput.Check) -> ModelsSettingsViewState.Row {
+            ModelsSettingsViewState.make(input(models: [model(check: check)])).speechRows[0]
+        }
+        let offered = speech(
+            .failed(
+                "Parakeet Ultra didn't pass its check on this Mac.", fallbackTitle: "Use Apple Speech",
+                fallbackChecking: nil))
+        #expect(offered.status == "Parakeet Ultra didn't pass its check on this Mac.")
+        #expect(offered.checkAgainTitle == "Check Again")
+        #expect(offered.fallbackTitle == "Use Apple Speech")
+        #expect(ModelCheckCopy.fallbackHelp("Use Apple Speech") == "Apple Speech also runs on this Mac.")
+        #expect(offered.checking == nil)
+
+        let none = speech(
+            .failed("Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil))
+        #expect(none.checkAgainTitle == "Check Again")
+        #expect(none.fallbackTitle == nil)
+
+        let fallbackChecking = speech(
+            .failed("Checking Parakeet v2", fallbackTitle: "Use Parakeet v2", fallbackChecking: Self.since))
+        #expect(fallbackChecking.fallbackTitle == nil)
+        #expect(fallbackChecking.checking == Self.since)
+        #expect(fallbackChecking.status == "Checking Parakeet v2")
+    }
+
+    @Test func cleanupRowsNeverCarryAFallback() {
+        let cleanup = model(
+            id: "cleanup", name: "S1-mini", kind: .cleanup, role: "Cleanup", required: nil,
+            check: .failed(
+                "S1-mini didn't pass its check. Dictation uses Halo's rules until it does.",
+                fallbackTitle: "Use Apple Speech", fallbackChecking: nil))
+        let row = ModelsSettingsViewState.make(input(models: [cleanup])).cleanupRows[0]
+        #expect(row.fallbackTitle == nil)
+        #expect(row.checkAgainTitle == "Check Again")
+        let passed = model(
+            id: "cleanup", name: "S1-mini", kind: .cleanup, role: "Cleanup", required: nil,
+            check: .passed(seconds: 0.19))
+        let help = ModelsSettingsViewState.make(input(models: [passed])).cleanupRows[0].help
+        #expect(
+            help
+                == "Checked on this Mac with a built-in sentence; nothing was recorded. 0.19 seconds for the cleanup "
+                + "model to answer.")
+    }
+
+    @Test func aCheckIsReadOnlyForAReadyModel() {
+        let row = ModelsSettingsViewState.make(
+            input(models: [model(phase: .verifying, check: .passed(seconds: 0.07))])
+        ).speechRows[0]
+        #expect(row.status == "Checking the SHA-256")
+        #expect(row.measured == nil && row.checkAgainTitle == nil)
+    }
+
+    @Test func theEngineLineNamesTheRouteAround() {
+        let state = ModelsSettingsViewState.make(
+            input(routed: "Parakeet v2", models: [model()], routedAround: "Parakeet Ultra"))
+        #expect(
+            state.speechLine == "Automatic. English uses Parakeet v2 because Parakeet Ultra didn't pass its check.")
     }
 }

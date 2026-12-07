@@ -110,7 +110,23 @@ private struct ModelRowView: View {
                 }
             }
             SettingsLine(text: "\(row.role) · \(row.fit)")
-            SettingsLine(text: "\(row.status) · \(row.size)")
+            statusLine
+            if let since = row.checking {
+                CheckTimeline(since: since) { elapsed in
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                        if ModelCheckCopy.showsTrack(elapsed: elapsed) {
+                            CheckTrack()
+                        }
+                        if ModelCheckCopy.showsTimer(elapsed: elapsed) {
+                            Text(LedgerRow.duration(elapsed))
+                                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .monospacedDigit()
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
             Text(row.revision)
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -119,6 +135,13 @@ private struct ModelRowView: View {
                 HallmarkView(text: hallmark)
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
+                if let title = row.checkAgainTitle {
+                    Button(title) { actions.checkAgain(row.id) }
+                }
+                if let title = row.fallbackTitle {
+                    Button(title) { actions.useFallback(row.id) }
+                        .help(ModelCheckCopy.fallbackHelp(title) ?? "")
+                }
                 if let title = row.verifyTitle {
                     Button(title) { actions.verify(row.id) }
                 }
@@ -146,6 +169,27 @@ private struct ModelRowView: View {
             }
         }
         .padding(.vertical, HaloTokens.Spacing.xxs)
+    }
+
+    /// "Ready · 0.07 s on this Mac · 0.6 GB" with the time in Martian Mono; a failed check's sentence on its own
+    /// (add-model-self-test D8), with a trailing measured time in Martian Mono.
+    private var statusLine: some View {
+        let mono = HaloFonts.font(HaloTokens.Typography.monoMeta)
+        let text: Text
+        if row.checkAgainTitle != nil {
+            let (words, figure) = ModelCheckCopy.splitFigure(row.status)
+            text = figure.map { Text("\(words)\(Text(" · \($0)").font(mono))") } ?? Text(words)
+        } else if let measured = row.measured {
+            text = Text("\(row.status) · \(Text(measured).font(mono)) · \(row.size)")
+        } else {
+            text = Text("\(row.status) · \(row.size)")
+        }
+        return
+            text
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(row.help ?? "")
     }
 }
 

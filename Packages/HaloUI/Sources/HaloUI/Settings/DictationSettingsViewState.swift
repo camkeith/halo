@@ -367,7 +367,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         switch languageAvailability {
         case .loading: return "Parakeet Ultra is starting on this Mac. \(name) works when it's ready."
         case .notDownloaded: return "\(name) needs Parakeet Ultra, which isn't downloaded yet."
-        case .engineFailed: return WaitReason.engineFailed.line
+        case .engineFailed: return WaitReason.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart).line
         case .appleLocaleMissing:
             return "\(name) needs Apple's on-device speech model for \(name), which isn't on this Mac yet."
         case .ready:

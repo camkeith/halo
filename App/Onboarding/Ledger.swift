@@ -34,8 +34,11 @@ extension LedgerRow {
                 .verifying
             case .ready:
                 switch (spec.id == ModelRegistry.parakeetUltra.id, engine) {
-                case (true, .loading): .loading
-                case (true, .failed): .failed(message: WaitReason.engineFailed.line)
+                case (true, .loading): .checkQueued
+                case (true, .failed):
+                    .checkFailed(
+                        message: WaitReason.engineFailed(engine: spec.displayName, failure: .couldNotStart).line,
+                        fallbackTitle: nil, fallbackChecking: nil)
                 default: .ready(hallmark: hallmark(for: spec))
                 }
             case .failed(let failure):
@@ -74,11 +77,9 @@ extension LedgerRow {
         case .queued: CompletionRow(name: name, value: "Queued", kind: .status(.pending))
         case .downloading: CompletionRow(name: name, value: "Downloading", kind: .status(.pending))
         case .verifying: CompletionRow(name: name, value: "Verifying SHA-256", kind: .status(.pending))
-        case .loading: CompletionRow(name: name, value: "Loading", kind: .status(.pending))
-        case .failed(let message):
-            CompletionRow(
-                name: name, value: message == WaitReason.engineFailed.line ? "Couldn't start" : "Didn't download",
-                kind: .status(.problem))
+        case .checkQueued, .checking: CompletionRow(name: name, value: "Checking", kind: .status(.pending))
+        case .failed: CompletionRow(name: name, value: "Didn't download", kind: .status(.problem))
+        case .checkFailed: CompletionRow(name: name, value: "Didn't pass", kind: .status(.problem))
         }
     }
 }
@@ -90,7 +91,10 @@ extension WaitReason {
         case .missing: consent ? .downloading : .notDownloaded
         case .downloading, .verifying: .downloading
         case .failed: .downloadFailed
-        case .ready: engine == .failed ? .engineFailed : .loading
+        case .ready:
+            engine == .failed
+                ? .engineFailed(engine: ModelRegistry.parakeetUltra.displayName, failure: .couldNotStart)
+                : .loading(engine: ModelRegistry.parakeetUltra.displayName)
         }
     }
 }
