@@ -185,7 +185,7 @@ extension LibraryViewState {
         "\(time), \(title), \(kind.singular)"
     }
 
-    private func timelineRow(_ item: LibraryItem, showsKind: Bool, calendar: Calendar) -> TimelineRow {
+    func timelineRow(_ item: LibraryItem, showsKind: Bool, calendar: Calendar) -> TimelineRow {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
         var parts = showsKind ? [item.kind.title] : []
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }

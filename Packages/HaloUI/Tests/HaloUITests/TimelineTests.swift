@@ -13,14 +13,15 @@ import Testing
             dictation("b", local(2026, 12, 3, 21, 0), "Book the venue"),
             dictation("c", local(2026, 12, 1, 9, 15), "Draft the agenda"),
         ])
-        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(days.map(\.header) == ["Today", "Yesterday", "Tuesday"])
-        #expect(days.map(\.date) == ["Fri, Dec 4", "Thu, Dec 3", "Tue, Dec 1"])
-        #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
-        #expect(days[0].rows[0].time == "06:30 AM")
+        let rail = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(rail.dayHeaders.map(\.header) == ["Tuesday", "Yesterday", "Today"])
+        #expect(rail.dayHeaders.map(\.date) == ["Tue, Dec 1", "Thu, Dec 3", "Fri, Dec 4"])
+        #expect(rail.rows.map(\.title) == ["Draft the agenda", "Book the venue", "Send the pricing deck"])
+        let today = rail.rows[2]
+        #expect(today.time == "06:30 AM")
         // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
-        #expect(days[0].rows[0].detail == "")
-        #expect(days[0].rows[0].accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
+        #expect(today.detail == "")
+        #expect(today.accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
     }
 
     /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
@@ -33,16 +34,16 @@ import Testing
                 id: "b", title: "Dictation", createdAt: local(2026, 12, 4, 6, 0), kind: .dictation,
                 preview: "Audio only", audioMilliseconds: 3_000, status: .untranscribed),
         ])
-        let alone = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(alone[0].rows.map(\.detail) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+        let alone = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(alone.rows.map(\.detail) == ["0:03 · Not transcribed", "Mail · 0:12 · Recovered"])
         // The app is the caption; the length and the marker (drawn with its status glyph) are the right-hand column,
         // as the Dictations list draws them.
-        #expect(alone[0].rows.map(\.caption) == ["Mail", ""])
-        #expect(alone[0].rows.map(\.ledger.length) == ["0:12", "0:03"])
-        #expect(alone[0].rows.map(\.ledger.marker) == [.recovered, .notTranscribed])
-        let mixed = fixture(.home, snapshot).timeline(
+        #expect(alone.rows.map(\.caption) == ["", "Mail"])
+        #expect(alone.rows.map(\.ledger.length) == ["0:03", "0:12"])
+        #expect(alone.rows.map(\.ledger.marker) == [.notTranscribed, .recovered])
+        let mixed = fixture(.home, snapshot).rail(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(mixed[0].rows.first?.detail == "Dictation · Mail · 0:12 · Recovered")
+        #expect(mixed.rows.first { $0.itemID == "a" }?.detail == "Dictation · Mail · 0:12 · Recovered")
         let list = state(.home, snapshot).list(
             lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(list.map(\.details) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
@@ -59,8 +60,8 @@ import Testing
             id: "a", title: "Dictation", createdAt: at, kind: .dictation, preview: "Send the pricing deck",
             appName: "TextEdit", audioMilliseconds: 9_000, outcome: .inserted, fineness: fineness)
         let snapshot = LibrarySnapshot(dictations: [item])
-        let home = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(home[0].rows[0].detail == "TextEdit · 0:09 · 96% your words")
+        let home = state(.home, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(home.rows[0].detail == "TextEdit · 0:09 · 96% your words")
         let clock = DictationsClock(now: now, locale: Locale(identifier: "en_US"), timeZone: losAngeles.timeZone)
         let listed = DictationsViewState.build(
             rows: [
@@ -68,11 +69,11 @@ import Testing
                     id: "a", createdAt: at, preview: "Send the pricing deck", appName: "TextEdit",
                     audioMilliseconds: 9_000, fineness: fineness)
             ], selection: nil, detail: nil, clock: clock)
-        #expect(listed.sections[0].rows[0].ledger == home[0].rows[0].ledger)
+        #expect(listed.sections[0].rows[0].ledger == home.rows[0].ledger)
         var hidden = state(.home, snapshot)
         hidden.showFineness = false
-        let quiet = hidden.timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(quiet[0].rows[0].detail == "TextEdit · 0:09")
+        let quiet = hidden.rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(quiet.rows[0].detail == "TextEdit · 0:09")
     }
 
     @Test func daylightSavingDayIsOneDay() {
@@ -81,11 +82,10 @@ import Testing
         let late = LibraryTestSupport.local(newYork, 2026, 11, 1, 23, 30)
         #expect(late.timeIntervalSince(early) == 24 * 3600)  // 23 wall-clock hours plus the repeated hour
         let snapshot = LibrarySnapshot(dictations: [dictation("a", early, "Early"), dictation("b", late, "Late")])
-        let days = state(.dictations, snapshot).timeline(
-            lens: .allTime, kinds: [.dictation], calendar: newYork, now: now)
-        #expect(days.count == 1)
-        #expect(days[0].header == "Sunday")
-        #expect(days[0].rows.map(\.title) == ["Late", "Early"])
+        let rail = state(.dictations, snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: newYork, now: now)
+        // One Sunday, then the Today header that holds the now line.
+        #expect(rail.dayHeaders.map(\.header) == ["Sunday", "Today"])
+        #expect(rail.rows.map(\.title) == ["Early", "Late"])
     }
 
     @Test func tagInTheLensMatchesDescendants() {
@@ -103,9 +103,9 @@ import Testing
             dictations: [dictation("d", local(2026, 12, 4, 2), "Spoken")],
             tags: tags)
         let lens = Lens(tagPaths: ["Project"])
-        let days = fixture(.home, snapshot).timeline(
+        let rail = fixture(.home, snapshot).rail(
             lens: lens, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(days.flatMap(\.rows).map(\.title) == ["Root", "Halo"])
+        #expect(rail.rows.map(\.title) == ["Halo", "Root"])
     }
 
     @Test func sharedRangeSurvivesAModeSwitch() {
@@ -240,17 +240,17 @@ import Testing
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Hidden note", local(2026, 12, 4, 6))],
             dictations: [dictation("d", local(2026, 12, 4, 5), "Shown")])
-        let days = state(.home, snapshot).timeline(
+        let rail = state(.home, snapshot).rail(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
-        #expect(days.flatMap(\.rows).map(\.title) == ["Shown"])
+        #expect(rail.rows.map(\.title) == ["Shown"])
     }
 
     @Test func notesShowTheirFolder() {
         let snapshot = LibrarySnapshot(
             notes: [note("n", "Plan", local(2026, 12, 4, 6), folder: "f")],
             folders: [LibraryFolder(id: "f", name: "Work")])
-        let rows = fixture(.notes, snapshot).timeline(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
-        #expect(rows.flatMap(\.rows).map(\.detail) == ["Work"])
+        let rail = fixture(.notes, snapshot).rail(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
+        #expect(rail.rows.map(\.detail) == ["Work"])
     }
 
     private func local(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
