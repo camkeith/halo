@@ -1,0 +1,211 @@
+import AppKit
+import HaloUI
+import SwiftUI
+
+/// A note in the main window (add-notes-editor D5, D7, D14, D18), pushed onto the library's stack through the owner
+/// seam: the Archivo title field over the editor or the Reading view, the diff and As of views in their place, the
+/// toolbar (Dictate, Source/Reading, the inspector toggle) and the inspector. The window title stays "Notes", so a
+/// note title never reaches Saved Application State (D5).
+struct NoteItemView: View {
+    @State private var host: NoteEditorHost
+    @FocusState private var titleFocused: Bool
+
+    init(host: NoteEditorHost) {
+        _host = State(initialValue: host)
+    }
+
+    var body: some View {
+        content
+            .navigationTitle(LibrarySection.notes.title)
+            .navigationSubtitle(host.subtitle)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    DictateToolbarItem(host: host, state: host.dictateState)
+                        .frame(width: DictateItemView.side, height: DictateItemView.side)
+                        .help(
+                            host.dictateState == .unavailable
+                                ? DictateItemView.unavailableHelp : DictateItemView.readyHelp)
+                    Picker(NoteModePicker.label, selection: Binding(get: { host.mode }, set: { host.setMode($0) })) {
+                        Text(NoteModePicker.source).tag(NoteEditorMode.source)
+                        Text(NoteModePicker.reading).tag(NoteEditorMode.reading)
+                    }
+                    .pickerStyle(.segmented)
+                    .help(NoteModePicker.help)
+                    .disabled(host.diff != nil || host.asOf != nil)
+                    Button {
+                        host.inspectorShown.toggle()
+                    } label: {
+                        Label(NoteModePicker.inspector, systemImage: "sidebar.trailing")
+                    }
+                    .help(host.inspectorShown ? NoteModePicker.hideInspector : NoteModePicker.showInspector)
+                }
+            }
+            .inspector(isPresented: $host.inspectorShown) {
+                NoteInspectorView(
+                    tab: $host.inspectorTab, state: host.inspector, clock: host.clock, actions: host.inspectorActions
+                )
+                .inspectorColumnWidth(
+                    min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
+                    max: HaloTokens.Layout.inspectorMax)
+            }
+            .sheet(isPresented: $host.savingVersion) {
+                SaveVersionSheet(
+                    defaultName: host.defaultVersionName, save: { host.saveVersion(named: $0) },
+                    cancel: { host.savingVersion = false })
+            }
+            .sheet(isPresented: $host.choosingAsOf) {
+                AsOfChooserSheet(initial: host.clock.now, open: { instant in Task { await host.openAsOf(instant) } }) {
+                    host.choosingAsOf = false
+                }
+            }
+            .alert(
+                NoteInspectorCopy.removeFromHistory.trimmingCharacters(in: CharacterSet(charactersIn: "\u{2026}")),
+                isPresented: $host.confirmingRemoveHistory
+            ) {
+                Button(NoteInspectorCopy.remove, role: .destructive) { host.removeHistory() }
+                Button(NoteInspectorCopy.cancel, role: .cancel) {}
+            } message: {
+                Text(host.removeHistoryMessage)
+            }
+            .task { await host.load() }
+            .onDisappear { host.disappeared() }
+            .onChange(of: host.focusTitleRequest) { titleFocused = true }
+            .onChange(of: titleFocused) { _, focused in
+                if !focused { host.commitTitle() }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let diff = host.diff {
+            DiffView(
+                state: diff, clock: host.clock,
+                restore: { if let id = host.inspector.history.selectedID { host.restore(versionID: id) } },
+                done: { host.closeHistoryView() })
+        } else if let asOf = host.asOf {
+            if asOf.existed, let view = host.asOfEditor {
+                NoteEditorView(editor: view)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        AsOfBanner(
+                            state: asOf, clock: host.clock,
+                            restore: { if let id = host.asOfVersionID { host.restore(versionID: id) } },
+                            done: { host.closeHistoryView() })
+                    }
+                    .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+                    .onExitCommand { host.closeHistoryView() }
+            } else {
+                AsOfMissingView(state: asOf, clock: host.clock) { host.closeHistoryView() }
+            }
+        } else {
+            NoteEditorView(editor: host.editor)
+                .safeAreaInset(edge: .top, spacing: 0) { header }
+                .safeAreaInset(edge: .bottom, spacing: 0) { caption }
+                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        }
+    }
+
+    /// The title, leading-aligned with the text in the measure, and the taken-title line under it (D7).
+    private var header: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            NoteTitleField(title: $host.title, isEditable: host.isLoaded) { host.commitTitle() }
+                .focused($titleFocused)
+            if let taken = host.takenTitle {
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    Text(taken.message)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                    Button(NoteEditorHost.open) { host.openTaken() }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
+        .padding(.top, HaloTokens.Layout.contentInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HaloTokens.Color.ground.color)
+    }
+
+    /// The attachment refusal caption under the editor (D12).
+    @ViewBuilder private var caption: some View {
+        if let message = host.context.paste.attachments.caption {
+            AttachmentRefusalCaption(
+                refusal: message == NoteAttachments.sizeRefusal ? .tooLarge : .unsupportedType,
+                dismiss: { host.context.paste.attachments.dismissCaption() }
+            )
+            .padding(.horizontal, HaloTokens.Layout.contentInset)
+            .padding(.vertical, HaloTokens.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HaloTokens.Color.ground.color)
+        }
+    }
+}
+
+/// The toolbar's Source/Reading control and inspector toggle copy.
+enum NoteModePicker {
+    static let label = "Mode"
+    static let source = "Source"
+    static let reading = "Reading"
+    static let help = "Switch between source and the Reading view"
+    static let inspector = "Inspector"
+    static let showInspector = "Show Inspector"
+    static let hideInspector = "Hide Inspector"
+}
+
+/// The note toolbar's Dictate item (D18), HaloUI's `DictateItemView` driven by the note view's state.
+private struct DictateToolbarItem: NSViewRepresentable {
+    let host: NoteEditorHost
+    let state: DictateItemView.State
+
+    func makeNSView(context: Context) -> DictateItemView {
+        let view = DictateItemView()
+        view.onPress = { [weak host] in host?.dictate() }
+        view.level = { [weak host] in host?.context.dictation.level() ?? -160 }
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ view: DictateItemView, context: Context) {
+        view.state = state
+    }
+}
+
+/// Open As Of… (D14): a date and time, typed or picked, then Open.
+private struct AsOfChooserSheet: View {
+    @State private var instant: Date
+    let open: @MainActor (Date) -> Void
+    let cancel: @MainActor () -> Void
+
+    init(initial: Date, open: @escaping @MainActor (Date) -> Void, cancel: @escaping @MainActor () -> Void) {
+        _instant = State(initialValue: initial)
+        self.open = open
+        self.cancel = cancel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+            Text(NoteEditorHost.openAsOfTitle)
+                .haloTextStyle(HaloTokens.Typography.titlePane)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .accessibilityAddTraits(.isHeader)
+            DatePicker(NoteEditorHost.openAsOfTitle, selection: $instant, in: ...Date.now)
+                .datePickerStyle(.stepperField)
+                .labelsHidden()
+                .font(HaloFonts.font(HaloTokens.Typography.monoCode))
+            DatePicker(NoteEditorHost.openAsOfTitle, selection: $instant, in: ...Date.now, displayedComponents: .date)
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Spacer()
+                Button(NoteInspectorCopy.cancel) { cancel() }
+                    .buttonStyle(HaloButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button(NoteEditorHost.open) { open(instant) }
+                    .buttonStyle(HaloButtonStyle(.primary))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(HaloTokens.Spacing.xl)
+        .frame(width: 320)
+        .background(HaloTokens.Color.surface.color)
+    }
+}

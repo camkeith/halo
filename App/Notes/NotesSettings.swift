@@ -1,16 +1,19 @@
 import Foundation
 import HaloNotes
 import HaloPlatform
+import HaloUI
 import Observation
 
-/// The notes preferences (add-notes-editor D16, D17, D19, D21), stored in `UserDefaults`. Settings › Notes and
-/// Settings › Dictation show them; the coordinator, Today and paste read them.
+/// The notes preferences (add-notes-editor D16, D17, D19, D21), stored in `UserDefaults`. Settings › Notes,
+/// Dictation and Privacy show them; the coordinator, Today, paste and every `HaloTextView` (through
+/// `TextServicesPolicy`) read them.
 @MainActor @Observable final class NotesSettings {
     enum Key {
         static let dailyTitleFormat = "notes.dailyTitleFormat"
         static let dailyTemplateID = "notes.dailyTemplateID"
         static let dictationToToday = "notes.dictationToToday"
         static let keepsFormatting = "notes.keepsFormatting"
+        static let textServicesAllowed = "notes.textServicesAllowed"
     }
 
     /// Obsidian's default daily note title, which also sorts by date.
@@ -19,6 +22,8 @@ import Observation
     @ObservationIgnored private let defaults: UserDefaults
     /// Keep dictations, which sets the "Also add to Today" default (D17).
     @ObservationIgnored private let history: DictationHistorySettings
+    /// The switch every `HaloTextView` reads (D19).
+    @ObservationIgnored private let policy: TextServicesPolicy
 
     /// The Moment-style format of a daily note's title; blank reads as the default.
     var dailyTitleFormat: String {
@@ -35,16 +40,40 @@ import Observation
         didSet { defaults.set(keepsFormatting, forKey: Key.keepsFormatting) }
     }
 
+    /// Settings › Privacy › "Allow Writing Tools, Look Up, Translate and Services in Halo's text" (off, D19).
+    var textServicesAllowed: Bool {
+        didSet {
+            defaults.set(textServicesAllowed, forKey: Key.textServicesAllowed)
+            policy.allowed = textServicesAllowed
+        }
+    }
+
     /// The owner's own choice for "Also add to Today"; nil until they set it.
     private var dictationToTodayChoice: Bool?
 
-    init(defaults: UserDefaults, history: DictationHistorySettings) {
+    init(defaults: UserDefaults, history: DictationHistorySettings, policy: TextServicesPolicy = .shared) {
         self.defaults = defaults
         self.history = history
+        self.policy = policy
         dailyTitleFormat = defaults.string(forKey: Key.dailyTitleFormat) ?? Self.defaultDailyTitleFormat
         dailyTemplateID = defaults.string(forKey: Key.dailyTemplateID)
         keepsFormatting = defaults.object(forKey: Key.keepsFormatting) as? Bool ?? true
         dictationToTodayChoice = defaults.object(forKey: Key.dictationToToday) as? Bool
+        textServicesAllowed = defaults.bool(forKey: Key.textServicesAllowed)
+        policy.allowed = textServicesAllowed
+    }
+
+    /// Settings › Reset Settings: every notes preference back to its default (the Open Today shortcut stays, as the
+    /// dictation shortcuts do).
+    func reset() {
+        dailyTitleFormat = Self.defaultDailyTitleFormat
+        dailyTemplateID = nil
+        keepsFormatting = true
+        textServicesAllowed = false
+        dictationToTodayChoice = nil
+        for key in [Key.dailyTitleFormat, Key.dailyTemplateID, Key.keepsFormatting, Key.dictationToToday] {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     /// Settings › Dictation › "Also add to Today" (D17): on by default, but off while Keep dictations is Don't keep

@@ -58,6 +58,12 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public var permissions: [Permission]
     public var hotkeyLine: String?
     public var history: History
+    /// Writing Tools, Look Up, Translate and Services in Halo's own text (add-notes-editor D19); off by default.
+    public var textServicesAllowed = false
+
+    public static let textServicesTitle = "Allow Writing Tools, Look Up, Translate and Services in Halo's text"
+    public static let textServicesLine =
+        "Apple's text services can send text to Apple. Halo turns them off in its own text unless you allow them."
 
     public static let statement = "Everything stays on this Mac."
     public static let statementDetail =
@@ -195,6 +201,7 @@ public struct PrivacySettingsActions: Sendable {
     public var confirmHistoryChange: @MainActor @Sendable () -> Void
     public var cancelHistoryChange: @MainActor @Sendable () -> Void
     public var deleteAllDictations: @MainActor @Sendable () -> Void
+    public var setTextServices: @MainActor @Sendable (Bool) -> Void
 
     public init(
         openPermission: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -206,7 +213,8 @@ public struct PrivacySettingsActions: Sendable {
         setAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
-        deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {}
+        deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {},
+        setTextServices: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
     ) {
         self.openPermission = openPermission
         self.openPolicy = openPolicy
@@ -218,6 +226,7 @@ public struct PrivacySettingsActions: Sendable {
         self.confirmHistoryChange = confirmHistoryChange
         self.cancelHistoryChange = cancelHistoryChange
         self.deleteAllDictations = deleteAllDictations
+        self.setTextServices = setTextServices
     }
 }
 
@@ -266,6 +275,10 @@ public struct PrivacySettingsView: View {
             history
             Section {
                 SettingsLine(text: S.leavesDetail)
+                Toggle(isOn: binding(state.textServicesAllowed, actions.setTextServices)) {
+                    Text(S.textServicesTitle)
+                    Text(S.textServicesLine)
+                }
             } header: {
                 Text(S.leavesTitle)
             }

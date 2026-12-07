@@ -7,7 +7,7 @@ import Observation
 import SwiftUI
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Always-on, Models, Privacy, Advanced, About), opening on Dictation. Titled,
+/// data today (General, Dictation, Always-on, Notes, Models, Privacy, Advanced, About), opening on Dictation. Titled,
 /// closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and
 /// paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs its own capture only
 /// while the window is key, Microphone is allowed and no dictation runs.
@@ -19,6 +19,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
+        /// The notes preferences: Settings › Notes, Dictation's "Also add to Today" and Privacy's text services
+        /// switch (add-notes-editor D21).
+        var notes: NotesSettings
+        /// The library's templates for "Daily note template"; empty while the library is not open.
+        var templates: @MainActor () async -> [NotesSettingsViewState.Template]
+        /// The Open Today shortcut's recorder.
+        var openTodayRecorder: @MainActor () -> AnyView
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -176,6 +183,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
             Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
+            Tab(label: "Notes", symbol: "note.text", view: AnyView(NotesHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
@@ -230,7 +238,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             addRulesOnlyApp: { [weak self] in self?.chooseRulesOnlyApp() },
             removeRulesOnlyApp: { cleanup.remove($0) },
             restoreRulesOnlyDefaults: { cleanup.restoreDefaultRulesOnly() },
-            downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) })
+            downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) },
+            setAlsoAddToToday: { [notes = sources.notes] in notes.dictationToToday = $0 })
     }
 
     /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window. The
@@ -418,9 +427,28 @@ private struct DictationHost: View {
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
             lowPower: sources.lowPower.isOn)
-        DictationSettingsView(
-            state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
-            appIcon: SettingsInputs.appIcon)
+        var state = SettingsInputs.makeState(inputs)
+        state.alsoAddToToday = sources.notes.dictationToToday
+        return DictationSettingsView(
+            state: state, actions: actions, recorder: sources.recorder, appIcon: SettingsInputs.appIcon)
+    }
+}
+
+private struct NotesHost: View {
+    let sources: SettingsWindowController.Sources
+    @State private var templates: [NotesSettingsViewState.Template] = []
+
+    var body: some View {
+        let notes = sources.notes
+        NotesSettingsView(
+            state: NotesPaneBuilder.state(notes, templates: templates),
+            actions: NotesSettingsActions(
+                setDailyTitleFormat: { notes.dailyTitleFormat = $0 },
+                setDailyTemplate: { notes.dailyTemplateID = $0 },
+                setKeepsFormatting: { notes.keepsFormatting = $0 }),
+            recorder: sources.openTodayRecorder
+        )
+        .task { templates = await sources.templates() }
     }
 }
 
@@ -483,8 +511,11 @@ private struct PrivacyHost: View {
 
     var body: some View {
         let history = sources.history
-        PrivacySettingsView(
-            state: PrivacyPaneBuilder.state(sources.report(), history: history.state),
+        let notes = sources.notes
+        var state = PrivacyPaneBuilder.state(sources.report(), history: history.state)
+        state.textServicesAllowed = notes.textServicesAllowed
+        return PrivacySettingsView(
+            state: state,
             actions: PrivacySettingsActions(
                 openPermission: { id in
                     switch id {
@@ -512,7 +543,8 @@ private struct PrivacyHost: View {
                 },
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
-                deleteAllDictations: { Task { await history.deleteAll() } }))
+                deleteAllDictations: { Task { await history.deleteAll() } },
+                setTextServices: { notes.textServicesAllowed = $0 }))
     }
 }
 
@@ -541,7 +573,8 @@ private struct AboutHost: View {
                 openPolicy: { sources.openLegal("privacy") },
                 openTerms: { sources.openLegal("terms") },
                 openSource: { sources.openBrowser(Self.source) },
-                openIssues: { sources.openBrowser(Self.issues) }))
+                openIssues: { sources.openBrowser(Self.issues) },
+                openLicense: { sources.openLegal($0) }))
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!

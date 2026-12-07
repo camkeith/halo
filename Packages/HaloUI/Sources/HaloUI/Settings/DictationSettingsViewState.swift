@@ -197,6 +197,13 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showLastDictation: Bool
     /// The Cleanup section (add-dictation-cleanup D10).
     public var cleanup: CleanupRowsState
+    /// "Also add to Today" (add-notes-editor D17); the App sets it from the notes settings.
+    public var alsoAddToToday = true
+
+    public static let noFieldTitle = "No text field"
+    public static let alsoAddToTodayTitle = "Also add to Today"
+    public static let alsoAddToTodayLine =
+        "Words also go into today's note, which keeps them until you delete them, whatever Keep dictations says."
 
     public init(
         hotkeyReady: Bool = true,
@@ -649,6 +656,7 @@ public struct DictationSettingsActions: Sendable {
     public var removeRulesOnlyApp: @MainActor @Sendable (String) -> Void
     public var restoreRulesOnlyDefaults: @MainActor @Sendable () -> Void
     public var downloadCleanupModel: @MainActor @Sendable () -> Void
+    public var setAlsoAddToToday: @MainActor @Sendable (Bool) -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -670,7 +678,8 @@ public struct DictationSettingsActions: Sendable {
         addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
         removeRulesOnlyApp: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restoreRulesOnlyDefaults: @escaping @MainActor @Sendable () -> Void = {},
-        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {}
+        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {},
+        setAlsoAddToToday: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -692,5 +701,6 @@ public struct DictationSettingsActions: Sendable {
         self.removeRulesOnlyApp = removeRulesOnlyApp
         self.restoreRulesOnlyDefaults = restoreRulesOnlyDefaults
         self.downloadCleanupModel = downloadCleanupModel
+        self.setAlsoAddToToday = setAlsoAddToToday
     }
 }

@@ -29,6 +29,11 @@ import Testing
             cleanup: SettingsFixtures.cleanup(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
+            notes: NotesSettings(
+                defaults: UserDefaults(suiteName: "halo.settings.notes.\(UUID().uuidString)")!,
+                history: temporaryHistorySettings(), policy: TextServicesPolicy()),
+            templates: { [] },
+            openTodayRecorder: { AnyView(Text("Record Shortcut")) },
             report: { world.report },
             refreshHealth: { world.healthRefreshes += 1 },
             listener: { .listening },
@@ -93,7 +98,7 @@ import Testing
         #expect(tabs.tabStyle == .toolbar)
         #expect(
             tabs.tabViewItems.map(\.label)
-                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
+                == ["General", "Dictation", "Always-on", "Notes", "Models", "Privacy", "Advanced", "About"])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
@@ -107,11 +112,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 7)
+        #expect(toolbar.items.count == 8)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 4
+        tabs.selectedTabViewItemIndex = 5
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -134,7 +139,7 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 3 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 4 }
         #expect(tabs.selection.label == "Models")
     }
 

@@ -39,6 +39,7 @@ public struct DictationSettingsView: View {
                 shortcuts
                 language
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
+                noField
                 microphone
                 notch
             }
@@ -49,6 +50,16 @@ public struct DictationSettingsView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     proxy.scrollTo(scrollTarget, anchor: .top)
                 }
+            }
+        }
+    }
+
+    /// Where words go when no text field has focus, besides the clipboard (add-notes-editor D17).
+    private var noField: some View {
+        Section(S.noFieldTitle) {
+            Toggle(isOn: binding(state.alsoAddToToday, actions.setAlsoAddToToday)) {
+                Text(S.alsoAddToTodayTitle)
+                Text(S.alsoAddToTodayLine)
             }
         }
     }

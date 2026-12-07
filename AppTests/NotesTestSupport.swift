@@ -62,8 +62,9 @@ struct NotesTestStore {
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        coordinator.now = { [unowned self] in self.instant }
-        coordinator.undoManager = { [unowned self] in self.window.undoManager }
+        // Weak: a save or a close a closed window started may run after the test let the rig go.
+        coordinator.now = { [weak self] in self?.instant ?? now }
+        coordinator.undoManager = { [weak self] in self?.window.undoManager }
     }
 
     /// A local instant on December `day`, 2026.

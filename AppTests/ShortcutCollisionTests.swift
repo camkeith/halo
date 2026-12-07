@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import HaloPlatform
 import HaloUI
 import Testing
@@ -31,6 +32,69 @@ import Testing
         #expect(shipping.contains(LibraryShortcuts.section(digit: 2)))
         #expect(!shipping.contains(LibraryShortcuts.section(digit: 3)))
         #expect(fixture.contains(LibraryShortcuts.section(digit: 3)))
+    }
+
+    /// The note editor's chords (add-notes-editor D11, D14, D16, D18) bind only with Notes, never a global hotkey.
+    @Test func noteChordsBindOnlyWithNotes() {
+        let shipping = Set(menuItems(registry: LibraryFixtures.shipping).compactMap(ShortcutCollisions.chord))
+        let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
+        let chords = [
+            NoteShortcuts.newNote, NoteShortcuts.today, NoteShortcuts.saveVersion, NoteShortcuts.matchStyle,
+            NoteShortcuts.find, NoteShortcuts.findAndReplace, NoteShortcuts.findNext, NoteShortcuts.findPrevious,
+            NoteShortcuts.useSelectionForFind, NoteShortcuts.bold, NoteShortcuts.italic, NoteShortcuts.strikethrough,
+            NoteShortcuts.highlight, NoteShortcuts.readingView, NoteShortcuts.bigger, NoteShortcuts.smaller,
+            NoteShortcuts.actualSize, NoteShortcuts.inspector,
+        ]
+        #expect(Set(chords).count == chords.count)
+        for chord in chords {
+            #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
+            #expect(!shipping.contains(chord), "\(chord) is bound without Notes")
+        }
+        let table = LibraryShortcuts.table(registry: LibraryFixtures.registry)
+        let globals = Set(table.filter { $0.status == .global }.map(\.chord))
+        let editorKeys = (1...4).map { KeyChord(String($0), [.control, .option]) } + [KeyChord("k", .command)]
+        for chord in chords + editorKeys {
+            #expect(!globals.contains(chord), "\(chord) is a Halo global hotkey")
+        }
+        // The inspector tabs and ⌘K's link hand-off are keys inside the editor, never menu items; ⌘K stays the
+        // palette's one menu item.
+        for chord in editorKeys.dropLast() {
+            #expect(table.contains { $0.chord == chord && $0.scope == .view && $0.status == .bound })
+            #expect(!fixture.contains(chord))
+        }
+        #expect(
+            menuItems(registry: LibraryFixtures.registry).filter {
+                ShortcutCollisions.chord($0) == KeyChord("k", .command)
+            }.count == 1)
+    }
+
+    /// With a note's text view first responder, ⌘← and ⌘→ move the caret (no menu item claims them) and ⌘+ and ⌘−
+    /// reach the text view's size actions (D5).
+    @Test func textViewKeepsItsLineAndSizeKeys() {
+        let view = HaloTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let name = "io.github.camkeith.halo.shortcut-tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        view.readingStyle = ReadingStyle(defaults: defaults)
+        for registry in [LibraryFixtures.shipping, LibraryFixtures.registry] {
+            let items = menuItems(registry: registry)
+            for chord in [KeyChord(KeyChord.leftArrow, .command), KeyChord(KeyChord.rightArrow, .command)] {
+                #expect(!items.contains { ShortcutCollisions.chord($0) == chord }, "a menu item claims \(chord)")
+            }
+        }
+        let items = menuItems(registry: LibraryFixtures.registry)
+        for (chord, action) in [
+            (NoteShortcuts.bigger, #selector(HaloTextView.makeTextLarger(_:))),
+            (NoteShortcuts.smaller, #selector(HaloTextView.makeTextSmaller(_:))),
+        ] {
+            let item = items.first { ShortcutCollisions.chord($0) == chord }
+            #expect(item?.action == action)
+            #expect(view.responds(to: action))
+            if let item { #expect(view.validateUserInterfaceItem(item)) }
+        }
+        let step = view.readingStyle?.step
+        #expect(view.tryToPerform(#selector(HaloTextView.makeTextLarger(_:)), with: nil))
+        #expect(view.readingStyle?.step == step.map { $0 + 1 })
     }
 
     @Test func globalRowsMatchDictationDefaults() {

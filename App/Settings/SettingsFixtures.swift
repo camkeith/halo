@@ -20,10 +20,13 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
-            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            notes: NotesSettingsViewState = notesState, alsoAddToToday: Bool = true
         ) -> NSWindow {
+            var dictationState = SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US"))
+            dictationState.alsoAddToToday = alsoAddToToday
             let dictation = DictationSettingsView(
-                state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
+                state: dictationState,
                 actions: DictationSettingsActions(),
                 recorder: { shortcut in
                     let action = ShortcutAction(rawValue: shortcut.rawValue) ?? .toggleDictation
@@ -35,6 +38,8 @@
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
+            let notes = NotesSettingsView(
+                state: notes, actions: NotesSettingsActions(), recorder: { AnyView(FixtureRecorder(text: nil)) })
             let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
@@ -43,6 +48,7 @@
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
+                .init(label: "Notes", symbol: "note.text", view: AnyView(notes)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
@@ -81,10 +87,11 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
-        static func modelsWindow() -> NSWindow { paneWindow(3) }
-        static func privacyWindow() -> NSWindow { paneWindow(4) }
-        static func advancedWindow() -> NSWindow { paneWindow(5) }
-        static func aboutWindow() -> NSWindow { paneWindow(6) }
+        static func notesWindow() -> NSWindow { paneWindow(3) }
+        static func modelsWindow() -> NSWindow { paneWindow(4) }
+        static func privacyWindow() -> NSWindow { paneWindow(5) }
+        static func advancedWindow() -> NSWindow { paneWindow(6) }
+        static func aboutWindow() -> NSWindow { paneWindow(7) }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -92,12 +99,12 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(4, privacy: state)
+            return paneWindow(5, privacy: state)
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(5, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(6, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
@@ -135,6 +142,14 @@
                             ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
                             required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
                     ]))
+        }
+
+        /// Notes with the default title format on 7 December 2026 and a daily template chosen (add-notes-editor D21).
+        static var notesState: NotesSettingsViewState {
+            NotesSettingsViewState(
+                dailyTitleFormat: "YYYY-MM-DD", dailyTitlePreview: "2026-12-07", dailyTemplateID: "daily",
+                templates: [.init(id: "daily", title: "Daily"), .init(id: "meeting", title: "Meeting")],
+                keepsFormatting: true)
         }
 
         static var privacyState: PrivacySettingsViewState {

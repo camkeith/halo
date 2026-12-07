@@ -251,16 +251,19 @@ import HaloUI
 
     /// The id of the block at `blockRange` in the note, adding ` ^id` when it has none (D9). Nil when that block
     /// cannot carry an id.
-    func ensureBlockID(noteID: String, blockRange: NSRange) async throws -> String? {
-        guard let note = try await store.noteRecord(id: noteID),
-            let result = BlockIDs.ensure(in: note.body, blockRange: blockRange)
-        else { return nil }
+    /// With `seed`, a new id is drawn from it, so it matches an id handed out before the write.
+    func ensureBlockID(noteID: String, blockRange: NSRange, seed: UInt64? = nil) async throws -> String? {
+        func ensure(_ body: String) -> BlockIDs.Result? {
+            if let seed { return BlockIDs.ensure(in: body, blockRange: blockRange, seed: seed) }
+            return BlockIDs.ensure(in: body, blockRange: blockRange)
+        }
+        guard let note = try await store.noteRecord(id: noteID), let result = ensure(note.body) else { return nil }
         guard result.change != nil else { return result.id }
         var id: String?
         try await write("Add Block Link", touching: [noteID]) { store, now in
-            guard let note = try await store.noteRecord(id: noteID),
-                let fresh = BlockIDs.ensure(in: note.body, blockRange: blockRange)
-            else { throw StoreError.invalidJournal }
+            guard let note = try await store.noteRecord(id: noteID), let fresh = ensure(note.body) else {
+                throw StoreError.invalidJournal
+            }
             id = fresh.id
             guard let change = fresh.change else { return nil }
             return try await store.commitNotes(

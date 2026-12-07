@@ -27,8 +27,12 @@ enum MainMenu {
 
         let mainMenu = NSMenu()
         // The File menu holds only note commands, so it exists only when Notes ship.
-        let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        let notes = registry.showsNoteActions
+        let fileMenu = notes ? [Self.fileMenu()] : []
+        let formatMenu = notes ? [Self.formatMenu()] : []
+        for submenu in [appMenu()] + fileMenu + [editMenu(notes: notes)] + formatMenu
+            + [viewMenu(registry: registry), windowMenu, helpMenu]
+        {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -53,19 +57,76 @@ enum MainMenu {
             ])
     }
 
-    private static func editMenu() -> NSMenu {
+    private static func editMenu(notes: Bool) -> NSMenu {
+        var items = [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+        ]
+        if notes {
+            // Plain text only, whatever Keep formatting when pasting says (add-notes-editor D11, D19).
+            items.append(
+                chordItem("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), NoteShortcuts.matchStyle)
+            )
+        }
+        items.append(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+        if notes {
+            items += [
+                .separator(),
+                item("Insert Template\u{2026}", #selector(MainWindowController.insertNoteTemplate(_:))),
+                item("Mark as My Own Writing", #selector(MainWindowController.markAsOwnWriting(_:))),
+            ]
+        }
+        items += notes ? [.separator(), findItem(), .separator()] : [.separator()]
+        items.append(
+            chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary))
+        return menu("Edit", items)
+    }
+
+    /// Edit › Find: the text view's own find bar, which never leaves the text view (add-notes-editor D11). Each item
+    /// sends `performTextFinderAction(_:)` with its action as the tag, so it is enabled only where a text view
+    /// answers.
+    private static func findItem() -> NSMenuItem {
+        let finds: [(String, KeyChord, NSTextFinder.Action)] = [
+            ("Find\u{2026}", NoteShortcuts.find, .showFindInterface),
+            ("Find and Replace\u{2026}", NoteShortcuts.findAndReplace, .showReplaceInterface),
+            ("Find Next", NoteShortcuts.findNext, .nextMatch),
+            ("Find Previous", NoteShortcuts.findPrevious, .previousMatch),
+            ("Use Selection for Find", NoteShortcuts.useSelectionForFind, .setSearchString),
+        ]
+        let holder = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+        holder.submenu = menu(
+            "Find",
+            finds.map { title, chord, action in
+                let item = chordItem(title, #selector(NSTextView.performTextFinderAction(_:)), chord)
+                item.tag = action.rawValue
+                return item
+            })
+        return holder
+    }
+
+    /// Format: Markdown around the selection or the word at the caret, as one Undo, only in an editable note
+    /// (add-notes-editor D11). Link… is ⌘K in the editor, where the palette otherwise takes ⌘K (D11, task 15.3).
+    private static func formatMenu() -> NSMenu {
         menu(
-            "Edit",
+            "Format",
             [
-                item("Undo", Selector(("undo:")), "z"),
-                item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+                chordItem("Bold", #selector(HaloTextView.formatBold(_:)), NoteShortcuts.bold),
+                chordItem("Italic", #selector(HaloTextView.formatItalic(_:)), NoteShortcuts.italic),
+                chordItem(
+                    "Strikethrough", #selector(HaloTextView.formatStrikethrough(_:)), NoteShortcuts.strikethrough),
+                chordItem("Highlight", #selector(HaloTextView.formatHighlight(_:)), NoteShortcuts.highlight),
+                item("Inline Code", #selector(HaloTextView.formatInlineCode(_:))),
                 .separator(),
-                item("Cut", #selector(NSText.cut(_:)), "x"),
-                item("Copy", #selector(NSText.copy(_:)), "c"),
-                item("Paste", #selector(NSText.paste(_:)), "v"),
-                item("Select All", #selector(NSText.selectAll(_:)), "a"),
+                item("Heading 1", #selector(HaloTextView.formatHeading1(_:))),
+                item("Heading 2", #selector(HaloTextView.formatHeading2(_:))),
+                item("Heading 3", #selector(HaloTextView.formatHeading3(_:))),
+                item("Checklist", #selector(HaloTextView.formatChecklist(_:))),
                 .separator(),
-                chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary),
+                item("Link\u{2026}", #selector(HaloTextView.formatLink(_:))),
             ])
     }
 
@@ -73,8 +134,17 @@ enum MainMenu {
         menu(
             "File",
             [
+                chordItem("New Note", #selector(AppDelegate.newNote(_:)), NoteShortcuts.newNote),
+                chordItem("Today", #selector(AppDelegate.openTodayNote(_:)), NoteShortcuts.today),
+                item("New Note from Template\u{2026}", #selector(AppDelegate.newNoteFromTemplate(_:))),
+                item("Templates\u{2026}", #selector(AppDelegate.showNoteTemplates(_:))),
+                .separator(),
                 chordItem("Open Quickly…", #selector(AppDelegate.openQuickly(_:)), LibraryShortcuts.openQuickly),
                 item("New Folder…", #selector(AppDelegate.newLibraryFolder(_:))),
+                .separator(),
+                chordItem(
+                    "Save Version\u{2026}", #selector(MainWindowController.saveNoteVersion(_:)),
+                    NoteShortcuts.saveVersion),
                 .separator(),
                 chordItem(
                     "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
@@ -99,6 +169,19 @@ enum MainMenu {
                 "as \(mode.title)", #selector(AppDelegate.showLibraryMode(_:)), LibraryShortcuts.viewMode(mode))
             item.representedObject = mode.rawValue
             items.append(item)
+        }
+        if registry.showsNoteActions {
+            // Answered by the note view and its text view; a later view can answer the size keys its own way (D5).
+            items += [
+                chordItem(
+                    "Reading View", #selector(MainWindowController.toggleReadingView(_:)), NoteShortcuts.readingView),
+                chordItem("Bigger", #selector(HaloTextView.makeTextLarger(_:)), NoteShortcuts.bigger),
+                chordItem("Smaller", #selector(HaloTextView.makeTextSmaller(_:)), NoteShortcuts.smaller),
+                chordItem("Actual Size", #selector(HaloTextView.makeTextStandardSize(_:)), NoteShortcuts.actualSize),
+                chordItem(
+                    "Show Inspector", #selector(MainWindowController.toggleNoteInspector(_:)), NoteShortcuts.inspector),
+                .separator(),
+            ]
         }
         items += [
             chordItem("Back", #selector(AppDelegate.libraryBack(_:)), LibraryShortcuts.back),

@@ -28,6 +28,8 @@ final class DictationWiring {
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
+    /// The recorded Open Today chord fired (add-notes-editor D16); the App opens today's note with Halo activated.
+    var openToday: @MainActor () -> Void = {}
     private let tap: KeyEventTap
     private let monitor: HealthMonitor
     private let chromium: ChromiumAccessibility
@@ -47,6 +49,16 @@ final class DictationWiring {
             mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain),
     ]
+
+    /// Routes a recorded shortcut: Open Today to the App (add-notes-editor D16), every other action to the dictation
+    /// controller.
+    static func shortcutHandler(
+        dictation: @escaping @MainActor (ShortcutAction) -> Void, openToday: @escaping @MainActor () -> Void
+    ) -> @MainActor (ShortcutAction) -> Void {
+        { action in
+            if action == .openToday { openToday() } else { dictation(action) }
+        }
+    }
 
     init(monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink) {
         self.monitor = monitor
@@ -95,7 +107,10 @@ final class DictationWiring {
                 history: history))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
+        shortcuts.install(
+            onPress: Self.shortcutHandler(
+                dictation: { [weak controller] action in controller?.shortcutPressed(action) },
+                openToday: { [weak self] in self?.openToday() }))
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
             wiring.hub.systemWillSleep()

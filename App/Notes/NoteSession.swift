@@ -15,6 +15,8 @@ import HaloUI
     let view: HaloTextView
     /// The title the next commit writes; a rename through the coordinator updates it on reload.
     private(set) var title: String?
+    /// Called after a save or a reload wrote new text to the store (the note view's history and links follow it).
+    var didSave: (@MainActor () -> Void)?
 
     private let store: LocalStore
     private let clock: any Clock<Duration>
@@ -127,6 +129,7 @@ import HaloUI
         // The reload is the stored text, so nothing is pending until the waiting keys replay.
         savedGeneration = editGeneration
         view.isBusy = false
+        didSave?()
     }
 
     // MARK: Commit
@@ -153,6 +156,7 @@ import HaloUI
             do {
                 try await store.commitNote(id: id, title: title, body: body, author: .owner, runs: runs, at: instant)
                 self?.saved(generation, body: body, runs: editorRuns)
+                self?.didSave?()
             } catch StoreError.invalidJournal where body == self?.savedBody {
                 // The same text and taint the store holds, written another way: nothing to save.
                 self?.saved(generation, body: body, runs: editorRuns)

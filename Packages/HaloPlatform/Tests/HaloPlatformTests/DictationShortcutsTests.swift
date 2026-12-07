@@ -27,6 +27,20 @@ struct DictationShortcutsTests {
                 == "Halo already uses this shortcut for Copy last transcript.")
     }
 
+    /// Open Today (add-notes-editor D16) is unset by default and refused on one of Halo's own global chords, and a
+    /// dictation action is refused on the chord Open Today holds.
+    @Test func openTodayIsCheckedAgainstHalosGlobalChords() {
+        #expect(DictationShortcuts.defaultChords[.openToday] == nil)
+        #expect(
+            DictationShortcuts.refusal(for: Self.controlCommandV, action: .openToday, others: others)
+                == "Halo already uses this shortcut for Paste last transcript.")
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.controlOptionD, action: .toggleDictation, others: [.openToday: Self.controlOptionD])
+                == "Halo already uses this shortcut for Open Today.")
+        #expect(DictationShortcuts.refusal(for: Self.controlOptionD, action: .openToday, others: others) == nil)
+    }
+
     @Test func defaultsAreTheGlobalChords() {
         let controlShiftSpace = SessionHotkey(
             keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
@@ -84,7 +98,9 @@ struct DictationShortcutsTests {
     }
 
     @Test func actionTitles() {
-        let titles = ["Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript"]
+        let titles = [
+            "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Open Today",
+        ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
     }
 }

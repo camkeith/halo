@@ -123,7 +123,7 @@ public final class NoteEditorScrollView: NSScrollView {
     // MARK: Scroll position
 
     /// The character offset at the top of the viewport, below the toolbar.
-    func topVisibleOffset(in view: HaloTextView) -> Int? {
+    public func topVisibleOffset(in view: HaloTextView) -> Int? {
         guard let layoutManager = view.textLayoutManager, let storage = view.textContentStorage else { return nil }
         let top = contentView.bounds.minY + contentInsets.top - view.textContainerOrigin.y
         layoutManager.ensureLayout(for: CGRect(x: 0, y: max(0, top), width: 1, height: contentView.bounds.height))
@@ -138,7 +138,7 @@ public final class NoteEditorScrollView: NSScrollView {
     }
 
     /// Scrolls so the paragraph holding `offset` starts at the top of the viewport.
-    func scroll(_ view: HaloTextView, toOffset offset: Int) {
+    public func scroll(_ view: HaloTextView, toOffset offset: Int) {
         guard let layoutManager = view.textLayoutManager, let storage = view.textContentStorage,
             let location = storage.location(storage.documentRange.location, offsetBy: offset),
             let range = NSTextRange(location: storage.documentRange.location, end: location)

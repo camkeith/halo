@@ -2,9 +2,10 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
-/// A Halo action the user can record a shortcut for (add-dictation D4).
+/// A Halo action the user can record a shortcut for (add-dictation D4). Open Today opens today's note from any app
+/// (add-notes-editor D16); the App handles it, not the dictation controller.
 public enum ShortcutAction: String, Sendable, CaseIterable {
-    case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript, openToday
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -13,6 +14,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .openToday: "Open Today"
         }
     }
 }
@@ -94,11 +96,11 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
+    /// Installs the always-on handlers for Toggle Dictation, Paste Last, Copy Last and Open Today, and
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
+        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .openToday] {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
@@ -176,6 +178,7 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .openToday: .openToday
         }
     }
 }
@@ -184,7 +187,8 @@ extension ShortcutAction {
     /// The one source of the default chords: the names' initials and `defaultChords`.
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
-        case .toggleDictation: nil
+        // Unset, so it cannot take a chord another app uses (add-notes-editor D16).
+        case .toggleDictation, .openToday: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -195,6 +199,7 @@ extension ShortcutAction {
 
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
+    fileprivate static let openToday = Self("openToday")
     fileprivate static let pauseDictation = Self(
         "pauseDictation", initial: ShortcutAction.pauseDictation.defaultShortcut)
     fileprivate static let pasteLastTranscript = Self(

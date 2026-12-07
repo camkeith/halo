@@ -8,22 +8,28 @@ enum LibraryOwnerViews {
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 
-    /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
-    /// view.
-    static func make(library: LibraryWindowModel, dictations: DictationsModel?)
-        -> @MainActor (LibraryItemRef) -> AnyView?
-    {
-        guard let dictations else { return { _ in nil } }
-        let actions = actions(library: library, dictations: dictations)
+    /// The live owners. Without a Dictations model (a test host, a snapshot run) the Dictations references keep the
+    /// built-in view; a note opens once `notes` has a context (the library opened, add-notes-editor D18).
+    static func make(
+        library: LibraryWindowModel, dictations: DictationsModel?,
+        notes: @escaping @MainActor () -> NoteViewContext? = { nil }
+    ) -> @MainActor (LibraryItemRef) -> AnyView? {
+        let dictationActions = dictations.map { model in Self.actions(library: library, dictations: model) }
         let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
         return { ref in
             switch ref {
             case .section(.dictations):
-                AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
+                guard let dictations, let dictationActions else { return nil }
+                return AnyView(
+                    DictationsSectionRoot(model: dictations, actions: dictationActions, focusSearch: focusSearch))
             case .item(.dictation, let id):
-                AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+                guard let dictations, let dictationActions else { return nil }
+                return AnyView(DictationItemRoot(model: dictations, id: id, actions: dictationActions))
+            case .item(.note, let id):
+                guard let context = notes() else { return nil }
+                return AnyView(NoteItemView(host: context.makeHost(noteID: id)).id(id))
             default:
-                nil
+                return nil
             }
         }
     }

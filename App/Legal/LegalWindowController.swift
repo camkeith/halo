@@ -2,23 +2,37 @@ import AppKit
 import HaloUI
 import SwiftUI
 
-/// The bundled Privacy Policy and Terms, one window each, opened from Settings, Help and onboarding. Off-Mac links
-/// go to the browser and the document says so.
+/// The bundled Privacy Policy and Terms, one window each, opened from Settings, Help and onboarding, and the bundled
+/// license texts About credits (add-notes-editor D21). Off-Mac links go to the browser and the document says so.
 @MainActor
 final class LegalWindowController {
     static let shared = LegalWindowController()
 
     enum Document: String {
         case privacy, terms
+        case swiftMarkdownLicense = "swift-markdown-license"
+        case cmarkGFMLicense = "cmark-gfm-license"
 
         var title: String {
             switch self {
             case .privacy: "Privacy Policy"
             case .terms: "Terms of Service"
+            case .swiftMarkdownLicense: "swift-markdown License"
+            case .cmarkGFMLicense: "cmark-gfm License"
             }
         }
 
         var resource: String { rawValue }
+
+        /// The document as Markdown: the Legal file itself, or a license's plain text under its title.
+        var markdown: String? {
+            switch self {
+            case .privacy, .terms:
+                return LegalBundle.markdown(resource)
+            case .swiftMarkdownLicense, .cmarkGFMLicense:
+                return LegalBundle.license(resource).map { "# \(title)\n\n\($0)" }
+            }
+        }
     }
 
     private var windows: [Document: NSWindow] = [:]
@@ -38,8 +52,7 @@ final class LegalWindowController {
 
     private func make(_ document: Document) -> NSWindow {
         let markdown =
-            LegalBundle.markdown(document.resource)
-            ?? "# \(document.title)\n\nThis document isn't in this copy of Halo."
+            document.markdown ?? "# \(document.title)\n\nThis document isn't in this copy of Halo."
         let parsed = LegalDocument.parse(markdown)
         let window = Self.window(
             title: document.title, document: parsed,
@@ -80,10 +93,19 @@ final class LegalWindowController {
 
 enum LegalBundle {
     static func markdown(_ name: String) -> String? {
+        text(name, extension: "md", folder: "Legal")
+    }
+
+    /// A license text from `App/Resources/Acknowledgements/`.
+    static func license(_ name: String) -> String? {
+        text(name, extension: "txt", folder: "Acknowledgements")
+    }
+
+    private static func text(_ name: String, extension ext: String, folder: String) -> String? {
         let candidates = [
-            Bundle.main.url(forResource: name, withExtension: "md", subdirectory: "Resources/Legal"),
-            Bundle.main.url(forResource: name, withExtension: "md", subdirectory: "Legal"),
-            Bundle.main.url(forResource: name, withExtension: "md"),
+            Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "Resources/\(folder)"),
+            Bundle.main.url(forResource: name, withExtension: ext, subdirectory: folder),
+            Bundle.main.url(forResource: name, withExtension: ext),
         ]
         for case let url? in candidates {
             if let text = try? String(contentsOf: url, encoding: .utf8) { return text }

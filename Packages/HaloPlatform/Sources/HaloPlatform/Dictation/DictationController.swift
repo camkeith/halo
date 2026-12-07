@@ -498,6 +498,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .openToday: break  // the App opens today's note (add-notes-editor D16)
         }
     }
 

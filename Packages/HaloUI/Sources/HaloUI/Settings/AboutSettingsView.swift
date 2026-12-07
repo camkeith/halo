@@ -7,11 +7,14 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         public var id: String
         public var name: String
         public var detail: String
+        /// The bundled license text Halo shows for this credit, by document id; nil when none is bundled.
+        public var license: String?
 
-        public init(id: String, name: String, detail: String) {
+        public init(id: String, name: String, detail: String, license: String? = nil) {
             self.id = id
             self.name = name
             self.detail = detail
+            self.license = license
         }
     }
 
@@ -30,6 +33,10 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "mlx", name: "mlx-swift", detail: "Apache License 2.0."),
         Credit(id: "huggingface", name: "swift-huggingface", detail: "Apache License 2.0."),
         Credit(id: "llama", name: "llama.cpp and ggml", detail: "MIT license. Included with Halo."),
+        Credit(
+            id: "swift-markdown", name: "swift-markdown", detail: "Apache License 2.0.",
+            license: "swift-markdown-license"),
+        Credit(id: "cmark-gfm", name: "cmark-gfm", detail: "BSD 2-Clause License.", license: "cmark-gfm-license"),
     ]
 
     public init(version: String, build: String, models: [Credit]) {
@@ -44,17 +51,21 @@ public struct AboutSettingsActions: Sendable {
     public var openTerms: @MainActor @Sendable () -> Void
     public var openSource: @MainActor @Sendable () -> Void
     public var openIssues: @MainActor @Sendable () -> Void
+    /// Shows a bundled license text inside Halo, by document id.
+    public var openLicense: @MainActor @Sendable (String) -> Void
 
     public init(
         openPolicy: @escaping @MainActor @Sendable () -> Void = {},
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openSource: @escaping @MainActor @Sendable () -> Void = {},
-        openIssues: @escaping @MainActor @Sendable () -> Void = {}
+        openIssues: @escaping @MainActor @Sendable () -> Void = {},
+        openLicense: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
         self.openPolicy = openPolicy
         self.openTerms = openTerms
         self.openSource = openSource
         self.openIssues = openIssues
+        self.openLicense = openLicense
     }
 }
 
@@ -67,6 +78,7 @@ public struct AboutSettingsView: View {
     public static let issuesTitle = "Open Halo issues"
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
+    public static let licenseTitle = "License"
 
     public init(state: AboutSettingsViewState, actions: AboutSettingsActions) {
         self.state = state
@@ -100,11 +112,19 @@ public struct AboutSettingsView: View {
             }
             Section {
                 ForEach(AboutSettingsViewState.software) { credit in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                        Text(credit.name)
-                            .haloTextStyle(HaloTokens.Typography.body)
-                            .foregroundStyle(HaloTokens.Color.ink.color)
-                        SettingsLine(text: credit.detail)
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                            Text(credit.name)
+                                .haloTextStyle(HaloTokens.Typography.body)
+                                .foregroundStyle(HaloTokens.Color.ink.color)
+                            SettingsLine(text: credit.detail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if let license = credit.license {
+                            // Opens the license text in a Halo window, never the browser.
+                            Button(Self.licenseTitle) { actions.openLicense(license) }
+                                .accessibilityLabel("\(credit.name) \(Self.licenseTitle)")
+                        }
                     }
                 }
             } header: {

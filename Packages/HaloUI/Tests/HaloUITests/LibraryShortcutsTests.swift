@@ -21,8 +21,9 @@ import Testing
             (KeyChord("g", [.control, .command]), "add-time-views"),
             (KeyChord(KeyChord.leftArrow, .command), "add-time-views"),
             (KeyChord(KeyChord.rightArrow, .command), "add-time-views"),
-            (KeyChord("+", .command), "add-time-views"),
-            (KeyChord("-", .command), "add-time-views"),
+            // The notes editor binds ⌘+ and ⌘−; time views answer them as Zoom through the responder chain.
+            (KeyChord("+", .command), "add-notes-editor"),
+            (KeyChord("-", .command), "add-notes-editor"),
             (KeyChord("t", [.control, .command]), "add-time-views"),
             (KeyChord("4", [.option, .command]), "add-meeting-notes"),
             (KeyChord("5", [.option, .command]), "add-graph-view"),
@@ -100,6 +101,6 @@ import Testing
 
     @Test func viewRowsAreNotMenuRows() {
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
-        #expect(view == ["↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(view == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
     }
 }

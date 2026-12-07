@@ -164,6 +164,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let cancelItem = NSMenuItem(title: "Cancel dictation", action: #selector(cancelDictation), keyEquivalent: "")
         let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
+        /// Today's note (add-notes-editor D16); shown once Notes ship.
+        let todayItem = NSMenuItem(title: "Open Today", action: #selector(openTodayNote), keyEquivalent: "")
         /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
@@ -177,6 +179,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openDiagnostics: () -> Void = {}
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
+        /// Opens today's note; nil hides Open Today (Notes do not ship, or the library is not open yet).
+        var openToday: (() -> Void)? {
+            didSet { todayItem.isHidden = openToday == nil }
+        }
         private var onboardingComplete = true
         private var content = Content()
 
@@ -198,13 +204,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             cancelItem.setAccessibilityLabel(cancelItem.title)
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
-            for item in [leadItem, recoveredItem] + dictationItems + [openItem, diagnosticsItem]
+            todayItem.isHidden = true
+            for item in [leadItem, recoveredItem] + dictationItems + [openItem, todayItem, diagnosticsItem]
             where item.action != nil {
                 item.target = self
             }
             for item in [leadItem, recoveredItem] + dictationItems { menu.addItem(item) }
             menu.addItem(.separator())
-            for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
+            for item in [openItem, todayItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
             menu.addItem(
                 NSMenuItem(title: "Quit Halo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -253,6 +260,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch menuItem {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem: actions != nil
+            case todayItem: openToday != nil
             default: true
             }
         }
@@ -273,6 +281,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func insertNow() { actions?.insertNow() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func openMain() { openWindow() }
+        @objc private func openTodayNote() { openToday?() }
         @objc private func openRecoveredDictations() {
             if let id = content.recoveredID { openRecovered(id) }
         }

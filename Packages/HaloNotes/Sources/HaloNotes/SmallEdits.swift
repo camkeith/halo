@@ -52,6 +52,13 @@ public enum BlockIDs {
         return ensure(in: text, blockRange: blockRange, existing: existing, using: &generator)
     }
 
+    /// The same, drawing a new id from `seed`: a caller that hands out the id before its write (a block link chosen
+    /// in completion) gets the same id when the write runs over the same text.
+    public static func ensure(in text: String, blockRange: NSRange, seed: UInt64) -> Result? {
+        var generator = SplitMix64(seed: seed)
+        return ensure(in: text, blockRange: blockRange, using: &generator)
+    }
+
     /// The end of a list item's first paragraph: its first line and the lines that
     /// continue it, up to a blank line or a nested list item.
     static func firstParagraphEnd(_ units: [UInt16], item: NSRange) -> Int {

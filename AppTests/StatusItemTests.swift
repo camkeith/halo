@@ -281,6 +281,24 @@ import Testing
         }
     }
 
+    /// Open Today shows once Notes ship and the library is open, and opens today's note (add-notes-editor D16).
+    @Test func openTodayFollowsItsAction() {
+        let menu = StatusItemController.Menu()
+        #expect(menu.todayItem.isHidden)
+        #expect(!menu.validateMenuItem(menu.todayItem))
+        #expect(menu.menu.items.contains(menu.todayItem))
+
+        let count = CallCount()
+        menu.openToday = { count.value += 1 }
+        #expect(!menu.todayItem.isHidden)
+        #expect(menu.validateMenuItem(menu.todayItem))
+        #expect(menu.todayItem.title == "Open Today")
+        if let action = menu.todayItem.action { _ = menu.perform(action) }
+        #expect(count.value == 1)
+        let open = menu.menu.index(of: menu.openItem)
+        #expect(menu.menu.index(of: menu.todayItem) == open + 1)
+    }
+
     @Test func recoveredDictationsIsHiddenByDefault() {
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
         #expect(menu.recoveredItem.isHidden)

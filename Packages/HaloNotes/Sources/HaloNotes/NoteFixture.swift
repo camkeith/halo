@@ -98,7 +98,7 @@ public enum NoteFixture {
 }
 
 /// SplitMix64, a small deterministic generator (Steele, Lea and Flood, 2014).
-struct SplitMix64 {
+struct SplitMix64: RandomNumberGenerator {
     private var state: UInt64
 
     init(seed: UInt64) { state = seed }
