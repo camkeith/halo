@@ -275,6 +275,27 @@ struct DictationControllerTests {
         #expect(rig.speech.log.contains("prewarm de"))
     }
 
+    @Test func `injected preferredEngine reaches beginSession`() async {
+        final class Choice { var engine: SpeechEngineID? = .parakeetV2 }
+        let choice = Choice()
+        let rig = DictationRig(preferredEngine: { choice.engine })
+        rig.settings.speechPin = .ultra
+        let log = SignalLog(rig.controller.signals())
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.speech.requests.count == 1 })
+        #expect(rig.speech.requests.first?.preferredEngine == .parakeetV2)
+        #expect(rig.speech.prewarmEngines.first == .some(.parakeetV2))
+        #expect(await eventually { log.settled.count == 1 })
+        rig.advance(.seconds(2))
+        choice.engine = nil
+        await dictate(rig)
+        #expect(await eventually { rig.speech.requests.count == 2 })
+        #expect(rig.speech.requests.last?.preferredEngine == nil)
+        // The rig's seams are unowned: let the session settle before the rig goes away.
+        #expect(await eventually { log.settled.count == 2 })
+    }
+
     @Test func suspendedIgnoresKeysAndRegistersNothing() async {
         let log = SignalLog(controller.signals())
         controller.startListening()

@@ -232,6 +232,7 @@ final class FakeSpeech: Sendable {
     private struct State {
         var log: [String] = []
         var requests: [SpeechSessionRequest] = []
+        var prewarmEngines: [SpeechEngineID?] = []
         var texts: [Int: String] = [:]
         var defaultText = "hello there"
         var beginError: SpeechServiceError?
@@ -245,6 +246,8 @@ final class FakeSpeech: Sendable {
 
     var log: [String] { state.withLock { $0.log } }
     var requests: [SpeechSessionRequest] { state.withLock { $0.requests } }
+    /// The preferred engine each prewarm asked for.
+    var prewarmEngines: [SpeechEngineID?] { state.withLock { $0.prewarmEngines } }
 
     func setText(_ text: String, forSession number: Int) { state.withLock { $0.texts[number] = text } }
     func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
@@ -277,7 +280,12 @@ final class FakeSpeech: Sendable {
 
     var transcriber: DictationTranscriber {
         DictationTranscriber(
-            prewarm: { language, _ in self.record("prewarm \(language.rawValue)") },
+            prewarm: { language, preferred in
+                self.state.withLock { state in
+                    state.log.append("prewarm \(language.rawValue)")
+                    state.prewarmEngines.append(preferred)
+                }
+            },
             begin: { request in
                 await withCheckedContinuation { continuation in
                     let held = self.state.withLock { state -> Bool in
@@ -469,7 +477,10 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
+    init(
+        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
+        preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil
+    ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
@@ -510,7 +521,8 @@ final class DictationRig {
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
                 timebase: timebase,
-                history: history))
+                history: history,
+                preferredEngine: preferredEngine))
     }
 
     isolated deinit {

@@ -127,6 +127,9 @@ public struct InputEnvironment: Sendable, Equatable {
         public var timebase: MachTimebase
         /// The hand-off to dictation history (add-dictation-history D3).
         public var history: DictationHistorySink
+        /// The engine prewarm and each session ask for: the stored pin, or the app's route-around past a model that
+        /// failed its self-test (add-model-self-test D9).
+        public var preferredEngine: @MainActor () -> SpeechEngineID?
 
         public init(
             source: any KeyEventSource,
@@ -150,7 +153,8 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer: Announcer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
-            history: DictationHistorySink = .none
+            history: DictationHistorySink = .none,
+            preferredEngine: (@MainActor () -> SpeechEngineID?)? = nil
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -174,6 +178,7 @@ public struct InputEnvironment: Sendable, Equatable {
             self.clock = clock
             self.timebase = timebase
             self.history = history
+            self.preferredEngine = preferredEngine ?? { settings.speechPin }
         }
     }
 
@@ -325,6 +330,7 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
     @ObservationIgnored private let history: DictationHistorySink
+    @ObservationIgnored private let preferredEngine: @MainActor () -> SpeechEngineID?
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -380,6 +386,7 @@ public struct InputEnvironment: Sendable, Equatable {
         clock = dependencies.clock
         timebase = dependencies.timebase
         history = dependencies.history
+        preferredEngine = dependencies.preferredEngine
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -598,7 +605,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .startCapture: startCapture()
         case .prewarm:
             let language = settings.language
-            let preferred = settings.speechPin
+            let preferred = preferredEngine()
             Task { [transcriber] in await transcriber.prewarm(language, preferred) }
         case .beginSession(let number, let mode): beginSession(number, mode: mode)
         case .pauseCapture(let number):
@@ -814,7 +821,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func forward(_ session: Session, chunks: AsyncStream<[Float]>) -> Task<Bool, Never> {
         let predecessor = serviceTail
         let request = SpeechSessionRequest(
-            sessionID: session.id, language: session.language, preferredEngine: settings.speechPin)
+            sessionID: session.id, language: session.language, preferredEngine: preferredEngine())
         return Task { [weak self, transcriber] in
             await predecessor?.value
             guard !Task.isCancelled else { return false }
