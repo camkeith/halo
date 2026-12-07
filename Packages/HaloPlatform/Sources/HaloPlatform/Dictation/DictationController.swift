@@ -944,7 +944,8 @@ public struct InputEnvironment: Sendable, Equatable {
                     transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
                 // A model request can take the deadline and its grace, so the target is read again after it. When
                 // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
-                // it, and push-to-talk cleans again for the new app without the old element's caret context.
+                // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
+                // rebuilt in the same window is the same target and is not cleaned twice.
                 if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
                     let app = frontmost() ?? start?.app
                 {
@@ -952,7 +953,7 @@ public struct InputEnvironment: Sendable, Equatable {
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                     if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
                         now = fresh
-                        if session.mode == .pushToTalk {
+                        if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
                             cleaned = await clean(
                                 transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
                         }
@@ -1084,6 +1085,16 @@ public struct InputEnvironment: Sendable, Equatable {
         switch start.appClass {
         case .web, .chromium: return start.element?.window != now.element?.window
         case .native, .terminal, .other: return start.element?.token != now.element?.token
+        }
+    }
+
+    /// Whether the target moved during a model request: another app, or (by D7's rule) another window for web and
+    /// Chromium, whose leaf elements are rebuilt in place, and another element elsewhere.
+    static func targetMoved(from before: InsertionTarget, to fresh: InsertionTarget) -> Bool {
+        guard before.app.pid == fresh.app.pid else { return true }
+        switch before.appClass {
+        case .web, .chromium: return before.element?.window != fresh.element?.window
+        case .native, .terminal, .other: return before.element?.token != fresh.element?.token
         }
     }
 

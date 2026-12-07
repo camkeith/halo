@@ -73,6 +73,7 @@
             ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
+            ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
             ("settings-general", { S.generalWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),

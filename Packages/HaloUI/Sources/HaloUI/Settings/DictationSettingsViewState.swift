@@ -545,15 +545,23 @@ public struct CleanupRowsState: Sendable, Equatable {
     /// not downloaded, because it applies once it is.
     public var listsEnabled: Bool { enabled && language == "en" }
 
+    /// "Keep my wording in" decides the route only while cleanup is on, so its rows and buttons dim with the toggles.
+    public var appsEnabled: Bool { enabled }
+
+    /// Restore Defaults has an effect only on a customized list, and only while cleanup is on.
+    public var restoreDefaultsEnabled: Bool { appsEnabled && isCustomized }
+
     // MARK: Profile
 
-    /// S1-mini's real readiness, from the store first and then the service.
+    /// S1-mini's real readiness, from the store first and then the service; a ready model says it is off while
+    /// cleanup is off.
     public var profileLine: String {
         switch model {
         case .missing: "Not downloaded. Cleanup uses rules until it is."
         case .downloading(let percent): "Downloading, \(percent)%. Cleanup uses rules until it is ready."
         case .verifying: "Checking the download."
         case .failed: "The download did not pass its check. Cleanup uses rules."
+        case .ready where !enabled: "Off. Turn on Clean up dictation to use it."
         case .ready:
             switch service {
             case .starting: "Starting on this Mac."

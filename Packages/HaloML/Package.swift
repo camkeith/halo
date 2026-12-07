@@ -39,7 +39,6 @@ let package = Package(
                 .product(name: "HaloCore", package: "HaloCore"),
                 .product(name: "HaloCleanupEval", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
-                .product(name: "CLlama", package: "LlamaCPU"),
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),

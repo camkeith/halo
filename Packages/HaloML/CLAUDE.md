@@ -10,7 +10,7 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 - Products and targets:
   - `HaloLLMEngine` depends on product `MLX`.
   - `HaloSpeechEngine` depends on products `HaloCore`, `FluidAudio` and `CLlama`.
-  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore`, `HaloCleanupEval` (the cleanup harness types, tests only), `FluidAudio` and `CLlama`. `HaloLLMEngineTests` depends on `HaloLLMEngine` only (no MLX load in those tests).
+  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore`, `HaloCleanupEval` (the cleanup harness types, tests only) and `FluidAudio`. `HaloLLMEngineTests` depends on `HaloLLMEngine` only (no MLX load in those tests).
 - Resolved pins are committed in `Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. `Packages/*/Package.resolved` is gitignored.
 - FluidAudio 0.18.5 also exports a top-level `ModelRegistry`: a file that imports both modules writes `HaloCore.ModelRegistry`.
 

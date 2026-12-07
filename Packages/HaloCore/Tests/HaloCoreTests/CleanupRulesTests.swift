@@ -146,12 +146,24 @@ import Testing
     }
 
     @Test func punctuatedTranscripts() {
-        #expect(rules("Um, so we ship it, uh, Friday.") == "So we ship it, Friday.")
+        #expect(rules("Um, so we ship it, uh, Friday.") == "So we ship it Friday.")
         #expect(rules("We ship it, um.") == "We ship it.")
         #expect(rules("I was, I was thinking.") == "I was thinking.")
         #expect(rules("The the launch moved.") == "The launch moved.")
         #expect(rules("I know that that works") == "I know that that works")
         #expect(rules("We are done. We are done.") == "We are done. We are done.")
+    }
+
+    @Test func commaWrappedFillersLeaveNoOrphanComma() {
+        #expect(rules("I was, um, thinking we could, uh, ship it.") == "I was thinking we could ship it.")
+        #expect(
+            rules("Um, so I think we should, uh, move the review to Thursday.")
+                == "So I think we should move the review to Thursday.")
+        #expect(rules("we should, uh move") == "we should move")
+        #expect(rules("we should, uh, um, move") == "we should move")
+        #expect(rules("Lo hice, este, ayer.", .es) == "Lo hice ayer.")
+        #expect(rules("So, uh, let's go.") == "So, let's go.")
+        #expect(rules("Done. Well, um, next.") == "Done. Well, next.")
     }
 
     @Test func repeatsNeverTouchDigits() {

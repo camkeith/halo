@@ -123,9 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
                 let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
-                HaloLog.speech.notice(
-                    "speech status \(engines.joined(separator: " "), privacy: .public) apple=\(apple, privacy: .public)"
-                )
+                let line = "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
+                HaloLog.speech.notice("speech status \(line, privacy: .public)")
             } catch {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
@@ -475,7 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator: ResourceCoordinator, speech: SpeechServiceClient, wasReady: Bool? = nil
     ) {
         let id = ModelRegistry.s1MiniQ4KM.id
-        let ready = if case .ready = coordinator.readiness[id] { true } else { false }
+        let ready = Self.isReady(coordinator.readiness[id])
         withObservationTracking {
             _ = coordinator.readiness[id]
         } onChange: { [weak self, weak coordinator] in
@@ -484,12 +483,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.observeCleanupModel(coordinator: coordinator, speech: speech, wasReady: ready)
             }
         }
-        guard ready, wasReady == false else { return }
+        guard Self.cleanupModelBecameReady(wasReady: wasReady, isReady: ready) else { return }
         Task {
             guard let status = try? await speech.prepare() else { return }
             speechStatus = status
             updateDictationStatus()
         }
+    }
+
+    static func isReady(_ readiness: ModelReadiness?) -> Bool {
+        if case .ready = readiness { true } else { false }
+    }
+
+    /// Only a change to ready after the first observation asks the service to prepare; a model already ready at
+    /// launch (`wasReady` nil) and a ready that stays ready do not.
+    static func cleanupModelBecameReady(wasReady: Bool?, isReady: Bool) -> Bool {
+        isReady && wasReady == false
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service

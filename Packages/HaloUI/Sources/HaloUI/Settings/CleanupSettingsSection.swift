@@ -61,13 +61,17 @@ struct CleanupSettingsSection: View {
         .id(S.sectionID)
         Section {
             ForEach(state.apps) { app in
-                AppRow(app: app, icon: appIcon(app.iconKey), remove: actions.removeRulesOnlyApp)
+                AppRow(
+                    app: app, icon: appIcon(app.iconKey), enabled: state.appsEnabled,
+                    remove: actions.removeRulesOnlyApp)
             }
+            .disabled(!state.appsEnabled)
             // Push buttons: a borderless button in a grouped form draws in a secondary color that reads as disabled.
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Button(S.addAppTitle, action: actions.addRulesOnlyApp)
+                    .disabled(!state.appsEnabled)
                 Button(S.restoreDefaultsTitle, action: actions.restoreRulesOnlyDefaults)
-                    .disabled(!state.isCustomized)
+                    .disabled(!state.restoreDefaultsEnabled)
                 Spacer(minLength: 0)
             }
         } header: {
@@ -85,10 +89,12 @@ struct CleanupSettingsSection: View {
     }
 }
 
-/// One app in "Keep my wording in": its icon and name, then "Always" for a terminal or its own remove button.
+/// One app in "Keep my wording in": its icon and name, then "Always" for a terminal or its own remove button; dimmed
+/// while cleanup is off.
 private struct AppRow: View {
     let app: CleanupRowsState.App
     let icon: Image
+    let enabled: Bool
     let remove: @MainActor @Sendable (String) -> Void
 
     var body: some View {
@@ -97,12 +103,14 @@ private struct AppRow: View {
                 .resizable()
                 .frame(width: 20, height: 20)
                 .accessibilityHidden(true)
-            Text(app.name)
+                .opacity(enabled ? 1 : 0.5)
+            // Dimmed like the Cleanup toggles' titles while cleanup is off.
+            (enabled ? Text(app.name) : Text(app.name).foregroundStyle(HaloTokens.Color.ink3.color))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if app.isFixed {
                 Text(CleanupRowsState.fixedCaption)
                     .haloTextStyle(HaloTokens.Typography.callout)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .foregroundStyle((enabled ? HaloTokens.Color.ink2 : HaloTokens.Color.ink3).color)
             } else {
                 Button {
                     remove(app.id)

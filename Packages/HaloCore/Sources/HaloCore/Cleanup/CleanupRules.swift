@@ -228,11 +228,20 @@ public enum CleanupRules {
                 continue
             }
             let ending = token.trail.filter { ".!?".contains($0) }
-            if !ending.isEmpty, index > 0, !tokens[index - 1].isBreak {
-                tokens[index - 1].endSentence(with: String(ending))
+            if index > 0, !tokens[index - 1].isBreak {
+                if !ending.isEmpty {
+                    tokens[index - 1].endSentence(with: String(ending))
+                } else if tokens[index - 1].text.last == ",", !startsSentence(tokens, at: index - 1) {
+                    // "I was, um, thinking" reads "I was thinking"; an opening "So, uh, let's go" keeps its comma.
+                    tokens[index - 1].endSentence(with: "", dropClauseMark: true)
+                }
             }
             remove(&tokens, index..<index + 1)
         }
+    }
+
+    private static func startsSentence(_ tokens: [CleanupToken], at index: Int) -> Bool {
+        index == 0 || tokens[index - 1].isBreak || tokens[index - 1].endsSentence
     }
 
     private static func removeRepeats(_ tokens: inout [CleanupToken], rules: CleanupLanguageRules) {

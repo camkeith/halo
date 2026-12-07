@@ -238,7 +238,8 @@ final class LlamaCleanupHost: CleanupRunner, @unchecked Sendable {
     }
 
     func generate(_ request: CleanupModelRequest, arrival: ContinuousClock.Instant) async -> CleanupModelReply {
-        let milliseconds = max(0, request.deadlineMilliseconds)
+        // Bounded to a minute, so a large value from XPC cannot overflow the nanosecond arithmetic.
+        let milliseconds = min(max(0, request.deadlineMilliseconds), 60_000)
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(milliseconds) * 1_000_000
         return await thread.run {
             let (text, failure) = self.run(request, deadline: deadline)

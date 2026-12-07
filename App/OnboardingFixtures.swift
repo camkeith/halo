@@ -367,6 +367,14 @@
                 speechAnswered: true, checkedAt: checkedAt)
         }
 
+        /// Everything ready except S1-mini, which is verified on disk but the speech service could not load
+        /// (add-dictation-cleanup D10): the state Settings' "AI cleanup could not start" row sends the user to.
+        static var diagnosticsCleanupFailed: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.speech?.cleanup = .failed(description: "load")
+            return inputs
+        }
+
         /// Microphone denied, typing off, Fn off, the Globe key on its default, S1-mini failed and Ultra loading.
         static var diagnosticsAttention: DiagnosticsInputs {
             DiagnosticsInputs(

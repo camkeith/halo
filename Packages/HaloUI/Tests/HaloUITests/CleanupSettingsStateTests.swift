@@ -64,9 +64,23 @@ import Testing
     }
 
     @Test func controlsDisabledWhileOff() {
-        let off = state { $0.enabled = false }
+        let off = state {
+            $0.enabled = false
+            $0.isCustomized = true
+        }
         #expect(!off.controlsEnabled)
         #expect(!off.listsEnabled)
+        // The rules-only list is never consulted while cleanup is off (review finding 5, second round).
+        #expect(!off.appsEnabled)
+        #expect(!off.restoreDefaultsEnabled)
+        #expect(off.profileLine == "Off. Turn on Clean up dictation to use it.")
+        #expect(off.statusRows.isEmpty)
+    }
+
+    @Test func appsAndRestoreDefaultsWhileOn() {
+        #expect(state().appsEnabled)
+        #expect(!state().restoreDefaultsEnabled)
+        #expect(state { $0.isCustomized = true }.restoreDefaultsEnabled)
     }
 
     /// Style applies on the rules route in every language, so only Format lists is off for German (review
@@ -178,6 +192,11 @@ import Testing
                     $0.lowPower = true
                 }
                 texts.append(each.profileLine)
+                let off = state {
+                    $0.model = model
+                    $0.enabled = false
+                }
+                texts.append(off.profileLine)
                 texts += each.statusRows.map(\.text)
             }
         }

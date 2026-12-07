@@ -653,6 +653,40 @@ struct DictationControllerTests {
         #expect(controller.lastTranscript == nil)
     }
 
+    @Test func aFillerOnlyDictationKeepsThePreviousForPasteLast() async {
+        rig.speech.setDefaultText("hello there")
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        rig.advance(.seconds(2))
+        #expect(await rig.waitForIdle())
+        rig.speech.setDefaultText("um uh")
+        await dictate()
+        #expect(await rig.waitFor { $0 == .failed(.nothingHeard) })
+        #expect(controller.lastTranscript?.rawText == "hello there")
+        let before = rig.world.snapshot.value.value
+        let last = controller.lastTranscript?.text ?? ""
+        #expect(!last.isEmpty)
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == before + last })
+    }
+
+    /// A web leaf rebuilt in the same window while the model request runs is the same target: one model request,
+    /// and the words are inserted (review finding 2, second round).
+    @Test func aWebLeafReplacedDuringCleanupAsksTheModelOnce() async {
+        rig.ax.setFocus(focus(.web, token: 5, window: 9), pid: DictationRig.notes.pid)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.ax.setFocus(focus(.web, token: 6, window: 9), pid: DictationRig.notes.pid)
+        #expect(await passTheCleanupDeadline())
+        #expect(rig.cleanup.calls == 1)
+        #expect(controller.lastOutcome.map { if case .inserted = $0 { true } else { false } } == true)
+        #expect(rig.world.snapshot.value.value.hasSuffix("hello there"))
+    }
+
     @Test func aCancelledSessionKeepsTheCleanedText() async {
         let log = SignalLog(controller.signals())
         rig.speech.setDefaultText("um hello there")

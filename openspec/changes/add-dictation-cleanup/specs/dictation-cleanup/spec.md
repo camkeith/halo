@@ -55,6 +55,10 @@ The rule pass SHALL remove only the language's filled pauses, immediate repeats 
 - **WHEN** the rule pass gets "um so I was I was thinking we should uh ship it"
 - **THEN** it returns "so I was thinking we should ship it" (the first letter is the casing pass's decision)
 
+#### Scenario: Comma-wrapped fillers leave no orphan comma
+- **WHEN** the rule pass gets the punctuated transcript "I was, um, thinking we could, uh, ship it."
+- **THEN** it returns "I was thinking we could ship it.", while a sentence's opening word keeps its comma ("So, uh, let's go." returns "So, let's go.")
+
 #### Scenario: Portuguese "um" is a word
 - **WHEN** the rule pass gets the Portuguese "comprei um livro"
 - **THEN** it returns the words unchanged
@@ -222,7 +226,7 @@ On the model route Halo SHALL give the service a deadline of 250 ms on every Mac
 - **THEN** Halo inserts the rule pass output within the deadline plus 50 ms and logs reason `deadline` or `serviceUnavailable`
 
 ### Requirement: Target read again after a model request
-After a model request Halo SHALL read the insertion target again. When the focus moved during cleanup, a toggle or hands-free dictation SHALL follow the focus-change rule, and a push-to-talk dictation SHALL be cleaned again for the new target without the caret context.
+After a model request Halo SHALL read the insertion target again. The focus moved when the app changed or, by the focus-change rule, the window changed for web and Chromium apps (whose leaf elements are rebuilt in place) or the element changed elsewhere. When the focus moved during cleanup, a toggle or hands-free dictation SHALL follow the focus-change rule, and a push-to-talk dictation SHALL be cleaned again for the new target without the caret context.
 
 #### Scenario: Focus moves during cleanup
 - **WHEN** a toggle dictation started in Notes, and the user switches to Mail while its model request runs
@@ -231,6 +235,10 @@ After a model request Halo SHALL read the insertion target again. When the focus
 #### Scenario: Focus moves to a terminal during cleanup
 - **WHEN** a push-to-talk dictation of "first line new line second line" was released in Notes, and the user switches to Terminal while its model request runs
 - **THEN** Halo cleans the words again for Terminal and inserts them with no newline
+
+#### Scenario: A web leaf rebuilt during cleanup
+- **WHEN** a push-to-talk dictation was released in a browser field, and the page replaces the field's element in the same window while the model request runs
+- **THEN** Halo sends no second cleanup request and inserts the words
 
 ### Requirement: Cleanup latency budget
 On the M4 Max with an optimized build, the model route SHALL take at most 150 ms p50 and 250 ms p95 for dictations of 25 words or fewer, and end of speech to inserted text SHALL stay at most 300 ms p50 and 500 ms p95.
