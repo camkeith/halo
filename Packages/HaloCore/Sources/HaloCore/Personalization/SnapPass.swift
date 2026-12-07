@@ -79,6 +79,13 @@ public enum SnapPass {
         return resolve(found, in: text)
     }
 
+    /// The distinct written words of `text` whose common-word answers snap can ask for (spelled letter runs are never
+    /// common, so they are left out). The app looks these up before snap 1 (add-personalization D5).
+    public static func lookupWords(_ text: String) -> Set<String> {
+        Set(
+            SnapTokenizer.tokens(text, mergingLetters: true).filter { !$0.isLetterRun }.map { String(text[$0.base]) })
+    }
+
     /// A fuzzy score: `max(ortho, 0.9 * phon)`, where `ortho` is the Levenshtein ratio of the folds and `phon` the
     /// Jaro-Winkler similarity of their Metaphone keys, counted only when `ortho >= 0.5`.
     public static func fuzzyScore(_ spanFold: String, _ termFold: String) -> Double {

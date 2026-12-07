@@ -175,4 +175,9 @@ import Testing
         let result = SnapPass.apply("anything at all", glossary: .empty, commonWords: CommonWords())
         #expect(result == SnapResult(text: "anything at all", replacements: []))
     }
+
+    @Test func lookupWordsAreTheDistinctWrittenWords() {
+        let words = SnapPass.lookupWords("Shivon's notes, T R P C and pgvector; Shivon again")
+        #expect(words == ["Shivon", "notes", "and", "pgvector", "again"])
+    }
 }
