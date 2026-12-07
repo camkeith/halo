@@ -105,46 +105,65 @@ extension LocalStore {
         let cursor = before.map { (StoreTime.string(from: $0.createdAt), $0.id) }
         return try await exclusive {
             try await self.read { db in
-                var sql = """
-                    SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
-                      ai_edit_undone,
-                      (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
-                      substr(
-                        CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END,
-                        1, 200) AS preview,
-                      (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw,
-                      EXISTS (
-                        SELECT 1 FROM recording
-                        WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
-                      ) AS has_audio
-                    FROM dictation
-                    WHERE state != 'recording'
-                    """
-                var arguments: StatementArguments = []
-                if let cursor {
-                    sql += " AND (created_at, id) < (?, ?)"
-                    arguments += [cursor.0, cursor.1]
-                }
-                sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
-                arguments += [limit]
-                return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
-                    let stamp: String = row["created_at"]
-                    guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
-                    let state: String = row["state"]
-                    let outcome: String? = row["outcome"]
-                    let recovered: Int = row["recovered"]
-                    let equal: Int = row["shown_equals_raw"]
-                    let audio: Int = row["has_audio"]
-                    let differs: Int = row["cleaned_differs"]
-                    let undone: Int = row["ai_edit_undone"]
-                    return DictationSummary(
-                        id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
-                        audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
-                        outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
-                        shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
-                        hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
-                }
+                try Self.summaries(db, cursor: cursor, id: nil, limit: limit)
             }
+        }
+    }
+
+    /// One dictation's list row, or nil when it does not exist or is still recording.
+    public func dictationSummary(id: String) async throws -> DictationSummary? {
+        try await exclusive {
+            try await self.read { db in
+                try Self.summaries(db, cursor: nil, id: id, limit: 1).first
+            }
+        }
+    }
+
+    private static func summaries(
+        _ db: Database, cursor: (String, String)?, id: String?, limit: Int
+    ) throws -> [DictationSummary] {
+        var sql = """
+            SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
+              ai_edit_undone,
+              (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
+              substr(
+                CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END,
+                1, 200) AS preview,
+              (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw,
+              EXISTS (
+                SELECT 1 FROM recording
+                WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
+              ) AS has_audio
+            FROM dictation
+            WHERE state != 'recording'
+            """
+        var arguments: StatementArguments = []
+        if let cursor {
+            sql += " AND (created_at, id) < (?, ?)"
+            arguments += [cursor.0, cursor.1]
+        }
+        if let id {
+            sql += " AND id = ?"
+            arguments += [id]
+        }
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        arguments += [limit]
+        return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
+            let stamp: String = row["created_at"]
+            guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+            let state: String = row["state"]
+            let outcome: String? = row["outcome"]
+            let recovered: Int = row["recovered"]
+            let equal: Int = row["shown_equals_raw"]
+            let audio: Int = row["has_audio"]
+            let differs: Int = row["cleaned_differs"]
+            let undone: Int = row["ai_edit_undone"]
+            return DictationSummary(
+                id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
+                audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
+                outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
+                shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
+                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
         }
     }
 
@@ -227,7 +246,8 @@ extension LocalStore {
 
     // MARK: Retention
 
-    /// Recomputes every settled dictation's windows from its `created_at`, then runs the sweep. A nil `keepSeconds`
+    /// Recomputes every settled dictation's windows from its `created_at`, then runs the sweep. Only rows whose window
+    /// changes are written, so an unchanged setting does not re-index every dictation's text. A nil `keepSeconds`
     /// keeps dictations forever. `audioSeconds` is the audio window of transcribed dictations (nil keeps audio with
     /// the dictation); with `untilTranscribed` their audio is deleted now instead. Untranscribed audio always stays
     /// with its dictation so it can still be transcribed. A `recording` dictation is never touched.
@@ -239,26 +259,31 @@ extension LocalStore {
         let stamp = StoreTime.string(from: instant)
         try await exclusive {
             try await self.write { db in
+                let keepWindow = """
+                    CASE WHEN ? IS NULL THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END
+                    """
                 try db.execute(
                     sql: """
-                        UPDATE dictation SET expires_at = CASE
-                          WHEN ? IS NULL THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END
-                        WHERE state != 'recording'
+                        UPDATE dictation SET expires_at = \(keepWindow)
+                        WHERE state != 'recording' AND expires_at IS NOT (\(keepWindow))
                         """,
-                    arguments: [keep, StoreTime.forever, keep])
+                    arguments: [keep, StoreTime.forever, keep, keep, StoreTime.forever, keep])
+                let audioWindow = """
+                    (SELECT CASE
+                      WHEN d.state != 'done' THEN NULL
+                      WHEN ? THEN ?
+                      WHEN ? IS NULL THEN NULL
+                      ELSE strftime('%Y-%m-%dT%H:%M:%SZ', d.created_at, ?) END
+                    FROM dictation d WHERE d.id = recording.subject_id)
+                    """
                 try db.execute(
                     sql: """
-                        UPDATE recording SET audio_expires_at = (
-                          SELECT CASE
-                            WHEN d.state != 'done' THEN NULL
-                            WHEN ? THEN ?
-                            WHEN ? IS NULL THEN NULL
-                            ELSE strftime('%Y-%m-%dT%H:%M:%SZ', d.created_at, ?) END
-                          FROM dictation d WHERE d.id = recording.subject_id)
+                        UPDATE recording SET audio_expires_at = \(audioWindow)
                         WHERE subject_kind = 'dictation'
                           AND subject_id IN (SELECT id FROM dictation WHERE state != 'recording')
+                          AND audio_expires_at IS NOT \(audioWindow)
                         """,
-                    arguments: [untilTranscribed, stamp, audio, audio])
+                    arguments: [untilTranscribed, stamp, audio, audio, untilTranscribed, stamp, audio, audio])
             }
             try await self.retainNow(at: instant)
         }
@@ -266,11 +291,16 @@ extension LocalStore {
 
     // MARK: Updates
 
-    /// Stores a transcription of an untranscribed or recovered dictation and marks it `done`. A recovered one
-    /// settles as `recovered`.
-    public func setDictationText(id: String, fields: DictationTextFields) async throws {
-        try await exclusive {
-            try await self.write { db in
+    /// Stores the first transcription of an `untranscribed` dictation (recovered or not) and marks it `done`; a
+    /// recovered one settles as `recovered`. False, with nothing written, when the dictation is no longer
+    /// untranscribed (another pass stored its text first). The audio window starts now that the dictation has text:
+    /// `audioExpiresAt` (nil keeps the audio with the dictation), and audio already past it is shredded at once, so
+    /// "Until transcribed" audio does not outlive the transcription.
+    @discardableResult
+    public func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+        let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
+        return try await exclusive {
+            let stored = try await self.write { db -> Bool in
                 try db.execute(
                     sql: """
                         UPDATE dictation SET
@@ -278,11 +308,19 @@ extension LocalStore {
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
                           decode_ms = ?, state = 'done',
                           outcome = CASE WHEN recovered = 1 THEN 'recovered' ELSE outcome END
-                        WHERE id = ? AND state != 'recording'
+                        WHERE id = ? AND state = 'untranscribed'
                         """,
                     arguments: Self.textArguments(fields) + [id])
-                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                guard db.changesCount > 0 else { return false }
+                try db.execute(
+                    sql:
+                        "UPDATE recording SET audio_expires_at = ? WHERE subject_kind = 'dictation' AND subject_id = ?",
+                    arguments: [audioExpires, id])
+                return true
             }
+            let now = Date()
+            if stored, let audioExpiresAt, audioExpiresAt <= now { try await self.retainNow(at: now) }
+            return stored
         }
     }
 
@@ -608,63 +646,71 @@ extension LocalStore {
         var recovered = 0
         var empty = 0
         for item in interrupted {
-            guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
-                let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
-            else {
-                try await deleteDictationNow(id: item.dictationID)
-                empty += 1
-                continue
-            }
-            let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
+            // One journal's file error leaves it for the next launch; it never stops the library from opening.
             do {
-                var fileKey = try unwrap(wrapped, audioKey: audioKey)
-                defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-                frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+                if try await recoverJournal(item, audioKey: audioKey) { recovered += 1 } else { empty += 1 }
             } catch {
-                frames = nil
+                let reason = (error as? StoreError).map { String(describing: $0) } ?? "other"
+                HaloLog.store.notice("history recovery failed reason=\(reason, privacy: .public)")
             }
-            guard let frames, !frames.corrupt else {
-                try await write { db in
-                    try db.execute(
-                        sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1 WHERE id = ?",
-                        arguments: [item.dictationID])
-                }
-                recovered += 1
-                continue
-            }
-            if frames.samples.isEmpty {
-                try await deleteDictationNow(id: item.dictationID)
-                empty += 1
-                continue
-            }
-            try truncate(url, to: frames.validLength)
-            let finished = "Audio/\(recordingID).haloaudio"
-            let destination = try fileURL(finished)
-            // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
-            if path != finished {
-                do {
-                    try fileManager.moveItem(at: url, to: destination)
-                } catch {
-                    throw StoreError.fileSystem
-                }
-            }
-            try protect(destination, complete: Self.canApplyClassA, excludeBackup: false)
-            try setMode(0o600, at: destination)
-            let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
-            let milliseconds = Self.milliseconds(frames.samples.count)
-            let bytes = frames.validLength
-            let dictationID = item.dictationID
-            try await durableWrite { db in
-                try db.execute(
-                    sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
-                    arguments: [frameCount, bytes, finished, recordingID])
-                try db.execute(
-                    sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1, audio_ms = ? WHERE id = ?",
-                    arguments: [milliseconds, dictationID])
-            }
-            recovered += 1
         }
         return DictationRecoveryCounts(recovered: recovered, empty: empty)
+    }
+
+    /// Recovers one interrupted journal: true when it was kept as a recovered dictation, false when it was deleted.
+    private func recoverJournal(_ item: InterruptedJournal, audioKey: Data) async throws -> Bool {
+        guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
+            let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
+        else {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
+        do {
+            var fileKey = try unwrap(wrapped, audioKey: audioKey)
+            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+        } catch {
+            frames = nil
+        }
+        guard let frames, !frames.corrupt else {
+            try await write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1 WHERE id = ?",
+                    arguments: [item.dictationID])
+            }
+            return true
+        }
+        if frames.samples.isEmpty {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        try truncate(url, to: frames.validLength)
+        let finished = "Audio/\(recordingID).haloaudio"
+        let destination = try fileURL(finished)
+        // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
+        if path != finished {
+            do {
+                try fileManager.moveItem(at: url, to: destination)
+            } catch {
+                throw StoreError.fileSystem
+            }
+        }
+        try protect(destination, complete: Self.canApplyClassA, excludeBackup: false)
+        try setMode(0o600, at: destination)
+        let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
+        let milliseconds = Self.milliseconds(frames.samples.count)
+        let bytes = frames.validLength
+        let dictationID = item.dictationID
+        try await durableWrite { db in
+            try db.execute(
+                sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
+                arguments: [frameCount, bytes, finished, recordingID])
+            try db.execute(
+                sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1, audio_ms = ? WHERE id = ?",
+                arguments: [milliseconds, dictationID])
+        }
+        return true
     }
 
     private func truncate(_ url: URL, to length: Int) throws {

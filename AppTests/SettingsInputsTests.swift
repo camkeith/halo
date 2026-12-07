@@ -258,7 +258,7 @@ import Testing
 
     // MARK: Reset Settings
 
-    @Test func resetSettingsRestoresTheHistoryDefaults() {
+    @Test func resetSettingsRestoresTheHistoryDefaults() async {
         let name = "halo.settings.reset.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: name) }
         let defaults = UserDefaults(suiteName: name)!
@@ -269,7 +269,12 @@ import Testing
         history.audio = .sevenDays
         history.showFineness = false
         alwaysOn.audioRetention = .sevenDays
-        AppDelegate.resetSettings(dictation: dictation, alwaysOn: alwaysOn, history: history)
+        // No dictation is older than 30 days, so nothing is asked.
+        let counts = FakeHistoryCounts()
+        let model = HistorySettingsModel(settings: history)
+        model.store = counts
+        await AppDelegate.resetSettings(dictation: dictation, alwaysOn: alwaysOn, history: model)
+        #expect(model.state.confirmation == nil)
         #expect(history.keep == .thirtyDays)
         #expect(history.audio == .sameAsDictations)
         #expect(history.showFineness)
@@ -278,6 +283,39 @@ import Testing
         #expect(stored.keep == .thirtyDays)
         #expect(stored.audio == .sameAsDictations)
         #expect(stored.showFineness)
+    }
+
+    /// D5: a reset from Forever that would delete older dictations states how many and asks; Cancel keeps Forever.
+    @Test func resetFromForeverAsksBeforeDeleting() async {
+        let history = temporaryHistorySettings()
+        history.keep = .forever
+        history.audio = .sevenDays
+        history.showFineness = false
+        let counts = FakeHistoryCounts(dictations: 4)
+        let model = HistorySettingsModel(settings: history)
+        model.store = counts
+        await model.reset()
+        #expect(model.state.confirmation == PrivacySettingsViewState.shortenDictations(count: 4, window: "30 days"))
+        #expect(history.keep == .forever)
+        #expect(history.showFineness)
+        model.cancel()
+        #expect(history.keep == .forever)
+        #expect(history.audio == .sevenDays)
+        await model.reset()
+        model.confirm()
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sameAsDictations)
+    }
+
+    /// From Don't keep, a reset turns history back on at once; nothing existing is deleted.
+    @Test func resetFromDontKeepTurnsHistoryOn() async {
+        let history = temporaryHistorySettings()
+        history.keep = .off
+        let model = HistorySettingsModel(settings: history)
+        model.store = FakeHistoryCounts()
+        await model.reset()
+        #expect(model.state.confirmation == nil)
+        #expect(history.keep == .thirtyDays)
     }
 
     // MARK: Dictation history (add-dictation-history D5, D6)

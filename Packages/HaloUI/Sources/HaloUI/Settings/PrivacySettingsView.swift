@@ -68,7 +68,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later."
     public static let resetSettingsTitle = "Reset Settings"
     public static let resetSettingsConfirm =
-        "Reset dictation and the speech engine choice to their defaults? Downloaded models stay."
+        "Reset dictation, dictation history and the speech engine choice to their defaults? Downloaded models "
+        + "stay, and Halo asks before deleting any dictation."
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
 

@@ -112,6 +112,33 @@ import Testing
         #expect(await Self.retry(FakeSpeech()).retryOptions(language: .en, current: .ultra).isEmpty)
     }
 
+    /// `prepare()` restarts missing and failed model loads, so a settled status is asked for once, not per list load.
+    @Test func aSettledStatusIsAskedForOnce() async {
+        let asked = Mutex(0)
+        let loading = Mutex(true)
+        let retry = DictationRetry(
+            speech: FakeSpeech().transcriber,
+            status: {
+                asked.withLock { $0 += 1 }
+                return SpeechServiceStatus(
+                    engines: [.ultra: loading.withLock { $0 } ? .loading : .ready], appleLanguages: [.en])
+            })
+        _ = await retry.retryOptions(language: .en, current: .ultra)
+        _ = await retry.retryOptions(language: .en, current: .ultra)
+        #expect(asked.withLock { $0 } == 2)
+        #expect(await retry.engineMayArrive())
+        loading.withLock { $0 = false }
+        _ = await retry.retryOptions(language: .en, current: .ultra)
+        _ = await retry.retryOptions(language: .en, current: .ultra)
+        #expect(await retry.automaticEngine(for: .en) == .ultra)
+        #expect(asked.withLock { $0 } == 3)
+        #expect(!(await retry.engineMayArrive()))
+        // The app's own answer replaces the cache without asking.
+        await retry.noteStatus(SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []))
+        #expect(await retry.automaticEngine(for: .en) == nil)
+        #expect(asked.withLock { $0 } == 3)
+    }
+
     @Test func aFallbackToAnotherEngineIsNotARetry() async {
         let speech = FakeSpeech()
         let retry = DictationRetry(

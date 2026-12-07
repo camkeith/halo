@@ -22,21 +22,41 @@ import Testing
         var replaced: [(UUID, String)] = []
     }
 
+    final class CaptureFlag {
+        var on = true
+    }
+
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-dictations-tests-\(UUID().uuidString)"))
     let last = LastTranscriptLink()
 
-    func makeModel(_ store: LocalStore, speech: DictationTranscriber) async -> DictationsModel {
+    func makeModel(
+        _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
+        history: DictationHistory? = nil, player: DictationPlayer? = nil,
+        isCapturing: @escaping @MainActor () -> Bool = { false }
+    ) async -> DictationsModel {
         let last = last
         let model = DictationsModel(
             retry: DictationRetry(speech: speech, status: { Self.status }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
+            history: history,
             pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
-            settings: temporaryHistorySettings(),
+            settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                clock: { Self.clock }))
+                isCapturing: isCapturing, clock: { Self.clock }))
         await model.attach(store)
         return model
+    }
+
+    /// An interrupted-style dictation with one second of audio and no text yet.
+    func untranscribed(_ store: LocalStore, at createdAt: Date = Self.now) async throws -> String {
+        let id = UUID()
+        try await store.beginDictationJournal(
+            id: id, createdAt: createdAt, language: "en", mode: "pushToTalk",
+            appName: "Notes", bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+        try await store.appendJournal(id: id, samples: historySamples(16_000))
+        try await store.markUntranscribed(id: id)
+        return DictationHistory.key(id)
     }
 
     /// A finished dictation with one second of audio, `minutesAgo` before `now`.
@@ -193,6 +213,106 @@ import Testing
         #expect(model.state.detail?.shownText == "violet harbor")
     }
 
+    /// D9: Undo puts the retry's inverse on the redo stack, so Redo works and a second Undo is not a toggle.
+    @Test func undoAndRedoARetry() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([.success("violet harbor")]).transcriber)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.retry(id: id, engine: "appleSpeech")
+        #expect(model.state.detail?.shownText == "violet harbor")
+
+        undo.undo()
+        #expect(undo.canRedo)
+        #expect(undo.redoActionName == "Retry")
+        #expect(!undo.canUndo)
+        #expect(await eventually { model.state.detail?.shownText == "zebra quartz" })
+        #expect(try await fixture.store.dictation(id: id)?.rawText == "zebra quartz")
+
+        undo.redo()
+        #expect(undo.canUndo)
+        #expect(!undo.canRedo)
+        #expect(await eventually { model.state.detail?.shownText == "violet harbor" })
+        #expect(try await fixture.store.dictation(id: id)?.rawText == "violet harbor")
+    }
+
+    /// D4: launch recovery's pass shows the Writing motion and offers no Transcribe, Retry or Delete meanwhile.
+    @Test func aRecoveryPassShowsProgress() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await untranscribed(fixture.store)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, history: history)
+        model.start()
+        #expect(model.state.detail?.transcribe == "Transcribe")
+        var shown = false
+        for _ in 0..<200 where !shown {
+            await history.post(.transcribing(id: id))
+            try await Task.sleep(for: .milliseconds(10))
+            shown = model.state.detail?.progress != nil
+        }
+        #expect(model.state.detail?.progress == "Transcribing")
+        #expect(model.state.detail?.transcribe == nil)
+        #expect(model.state.detail?.delete == false)
+        #expect(model.state.sections.first?.rows.first?.transcribing == true)
+        // The user's Transcribe is refused while recovery works on the item.
+        await model.transcribe(id: id)
+        #expect(try await fixture.store.dictation(id: id)?.state == .untranscribed)
+        await history.post(.changed(id: id))
+        #expect(await eventually { model.state.detail?.progress == nil })
+        #expect(model.state.detail?.transcribe == "Transcribe")
+    }
+
+    /// "Until transcribed": a dictation transcribed from Dictations loses its audio as soon as its text lands.
+    @Test func transcribeUnderUntilTranscribedShredsTheAudio() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let settings = temporaryHistorySettings()
+        settings.audio = .untilTranscribed
+        // The window is measured against the wall clock, so this dictation began a minute ago, not at the fixed `now`.
+        let id = try await untranscribed(fixture.store, at: Date().addingTimeInterval(-60))
+        #expect(fixture.audioFiles().count == 1)
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success("violet harbor")]).transcriber, settings: settings)
+        await model.transcribe(id: id)
+        let record = try #require(try await fixture.store.dictation(id: id))
+        #expect(record.rawText == "violet harbor")
+        #expect(!record.hasAudio)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    /// D8: replay never starts into a live recording, nor after the selection moved while the audio was read.
+    @Test func playIsDroppedWhenCapturingOrTheSelectionMoved() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "newer words", minutesAgo: 5))
+        let output = DictationPlayerTests.FakeOutput()
+        let player = DictationPlayer(output: output, clock: TestClock())
+        let capturing = CaptureFlag()
+        let gated = GatedReads(fixture.store)
+        let model = await makeModel(
+            gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on })
+        #expect(model.state.selection == newer)
+        await model.play(id: newer)
+        #expect(player.loadedID == nil)
+
+        capturing.on = false
+        await gated.close()
+        let play = Task { await model.play(id: newer) }
+        #expect(await eventually { gated.waiting })
+        await model.select(id: older)
+        await gated.open()
+        await play.value
+        #expect(player.loadedID == nil)
+        #expect(!output.calls.contains("play"))
+
+        await model.play(id: older)
+        #expect(player.loadedID == older)
+    }
+
     @Test func chordFollowsTheGlobeKey() {
         #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
         #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
@@ -203,6 +323,53 @@ import Testing
         #expect(DictationsModel.ftsQuery("don't stop") == "\"don't\"* \"stop\"*")
         #expect(DictationsModel.ftsQuery("a\"b") == "\"a\"\"b\"*")
     }
+}
+
+/// The library with `readSamples` held while closed, so a test can act while a play reads its audio.
+final class GatedReads: DictationsStore {
+    let store: LocalStore
+    private let gate = RetryGate()
+    private let state = Mutex((closed: false, waiting: false))
+
+    init(_ store: LocalStore) {
+        self.store = store
+    }
+
+    var waiting: Bool { state.withLock { $0.waiting } }
+
+    func close() async { state.withLock { $0.closed = true } }
+
+    func open() async {
+        state.withLock { $0.closed = false }
+        await gate.open()
+    }
+
+    func readSamples(recordingID: String) async throws -> [Float] {
+        if state.withLock({ $0.closed }) {
+            state.withLock { $0.waiting = true }
+            await gate.wait()
+        }
+        return try await store.readSamples(recordingID: recordingID)
+    }
+
+    func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
+        try await store.dictationSummaries(before: before, limit: limit)
+    }
+    func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
+    func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
+    func searchDictations(query: String) async throws -> [String] { try await store.searchDictations(query: query) }
+    func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+        try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
+    }
+    func retryDictation(id: String, fields: DictationTextFields) async throws {
+        try await store.retryDictation(id: id, fields: fields)
+    }
+    func restorePreviousTranscript(id: String) async throws -> Bool {
+        try await store.restorePreviousTranscript(id: id)
+    }
+    func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
+    func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
+    func deleteAllDictations() async throws { try await store.deleteAllDictations() }
 }
 
 /// Holds callers until opened.

@@ -61,6 +61,10 @@ final class MainWindowController {
             DictationsContentColumn(model: model)
         } detail: {
             DictationsDetailColumn(model: model)
+        } whole: {
+            let state = model.state
+            return state.emptyKind.fillsSection
+                ? AnyView(DictationsEmptyStateView(kind: state.emptyKind, actions: model.actions)) : nil
         }
     }
 

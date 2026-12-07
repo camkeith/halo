@@ -3,17 +3,21 @@ import SwiftUI
 
 /// The Dictations section's columns, hosted by the main window (add-dictation-history D10, R6): the list as the
 /// content column and the detail as the detail column of one three-column `NavigationSplitView`, so the divider
-/// between them is the system's.
+/// between them is the system's. When `whole` returns a view (there is no list to show: no dictations, history off,
+/// or the library locked) the section is that one view beside the sidebar instead, so no column stands empty.
 public struct DictationsColumns {
     let content: @MainActor () -> AnyView
     let detail: @MainActor () -> AnyView
+    let whole: @MainActor () -> AnyView?
 
     public init<Content: View, Detail: View>(
         @ViewBuilder content: @escaping @MainActor () -> Content,
-        @ViewBuilder detail: @escaping @MainActor () -> Detail
+        @ViewBuilder detail: @escaping @MainActor () -> Detail,
+        whole: @escaping @MainActor () -> AnyView? = { nil }
     ) {
         self.content = { AnyView(content()) }
         self.detail = { AnyView(detail()) }
+        self.whole = whole
     }
 }
 
@@ -47,7 +51,14 @@ public struct MainWindowView: View {
     public var body: some View {
         let current = section.wrappedValue ?? .home
         Group {
-            if current == .dictations, let dictations {
+            if current == .dictations, let whole = dictations?.whole() {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    whole
+                        .navigationTitle(LibrarySection.dictations.title)
+                }
+            } else if current == .dictations, let dictations {
                 NavigationSplitView {
                     sidebar
                 } content: {

@@ -21,7 +21,8 @@ public struct AdvancedSettingsView: View {
     public static let finenessLine = "Shows \"96% your words, 4% cleaned up\" under each dictation."
     public static let resetTitle = "Reset All Settings"
     public static let resetConfirm =
-        "Reset dictation and the speech engine choice to their defaults? Downloaded models stay."
+        "Reset dictation, dictation history and the speech engine choice to their defaults? Downloaded models "
+        + "stay, and Halo asks before deleting any dictation."
 
     private let state: AdvancedSettingsViewState
     private let actions: AdvancedSettingsActions

@@ -343,14 +343,14 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     case noMatches(String)
     case loading
 
-    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics }
+    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics, clearSearch }
 
     public var title: String? {
         switch self {
         case .empty: "No dictations yet"
         case .historyOff: "History is off"
         case .libraryLocked: "The library is locked."
-        case .noMatches(let query): "No matches for '\(query)' in dictations."
+        case .noMatches: "No matches"
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -366,7 +366,8 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .libraryLocked:
             return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
-        case .none, .noMatches, .loading: return nil
+        case .noMatches(let query): return "No matches for '\(query)' in dictations."
+        case .none, .loading: return nil
         }
     }
 
@@ -374,7 +375,8 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch self {
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
         case .libraryLocked: .openDiagnostics
-        case .none, .noMatches, .loading: nil
+        case .noMatches: .clearSearch
+        case .none, .loading: nil
         }
     }
 
@@ -382,6 +384,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch action {
         case .openPrivacySettings: "Open Privacy Settings"
         case .openDiagnostics: "Open Diagnostics"
+        case .clearSearch: "Clear Search"
         case nil: nil
         }
     }
@@ -393,11 +396,28 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         default: false
         }
     }
+
+    /// True when the search field can act: over rows, or while a query matches none of them.
+    public var showsSearch: Bool {
+        switch self {
+        case .none, .historyOffWithRecovered, .noMatches: true
+        default: false
+        }
+    }
+
+    /// True when there is no list to show at all (no dictations, history off, or the library locked): the state
+    /// takes the whole content area instead of a narrow list column beside an empty detail.
+    public var fillsSection: Bool {
+        switch self {
+        case .empty, .historyOff, .libraryLocked: true
+        default: false
+        }
+    }
 }
 
 /// Every fixed string of the section, in one place (D5, D9, D10).
 public enum DictationsCopy {
-    public static let historyOffLine = "History is off. Recovered dictations are kept for 24 hours."
+    public static let historyOffLine = "History is off. These dictations are kept for 24 hours."
     public static let untranscribed = "Not transcribed yet. The audio is safe."
     public static let audioUnreadable = "Audio can't be read."
     public static let transcribing = "Transcribing"
@@ -625,7 +645,7 @@ public struct DictationsViewState: Equatable, Sendable {
             outcomeLine: DictationsCopy.outcomeLine(input.outcome, recovered: input.recovered),
             shownText: done ? input.shownText : "", hallmark: hallmark, finenessLine: fineness?.line,
             finenessPopover: popover,
-            finenessAccessibilityValue: fineness.map { "\($0.line), \($0.popover)" }, play: play, retry: retry,
+            finenessAccessibilityValue: fineness.map(\.popover), play: play, retry: retry,
             transcribe: transcribe, copy: done && !input.shownText.isEmpty, delete: !running, undoAIEdit: undo,
             restorePrevious: restore, progress: running ? DictationsCopy.transcribing : nil, failureLine: failure,
             notices: notices)
@@ -748,8 +768,9 @@ public struct DictationsActions: Sendable {
 }
 
 /// The keyboard map (D10): ↑ and ↓ move, Return and ⌘C copy, Space plays or pauses, Delete asks first, ⌘F searches.
-/// Space and Return act only while the list or the detail controls have focus; in the reading text, Space pages and
-/// ⌘C copies the text view's own selection, as `NSTextView` does.
+/// These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
+/// (Return on the fineness line opens its popover); in the reading text, Space pages and ⌘C copies the text view's
+/// own selection, as `NSTextView` does.
 public enum DictationsKeyCommand: Equatable, Sendable {
     case selectPrevious, selectNext, copy, playPause, confirmDelete, search
 
@@ -758,7 +779,7 @@ public enum DictationsKeyCommand: Equatable, Sendable {
     }
 
     public enum Focus: Equatable, Sendable {
-        case list, detailControls, readingText, searchField
+        case list, readingText, searchField
     }
 
     public static func action(for key: Key, focus: Focus) -> DictationsKeyCommand? {
@@ -772,12 +793,6 @@ public enum DictationsKeyCommand: Equatable, Sendable {
             case .space: return .playPause
             case .delete: return .confirmDelete
             case .commandF: return .search
-            }
-        case .detailControls:
-            switch key {
-            case .commandC: return .copy
-            case .space: return .playPause
-            default: return nil
             }
         case .readingText, .searchField:
             return nil

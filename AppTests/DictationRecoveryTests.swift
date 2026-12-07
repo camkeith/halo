@@ -42,7 +42,8 @@ import Testing
                 SpeechServiceStatus(
                     engines: [.ultra: readiness.ready.withLock { $0 } ? .ready : .loading], appleLanguages: [])
             })
-        return DictationRecovery(store: store, retry: retry, history: history, clock: clock)
+        return DictationRecovery(
+            store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock)
     }
 
     /// The changes posted so far, read up to a sentinel posted now.
@@ -91,9 +92,11 @@ import Testing
         }
         #expect(speech.state.withLock { $0.samples } == [historySamples(16_000), historySamples(16_000, offset: 1)])
         #expect(try await store.recoveredDictationIDs().isEmpty)
+        // Each pass is announced, so Dictations shows the Writing motion and offers no Transcribe meanwhile.
         #expect(
             await drained(changes, history) == [
-                .changed(id: ids[0]), .changed(id: ids[1]), .recoveredNotice(count: 2, newestID: ids[1]),
+                .transcribing(id: ids[0]), .changed(id: ids[0]), .transcribing(id: ids[1]), .changed(id: ids[1]),
+                .recoveredNotice(count: 2, newestID: ids[1]),
             ])
         // Recovery stores text only: it never writes the pasteboard (the inserter and Copy do), and it has no
         // controller, so `LastTranscript` cannot change.
@@ -120,7 +123,49 @@ import Testing
         #expect(try await store.dictation(id: ids[1])?.state == .done)
         #expect(try await store.recoveredDictationIDs() == [ids[0]])
         #expect(
-            await drained(changes, history) == [.changed(id: ids[1]), .recoveredNotice(count: 1, newestID: ids[1])])
+            await drained(changes, history) == [
+                .transcribing(id: ids[0]), .changed(id: ids[0]), .transcribing(id: ids[1]), .changed(id: ids[1]),
+                .recoveredNotice(count: 1, newestID: ids[1]),
+            ])
+    }
+
+    @Test func anItemTranscribedMeanwhileIsLeftAlone() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        // The user's Transcribe stored text first.
+        #expect(
+            try await store.setDictationText(
+                id: ids[0],
+                fields: DictationTextFields(
+                    rawText: "user words", engine: "parakeetUltra", language: "en", audioMilliseconds: nil,
+                    decodeMilliseconds: 10),
+                audioExpiresAt: nil))
+        let speech = ScriptedSpeech([.success("late words")])
+        readiness.ready.withLock { $0 = true }
+        await makeRecovery(
+            store, speech: speech, history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        ).run()
+        #expect(speech.begins == 0)
+        #expect(try await store.dictation(id: ids[0])?.rawText == "user words")
+    }
+
+    @Test func aLanguageWithNoEngineComingDoesNotHoldTheBatch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let speech = ScriptedSpeech([])
+        let retry = DictationRetry(
+            speech: speech.transcriber,
+            status: { SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []) })
+        let recovery = DictationRecovery(
+            store: store, retry: retry,
+            history: DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {}),
+            settings: temporaryHistorySettings(), clock: clock)
+        await recovery.run()
+        #expect(speech.begins == 0)
+        #expect(clock.sleepers == 0)
+        #expect(try await store.dictation(id: ids[0])?.state == .untranscribed)
     }
 
     @Test func nothingRecoveredPostsNoNotice() async throws {

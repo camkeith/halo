@@ -8,7 +8,8 @@ import Testing
 /// clock, no real wake and no store.
 @MainActor @Suite struct HistoryRetentionTests {
     @MainActor final class Applied {
-        var windows: [HistoryRetention.Windows] = []
+        /// Each sweep's recomputed windows; nil for a sweep alone.
+        var windows: [HistoryRetention.Windows?] = []
     }
 
     let clock = TestClock()
@@ -65,6 +66,8 @@ import Testing
         #expect(await eventually { applied.windows.count == 1 && clock.sleepers == 1 })
         clock.advance(by: HistoryRetention.interval)
         #expect(await eventually { applied.windows.count == 2 })
+        // The hour only sweeps: the windows did not change, so no row is rewritten.
+        #expect(applied.windows.last == .some(nil))
         #expect(await eventually { clock.sleepers == 1 })
         await settle()
         #expect(applied.windows.count == 2)
@@ -77,6 +80,7 @@ import Testing
         #expect(await eventually { applied.windows.count == 1 })
         center.post(name: NSWorkspace.didWakeNotification, object: nil)
         #expect(await eventually { applied.windows.count == 2 })
+        #expect(applied.windows.last == .some(nil))
         await settle()
         #expect(applied.windows.count == 2)
         retention.stop()

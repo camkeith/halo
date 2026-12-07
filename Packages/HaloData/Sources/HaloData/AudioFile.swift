@@ -100,56 +100,68 @@ enum AudioFile {
         frameOverhead + samples * MemoryLayout<Float>.size
     }
 
-    /// Reads every complete frame of a file that may end mid-write. A short frame header, a short payload or a
-    /// failed tag on the last frame is a torn tail: reading stops before it and `tornTail` is true. A failed tag
-    /// or a bad frame header with more data after it is corruption: reading stops and `corrupt` is true.
-    /// `validLength` is the header plus the frames returned.
+    /// Reads every complete frame of a file that may end mid-write. Reading stops at the first frame whose header,
+    /// length or tag fails. That is a torn tail (`tornTail`) unless a later frame authenticates where the journal
+    /// would have written it, which is corruption (`corrupt`). The journal forces only every 10th frame to the disk,
+    /// so after a power loss the tail can be several zero-filled or stale frames long. Every frame before the last
+    /// holds a full second, so frame `k` after the failed one starts `k` full frames later. `validLength` is the
+    /// header plus the frames returned.
     static func readCompleteFrames(from url: URL, fileKey: SymmetricKey) throws -> (
         samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool
     ) {
         let file = try Data(contentsOf: url)
         let (uuid, noncePrefix) = try parseHeader(file)
-        let maxFrame = frameLength(samples: samplesPerFrame)
         var offset = headerLength
         var samples: [Float] = []
         var expected: UInt32 = 0
+        func open(at offset: Int, index: UInt32) -> (plain: Data, end: Int)? {
+            openFrame(file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey)
+        }
         while offset < file.count {
-            let remaining = file.count - offset
-            guard remaining >= 12 else { return (samples, offset, true, false) }
-            let index = readUInt32(file, at: offset)
-            let plainCount = Int(readUInt32(file, at: offset + 4))
-            let cipherCount = Int(readUInt32(file, at: offset + 8))
-            let fieldsValid =
-                index == expected && plainCount > 0 && plainCount.isMultiple(of: 4)
-                && plainCount <= samplesPerFrame * 4 && cipherCount == plainCount + 16
-            guard fieldsValid else {
-                // A zero-filled or partly written tail is no longer than one frame.
-                return (samples, offset, remaining <= maxFrame, remaining > maxFrame)
-            }
-            let start = offset + 12
-            let end = start + cipherCount
-            guard end <= file.count else { return (samples, offset, true, false) }
-            let isLast = end == file.count
-            let payload = file.subdata(in: start..<end)
-            let plain: Data
-            do {
-                let box = try AES.GCM.SealedBox(
-                    nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
-                    ciphertext: payload.prefix(payload.count - 16),
-                    tag: payload.suffix(16)
-                )
-                plain = try AES.GCM.open(box, using: fileKey, authenticating: aad(recordingID: uuid, index: index))
-            } catch {
-                return (samples, offset, isLast, !isLast)
-            }
-            guard plain.count == plainCount, let decoded = try? SpeechAudioFormat.samples(from: plain) else {
-                return (samples, offset, false, true)
+            guard let frame = open(at: offset, index: expected),
+                let decoded = try? SpeechAudioFormat.samples(from: frame.plain)
+            else {
+                let full = frameLength(samples: samplesPerFrame)
+                var later = offset + full
+                var index = expected + 1
+                while later + 12 <= file.count {
+                    if open(at: later, index: index) != nil { return (samples, offset, false, true) }
+                    later += full
+                    index += 1
+                }
+                return (samples, offset, true, false)
             }
             samples.append(contentsOf: decoded)
-            offset = end
+            offset = frame.end
             expected += 1
         }
         return (samples, offset, false, false)
+    }
+
+    /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.
+    private static func openFrame(
+        _ file: Data, at offset: Int, index: UInt32, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey
+    ) -> (plain: Data, end: Int)? {
+        guard file.count - offset >= 12 else { return nil }
+        let plainCount = Int(readUInt32(file, at: offset + 4))
+        let cipherCount = Int(readUInt32(file, at: offset + 8))
+        guard readUInt32(file, at: offset) == index, plainCount > 0, plainCount.isMultiple(of: 4),
+            plainCount <= samplesPerFrame * 4, cipherCount == plainCount + 16
+        else { return nil }
+        let end = offset + 12 + cipherCount
+        guard end <= file.count else { return nil }
+        let payload = file.subdata(in: (offset + 12)..<end)
+        guard
+            let box = try? AES.GCM.SealedBox(
+                nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
+                ciphertext: payload.prefix(payload.count - 16),
+                tag: payload.suffix(16)
+            ),
+            let plain = try? AES.GCM.open(
+                box, using: fileKey, authenticating: aad(recordingID: recordingID, index: index)),
+            plain.count == plainCount
+        else { return nil }
+        return (plain, end)
     }
 
     static func synchronize(_ handle: FileHandle, frameNumber: Int) throws {

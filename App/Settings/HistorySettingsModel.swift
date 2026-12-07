@@ -99,6 +99,32 @@ extension LocalStore: HistorySettingsStore {}
             : PrivacySettingsViewState.shortenAudio(count: count, window: audio.title)
     }
 
+    /// Reset Settings: the fineness line, 30 days and Same as dictations. Only a shorter dictation window can delete
+    /// anything (Same as dictations is the longest audio choice), so a reset from Forever with older dictations is held
+    /// and asked like a picker change; from Don't keep or a shorter window it writes at once and turns history back on.
+    func reset() async {
+        settings.showFineness = true
+        pending = nil
+        let keep = DictationKeep.thirtyDays
+        let audio = DictationAudioKeep.sameAsDictations
+        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity, let store else {
+            settings.keep = keep
+            settings.audio = audio
+            return
+        }
+        let held = Pending(keep: keep, audio: audio)
+        pending = held
+        let count = (try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))) ?? 0
+        guard pending == held else { return }
+        guard count > 0 else {
+            pending = nil
+            settings.keep = keep
+            settings.audio = audio
+            return
+        }
+        pending?.question = PrivacySettingsViewState.shortenDictations(count: count, window: Self.words(keep))
+    }
+
     /// Delete Now: writes the held choice; the retention scheduler deletes what it no longer keeps.
     func confirm() {
         guard let held = pending, held.question != nil else { return }

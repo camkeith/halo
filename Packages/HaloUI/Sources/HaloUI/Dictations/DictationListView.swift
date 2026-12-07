@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The Dictations content column (add-dictation-history D10): day sections of 48 pt rows in a `List` with the
-/// system's selection, `ground` under the sidebar and the toolbar, a search field, the row menu, and the keyboard
-/// map from `DictationsKeyCommand`. Empty, locked, history-off and no-match states replace the rows; loading shows
+/// system's selection, `ground` under the sidebar and the toolbar, a search field (only where a query can act), the
+/// row menu, and the keyboard map from `DictationsKeyCommand`. Empty, locked, history-off and no-match states replace
+/// the rows (the main window shows the first three across the whole section instead, `fillsSection`); loading shows
 /// skeleton rows only after 300 ms. Gold appears only in a transcribing row's Writing motion.
 public struct DictationListView: View {
     private let state: DictationsViewState
@@ -18,12 +19,7 @@ public struct DictationListView: View {
     }
 
     public var body: some View {
-        content
-            .searchable(
-                text: Binding(get: { state.query }, set: { actions.search($0) }),
-                prompt: Text(DictationsCopy.searchPrompt)
-            )
-            .searchFocused($searchFocused)
+        searchable(content)
             .confirmationDialog(
                 DictationsCopy.deleteTitle,
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
@@ -37,6 +33,20 @@ public struct DictationListView: View {
             }
     }
 
+    /// The search field, only where a query can change what is on screen (no dead control).
+    @ViewBuilder private func searchable(_ view: some View) -> some View {
+        if state.emptyKind.showsSearch {
+            view
+                .searchable(
+                    text: Binding(get: { state.query }, set: { actions.search($0) }),
+                    prompt: Text(DictationsCopy.searchPrompt)
+                )
+                .searchFocused($searchFocused)
+        } else {
+            view
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch state.emptyKind {
         case .none, .historyOffWithRecovered:
@@ -44,12 +54,7 @@ public struct DictationListView: View {
         case .loading:
             skeleton
         case .noMatches, .empty, .historyOff, .libraryLocked:
-            EmptyStateView(
-                title: state.emptyKind.title ?? "",
-                sentence: state.emptyKind.sentence ?? "",
-                actionTitle: state.emptyKind.actionTitle,
-                action: state.emptyKind.action.map { action in { perform(action) } }
-            )
+            DictationsEmptyStateView(kind: state.emptyKind, actions: actions)
         }
     }
 
@@ -191,21 +196,44 @@ public struct DictationListView: View {
         return true
     }
 
+    /// The day header with its numeric date fields in Martian Mono (D10); the weekday and month names stay in the
+    /// header's face.
+    static func header(_ styled: AttributedString) -> AttributedString {
+        var result = styled
+        for run in styled.runs {
+            guard let field = run.foundation.dateField, field != .weekday, field != .month else { continue }
+            result[run.range].font = HaloFonts.font(HaloTokens.Typography.monoMeta)
+        }
+        return result
+    }
+}
+
+/// An empty, locked, history-off or no-match state of the section with its one action: in the list column, or across
+/// the whole section when there is no list (`DictationsEmptyKind.fillsSection`).
+public struct DictationsEmptyStateView: View {
+    private let kind: DictationsEmptyKind
+    private let actions: DictationsActions
+
+    public init(kind: DictationsEmptyKind, actions: DictationsActions) {
+        self.kind = kind
+        self.actions = actions
+    }
+
+    public var body: some View {
+        EmptyStateView(
+            title: kind.title ?? "",
+            sentence: kind.sentence ?? "",
+            actionTitle: kind.actionTitle,
+            action: kind.action.map { action in { perform(action) } }
+        )
+    }
+
     private func perform(_ action: DictationsEmptyKind.Action) {
         switch action {
         case .openPrivacySettings: actions.openPrivacySettings()
         case .openDiagnostics: actions.openDiagnostics()
+        case .clearSearch: actions.search("")
         }
-    }
-
-    /// The day header with its date fields in Martian Mono (D10).
-    static func header(_ styled: AttributedString) -> AttributedString {
-        var result = styled
-        for run in styled.runs {
-            guard let field = run.foundation.dateField, field != .weekday else { continue }
-            result[run.range].font = HaloFonts.font(HaloTokens.Typography.monoMeta)
-        }
-        return result
     }
 }
 

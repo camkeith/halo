@@ -105,6 +105,22 @@ import Testing
         }
     }
 
+    @Test func aZeroFilledTailOfTwoFramesIsTorn() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let (url, key, samples) = try await fourFrameFile(fixture)
+        let third = AudioFile.headerLength + 2 * AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seek(toOffset: UInt64(third))
+        try handle.write(contentsOf: Data(count: 2 * AudioFile.frameLength(samples: AudioFile.samplesPerFrame)))
+        try handle.close()
+        let read = try AudioFile.readCompleteFrames(from: url, fileKey: key)
+        #expect(read.samples == Array(samples.prefix(2 * AudioFile.samplesPerFrame)))
+        #expect(read.tornTail)
+        #expect(!read.corrupt)
+        #expect(read.validLength == third)
+    }
+
     @Test func aFlippedByteInFrameTwoIsCorrupt() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

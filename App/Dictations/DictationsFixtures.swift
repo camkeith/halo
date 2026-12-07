@@ -10,7 +10,7 @@
     @MainActor enum DictationsFixtures {
         enum Sample {
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
-            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed
+            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, noMatches
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -21,6 +21,9 @@
                     DictationListView(state: state, actions: DictationsActions())
                 } detail: {
                     FixtureDetail(detail: state.detail)
+                } whole: {
+                    state.emptyKind.fillsSection
+                        ? AnyView(DictationsEmptyStateView(kind: state.emptyKind, actions: DictationsActions())) : nil
                 })
         }
 
@@ -70,6 +73,10 @@
                 build(selection: mail.id) { $0.transcription = .running }
             case .retryFailed:
                 build(selection: mail.id) { $0.transcription = .failed(engine: SpeechEngineID.parakeetV2.displayName) }
+            case .noMatches:
+                DictationsViewState.build(
+                    rows: items.map(row), selection: notes.id, detail: notes, query: "planning review agenda",
+                    searchResults: [], chord: "Fn", keepWindow: "30 days", clock: clock)
             }
         }
 

@@ -26,6 +26,8 @@ enum DictationHistoryChange: Sendable, Equatable {
     case removed(id: String)
     /// Many rows may have changed (a retention sweep, Delete All): reload.
     case reloaded
+    /// Launch recovery started transcribing this dictation; a `changed` for it follows when the pass ends.
+    case transcribing(id: String)
     /// Launch recovery transcribed `count` dictations; `newestID` is the newest of them (D4).
     case recoveredNotice(count: Int, newestID: String)
 }
@@ -213,6 +215,7 @@ actor DictationHistory {
     }
 
     /// Stores the words. Under "Don't keep" nothing is written: the journal is discarded when the session settles.
+    /// The list hears of the dictation once, when it settles.
     private func finish(_ id: UUID, text: DictationHistoryText) async {
         guard let session = sessions[id], session.windows.keep, let store else { return }
         let transcript = text.transcript
@@ -223,12 +226,9 @@ actor DictationHistory {
             audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds)
         guard await run("history journal failed", { try await store.finishDictationJournal(id: id, text: fields) })
         else { return }
-        post(.changed(id: Self.key(id)))
         // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
-        if session.windows.untilTranscribed,
-            await run("retention failed", { try await store.runRetention(at: Date()) })
-        {
-            post(.reloaded)
+        if session.windows.untilTranscribed {
+            _ = await run("retention failed", { try await store.runRetention(at: Date()) })
         }
     }
 
@@ -241,9 +241,8 @@ actor DictationHistory {
         sessions[id] = nil
         guard let store else { return }
         let code = Self.outcomeCode(outcome)
-        if await run("history journal failed", { try await store.setDictationOutcome(id: id, code) }) {
-            post(.changed(id: Self.key(id)))
-        }
+        _ = await run("history journal failed", { try await store.setDictationOutcome(id: id, code) })
+        post(.changed(id: Self.key(id)))
     }
 
     private func discard(_ id: UUID, reason: String) async {

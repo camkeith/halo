@@ -192,7 +192,8 @@ import Testing
         let state = detailState(detail(raw: "a b", cleaned: "A b", fineness: Self.cleaned))
         #expect(state.finenessLine == "96% your words, 4% cleaned up")
         #expect(state.finenessPopover == ["fineness 962", "No cleanup ran"])
-        #expect(state.finenessAccessibilityValue?.contains("fineness 962") == true)
+        // The label is the line; the value adds only the popover, so VoiceOver reads the line once.
+        #expect(state.finenessAccessibilityValue == "fineness 962")
         #expect(detailState(detail()).finenessLine == "100% your words")
     }
 
@@ -274,7 +275,7 @@ import Testing
             rows: [row("a", Self.at1402, recovered: true)], selection: nil, detail: nil, availability: .historyOff,
             clock: Self.clockGB)
         #expect(recovered.emptyKind == .historyOffWithRecovered)
-        #expect(recovered.emptyKind.sentence == "History is off. Recovered dictations are kept for 24 hours.")
+        #expect(recovered.emptyKind.sentence == "History is off. These dictations are kept for 24 hours.")
         #expect(recovered.sections.count == 1)
 
         let locked = DictationsViewState.build(
@@ -289,11 +290,33 @@ import Testing
             rows: [row("a", Self.at1402)], selection: nil, detail: nil, query: "q", searchResults: [],
             clock: Self.clockGB)
         #expect(none.emptyKind == .noMatches("q"))
-        #expect(none.emptyKind.title == "No matches for 'q' in dictations.")
+        #expect(none.emptyKind.title == "No matches")
+        #expect(none.emptyKind.sentence == "No matches for 'q' in dictations.")
+        #expect(none.emptyKind.actionTitle == "Clear Search")
+        #expect(none.emptyKind.showsSearch)
+        #expect(!none.emptyKind.fillsSection)
 
         let loading = DictationsViewState.build(
             rows: [], selection: nil, detail: nil, availability: .loading, clock: Self.clockGB)
         #expect(loading.emptyKind == .loading)
+    }
+
+    /// No dead search field: it shows only where a query can change what is on screen, and the states with no list
+    /// take the whole section.
+    @Test func searchOnlyWhereItCanAct() {
+        let noList: [DictationsEmptyKind] = [
+            .empty(chord: "Fn", windowWords: "30 days"), .historyOff, .libraryLocked, .loading,
+        ]
+        for kind in noList { #expect(!kind.showsSearch, "\(kind)") }
+        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q")] {
+            #expect(kind.showsSearch, "\(kind)")
+        }
+        for kind in [DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked] {
+            #expect(kind.fillsSection, "\(kind)")
+        }
+        for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .noMatches("q"), .loading] {
+            #expect(!kind.fillsSection, "\(kind)")
+        }
     }
 
     @Test func searchFiltersToMatchingIDs() {
@@ -331,7 +354,6 @@ import Testing
         #expect(K.action(for: .commandF, focus: .readingText) == .search)
         #expect(K.action(for: .space, focus: .readingText) == nil)
         #expect(K.action(for: .returnKey, focus: .readingText) == nil)
-        #expect(K.action(for: .space, focus: .detailControls) == .playPause)
     }
 
     @Test func neighborMovesThroughDisplayOrder() {

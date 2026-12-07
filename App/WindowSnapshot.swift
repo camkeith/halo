@@ -116,6 +116,7 @@
             ("dictations-audio-unreadable", { D.window(.audioUnreadable) }),
             ("dictations-retrying", { D.window(.retrying) }),
             ("dictations-retry-failed", { D.window(.retryFailed) }),
+            ("dictations-no-matches", { D.window(.noMatches) }),
         ]
 
         private static func legal(_ name: String) -> String {

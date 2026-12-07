@@ -226,7 +226,9 @@ import Testing
         func recoveredDictationIDs() async throws -> [String] { ["older", "newest"] }
         func dictation(id: String) async throws -> DictationRecord? { nil }
         func readSamples(recordingID: String) async throws -> [Float] { [] }
-        func setDictationText(id: String, fields: DictationTextFields) async throws {}
+        func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+            false
+        }
     }
 
     @Test func recoveredDictationsIsHiddenByDefault() {
@@ -239,7 +241,7 @@ import Testing
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
         let recovery = DictationRecovery(
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
-            history: history)
+            history: history, settings: temporaryHistorySettings())
         await recovery.run()
         #expect(recovery.hasUnseenRecovered)
         let menu = Self.menu(
@@ -268,7 +270,7 @@ import Testing
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
         let recovery = DictationRecovery(
             store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
-            history: history)
+            history: history, settings: temporaryHistorySettings())
         await recovery.run()
         let navigation = MainWindowNavigation()
         navigation.dictationsShown = { recovery.markSeen() }

@@ -275,8 +275,13 @@ private struct DictationDetailFooter: View {
                 .foregroundStyle(HaloTokens.Color.ink2.color)
         }
         .buttonStyle(.plain)
+        // Without hover: Return opens the popover too, as Space does on the focused control (D6).
+        .onKeyPress(.return) {
+            popover.toggle()
+            return .handled
+        }
         .accessibilityLabel(text)
-        .accessibilityValue(state.finenessAccessibilityValue ?? text)
+        .accessibilityValue(state.finenessAccessibilityValue ?? "")
         .popover(isPresented: $popover, arrowEdge: .bottom) {
             if let lines = state.finenessPopover { DictationFinenessPopover(lines: lines) }
         }
@@ -320,12 +325,22 @@ private struct DictationDetailFooter: View {
                     Button(title) { actions.retry(id, engines[0].id) }
                         .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                 } else {
-                    Menu(title) {
+                    // The same secondary button as its neighbors, opening the engine menu.
+                    Menu {
                         ForEach(engines) { engine in
                             Button(engine.name) { actions.retry(id, engine.id) }
                         }
+                    } label: {
+                        HStack(spacing: HaloTokens.Spacing.xs) {
+                            Text(title)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
                     }
                     .menuStyle(.button)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .menuIndicator(.visible)
                     .fixedSize()
                 }
             }

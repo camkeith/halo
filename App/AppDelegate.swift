@@ -144,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let status = try await speech.prepare()
                 speechStatus = status
+                await retry?.noteStatus(status)
                 updateDictationStatus()
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
@@ -206,7 +207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
-                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) }))
+                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                isCapturing: {
+                    switch controller.state {
+                    case .listening, .paused, .finalizing: true
+                    case .idle, .inserted, .failed: false
+                    }
+                }))
         model.start()
         dictations = model
         navigation.selectDictation = { [weak model] id in Task { await model?.select(id: id) } }
@@ -240,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await change in await history.changes() {
                 switch change {
                 case .changed, .removed, .reloaded: await self?.refreshLibrary()
+                case .transcribing: break
                 case .recoveredNotice(let count, let newestID):
                     guard let self, self.recoveredNotice.take() else { continue }
                     self.showRecovered(count: count, newestID: newestID)
@@ -248,9 +256,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let retention = HistoryRetention(settings: historySettings) { windows in
             do {
-                try await store.applyDictationRetention(
-                    keepSeconds: windows.keepSeconds, audioSeconds: windows.audioSeconds,
-                    untilTranscribed: windows.untilTranscribed, at: Date())
+                if let windows {
+                    try await store.applyDictationRetention(
+                        keepSeconds: windows.keepSeconds, audioSeconds: windows.audioSeconds,
+                        untilTranscribed: windows.untilTranscribed, at: Date())
+                } else {
+                    try await store.runRetention(at: Date())
+                }
                 await history.post(.reloaded)
             } catch {
                 HaloLog.store.notice("retention failed reason=\(DictationHistory.reason(error), privacy: .public)")
@@ -258,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.retention = retention
         retention.start()
-        let recovery = DictationRecovery(store: store, retry: retry, history: history)
+        let recovery = DictationRecovery(store: store, retry: retry, history: history, settings: historySettings)
         self.recovery = recovery
         Task { await recovery.run() }
     }
@@ -384,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
         let alwaysOn = AlwaysOnSettings(defaults: .standard)
-        let history = historySettings
+        let history = historySettingsModel
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
@@ -434,21 +446,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
-                resetSettings: {
-                    Self.resetSettings(dictation: dictation.settings, alwaysOn: alwaysOn, history: history)
+                resetSettings: { [weak self] in
+                    Task {
+                        await Self.resetSettings(dictation: dictation.settings, alwaysOn: alwaysOn, history: history)
+                        // A reset that would delete dictations waits for its question, which Privacy shows.
+                        if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
+                    }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) }))
     }
 
-    /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults.
+    /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults. History goes through its
+    /// Settings model, so a reset that would delete dictations states how many and asks first (D5).
     static func resetSettings(
-        dictation: DictationSettings, alwaysOn: AlwaysOnSettings, history: DictationHistorySettings
-    ) {
+        dictation: DictationSettings, alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+    ) async {
         dictation.resetDictation()
         alwaysOn.reset()
-        history.reset()
+        await history.reset()
     }
 
     private func diagnosticsController() -> DiagnosticsWindowController? {
@@ -576,6 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             guard let status = try? await speechClient.prepare() else { return }
             self.speechStatus = status
+            await retry?.noteStatus(status)
             updateDictationStatus()
         }
     }

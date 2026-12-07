@@ -19,9 +19,10 @@ import Testing
         func updateNSView(_ view: NSView, context: Context) {}
     }
 
-    private func identifiers(section: LibrarySection) -> Set<String> {
+    private func identifiers(section: LibrarySection, whole: Bool = false) -> Set<String> {
         let columns = DictationsColumns(
-            content: { Marker(name: "seam-content") }, detail: { Marker(name: "seam-detail") })
+            content: { Marker(name: "seam-content") }, detail: { Marker(name: "seam-detail") },
+            whole: { whole ? AnyView(Marker(name: "seam-whole")) : nil })
         let controller = NSHostingController(
             rootView: MainWindowView(section: .constant(section), dictations: columns))
         let window = NSWindow(contentViewController: controller)
@@ -41,6 +42,11 @@ import Testing
 
     @Test func dictationsHostsBothColumns() {
         #expect(identifiers(section: .dictations) == ["seam-content", "seam-detail"])
+    }
+
+    /// With no list to show, the section is one view beside the sidebar: no empty detail column.
+    @Test func aWholeSectionStateReplacesBothColumns() {
+        #expect(identifiers(section: .dictations, whole: true) == ["seam-whole"])
     }
 
     @Test func otherSectionsHostNeither() {

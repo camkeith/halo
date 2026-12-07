@@ -308,7 +308,8 @@ import Testing
             if change == .reloaded { break }
             seen.append(change)
         }
-        #expect(seen == [.changed(id: Self.key(kept)), .changed(id: Self.key(kept)), .removed(id: Self.key(dropped))])
+        // One change per kept session, when it settles.
+        #expect(seen == [.changed(id: Self.key(kept)), .removed(id: Self.key(dropped))])
     }
 
     /// D12: a marker word carried through every history path never reaches the unified log, and every history and
@@ -353,6 +354,7 @@ import Testing
             #"^history unavailable reason=\w+$"#,
             #"^history recovered count=\d+ empty=\d+$"#,
             #"^history recovery failed reason=\w+$"#,
+            #"^history (list|search|delete|edit|restore|retry) failed reason=\w+$"#,
             #"^history retry engine=\w+ ok=(1|0 reason=\w+)$"#,
             #"^historyPass ms=\d+ engine=\w+$"#,
             #"^history playback (start|stop|failed reason=\w+)$"#,

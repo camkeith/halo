@@ -46,7 +46,13 @@ import Testing
         #expect(frames == 6)
         #expect(try await store.readSamples(recordingID: recordingID) == Array(input.prefix(96_000)))
 
-        try await store.setDictationText(id: LocalStore.key(id), fields: textFields("recovered words"))
+        #expect(
+            try await store.setDictationText(
+                id: LocalStore.key(id), fields: textFields("recovered words"), audioExpiresAt: nil))
+        // A second pass finds it transcribed and writes nothing.
+        #expect(
+            !(try await store.setDictationText(
+                id: LocalStore.key(id), fields: textFields("late words"), audioExpiresAt: nil)))
         let done = try #require(try await store.dictation(id: LocalStore.key(id)))
         #expect(done.state == .done)
         #expect(done.outcome == .recovered)
@@ -59,6 +65,46 @@ import Testing
         #expect(await again.lastRecoveryCounts == DictationRecoveryCounts(recovered: 0, empty: 0))
         #expect(FileManager.default.fileExists(atPath: audio.path))
         #expect(try await again.readSamples(recordingID: recordingID) == Array(input.prefix(96_000)))
+    }
+
+    /// The journal forces every 10th frame to the disk, so a power loss can leave several frames of zeros where the
+    /// file size reached the disk but the data did not.
+    @Test func aZeroFilledTailOfThreeFramesRecoversSixSeconds() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let input = sineSamples(9 * AudioFile.samplesPerFrame)
+        let (staging, recordingID) = try await interrupted(fixture, id: id, samples: input)
+        let handle = try FileHandle(forWritingTo: staging)
+        try handle.seek(toOffset: UInt64(AudioFile.headerLength + 6 * fullFrame))
+        try handle.write(contentsOf: Data(count: 3 * fullFrame))
+        try handle.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(await store.lastRecoveryCounts == DictationRecoveryCounts(recovered: 1, empty: 0))
+        let record = try #require(try await store.dictation(id: LocalStore.key(id)))
+        #expect(record.hasAudio)
+        #expect(!record.audioUnreadable)
+        #expect(record.audioMilliseconds == 6_000)
+        #expect(try await store.readSamples(recordingID: recordingID) == Array(input.prefix(96_000)))
+    }
+
+    @Test func untilTranscribedAudioIsShreddedWhenTheTextLands() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let (_, recordingID) = try await interrupted(fixture, id: id, samples: sineSamples(32_000))
+        let store = fixture.store()
+        try await store.open()
+        let audio = fixture.root.appending(path: "Audio/\(recordingID).haloaudio")
+        #expect(FileManager.default.fileExists(atPath: audio.path))
+        try await store.setDictationText(
+            id: LocalStore.key(id), fields: textFields("words"), audioExpiresAt: Date().addingTimeInterval(-1))
+        let record = try #require(try await store.dictation(id: LocalStore.key(id)))
+        #expect(record.state == .done)
+        #expect(!record.hasAudio)
+        #expect(!FileManager.default.fileExists(atPath: audio.path))
     }
 
     @Test func aJournalWithNoCompleteFrameIsDeleted() async throws {

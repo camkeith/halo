@@ -33,8 +33,9 @@ import Observation
     @ObservationIgnored private var ticker: Task<Void, Never>?
     /// Seconds since the last `spokenPosition` change, counted in ticks.
     @ObservationIgnored private var sinceSpoken = Duration.zero
-    /// Bumped on every load and stop, so a late completion of an earlier buffer does nothing.
-    @ObservationIgnored private var generation = 0
+    /// Bumped on every load and stop, so a late completion of an earlier buffer does nothing, and a play still
+    /// reading its audio can tell that the player stopped meanwhile.
+    @ObservationIgnored private(set) var generation = 0
 
     static let tick = Duration.milliseconds(100)
     static let spokenInterval = Duration.milliseconds(500)

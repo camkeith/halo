@@ -161,12 +161,13 @@ import Testing
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
         .timeLimit(.minutes(1)),
-        arguments: ["light", "dark"], ["detail", "empty"]
+        arguments: ["light", "dark"], ["detail", "no-matches"]
     )
     func toolbarRegionIsGround(appearance: String, sample: String) async throws {
         let name: NSAppearance.Name = appearance == "dark" ? .darkAqua : .aqua
-        // With nothing selected the detail column is DictationNoSelectionView, which must also own a scroll view.
-        let window = DictationsFixtures.window(sample == "empty" ? .empty : .detail)
+        // With no row shown (no matches) the detail column is DictationNoSelectionView, which must also own a scroll
+        // view. The states with no list at all fill the section in the two-column form instead.
+        let window = DictationsFixtures.window(sample == "no-matches" ? .noMatches : .detail)
         defer { window.close() }
         window.appearance = NSAppearance(named: name)
         window.center()
