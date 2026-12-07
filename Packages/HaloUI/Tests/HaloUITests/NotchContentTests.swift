@@ -41,11 +41,12 @@ import Testing
     }
 
     @Test func noticeKeepsItsActionAndCloseInSlotsSevenAndEight() {
-        let state = NotchContentState(metrics: metrics, shape: .notice(width: 320), body: .notice(NoticeCatalog.d5(app: "Figma")))
+        let state = NotchContentState(
+            metrics: metrics, shape: .notice(width: 320), body: .notice(NoticeCatalog.d5(app: "Figma")))
         #expect(state.noticeSlots[6]?.id == .noticeAction)
         #expect(state.noticeSlots[7]?.id == .close)
-        #expect(NotchContentState.Meta.presentingHint(chord: "\u{2303}\u{21E7}\u{2318}H").text
-            == "Presenting? \u{2303}\u{21E7}\u{2318}H hides Halo")
+        let hint = NotchContentState.Meta.presentingHint(chord: "\u{2303}\u{21E7}\u{2318}H").text
+        #expect(hint == "Presenting? \u{2303}\u{21E7}\u{2318}H hides Halo")
     }
 
     @Test func hullModelPathIsTheTargetAndTheAnimationEndsThere() throws {

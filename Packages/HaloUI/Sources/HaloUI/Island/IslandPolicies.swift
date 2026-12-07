@@ -3,21 +3,50 @@ import Foundation
 
 // MARK: - Settings
 
-/// v1 island settings. Meeting timer, trackpad feedback and drop actions belong to later follow-ups.
+/// The island's settings (improve-notch-island D20): Settings › Dictation › Notch and Settings › General ›
+/// Notices. The App persists them under `dictation.notch.*` and `notices.*`.
 public struct IslandSettings: Sendable, Equatable {
     public var showHaloIn: HaloSurfacePreference
     public var showLatency: Bool
     public var showLastDictation: Bool
+    /// "Open the notch: On click" (else On hover, the default).
+    public var openOnClick: Bool
+    /// "Trackpad feedback when the notch opens" (O12).
+    public var trackpadFeedback: Bool
+    /// "Show recent dictations in the notch" (O8: off).
+    public var showRecentDictations: Bool
+    /// "Keep notices on screen".
+    public var keepNotices: NoticeQueue.KeepOnScreen
+    /// "Show when Halo needs attention" (the P2 switch).
+    public var attentionNotices: Bool
+    /// "Show background notices" (the P3 switch).
+    public var backgroundNotices: Bool
 
     public init(
-        showHaloIn: HaloSurfacePreference = .automatic, showLatency: Bool = true, showLastDictation: Bool = true
+        showHaloIn: HaloSurfacePreference = .automatic, showLatency: Bool = true, showLastDictation: Bool = true,
+        openOnClick: Bool = false, trackpadFeedback: Bool = true, showRecentDictations: Bool = false,
+        keepNotices: NoticeQueue.KeepOnScreen = .standard, attentionNotices: Bool = true,
+        backgroundNotices: Bool = true
     ) {
         self.showHaloIn = showHaloIn
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
+        self.openOnClick = openOnClick
+        self.trackpadFeedback = trackpadFeedback
+        self.showRecentDictations = showRecentDictations
+        self.keepNotices = keepNotices
+        self.attentionNotices = attentionNotices
+        self.backgroundNotices = backgroundNotices
     }
 
     public static var defaults: IslandSettings { IslandSettings() }
+
+    /// Writes the notice settings into the queue's conditions.
+    public func apply(to conditions: inout NoticeQueue.Conditions) {
+        conditions.keepOnScreen = keepNotices
+        conditions.attentionNotices = attentionNotices
+        conditions.backgroundNotices = backgroundNotices
+    }
 }
 
 /// Applies a settings edit at the next state boundary, never mid-utterance.
@@ -191,7 +220,8 @@ public struct IslandPanelSpec: Sendable, Equatable {
     /// ((634.5, 829) here, so the origin lands on a device pixel).
     public static func panelFrame(metrics: NotchMetrics) -> CGRect {
         let size = panelSize(metrics: metrics)
-        return CGRect(x: metrics.cx - size.width / 2, y: metrics.top - size.height, width: size.width, height: size.height)
+        return CGRect(
+            x: metrics.cx - size.width / 2, y: metrics.top - size.height, width: size.width, height: size.height)
     }
 
     /// The sensor at rest: exactly the housing, N × H, in global coordinates.
@@ -307,11 +337,10 @@ public struct IslandKeyline: Sendable, Equatable {
     }
 }
 
-/// Shapes that stay distinct without color (v1 states; meeting dot is F1).
+/// Shapes that stay distinct without color (capture states; notices carry their role badge, D16).
 public enum IslandGlyph: String, Sendable, Equatable, CaseIterable {
     case ribbon
     case pauseBadge
-    case faultBadge
     case micSlash
     case tray
     case ibeam
@@ -324,9 +353,8 @@ public enum IslandGlyphs {
     public static func glyph(capture: IslandCapture, destination: IslandDestination) -> IslandGlyph {
         switch capture {
         case .paused: return .pauseBadge
-        case .fault: return .faultBadge
-        case .processing: return .writing
-        case .strike: return .latencyFigure
+        case .writing: return .writing
+        case .ready: return .latencyFigure
         case .warming: return .determinate
         case .listening:
             switch destination {

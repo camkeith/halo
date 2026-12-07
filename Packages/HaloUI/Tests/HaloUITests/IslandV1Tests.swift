@@ -19,17 +19,17 @@ enum IslandFixtures {
 @Suite struct IslandControllerTests {
     @Test func captureRows() {
         expect(.listening, 56, .morph) {
-            $0.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))
+            $0.handle(.hotkey(modelCold: false, microphoneReady: true, appName: "Slack"))
         }
         expect(.warming, 56, .morph) { machine in
-            machine.handle(.hotkey(modelCold: true, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+            machine.handle(.hotkey(modelCold: true, microphoneReady: true, appName: nil))
         }
         var warming = IslandMachine()
-        _ = warming.handle(.hotkey(modelCold: true, microphoneReady: true, accessibilityTrusted: true, appName: nil))
-        let ready = warming.handle(.modelReady)
-        #expect(ready.capture == .listening)
-        #expect(ready.token == .none)
-        #expect(ready.leading == 56)
+        _ = warming.handle(.hotkey(modelCold: true, microphoneReady: true, appName: nil))
+        let warmed = warming.handle(.modelReady)
+        #expect(warmed.capture == .listening)
+        #expect(warmed.token == .none)
+        #expect(warmed.leading == 56)
 
         var live = listening()
         let paused = live.handle(.pause)
@@ -40,23 +40,23 @@ enum IslandFixtures {
         let resumed = live.handle(.resume)
         #expect(resumed.capture == .listening)
 
+        // improve-notch-island O4: processing is the bar's Writing and the Strike its Ready.
         var processing = listening()
         let slow = processing.handle(.release(over150ms: true))
-        #expect(slow.capture == .processing)
+        #expect(slow.capture == .writing)
         #expect(slow.leading == 56)
-        #expect(slow.showsChamber)
         #expect(slow.announcement == "Writing")
 
         var fast = listening()
-        let strike = fast.handle(.release(over150ms: false))
-        #expect(strike.capture == .strike)
-        #expect(strike.leading == 56)
-        #expect(strike.showsLatencyFigure)
+        let ready = fast.handle(.release(over150ms: false))
+        #expect(ready.capture == .ready)
+        #expect(ready.leading == 56)
+        #expect(ready.showsLatencyFigure)
 
         var landed = listening()
         _ = landed.handle(.release(over150ms: true))
         let fromProcessing = landed.handle(.pasteDispatched(latencySeconds: 0.38, appName: "Slack"))
-        #expect(fromProcessing.capture == .strike)
+        #expect(fromProcessing.capture == .ready)
         #expect(fromProcessing.announcement == "Text inserted into Slack, 0.38 seconds")
         let stood = landed.handle(.holdFinished)
         #expect(stood.capture == .rest)
@@ -66,19 +66,24 @@ enum IslandFixtures {
         var again = listening()
         _ = again.handle(.release(over150ms: true))
         let next = again.handle(
-            .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))
+            .hotkey(modelCold: false, microphoneReady: true, appName: "Slack"))
         #expect(next.capture == .listening)
         #expect(next.token == .none)
 
+        // improve-notch-island D16: a dictation that ends without Ready retracts; its notice is NoticeQueue's.
         var lost = listening()
-        let fault = lost.handle(.microphoneLost)
-        #expect(fault.capture == .fault(.microphone))
-        #expect(fault.leading == 56)
+        let ended = lost.handle(.ended)
+        #expect(ended.capture == .rest)
+        #expect(ended.leading == 0)
+        #expect(ended.token == .retract)
+        #expect(ended.notice == nil)
 
         var saved = listening()
+        _ = saved.handle(.focusResolved(hasField: false))
         _ = saved.handle(.release(over150ms: true))
-        let noField = saved.handle(.noTextField)
-        #expect(noField.capture == .fault(.noField))
+        let noField = saved.handle(.pasteDispatched(latencySeconds: 0.4, appName: nil))
+        #expect(noField.capture == .rest)
+        #expect(noField.token == .retract)
         #expect(!noField.showsLatencyFigure)
 
         // add-dictation-history D13: the no-field reading and notice follow whether the dictation is kept.
@@ -92,33 +97,22 @@ enum IslandFixtures {
                         ? "Listening, no text field, saving to Dictations"
                         : "Listening, no text field, copying instead"))
             let notice = NoticeKind.noFieldNotice(saved: keep)
-            #expect(
-                notice.title
-                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press \u{2318}V to paste."))
+            let words =
+                keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press \u{2318}V to paste."
+            #expect(notice.title == words)
             #expect(notice.action == (keep ? "Open in Dictations" : "Paste"))
         }
 
-        // add-dictation-history D4: the recovered notice shows from rest only, once, and is announced.
-        var resting = IslandMachine()
-        let recovered = resting.handle(.recovered(count: 2))
-        #expect(recovered.capture == .fault(.recovered))
-        #expect(recovered.announcement == "Recovered 2 dictations.")
-        var busy = listening()
-        #expect(busy.handle(.recovered(count: 1)).capture == .listening)
+        // add-dictation-history D4: the recovered count is announced with the catalog's words (L1).
+        #expect(IslandAnnouncer.recovered(count: 2).text == "Recovered 2 dictations.")
 
+        // A hotkey without a ready microphone starts nothing and hands NoticeQueue B1 (P0).
         var blocked = IslandMachine()
-        let missing = blocked.handle(
-            .hotkey(modelCold: false, microphoneReady: false, accessibilityTrusted: true, appName: nil))
-        #expect(missing.capture == .fault(.microphone))
-        #expect(missing.token == .wingsLead)
-        #expect(missing.leading == 56)
-
-        let retried = blocked.handle(.retry)
-        #expect(retried.capture == .listening)
-        blocked.capture = .fault(.couldNotType)
-        let ended = blocked.handle(.noticeEnded)
-        #expect(ended.capture == .rest)
-        #expect(ended.token == .land)
+        let missing = blocked.handle(.hotkey(modelCold: false, microphoneReady: false, appName: nil))
+        #expect(missing.capture == .rest)
+        #expect(missing.leading == 0)
+        #expect(missing.notice == NoticeCatalog.b1())
+        #expect(blocked.handle(.ended).capture == .rest)
 
         var cancel = listening()
         let retracted = cancel.handle(.cancel)
@@ -129,7 +123,7 @@ enum IslandFixtures {
         var stopped = listening()
         _ = stopped.handle(.pause)
         let fromPause = stopped.handle(.release(over150ms: true))
-        #expect(fromPause.capture == .processing)
+        #expect(fromPause.capture == .writing)
 
         var timed = listening()
         let five = timed.handle(.tick(elapsed: 5))
@@ -181,7 +175,7 @@ enum IslandFixtures {
     private func listening() -> IslandMachine {
         var machine = IslandMachine()
         _ = machine.handle(
-            .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))
+            .hotkey(modelCold: false, microphoneReady: true, appName: "Slack"))
         return machine
     }
 
@@ -261,22 +255,22 @@ enum IslandFixtures {
     @Test func captureRowsDoNotTravel() {
         var machine = IslandMachine(reduceMotion: true)
         let step = machine.handle(
-            .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+            .hotkey(modelCold: false, microphoneReady: true, appName: nil))
         #expect(!step.animatesPosition)
         #expect(!step.animatesSize)
         #expect(!step.animatesPath)
         #expect(step.token == .reduceMotionFade)
-        let processing = machine.handle(.release(over150ms: true))
-        #expect(!processing.showsChamber)
-        #expect(processing.fullGoldRibbon)
-        #expect(processing.rightWingText == "Writing")
-        let paused = listening(reduceMotion: true)
-        var held = paused
+        // Writing under Reduce Motion is the bar's glyph still; the machine only names the state.
+        let writing = machine.handle(.release(over150ms: true))
+        #expect(writing.capture == .writing)
+        #expect(!writing.animatesPath)
+        var held = listening(reduceMotion: true)
         _ = held.handle(.pause)
         let stopped = held.handle(.release(over150ms: true))
-        #expect(stopped.fullGoldRibbon)
-        #expect(stopped.rightWingText == "Writing")
-        #expect(!stopped.showsChamber)
+        #expect(stopped.capture == .writing)
+        let cancelled = listening(reduceMotion: true)
+        var cancelling = cancelled
+        #expect(cancelling.handle(.cancel).token == .reduceMotionFade)
     }
 
     @Test func revealRowsDoNotTravel() {
@@ -291,7 +285,7 @@ enum IslandFixtures {
 
     private func listening(reduceMotion: Bool) -> IslandMachine {
         var machine = IslandMachine(reduceMotion: reduceMotion)
-        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: nil))
         return machine
     }
 }
@@ -331,6 +325,23 @@ enum IslandFixtures {
         #expect(gate.live.showHaloIn == .floatingBar)
         #expect(!gate.live.showLatency)
         #expect(!gate.live.showLastDictation)
+    }
+
+    /// improve-notch-island D20: the new Notch and Notices rows and their defaults.
+    @Test func notchAndNoticeDefaults() {
+        let settings = IslandSettings.defaults
+        #expect(!settings.openOnClick)
+        #expect(settings.trackpadFeedback)
+        #expect(!settings.showRecentDictations)
+        #expect(settings.keepNotices == .standard)
+        #expect(settings.attentionNotices)
+        #expect(settings.backgroundNotices)
+        var conditions = NoticeQueue.Conditions()
+        IslandSettings(keepNotices: .untilClosed, attentionNotices: false, backgroundNotices: false)
+            .apply(to: &conditions)
+        #expect(conditions.keepOnScreen == .untilClosed)
+        #expect(!conditions.attentionNotices)
+        #expect(!conditions.backgroundNotices)
     }
 }
 
@@ -507,9 +518,8 @@ enum IslandFixtures {
             IslandGlyphs.glyph(capture: .listening, destination: .tray),
             IslandGlyphs.glyph(capture: .listening, destination: .noInput),
             IslandGlyphs.glyph(capture: .paused, destination: .timer),
-            IslandGlyphs.glyph(capture: .fault(.couldNotType), destination: .empty),
-            IslandGlyphs.glyph(capture: .strike, destination: .figure),
-            IslandGlyphs.glyph(capture: .processing, destination: .timer),
+            IslandGlyphs.glyph(capture: .ready, destination: .figure),
+            IslandGlyphs.glyph(capture: .writing, destination: .timer),
             IslandGlyphs.glyph(capture: .warming, destination: .pending),
         ]
         #expect(Set(glyphs).count == glyphs.count)
