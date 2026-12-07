@@ -75,6 +75,21 @@ struct CaptureHistory {
         return max(index, oldestIndex)
     }
 
+    /// The host time at which sample `index` was captured: the newest anchor at or before it plus the
+    /// offset at 16 kHz (the inverse of `index(at:timebase:)`); nil with no anchors.
+    func hostTime(at index: Int, timebase: mach_timebase_info_data_t) -> UInt64? {
+        guard anchorCount > 0 else { return nil }
+        var low = 0
+        var high = anchorCount
+        while low < high {
+            let middle = (low + high) / 2
+            if anchor(middle).sampleIndex <= index { low = middle + 1 } else { high = middle }
+        }
+        let cycle = anchor(max(low - 1, 0))
+        let nanoseconds = Double(max(0, index - cycle.sampleIndex)) / Self.sampleRate * 1e9
+        return cycle.hostTime + UInt64((nanoseconds * Double(timebase.denom) / Double(timebase.numer)).rounded())
+    }
+
     /// The held samples in `start..<end`, clamped to `oldestIndex..<endIndex`.
     func samples(from start: Int, to end: Int) -> [Float] {
         let lower = max(start, oldestIndex)

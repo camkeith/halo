@@ -23,6 +23,9 @@ let usage = """
           fixture of <dir> frontmost with web-textarea focused
       capture --runs <n> [--uid <device>] [--pause] [--pid <n>]
           prepared capture start latency and pause continuity
+      capture --hub --runs <n> [--uid <device> | --builtin | --nondefault] [--pause]
+          the same on a dictation client of the capture hub, with finish-through times
+          and a check that the system default input did not change
 
     """
 

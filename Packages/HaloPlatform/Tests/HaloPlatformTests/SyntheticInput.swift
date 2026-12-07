@@ -28,6 +28,7 @@ final class SyntheticInput: CaptureInput {
         var running = false
         var stalled = false
         var startError: (any Error)?
+        var buildError: (any Error)?
         var pacing: Pacing?
         /// Bumped by every start, stop and teardown, so a paced thread from an earlier start exits.
         var generation = 0
@@ -60,10 +61,11 @@ final class SyntheticInput: CaptureInput {
         set { state.withLock { $0.onChange = newValue } }
     }
 
-    func build(deviceID: AudioObjectID?, receiver: @escaping CaptureReceiver) throws -> CaptureFormat {
-        state.withLock { state in
+    func build(deviceID: AudioObjectID?, receiver: (CaptureFormat) -> CaptureReceiver) throws -> CaptureFormat {
+        try state.withLock { state in
             state.builds.append(deviceID)
-            state.receiver = receiver
+            if let error = state.buildError { throw error }
+            state.receiver = receiver(state.format)
             state.running = false
             state.stalled = false
             state.generation += 1
@@ -140,6 +142,12 @@ final class SyntheticInput: CaptureInput {
     /// Stops delivering cycles while still running, until the next `build`.
     func stall() {
         state.withLock { $0.stalled = true }
+    }
+
+    /// Every `build` throws `error` (recorded in `builds` first) until this is called with nil, as when
+    /// the device is gone.
+    func failBuilds(with error: (any Error)?) {
+        state.withLock { $0.buildError = error }
     }
 
     /// The next `start()` throws `error` once.

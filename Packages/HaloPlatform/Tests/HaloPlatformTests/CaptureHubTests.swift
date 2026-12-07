@@ -1,0 +1,521 @@
+import Darwin
+import Foundation
+import Testing
+
+@testable import HaloPlatform
+
+/// The hub over a stepped synthetic input (add-capture-hub D15): no test opens the microphone. Timing
+/// assertions are order and lower bounds; any upper bound is at least 1 s (K9).
+@MainActor @Suite struct CaptureHubTests {
+    /// A slow ramp: the sample value is the input frame index over 1,000,000, so a delivered sample says
+    /// which input frame it came from (resampling keeps a ramp).
+    static let ramp: @Sendable (Int) -> Float = { Float($0) / 1_000_000 }
+    static let period = HubRig.period
+
+    /// Input frames at 48 kHz from `base` to `time`.
+    static func frames(from base: UInt64, to time: UInt64) -> Double {
+        milliseconds(from: base, to: time) * 48
+    }
+
+    // MARK: Demand and state (5.1)
+
+    @Test func preparedDoesNotStartTheInput() throws {
+        let rig = HubRig()
+        try rig.hub.prepare()
+        #expect(rig.input.builds == [nil])
+        #expect(rig.input.starts == 0)
+        #expect(rig.hub.diagnostics.phase == .prepared)
+        #expect(!rig.hub.isRunningInput)
+    }
+
+    @Test func demandsKeepTheInputRunningUntilTheLastRelease() async throws {
+        let rig = HubRig(signal: { _ in 0.5 })
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try meter.start()
+        try dictation.start()
+        #expect(rig.input.starts == 1)
+        await rig.step(10)
+        #expect(rig.hub.diagnostics.historyEndIndex > 0)
+
+        meter.stop()
+        await rig.hub.settle()
+        #expect(rig.input.isRunning)
+        dictation.stop()
+        await rig.hub.settle()
+        #expect(!rig.input.isRunning)
+        #expect(rig.input.stops == 1)
+        let diagnostics = rig.hub.diagnostics
+        #expect(diagnostics.phase == .prepared)
+        #expect(diagnostics.historyEndIndex == 0)
+        #expect(diagnostics.historyIsZero)
+
+        // Prepared again: the next start needs no build.
+        try meter.start()
+        #expect(rig.input.starts == 2)
+        #expect(rig.input.builds.count == 1)
+    }
+
+    @Test func aPreparedHubDoesNotWakeItsDrain() async throws {
+        let rig = HubRig()
+        try rig.hub.prepare()
+        await rig.hub.settle()
+        let before = rig.hub.drainWakes
+        try await Task.sleep(for: .seconds(1))
+        #expect(rig.hub.drainWakes == before)
+    }
+
+    @Test func theMeterUpdatesEveryCycle() async throws {
+        let rig = HubRig(signal: { Float(sin(Double($0) * 0.06)) * 0.3 })
+        let client = rig.hub.client()
+        try client.start()
+        await rig.step(94)
+        #expect(rig.hub.diagnostics.meterUpdates >= 90)
+        #expect(client.meterReading != CaptureHub.emptyReading)
+        #expect(client.level > -20)
+    }
+
+    @Test func theGateHookRunsOncePerEdgeOutsideTheLock() async throws {
+        let burst = 20 * 512
+        let rig = HubRig(signal: { $0 >= burst ? Float(sin(Double($0) * 0.2)) * 0.5 : 0 })
+        let client = rig.hub.client()
+        let hub = rig.hub
+        let id = client.id
+        let readings = Locked<[CaptureMeterReading]>([])
+        // The hook reads the client's reading, which takes the hub's lock.
+        client.setGateOpenedHook { readings.append(hub.meterReading(for: id)) }
+        try client.start()
+        await rig.step(20)
+        #expect(readings.value.isEmpty)
+        await rig.step(10)
+        await rig.step(10)
+        #expect(readings.value.count == 1)
+        #expect(readings.value.first?.gateOpen == true)
+    }
+
+    @Test func aReleasedHubDeinitializesAndItsDrainExits() async throws {
+        var rig: HubRig? = HubRig()
+        try rig?.hub.prepare()
+        let signal = try #require(rig?.hub.drainSignal)
+        weak var hub = rig?.hub
+        rig = nil
+        #expect(await eventually { hub == nil && signal.exited.load(ordering: .sequentiallyConsistent) })
+    }
+
+    // MARK: Readers (5.2)
+
+    /// A meter running the input over 5 cycles that ended at most now; returns the host time the next
+    /// cycle may start at (contiguous when little time passed, else a gap).
+    private func runMeter(_ rig: HubRig) async throws -> UInt64 {
+        let meter = rig.hub.client()
+        try meter.start()
+        let base = mach_absolute_time() - 5 * Self.period
+        await rig.step(5, hostTimes: HubRig.times(from: base))
+        rig.keep(meter)
+        return base + 5 * Self.period
+    }
+
+    @Test func aReaderJoiningARunningInputStartsAtItsInstant() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let resume = try await runMeter(rig)
+        let dictation = rig.hub.client(role: .dictation)
+        let before = mach_absolute_time()
+        // The next cycles start up to two cycles before the instant, so it falls inside one of them.
+        let base = max(resume, before - 2 * Self.period)
+        try dictation.start()
+        let after = mach_absolute_time()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(40, hostTimes: HubRig.times(from: base))
+        dictation.stop()
+        let samples = await recording.all()
+
+        let first = try #require(samples.first)
+        let frame = Double(first) * 1_000_000 - 5 * 512
+        // Within one 16 kHz sample (3 input frames) of the start instant.
+        #expect(frame >= Self.frames(from: base, to: before) - 3)
+        #expect(frame <= Self.frames(from: base, to: after) + 3)
+        let firstBuffer = try #require(dictation.firstBufferHostTime)
+        #expect(milliseconds(from: before, to: firstBuffer) >= -0.07)
+        #expect(milliseconds(from: after, to: firstBuffer) <= 512 / 48.0)
+    }
+
+    @Test func aToneThatEndedBeforeTheStartNeverReachesTheReader() async throws {
+        let rig = HubRig(signal: { $0 < 10 * 512 ? Float(sin(Double($0) * 0.13)) * 0.5 : 0 })
+        let meter = rig.hub.client()
+        try meter.start()
+        // The tone ends 30 cycles (320 ms) before the cycles below were captured.
+        await rig.step(40, hostTimes: HubRig.times(from: mach_absolute_time() - 40 * Self.period))
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(20, hostTimes: HubRig.times(from: mach_absolute_time()))
+        dictation.stop()
+        let samples = await recording.all()
+        #expect(!samples.isEmpty)
+        #expect(samples.allSatisfy { abs($0) < 1e-4 })
+    }
+
+    @Test func aBurstStartingAtTheInstantKeepsItsOnset() async throws {
+        let onset = Locked(Int.max)
+        let rig = HubRig(signal: { $0 >= onset.value ? Float(sin(Double($0) * 0.13)) * 0.5 : 0 })
+        let resume = try await runMeter(rig)
+        let dictation = rig.hub.client(role: .dictation)
+        let before = mach_absolute_time()
+        let base = max(resume, before - 2 * Self.period)
+        onset.set(5 * 512 + Int(Self.frames(from: base, to: before)))
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(20, hostTimes: HubRig.times(from: base))
+        dictation.stop()
+        let samples = await recording.all()
+        try #require(samples.count >= 160)
+        #expect(dbfs(samples[0..<160]) > -20)
+    }
+
+    // MARK: Pause (5.3)
+
+    @Test func aPausedReaderDropsItsAudioWhileAnotherKeepsTheInput() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try meter.start()
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        let base = mach_absolute_time()
+        await rig.step(10, hostTimes: HubRig.times(from: base))
+
+        dictation.pauseInput()
+        let updates = rig.hub.diagnostics.meterUpdates
+        // 2 s of audio while paused, stamped one tick apart so the resume instant can follow it in real
+        // time without the test waiting 2 s.
+        let paused = base + 10 * Self.period
+        await rig.step(188, hostTimes: { paused + UInt64($0) })
+        #expect(rig.hub.diagnostics.meterUpdates >= updates + 188)
+        #expect(rig.input.isRunning)
+        #expect(!recording.ended)
+        while milliseconds(from: paused + 188, to: mach_absolute_time()) < 30 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        try dictation.start()
+        await rig.step(10, hostTimes: HubRig.times(from: mach_absolute_time()))
+        dictation.stop()
+        let samples = await recording.all()
+        let pausedFrames = (10 * 512 + 16)...(198 * 512 - 16)
+        #expect(!samples.contains { pausedFrames.contains(Int(Double($0) * 1_000_000)) })
+        #expect(abs(samples.count - 2 * 1_707) <= 60)
+        #expect(samples.last.map { Double($0) * 1_000_000 > 198 * 512 } == true)
+    }
+
+    @Test func aPausedClientReadsTheFloorWhileAnotherRuns() async throws {
+        let rig = HubRig(signal: { Float(sin(Double($0) * 0.13) * (0.3 + 0.2 * sin(Double($0) / 3_000))) })
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try meter.start()
+        try dictation.start()
+        await rig.step(5)
+        #expect(dictation.level > MicrophoneCapture.floor)
+        dictation.pauseInput()
+        var levels: Set<Double> = []
+        for _ in 0..<10 {
+            await rig.step(4)
+            #expect(dictation.level == MicrophoneCapture.floor)
+            #expect(dictation.meterReading == CaptureHub.emptyReading)
+            levels.insert(meter.level)
+        }
+        #expect(levels.count > 1)
+        #expect(levels.allSatisfy { $0 > MicrophoneCapture.floor })
+    }
+
+    @Test func aPausedReaderAloneStopsTheInput() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(5)
+        dictation.pauseInput()
+        await rig.hub.settle()
+        #expect(!rig.input.isRunning)
+        #expect(rig.hub.diagnostics.historyIsZero)
+        #expect(!recording.ended)
+        try dictation.start()
+        #expect(rig.input.starts == 2)
+        dictation.stop()
+        #expect(await recording.all().count > 0)
+    }
+
+    // MARK: Finish through (5.4)
+
+    @Test func finishingThroughAnInstantHoldsExactlyTheSamplesUpToIt() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        let base = mach_absolute_time()
+        let times = HubRig.times(from: base)
+        await rig.step(15, hostTimes: times)
+        // The instant is in cycle 15, which has not arrived: the finish waits for it.
+        let instant = base + 15 * Self.period + Self.period / 2
+        let finishing = Task { await dictation.finishRecording(through: instant) }
+        #expect(await eventually { rig.hub.diagnostics.finishing == 1 })
+        await rig.step(6, hostTimes: { times(15 + $0) })
+        await finishing.value
+        let samples = await recording.all()
+        #expect(samples.count == Int((15 * 512 / 3.0).rounded()) + 85)
+        let lastFrame = Double(samples.last ?? 0) * 1_000_000
+        #expect(abs(lastFrame - Double(15 * 512 + 256)) <= 4)
+    }
+
+    @Test func anInstantInTheLastTwoMillisecondsOfACycleKeepsEverySampleUpToIt() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        let base = mach_absolute_time()
+        let times = HubRig.times(from: base)
+        await rig.step(15, hostTimes: times)
+        // 1.5 ms before the end of cycle 15: 9.167 ms into it, 146.67 samples at 16 kHz.
+        let offset = SyntheticInput.ticks(seconds: (512 - 72) / 48_000)
+        let finishing = Task { await dictation.finishRecording(through: base + 15 * Self.period + offset) }
+        #expect(await eventually { rig.hub.diagnostics.finishing == 1 })
+        await rig.step(2, hostTimes: { times(15 + $0) })
+        await finishing.value
+        let samples = await recording.all()
+        #expect(samples.count == Int((15 * 512 / 3.0).rounded()) + 147)
+    }
+
+    @Test func aFinishWithNoFurtherCyclesEndsAtTheDeadline() async throws {
+        var timing = CaptureTiming.test
+        timing.finishDeadline = .milliseconds(100)
+        let rig = HubRig(timing: timing, signal: { _ in 0.25 })
+        let dictation = rig.hub.client(role: .dictation)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        let base = mach_absolute_time()
+        await rig.step(5, hostTimes: HubRig.times(from: base))
+        let started = ContinuousClock.now
+        // An instant after the last cycle that no cycle ever covers.
+        await dictation.finishRecording(through: base + 6 * Self.period)
+        let elapsed = ContinuousClock.now - started
+        #expect(elapsed >= .milliseconds(100))
+        #expect(elapsed < .seconds(1))
+        #expect(await recording.all().count >= 5 * 170 - 20)
+    }
+
+    @Test func aPausedReaderFinishesAtOnce() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try meter.start()
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(5)
+        dictation.pauseInput()
+        let started = ContinuousClock.now
+        await dictation.finishRecording(through: mach_absolute_time())
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(await recording.all().count > 0)
+    }
+
+    // MARK: Selection (5.5)
+
+    @Test func aSelectionDuringARecordingWaitsForItsEnd() async throws {
+        let rig = HubRig()
+        let dictation = rig.hub.client(role: .dictation)
+        let events = EventLog(dictation.events)
+        dictation.select(deviceUID: "A")
+        try dictation.prepare()
+        try dictation.start()
+        _ = dictation.beginRecording()
+        dictation.select(deviceUID: "B")
+        await rig.step(3)
+        #expect(rig.input.builds == [1])
+        dictation.stop()
+        #expect(rig.input.builds == [1, 2])
+        #expect(await eventually { events.all == [.deviceChanged] })
+        #expect(rig.hub.diagnostics.rebuilds == [.selection])
+    }
+
+    @Test func aSelectionWhileIdleRebuildsAtOnce() async throws {
+        let rig = HubRig()
+        let dictation = rig.hub.client(role: .dictation)
+        let meter = rig.hub.client()
+        let events = EventLog(meter.events)
+        dictation.select(deviceUID: "A")
+        try dictation.prepare()
+        dictation.select(deviceUID: "B")
+        #expect(rig.input.builds == [1, 2])
+        #expect(await eventually { events.all == [.deviceChanged] })
+    }
+
+    @Test func aMeterCannotMoveTheDictationDevice() async throws {
+        let rig = HubRig()
+        let dictation = rig.hub.client(role: .dictation)
+        let meter = rig.hub.client()
+        let dictationEvents = EventLog(dictation.events)
+        let meterEvents = EventLog(meter.events)
+        dictation.select(deviceUID: "A")
+        try dictation.prepare()
+        meter.select(deviceUID: "B")
+        try meter.prepare()
+        #expect(rig.input.builds == [1])
+        try dictation.start()
+        _ = dictation.beginRecording()
+        #expect(rig.input.builds == [1])
+        #expect(await dictationEvents.settled().isEmpty)
+        #expect(await meterEvents.settled().isEmpty)
+    }
+
+    @Test func selectingTheSameDeviceAgainDoesNothing() async throws {
+        let rig = HubRig()
+        let dictation = rig.hub.client(role: .dictation)
+        let events = EventLog(dictation.events)
+        dictation.select(deviceUID: "A")
+        try dictation.prepare()
+        dictation.select(deviceUID: "A")
+        try dictation.prepare()
+        #expect(rig.input.builds == [1])
+        #expect(await events.settled().isEmpty)
+    }
+
+    @Test func withoutADictationClientAMeterSelects() throws {
+        let rig = HubRig()
+        let meter = rig.hub.client()
+        meter.select(deviceUID: "A")
+        try meter.prepare()
+        meter.select(deviceUID: "B")
+        #expect(rig.input.builds == [1, 2])
+    }
+
+    // MARK: Lifecycle (5.6)
+
+    @Test func sleepTearsDownAndWakeRestartsForADemandingClient() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        try meter.start()
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(5)
+        rig.hub.systemWillSleep()
+        #expect(!rig.input.isRunning)
+        #expect(rig.input.tearDowns == 1)
+        #expect(rig.hub.diagnostics.phase == .asleep)
+        #expect(rig.hub.diagnostics.historyIsZero)
+        #expect(!recording.ended)
+
+        rig.hub.systemDidWake()
+        #expect(rig.input.builds.count == 2)
+        #expect(rig.input.isRunning)
+        let updates = rig.hub.diagnostics.meterUpdates
+        await rig.step(5)
+        #expect(rig.hub.diagnostics.meterUpdates == updates + 5)
+        dictation.stop()
+        meter.stop()
+    }
+
+    @Test func aWakeDoesNotBuildAHubThatWasNeverBuilt() {
+        let rig = HubRig()
+        rig.hub.systemWillSleep()
+        rig.hub.systemDidWake()
+        #expect(rig.input.builds.isEmpty)
+        #expect(rig.hub.diagnostics.phase == .off)
+    }
+
+    @Test func aFormatChangeKeepsReadersOpenAt16kHz() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        let meterEvents = EventLog(meter.events)
+        let dictationEvents = EventLog(dictation.events)
+        try meter.start()
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        await rig.step(6)
+        rig.input.changeFormat(sampleRate: 24_000)
+        await rig.hub.settle()
+        #expect(rig.input.builds.count == 2)
+        #expect(rig.hub.diagnostics.rebuilds == [.formatChanged])
+        #expect(rig.input.isRunning)
+        #expect(!recording.ended)
+        await rig.step(12, samples: 256)
+        dictation.stop()
+        let samples = await recording.all()
+        // 6 cycles of 512 at 48 kHz and 12 of 256 at 24 kHz, both as 16 kHz.
+        #expect(abs(samples.count - (1_024 + 2_048)) <= 40)
+        #expect(await eventually { meterEvents.all == [.deviceChanged] && dictationEvents.all == [.deviceChanged] })
+    }
+
+    @Test func aLostDeviceStopsAndTellsEveryClient() async throws {
+        let rig = HubRig()
+        let meter = rig.hub.client()
+        let dictation = rig.hub.client(role: .dictation)
+        let meterEvents = EventLog(meter.events)
+        let dictationEvents = EventLog(dictation.events)
+        try meter.start()
+        rig.input.failBuilds(with: MicrophoneCaptureError.noInputDevice)
+        rig.input.changeFormat(sampleRate: 48_000)
+        await rig.hub.settle()
+        #expect(!rig.input.isRunning)
+        #expect(rig.hub.diagnostics.phase == .off)
+        #expect(await eventually { meterEvents.all == [.noInputDevice] && dictationEvents.all == [.noInputDevice] })
+        #expect(meter.level == MicrophoneCapture.floor)
+    }
+
+    @Test func aServiceRestartRebuildsTheInput() async throws {
+        let rig = HubRig()
+        let meter = rig.hub.client()
+        let events = EventLog(meter.events)
+        try meter.start()
+        await rig.step(2)
+        rig.input.onConfigurationChange?(.serviceRestarted)
+        await rig.hub.settle()
+        #expect(rig.input.builds.count == 2)
+        #expect(rig.hub.diagnostics.rebuilds == [.serviceRestarted])
+        #expect(rig.input.isRunning)
+        #expect(await events.settled().isEmpty)
+    }
+
+    @Test func aStallRebuildsTheInput() async throws {
+        var timing = CaptureTiming.test
+        timing.stallTimeout = .milliseconds(40)
+        timing.stallRepeatWindow = .zero
+        let rig = HubRig(timing: timing)
+        let meter = rig.hub.client()
+        let events = EventLog(meter.events)
+        try meter.start()
+        #expect(await eventually { rig.hub.diagnostics.rebuilds.first == .stalled })
+        meter.stop()
+        await rig.hub.settle()
+        #expect(rig.input.builds.count >= 2)
+        #expect(Set(rig.hub.diagnostics.rebuilds) == [.stalled])
+        #expect(await events.settled().isEmpty)
+    }
+
+    @Test func aSecondStallWithinTheWindowStopsTheInput() async throws {
+        var timing = CaptureTiming.test
+        timing.stallTimeout = .milliseconds(30)
+        timing.stallRepeatWindow = .seconds(10)
+        let rig = HubRig(timing: timing)
+        let dictation = rig.hub.client(role: .dictation)
+        let events = EventLog(dictation.events)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        #expect(await eventually { events.all == [.noInputDevice] })
+        #expect(rig.hub.diagnostics.rebuilds == [.stalled])
+        #expect(!rig.input.isRunning)
+        #expect(!recording.ended)
+        dictation.stop()
+    }
+
+    @Test func aFailedStartIsRetriedOnce() throws {
+        let rig = HubRig()
+        let meter = rig.hub.client()
+        rig.input.failNextStart(with: NSError(domain: "test", code: 1_234))
+        try meter.start()
+        #expect(rig.input.starts == 2)
+        #expect(rig.input.builds.count == 2)
+        #expect(rig.input.isRunning)
+        #expect(rig.hub.diagnostics.failureCodes == [1_234])
+    }
+}

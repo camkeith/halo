@@ -391,6 +391,25 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .failed(.microphoneUnavailable) })
     }
 
+    /// The hub reports a persistent stall as `noInputDevice` (add-capture-hub D9): during a hold, the session ends
+    /// as unavailable with no samples and otherwise transcribes what it had.
+    @Test(arguments: [0, 3]) func aStalledMicrophoneDuringAHoldEndsLikeALostOne(chunks: Int) async {
+        rig.microphone.chunks = chunks
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        if chunks > 0 { #expect(await eventually { rig.speech.count("begin") == 1 }) }
+        rig.microphone.emit(.noInputDevice)
+        // The event arrives through the capture's stream; the key comes up only once it ended the listening.
+        #expect(await rig.waitFor { if case .listening = $0 { false } else { true } })
+        rig.fnUp()
+        if chunks == 0 {
+            #expect(await rig.waitFor { $0 == .failed(.microphoneUnavailable) })
+        } else {
+            #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        }
+    }
+
     @Test func backToBackSessionsInsertInOrder() async {
         rig.speech.setText("first", forSession: 1)
         rig.speech.setText("second", forSession: 2)

@@ -15,6 +15,15 @@ func runCapture(_ arguments: [String]) -> Never {
         exit(2)
     }
     let pid = option("--pid", in: arguments).flatMap { pid_t($0) } ?? getpid()
+    if arguments.contains("--hub") {
+        let hubRun = HubCaptureRun(
+            runs: runs, device: HubCaptureRun.Device(arguments), pause: arguments.contains("--pause"))
+        Task { @MainActor in
+            await hubRun.run()
+            exit(0)
+        }
+        dispatchMain()
+    }
     let run = CaptureRun(
         runs: runs, deviceUID: option("--uid", in: arguments), pause: arguments.contains("--pause"), pid: pid)
     Task { @MainActor in
@@ -177,6 +186,176 @@ final class CaptureRun {
     }
 
     static func format(_ ms: Double) -> String { String(format: "%.2f", ms) }
+}
+
+/// `insbench capture --hub` (add-capture-hub task 5.9, spike K1): the same checks on a `.dictation` client of a
+/// real `CaptureHub`. Per run: start to the first sample's host time (`firstSampleMs`), start to the moment the
+/// drain had it (`deliveredMs`), and `finishRecording(through: now)` to the stream's end (`finishMs`). The input
+/// must be off while prepared, while the only client is paused and after the last release, and the system
+/// default input must not change. Prints codes and timings only: never a device name or UID.
+@MainActor
+final class HubCaptureRun {
+    /// The device to pin: the default input, a UID, the built-in input, or the first input that is not the default.
+    enum Device {
+        case systemDefault
+        case uid(String)
+        case builtIn
+        case nonDefault
+
+        init(_ arguments: [String]) {
+            if let uid = option("--uid", in: arguments) {
+                self = .uid(uid)
+            } else if arguments.contains("--builtin") {
+                self = .builtIn
+            } else if arguments.contains("--nondefault") {
+                self = .nonDefault
+            } else {
+                self = .systemDefault
+            }
+        }
+
+        /// The UID to select (nil follows the default input); nil when the device is not connected.
+        func resolve() -> String?? {
+            switch self {
+            case .systemDefault:
+                return .some(nil)
+            case .uid(let uid):
+                return InputDevice.objectID(uid: uid) == nil ? nil : .some(uid)
+            case .builtIn:
+                return InputDevice.all().first(where: \.isBuiltIn).map { .some($0.uid) }
+            case .nonDefault:
+                let current = InputDevice.current()?.uid
+                return InputDevice.all().first(where: { $0.uid != current }).map { .some($0.uid) }
+            }
+        }
+    }
+
+    private let runs: Int
+    private let device: Device
+    private let pause: Bool
+    private let hub = CaptureHub()
+    private let client: CaptureClient
+    private let pid = getpid()
+
+    init(runs: Int, device: Device, pause: Bool) {
+        self.runs = runs
+        self.device = device
+        self.pause = pause
+        client = hub.client(role: .dictation)
+    }
+
+    func run() async {
+        let defaultBefore = InputDevice.defaultInputID()
+        guard let uid = device.resolve() else {
+            emitLine("{\"device\":\"notConnected\"}")
+            exit(1)
+        }
+        client.select(deviceUID: uid)
+        do {
+            try client.prepare()
+        } catch {
+            emitLine("{\"prepared\":false}")
+            exit(1)
+        }
+        try? await Task.sleep(for: .seconds(1))
+        emitLine("{\"prepared\":true,\"isRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
+
+        for index in 0..<runs {
+            guard await record(run: index) else {
+                emitDefault(unchangedFrom: defaultBefore)
+                exit(1)
+            }
+            if pause && index == runs / 2 { await pauseAndResume() }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        // The drain stops the input once the last demand is gone.
+        try? await Task.sleep(for: .milliseconds(500))
+        emitLine("{\"releasedRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
+        emitDefault(unchangedFrom: defaultBefore)
+    }
+
+    /// One dictation-shaped run: start, record 300 ms past the first sample, finish through now, stop.
+    private func record(run index: Int) async -> Bool {
+        let begin = mach_absolute_time()
+        do {
+            try client.start()
+        } catch {
+            emitLine("{\"run\":\(index),\"started\":false}")
+            return false
+        }
+        let stream = client.beginRecording()
+        let consumer = Task { for await _ in stream {} }
+        guard let seen = waitForFirstSample(), let hostTime = client.firstBufferHostTime else {
+            emitLine("{\"run\":\(index),\"firstSample\":false}")
+            client.stop()
+            return false
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        let finishBegin = mach_absolute_time()
+        await client.finishRecording(through: finishBegin)
+        let finishEnd = mach_absolute_time()
+        await consumer.value
+        client.stop()
+        emitLine(
+            "{\"run\":\(index),"
+                + "\"firstSampleMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(hostTime) - Int64(begin)))),"
+                + "\"deliveredMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(seen) - Int64(begin)))),"
+                + "\"finishMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(finishEnd) - Int64(finishBegin))))}")
+        return true
+    }
+
+    /// Records for 300 ms, pauses for 1 s (reading `isRunningInput` 500 ms in, with no other client), resumes and
+    /// records 500 ms more: joined when the same stream kept going and gained chunks.
+    private func pauseAndResume() async {
+        do {
+            try client.start()
+        } catch {
+            emitLine("{\"pausedRunningInput\":null,\"pauseJoined\":false}")
+            return
+        }
+        let stream = client.beginRecording()
+        let chunks = Counter()
+        let consumer = Task {
+            for await _ in stream { chunks.count += 1 }
+            chunks.ended = true
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        client.pauseInput()
+        try? await Task.sleep(for: .milliseconds(500))
+        let pausedRunning = CaptureRun.isRunningInput(pid: pid)
+        try? await Task.sleep(for: .milliseconds(500))
+        let beforeResume = chunks.count
+        var resumed = true
+        do {
+            try client.start()
+        } catch {
+            resumed = false
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        let joined = resumed && !chunks.ended && chunks.count > beforeResume
+        client.stop()
+        await consumer.value
+        emitLine("{\"pausedRunningInput\":\(pausedRunning.json),\"pauseJoined\":\(joined.json)}")
+    }
+
+    /// Polls for the client's first sample; returns the mach time it was seen, nil after 3 s.
+    private func waitForFirstSample() -> UInt64? {
+        let deadline = mach_absolute_time() + CaptureRun.ticks(milliseconds: 3_000)
+        while mach_absolute_time() < deadline {
+            if client.firstBufferHostTime != nil { return mach_absolute_time() }
+            usleep(100)
+        }
+        return nil
+    }
+
+    private func emitDefault(unchangedFrom before: AudioObjectID?) {
+        emitLine("{\"defaultInputUnchanged\":\((InputDevice.defaultInputID() == before).json)}")
+    }
+
+    @MainActor private final class Counter {
+        var count = 0
+        var ended = false
+    }
 }
 
 extension Bool? {

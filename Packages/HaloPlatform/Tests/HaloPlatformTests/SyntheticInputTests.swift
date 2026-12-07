@@ -27,7 +27,7 @@ import Testing
     @Test func steppedDeliveryReachesTheReceiver() throws {
         let input = SyntheticInput(channelCount: 2, signal: { Float($0) })
         let rig = Rig()
-        let format = try input.build(deviceID: 42, receiver: rig.receiver)
+        let format = try input.build(deviceID: 42, receiver: { _ in rig.receiver })
         #expect(format == CaptureFormat(sampleRate: 48_000, channelCount: 2))
         #expect(input.builds == [42])
         // Nothing reaches the receiver before start, as with a prepared engine.
@@ -48,7 +48,7 @@ import Testing
         let changes = Mutex<[CaptureInputChange]>([])
         input.onConfigurationChange = { change in changes.withLock { $0.append(change) } }
         let rig = Rig()
-        _ = try input.build(deviceID: nil, receiver: rig.receiver)
+        _ = try input.build(deviceID: nil, receiver: { _ in rig.receiver })
         try input.start()
         input.stall()
         #expect(input.deliver(cycles: 2) == 0)
@@ -57,7 +57,7 @@ import Testing
         input.changeFormat(sampleRate: 24_000)
         #expect(changes.withLock { $0 } == [.configuration])
         input.tearDown()
-        let format = try input.build(deviceID: nil, receiver: rig.receiver)
+        let format = try input.build(deviceID: nil, receiver: { _ in rig.receiver })
         #expect(format.sampleRate == 24_000)
 
         struct Wedged: Error {}
@@ -72,7 +72,7 @@ import Testing
     @Test func pacedModeEmitsCyclesWithIncreasingHostTimes() async throws {
         let input = SyntheticInput(pacing: .init(framesPerCycle: 512, startDelay: .milliseconds(5)))
         let rig = Rig()
-        _ = try input.build(deviceID: nil, receiver: rig.receiver)
+        _ = try input.build(deviceID: nil, receiver: { _ in rig.receiver })
         let started = mach_absolute_time()
         try input.start()
         var cycles: [StagedCycle] = []

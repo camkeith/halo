@@ -30,9 +30,11 @@ typealias CaptureReceiver =
 protocol CaptureInput: AnyObject, Sendable {
     /// Called when the input must be rebuilt. The input never calls it for a change it caused itself.
     var onConfigurationChange: (@Sendable (CaptureInputChange) -> Void)? { get set }
-    /// Builds the input on `deviceID` (nil follows the system default input) with `receiver` attached,
-    /// prepared and not running. Throws `MicrophoneCaptureError.noInputDevice` when there is no usable input.
-    func build(deviceID: AudioObjectID?, receiver: @escaping CaptureReceiver) throws -> CaptureFormat
+    /// Builds the input on `deviceID` (nil follows the system default input) with the receiver that
+    /// `receiver` makes for the input's format attached, prepared and not running. `receiver` is called
+    /// once, after the format is read and validated, so the hub can size its staging ring for it. Throws
+    /// `MicrophoneCaptureError.noInputDevice` when there is no usable input.
+    func build(deviceID: AudioObjectID?, receiver: (CaptureFormat) -> CaptureReceiver) throws -> CaptureFormat
     /// Starts the input; the receiver is called once per IO cycle from then on.
     func start() throws
     /// Stops the input and leaves it prepared, so the microphone indicator goes off.

@@ -53,7 +53,7 @@ final class EngineInput: CaptureInput {
 
     /// Builds a new engine pinned to `deviceID`, with the sink attached and prepared, input not running.
     /// Replaces an earlier engine.
-    func build(deviceID: AudioObjectID?, receiver: @escaping CaptureReceiver) throws -> CaptureFormat {
+    func build(deviceID: AudioObjectID?, receiver: (CaptureFormat) -> CaptureReceiver) throws -> CaptureFormat {
         tearDown()
         let format = try state.withLock { state -> CaptureFormat in
             let engine = AVAudioEngine()
@@ -69,7 +69,8 @@ final class EngineInput: CaptureInput {
                         UInt32(MemoryLayout<AudioObjectID>.size))
                 },
                 readFormat: { input.outputFormat(forBus: 0) })
-            let sink = AVAudioSinkNode(receiverBlock: receiver)
+            let captureFormat = CaptureFormat(sampleRate: format.sampleRate, channelCount: Int(format.channelCount))
+            let sink = AVAudioSinkNode(receiverBlock: receiver(captureFormat))
             engine.attach(sink)
             engine.connect(input, to: sink, format: format)
             engine.prepare()
@@ -81,7 +82,7 @@ final class EngineInput: CaptureInput {
             state.parts = Parts(
                 engine: engine, observer: observer, pinned: deviceID, device: deviceID ?? InputDevice.defaultInputID())
             state.running = false
-            return CaptureFormat(sampleRate: format.sampleRate, channelCount: Int(format.channelCount))
+            return captureFormat
         }
         addRestartListener()
         return format
