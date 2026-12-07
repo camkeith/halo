@@ -122,8 +122,11 @@ enum ChangeJournal {
     /// Several notes' titles and bodies as one change set and one Undo (add-notes-editor D15). Every note must
     /// still be at its expected version, or `StoreError.conflict` is thrown before anything is written. Returns the
     /// fields to record; the caller indexes the bodies and records the set with `record`.
+    /// `exactRuns` stores each edit's runs as given (a restored version's own runs, D14) instead of merging them
+    /// with the current labels, so a restore can bring back first-party text.
     static func applyEdits(
-        _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?
+        _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?,
+        exactRuns: Bool = false
     ) throws -> [Field] {
         guard !edits.isEmpty, Set(edits.map(\.id)).count == edits.count else { throw StoreError.invalidJournal }
         for edit in edits {
@@ -138,7 +141,7 @@ enum ChangeJournal {
         for edit in edits {
             fields += try applyEdit(
                 db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
-                createdAt: createdAt, indexedAt: indexedAt)
+                createdAt: createdAt, indexedAt: indexedAt, exactRuns: exactRuns)
         }
         guard !fields.isEmpty else { throw StoreError.invalidJournal }
         return fields
@@ -166,7 +169,7 @@ enum ChangeJournal {
     /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
     private static func applyEdit(
         _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
-        createdAt: String, indexedAt: String?
+        createdAt: String, indexedAt: String?, exactRuns: Bool = false
     ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
@@ -185,13 +188,20 @@ enum ChangeJournal {
         }
         let bodyChanged = currentBody != body
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
-        let nextRuns = try TaintRuns.stored(
-            previousBody: currentBody,
-            previousRuns: previousRuns,
-            nextBody: body,
-            claimed: runs,
-            author: author
-        )
+        let nextRuns: [TaintRun]
+        if exactRuns {
+            // A restored version's own stored runs (D14), checked against its text, not merged with the current ones.
+            _ = try TaintRuns.labels(for: body, runs: runs ?? [])
+            nextRuns = runs ?? []
+        } else {
+            nextRuns = try TaintRuns.stored(
+                previousBody: currentBody,
+                previousRuns: previousRuns,
+                nextBody: body,
+                claimed: runs,
+                author: author
+            )
+        }
         let taintChanged = nextRuns != previousRuns
         guard titleChanged || bodyChanged || taintChanged else { return [] }
 
@@ -356,7 +366,7 @@ enum ChangeJournal {
         }
     }
 
-    /// Undo of a tombstoned set skips. Version ids are not the body text.
+    /// Undo of a tombstoned set skips. Version ids are not the body text. Names of removed versions are cleared.
     private static func tombstoneRemovedVersions(_ db: Database, versionIDs: [String]) throws {
         guard !versionIDs.isEmpty else { return }
         let marks = Array(repeating: "?", count: versionIDs.count).joined(separator: ", ")
@@ -366,7 +376,7 @@ enum ChangeJournal {
                 SET undo_state = 'tombstone'
                 WHERE id IN (
                   SELECT change_set_id FROM change_field
-                  WHERE field_name = 'body'
+                  WHERE field_name IN ('body', 'version_name')
                     AND (
                       before_version_id IN (\(marks))
                       OR after_version_id IN (\(marks))
@@ -375,6 +385,13 @@ enum ChangeJournal {
                 """,
             arguments: StatementArguments(versionIDs + versionIDs)
         )
+        // A removed version's name goes with it (add-notes-editor D14).
+        try db.execute(
+            sql: """
+                UPDATE change_field SET before_value = NULL, after_value = NULL
+                WHERE field_name = 'version_name' AND after_version_id IN (\(marks))
+                """,
+            arguments: StatementArguments(versionIDs))
     }
 
     /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
@@ -443,6 +460,7 @@ enum ChangeJournal {
             sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?",
             arguments: [changeSetID]
         )
+        try NoteHistory.repin(db, changeSetID: recorded)
         return UndoResult(
             changeSetID: changeSetID, state: .undone, keptFields: reversal.kept, recordedChangeSetID: recorded)
     }
@@ -695,7 +713,7 @@ enum ChangeJournal {
     }
 
     private static let fieldNames: [String: Set<String>] = [
-        "note": ["title", "body", "folder", "tags", "trashed_at"],
+        "note": ["title", "body", "folder", "tags", "trashed_at", "version_name"],
         "folder": ["name", "parent"],
         "tag": ["path"],
         "property": ["type"],
@@ -1107,6 +1125,17 @@ extension ChangeJournal {
                         Field(
                             objectID: id, name: "tags", beforeValue: try ChangeJournal.encodeTags(current),
                             afterValue: try ChangeJournal.encodeTags(target)))
+                case "version_name":
+                    guard let version = field.afterVersionID else { throw StoreError.invalidJournal }
+                    let current = try NoteHistory.name(db, versionID: version)
+                    guard current == field.afterValue else {
+                        keep("version_name")
+                        continue
+                    }
+                    inverse.append(
+                        Field(
+                            objectID: id, name: "version_name", afterVersionID: version, beforeValue: current,
+                            afterValue: field.beforeValue))
                 case "trashed_at":
                     guard field.afterValue == trashedAt else {
                         keep("trashed_at")

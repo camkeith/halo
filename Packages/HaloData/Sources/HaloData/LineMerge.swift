@@ -41,7 +41,7 @@ enum LineMerge {
         case before(Int)
     }
 
-    private enum Edit {
+    enum Edit {
         case equal(String)
         case delete(Int)
         case insert(Int)
@@ -196,6 +196,11 @@ enum LineMerge {
         }
         guard labels.count == body.utf16.count else { throw StoreError.invalidJournal }
         return (body, TaintRuns.runs(from: labels))
+    }
+
+    /// The shortest edit script from `before` to `after` (`LineDiff` for the History tab).
+    static func edits(_ before: [String], _ after: [String]) throws -> [Edit] {
+        try myers(before, after)
     }
 
     /// Shortest line edit script. The trace follows Myers: each step is saved before that depth runs.

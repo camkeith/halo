@@ -20,6 +20,7 @@ import Testing
         case undoTurn
         case restoreNote
         case commitNotes
+        case restoreNoteVersion
     }
 
     @Test(arguments: BodyWrite.allCases)
@@ -65,6 +66,13 @@ import Testing
                     body: "two [[Target]]")
                 try await store.commitNotes(
                     [edit], messageKey: "linked-mention", refs: .note(id: note), author: .owner, at: later)
+            case .restoreNoteVersion:
+                note = try await existing(store)
+                let first = try #require(try await store.noteVersions(id: note).first)
+                try await store.commitNote(
+                    id: note, title: "N", body: "two", author: .owner, at: try storeInstant("2026-12-01T08:45:00Z"))
+                try await clearIndexed(store, note)
+                try await store.restoreNoteVersion(id: note, versionID: first.versionID, at: later)
             case .restoreNote:
                 note = try await existing(store)
                 try await store.trashNote(id: note, at: try storeInstant("2026-12-01T08:45:00Z"))
