@@ -328,19 +328,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inputs = libraryInputs()
         libraryModel.setInputs(
             modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
-            copyLastTranscriptHint: inputs.copyHint)
+            copyLastTranscriptHint: inputs.copyHint, isLive: inputs.isLive)
         if let rows = dictations?.libraryInputs {
             libraryModel.setDictationRows(
                 fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
         }
     }
 
-    private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {
+    private func libraryInputs() -> (
+        modelName: String?, keyName: String, hasLast: Bool, copyHint: String?, isLive: Bool
+    ) {
         let modelName = LibraryWindowModel.speechModelName(readiness: resourceCoordinator?.readiness ?? [:])
-        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
+        let isLive = LibraryWindowModel.isLive(dictation?.controller.state)
+        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil, isLive) }
         let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
         return (
-            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
+            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint,
+            isLive
         )
     }
 

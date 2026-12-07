@@ -2,7 +2,9 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -204,10 +206,10 @@ import Testing
         model.state.selection = [
             LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
         ]
-        // The Timeline draws newest first, so the newer row comes first.
-        #expect(model.state.selectedDictationIDs == [newer, older])
+        // The Timeline draws in chronological order (improve-timeline D2), so the older row comes first.
+        #expect(model.state.selectedDictationIDs == [older, newer])
         await model.copyDictations(model.state.selectedDictationIDs)
-        #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.\n\nSend the deck to Ana.")
+        #expect(pasteboard.string(forType: .string) == "Send the deck to Ana.\n\nBook the venue walkthrough.")
         #expect(announced == ["Copied 2 dictations"])
         #expect(
             model.state.copied == [
@@ -379,7 +381,145 @@ import Testing
         }
     }
 
+    // MARK: Timeline rail (improve-timeline D13)
+
+    @Test func onlyListeningIsLive() {
+        let session = UUID()
+        #expect(LibraryWindowModel.isLive(.listening(.pushToTalk, sessionID: session)))
+        #expect(LibraryWindowModel.isLive(.listening(.handsFree, sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(.idle))
+        #expect(!LibraryWindowModel.isLive(.paused(.handsFree, sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(.finalizing(sessionID: session)))
+        #expect(!LibraryWindowModel.isLive(nil))
+    }
+
+    @Test func liveInputDoesNotRebuildTheRail() throws {
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { LibraryFixtures.now })
+        model.state.snapshot = LibrarySnapshot(dictations: [Self.dictation("d1", minutesAgo: 60)])
+        let revision = try #require(Self.railRevision(model.state))
+        model.setInputs(
+            modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil,
+            isLive: true)
+        #expect(model.state.isLive)
+        #expect(Self.railRevision(model.state) == revision)
+        model.setInputs(
+            modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil,
+            isLive: false)
+        #expect(!model.state.isLive)
+        #expect(Self.railRevision(model.state) == revision)
+    }
+
+    /// At midnight the clock moves, the model notifies, and the old rows' "Today" becomes "Yesterday".
+    @Test func dayChangeMovesTheClock() async throws {
+        let wall = WallClock(LibraryFixtures.now)
+        let center = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now }, notificationCenter: center)
+        let item = Self.dictation("d1", minutesAgo: 60)
+        model.state.snapshot = LibrarySnapshot(dictations: [item])
+        #expect(model.state.fixedNow == nil)
+        #expect(model.state.now == LibraryFixtures.now)
+        #expect(Self.header(item, model.state) == "Today")
+        let rail = model.state.timelineRail
+
+        wall.now = LibraryFixtures.now.addingTimeInterval(86_400)
+        let changed = ChangeFlag()
+        withObservationTracking {
+            _ = model.state
+        } onChange: {
+            changed.fired.store(true, ordering: .relaxed)
+        }
+        center.post(name: .NSCalendarDayChanged, object: nil)
+        try await waitUntil { changed.fired.load(ordering: .relaxed) && model.state.clock == wall.now }
+        #expect(Self.header(item, model.state) == "Yesterday")
+        #expect(model.state.timelineRail != rail)
+    }
+
+    @Test func systemClockChangeMovesTheClock() async throws {
+        let wall = WallClock(LibraryFixtures.now)
+        let center = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now }, notificationCenter: center)
+        model.state.snapshot = LibrarySnapshot(dictations: [Self.dictation("d1", minutesAgo: 60)])
+        let revision = try #require(Self.railRevision(model.state))
+
+        wall.now = LibraryFixtures.now.addingTimeInterval(-1_800)
+        let changed = ChangeFlag()
+        withObservationTracking {
+            _ = model.state
+        } onChange: {
+            changed.fired.store(true, ordering: .relaxed)
+        }
+        center.post(name: .NSSystemClockDidChange, object: nil)
+        try await waitUntil { changed.fired.load(ordering: .relaxed) }
+        #expect(model.state.clock == wall.now)
+        #expect(model.state.now == wall.now)
+        #expect(Self.railRevision(model.state) != revision)
+    }
+
+    /// A dictation new since the last load arrives with motion and leaves `arrivals` once its 370 ms are over,
+    /// including a five-minute hands-free one; the first load and a recovered dictation never arrive.
+    @Test func newDictationsArriveAndLeave() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let now = Date()
+        _ = try await store.store.insertDictation(
+            rawText: "Earlier words.", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(-7_200))
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar)
+        await model.storeOpened()
+        #expect(model.state.snapshot.dictations.count == 1)
+        #expect(model.state.arrivals.isEmpty)
+
+        let fresh = try await store.store.insertDictation(
+            rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: now)
+        await model.reload()
+        #expect(model.state.arrivals == [fresh])
+        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+
+        let long = try await store.store.insertDictation(
+            rawText: "A long hands-free dictation.", cleanedText: nil, bundleID: nil,
+            createdAt: Date().addingTimeInterval(-300))
+        await model.reload()
+        #expect(model.state.arrivals == [long])
+        try await waitUntil(timeout: timingBudget(.milliseconds(500))) { model.state.arrivals.isEmpty }
+
+        // A dictation cut off by a crash comes back at the next open as recovered: no motion.
+        let id = UUID()
+        try await store.store.beginDictationJournal(
+            id: id, createdAt: Date().addingTimeInterval(-60), language: "en", mode: "handsFree", appName: nil,
+            bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+        try await store.store.appendJournal(id: id, samples: historySamples(24_000))
+        await store.store.close()
+        try await store.store.open()
+        await model.reload()
+        let recovered = DictationHistory.key(id)
+        #expect(model.state.snapshot.dictations.contains { $0.id == recovered && $0.recovered })
+        #expect(model.state.arrivals.isEmpty)
+    }
+
     // MARK: Helpers
+
+    private static func dictation(_ id: String, minutesAgo: Double) -> HaloUI.LibraryItem {
+        HaloUI.LibraryItem(
+            id: id, title: "Send the deck to Ana", createdAt: LibraryFixtures.now.addingTimeInterval(-minutesAgo * 60),
+            kind: .dictation)
+    }
+
+    /// The day header the rail gives `item` at the state's clock.
+    private static func header(_ item: HaloUI.LibraryItem, _ state: LibraryWindowState) -> String {
+        LibraryFormat.dayHeader(item.createdAt, calendar: state.calendar, now: state.now)
+    }
+
+    /// The state's internal rebuild counter (improve-timeline D3), read by reflection: AppTests does not import HaloUI
+    /// with `@testable`.
+    private static func railRevision(_ state: LibraryWindowState) -> Int? {
+        Mirror(reflecting: state).children.first { $0.label == "railRevision" }?.value as? Int
+    }
 
     private func modeItem(_ mode: LibraryViewMode) -> NSMenuItem {
         let item = NSMenuItem(
@@ -496,6 +636,17 @@ actor SearchStub {
         try await Task.sleep(for: .milliseconds(20))
     }
     Issue.record("condition not met within \(timeout)", sourceLocation: sourceLocation)
+}
+
+/// The wall clock a test moves.
+@MainActor private final class WallClock {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+}
+
+/// Set by an observation's `onChange`.
+private final class ChangeFlag: Sendable {
+    let fired = Atomic<Bool>(false)
 }
 
 /// How many times the host was told Dictations is shown.
