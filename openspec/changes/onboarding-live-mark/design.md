@@ -179,6 +179,8 @@ None added. Checked 2026-12-06 against the repository: the change uses AppKit, Q
 
 ## Review decisions
 
+- Lead confirmed D2: (2026-12-07, the lead) the notch island keeps its own layer-tree renderer in this change. The notch is being redesigned end to end in a separate owner-requested change (halo-notes/notch/design.md: geometry, icon controls, hover and expand motion); that change adopts the shared LiveMarkView this change introduces, so rewiring the v1 notch renderer here would touch code about to be replaced. No third renderer is added.
+
 Plan review findings (2026-12-07), applied unless noted.
 
 - Reduce Motion stills at plate size did not match the bar's, and a full-gold listening still misled on the Microphone step: applied (D10). Listening steps the live fill without easing; writing is the matte gold ribbon like the bar's processing still; the difference for ready is recorded in D10 and Design/Brand/README.md is amended (task 6.1). Both sizes' Reduce Motion rows are in the family window.
