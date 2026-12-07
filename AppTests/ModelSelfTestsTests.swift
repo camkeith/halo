@@ -1,0 +1,612 @@
+import Foundation
+import HaloCore
+import HaloModels
+import HaloPlatform
+import Observation
+import Synchronization
+import Testing
+
+@testable import Halo
+
+/// The model self-test orchestrator with fakes (add-model-self-test D14): a fake speech service, a fake sample, fake
+/// quiet gates, a test clock and a `UserDefaults(suiteName:)` store. Nothing touches the real service, the
+/// synthesizer, the model store or the app's defaults. Every wait has a 5 s deadline.
+@Suite @MainActor struct ModelSelfTestsTests {
+    private static let ultra = ModelRegistry.parakeetUltra.id
+    private static let v2 = ModelRegistry.parakeetV2.id
+    private static let s1 = ModelRegistry.s1MiniQ4KM.id
+    private static let apple = ModelSelfTestStore.appleSpeechID
+    private static let installed = ModelReadiness.ready(URL(filePath: "/nonexistent"))
+    /// Keeps every word the rules keep ("you know" is not a filler), so the output guard accepts it.
+    private nonisolated static let goodCleanup =
+        "So this is a quick check that cleanup works on this computer, you know."
+
+    @MainActor @Observable final class FakeInstalls: SelfTestInstalls {
+        var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+        var installCompletions: [ModelSpec.ID: Int] = [:]
+    }
+
+    @MainActor final class FakeGate {
+        private(set) var held = false
+        private let stream: AsyncStream<Bool>
+        private let continuation: AsyncStream<Bool>.Continuation
+
+        init() {
+            (stream, continuation) = AsyncStream.makeStream(of: Bool.self)
+        }
+
+        var gate: QuietGate { QuietGate(isHeld: { [unowned self] in held }, heldChanges: stream) }
+
+        func set(_ held: Bool) {
+            self.held = held
+            continuation.yield(held)
+        }
+    }
+
+    /// The speech service: records every call. `finish` advances the clock by `finishLatency` and answers the
+    /// session's engine's transcript; `cleanup` advances it by the next `cleanupLatencies` entry.
+    final class FakeService: Sendable {
+        struct State {
+            var status = SpeechServiceStatus(engines: [:], appleLanguages: [])
+            var prepares = 0
+            var statusReads = 0
+            var begins: [SpeechSessionRequest] = []
+            var sessions: [UUID: SpeechEngineID] = [:]
+            var appendCalls = 0
+            var finishes = 0
+            var cancels: [UUID] = []
+            var transcripts: [SpeechEngineID: String] = [:]
+            var holdAppend = false
+            var holdFinish = false
+            var appendWaiter: CheckedContinuation<Void, Never>?
+            var finishWaiter: CheckedContinuation<Void, Never>?
+            var cleanupDeadlines: [Int] = []
+            var cleanupReply: @Sendable (CleanupModelRequest) -> CleanupModelReply = { _ in
+                CleanupModelReply(text: ModelSelfTestsTests.goodCleanup, failure: nil, modelMilliseconds: 50)
+            }
+            var cleanupLatencies: [Duration] = [.milliseconds(500), .milliseconds(190)]
+            var events: [String] = []
+        }
+
+        let state = Mutex(State())
+        let clock: TestClock
+        let finishLatency = Duration.milliseconds(71)
+
+        init(clock: TestClock) {
+            self.clock = clock
+        }
+
+        func read<T: Sendable>(_ body: (State) -> T) -> T { state.withLock { body($0) } }
+        func update(_ body: (inout State) -> Void) { state.withLock { body(&$0) } }
+
+        func releaseAppend() {
+            state.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.holdAppend = false
+                defer { state.appendWaiter = nil }
+                return state.appendWaiter
+            }?.resume()
+        }
+
+        func releaseFinish() {
+            state.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.holdFinish = false
+                defer { state.finishWaiter = nil }
+                return state.finishWaiter
+            }?.resume()
+        }
+
+        var service: SelfTestService {
+            SelfTestService(
+                prepare: { [self] in
+                    state.withLock { state in
+                        state.prepares += 1
+                        return state.status
+                    }
+                },
+                status: { [self] in
+                    state.withLock { state in
+                        state.statusReads += 1
+                        return state.status
+                    }
+                },
+                begin: { [self] request in
+                    state.withLock { state in
+                        state.begins.append(request)
+                        state.events.append("begin")
+                        let engine = request.preferredEngine ?? .ultra
+                        state.sessions[request.sessionID] = engine
+                        return engine
+                    }
+                },
+                append: { [self] _, _ in
+                    state.withLock { $0.appendCalls += 1 }
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        state.withLock { state -> CheckedContinuation<Void, Never>? in
+                            guard state.holdAppend else { return continuation }
+                            state.appendWaiter = continuation
+                            return nil
+                        }?.resume()
+                    }
+                },
+                finish: { [self] sessionID in
+                    state.withLock { $0.finishes += 1 }
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        state.withLock { state -> CheckedContinuation<Void, Never>? in
+                            guard state.holdFinish else { return continuation }
+                            state.finishWaiter = continuation
+                            return nil
+                        }?.resume()
+                    }
+                    clock.advance(by: finishLatency)
+                    return state.withLock { state in
+                        let engine = state.sessions[sessionID] ?? .ultra
+                        let text = state.transcripts[engine] ?? ModelSelfTestSample.sentence
+                        return Transcript(
+                            text: text, engine: engine, language: .en, mode: .batch, audioMilliseconds: 4_450,
+                            decodeMilliseconds: 60)
+                    }
+                },
+                cancel: { [self] sessionID in state.withLock { $0.cancels.append(sessionID) } },
+                cleanup: { [self] request in
+                    let (reply, latency) = state.withLock { state in
+                        state.cleanupDeadlines.append(request.deadlineMilliseconds)
+                        state.events.append("cleanup")
+                        let latency = state.cleanupLatencies.isEmpty ? .zero : state.cleanupLatencies.removeFirst()
+                        return (state.cleanupReply(request), latency)
+                    }
+                    clock.advance(by: latency)
+                    return reply
+                })
+        }
+    }
+
+    @MainActor final class Harness {
+        let clock = TestClock()
+        let service: FakeService
+        let installs = FakeInstalls()
+        let quiet = FakeGate()
+        let tryIt = FakeGate()
+        let suiteName = "ModelSelfTestsTests.\(UUID().uuidString)"
+        let defaults: UserDefaults
+        var pin: SpeechEngineID?
+        /// 4.375 s at 16 kHz: five appends.
+        var sample: Result<[Float], SelfTestSampleError> = .success([Float](repeating: 0.1, count: 70_000))
+        private(set) var model: ModelSelfTests!
+
+        init(readiness: [ModelSpec.ID: ModelReadiness] = [ModelSelfTestsTests.ultra: ModelSelfTestsTests.installed]) {
+            service = FakeService(clock: clock)
+            defaults = UserDefaults(suiteName: suiteName)!
+            installs.readiness = readiness
+            service.update {
+                $0.status = SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [])
+                $0.status.cleanup = .ready
+            }
+        }
+
+        func makeStore(osBuild: String = "25B78") -> ModelSelfTestStore {
+            ModelSelfTestStore(defaults: defaults, osBuild: osBuild, appBuild: "1")
+        }
+
+        @discardableResult func start(osBuild: String = "25B78") -> ModelSelfTests {
+            let model = ModelSelfTests(
+                installs: installs, service: service.service, store: makeStore(osBuild: osBuild), quiet: quiet.gate,
+                tryIt: tryIt.gate, speechPin: { [unowned self] in pin },
+                makeSample: { [unowned self] in try sample.get() }, clock: clock)
+            self.model = model
+            model.start()
+            return model
+        }
+
+        var begins: Int { service.read { $0.begins.count } }
+        func phase(_ id: String) -> ModelCheckPhase? { model.checks[id] }
+
+        func cleanUp() {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+    }
+
+    private static func passed(_ ms: Int?, _ engine: SpeechEngineID?) -> ModelCheckPhase {
+        .passed(milliseconds: ms, engine: engine)
+    }
+
+    /// Lets the model's tasks run.
+    private func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    // MARK: Speech check (D2)
+
+    @Test("install then pass") func installThenPass() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.installs.installCompletions[Self.ultra] = 1
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        let request = harness.service.read { $0.begins.first }
+        #expect(request?.kind == .selfTest)
+        #expect(request?.preferredEngine == .ultra)
+        #expect(request?.language == .en)
+        #expect(harness.service.read { $0.appendCalls } == 5)
+        #expect(harness.service.read { $0.prepares } == 1)
+        let stored = harness.makeStore().records[Self.ultra]
+        #expect(stored?.outcome == .passed(milliseconds: 71, engine: .ultra))
+        #expect(stored?.stamp == harness.makeStore().currentStamp(for: Self.ultra))
+    }
+
+    @Test("mismatch fails") func mismatchFails() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.transcripts[.ultra] = "hello there how are you" }
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.transcriptMismatch) })
+    }
+
+    @Test("load failure is recorded on the first status read") func loadFailureOnFirstRead() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.engines[.ultra] = .failed(description: "compile") }
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadFailed) })
+        #expect(harness.service.read { $0.statusReads } == 1)
+        #expect(harness.service.read { $0.prepares } == 1)
+        #expect(harness.begins == 0)
+    }
+
+    @Test("load timeout") func loadTimeout() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        harness.start()
+        #expect(await eventually { harness.clock.sleepers > 0 })
+        guard case .checking? = harness.phase(Self.ultra) else {
+            Issue.record("Ultra should be checking while it loads")
+            return
+        }
+        harness.clock.advance(by: .seconds(181))
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
+    }
+
+    @Test("no English voice passes without a time", arguments: [SelfTestSampleError.noVoice, .timedOut])
+    func noVoicePassesWithoutATime(_ error: SelfTestSampleError) async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.sample = .failure(error)
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(nil, .ultra) })
+        #expect(harness.begins == 0)
+    }
+
+    // MARK: Triggers (D6)
+
+    @Test("stale stamp re-runs once and a matching record runs nothing") func staleStampRerunsOnce() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.makeStore(osBuild: "25A00").save(
+            ModelSelfTestRecord(
+                modelID: Self.ultra, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.ultra),
+                outcome: .passed(milliseconds: 50, engine: .ultra)))
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.begins == 1)
+        #expect(harness.makeStore().records[Self.ultra]?.stamp.osBuild == "25B78")
+        harness.start()
+        await settle()
+        #expect(harness.phase(Self.ultra) == Self.passed(71, .ultra))
+        #expect(harness.begins == 1)
+    }
+
+    @Test("refresh with a matching record runs nothing") func refreshRunsNothing() async {
+        let harness = Harness(readiness: [Self.ultra: .verifying])
+        defer { harness.cleanUp() }
+        let store = harness.makeStore()
+        store.save(
+            ModelSelfTestRecord(
+                modelID: Self.ultra, stamp: store.currentStamp(for: Self.ultra),
+                outcome: .passed(milliseconds: 71, engine: .ultra)))
+        harness.start()
+        harness.installs.readiness[Self.ultra] = Self.installed
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        await settle()
+        #expect(harness.service.read { $0.prepares } == 0)
+        #expect(harness.begins == 0)
+    }
+
+    @Test("verify runs nothing") func verifyRunsNothing() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let store = harness.makeStore()
+        store.save(
+            ModelSelfTestRecord(
+                modelID: Self.ultra, stamp: store.currentStamp(for: Self.ultra),
+                outcome: .passed(milliseconds: 71, engine: .ultra)))
+        harness.start()
+        #expect(harness.phase(Self.ultra) == Self.passed(71, .ultra))
+        harness.installs.readiness[Self.ultra] = .verifying
+        await settle()
+        harness.installs.readiness[Self.ultra] = Self.installed
+        await settle()
+        #expect(harness.phase(Self.ultra) == Self.passed(71, .ultra))
+        #expect(harness.service.read { $0.prepares } == 0)
+        #expect(harness.begins == 0)
+    }
+
+    @Test("no record at launch runs once") func noRecordRunsOnce() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        harness.installs.readiness[Self.ultra] = .verifying
+        await settle()
+        harness.installs.readiness[Self.ultra] = Self.installed
+        await settle()
+        #expect(harness.begins == 1)
+    }
+
+    @Test("the OS build read is non-empty") func osBuildIsRead() {
+        #expect(!SystemBuild.os.isEmpty)
+    }
+
+    @Test("removal cancels and deletes the record") func removalCancelsAndDeletes() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let old = harness.makeStore(osBuild: "25A00")
+        old.save(
+            ModelSelfTestRecord(
+                modelID: Self.ultra, stamp: old.currentStamp(for: Self.ultra),
+                outcome: .passed(milliseconds: 50, engine: .ultra)))
+        harness.service.update { $0.holdAppend = true }
+        harness.start()
+        #expect(await eventually { harness.service.read { $0.appendWaiter != nil } })
+        let session = harness.service.read { $0.begins.first?.sessionID }
+        harness.installs.readiness[Self.ultra] = .missing
+        #expect(await eventually { harness.service.read { $0.cancels.contains { $0 == session } } })
+        #expect(harness.phase(Self.ultra) == nil)
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        harness.service.releaseAppend()
+        await settle()
+        #expect(harness.phase(Self.ultra) == nil)
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        #expect(harness.service.read { $0.finishes } == 0)
+    }
+
+    @Test("stored JSON holds only the id, stamp, time and engine") func storedJSONHasNoUserData() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        let json = try #require(harness.defaults.string(forKey: ModelSelfTestStore.key))
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        var keys = Set<String>()
+        func collect(_ value: Any) {
+            guard let dictionary = value as? [String: Any] else { return }
+            for (key, inner) in dictionary {
+                keys.insert(key)
+                collect(inner)
+            }
+        }
+        let records = try #require(object as? [String: Any])
+        for record in records.values { collect(record) }
+        let allowed: Set = [
+            "modelID", "stamp", "osBuild", "appBuild", "revision", "outcome", "passed", "milliseconds", "engine",
+        ]
+        #expect(keys.isSubset(of: allowed))
+        #expect(keys.contains("milliseconds") && keys.contains("engine"))
+        #expect(!json.contains("sentence"))
+    }
+
+    // MARK: Quiet (D7)
+
+    @Test("held gate during append cancels the open session") func heldDuringAppendCancels() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.holdAppend = true }
+        harness.start()
+        #expect(await eventually { harness.service.read { $0.appendWaiter != nil } })
+        let first = harness.service.read { $0.begins.first?.sessionID }
+        harness.quiet.set(true)
+        #expect(await eventually { harness.service.read { $0.cancels.contains { $0 == first } } })
+        harness.service.releaseAppend()
+        await settle()
+        #expect(harness.service.read { $0.finishes } == 0)
+        #expect(harness.begins == 1)
+        harness.quiet.set(false)
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.begins == 2)
+    }
+
+    @Test("held gate during the finish drops the result") func heldDuringFinishDrops() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update { $0.holdFinish = true }
+        harness.start()
+        #expect(await eventually { harness.service.read { $0.finishWaiter != nil } })
+        harness.quiet.set(true)
+        harness.service.releaseFinish()
+        await settle()
+        guard case .checking? = harness.phase(Self.ultra) else {
+            Issue.record("the dropped result must not be published")
+            return
+        }
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        #expect(harness.service.read { $0.cancels.isEmpty })
+        harness.quiet.set(false)
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.service.read { $0.finishes } == 2)
+    }
+
+    @Test("no start while Try it is busy") func noStartWhileTryItBusy() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.tryIt.set(true)
+        harness.start()
+        #expect(await eventually { harness.service.read { $0.statusReads } >= 1 })
+        await settle()
+        #expect(harness.begins == 0)
+        harness.tryIt.set(false)
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+    }
+
+    @Test("routed engine runs before a queued cleanup check") func routedEngineFirst() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        harness.quiet.set(true)
+        harness.start()
+        // S1-mini is ready first and waits for quiet; Ultra becomes ready during that wait.
+        #expect(await eventually { harness.clock.sleepers > 0 })
+        harness.service.update { $0.status.engines[.ultra] = .ready }
+        harness.clock.advance(by: .seconds(1))
+        #expect(await eventually { harness.service.read { $0.statusReads } >= 2 && harness.clock.sleepers == 0 })
+        await settle()
+        harness.quiet.set(false)
+        #expect(await eventually { harness.phase(Self.s1)?.isPassed == true })
+        #expect(harness.phase(Self.ultra) == Self.passed(71, .ultra))
+        #expect(harness.service.read { $0.events.first } == "begin")
+    }
+
+    // MARK: Cleanup check (D4, D10)
+
+    @Test("cleanup check sends a warm-up then a timed request") func cleanupWarmUpThenTimed() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == Self.passed(190, nil) })
+        #expect(harness.service.read { $0.cleanupDeadlines } == [2_000, 1_000])
+        #expect(model.cleanupModelAllowed())
+    }
+
+    @Test("cleanup guard trip fails the check") func cleanupGuardTripFails() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.cleanupReply = { _ in
+                CleanupModelReply(
+                    text: "Completely unrelated words appear here instead.", failure: nil, modelMilliseconds: 9)
+            }
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == .failed(.cleanupFailed) })
+        #expect(harness.service.read { $0.cleanupDeadlines } == [2_000])
+        #expect(!model.cleanupModelAllowed())
+    }
+
+    @Test("cleanup model failure or deadline fails the check", arguments: [CleanupModelFailure.modelFailed, .deadline])
+    func cleanupFailureFails(_ failure: CleanupModelFailure) async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.cleanupReply = { _ in CleanupModelReply(text: nil, failure: failure, modelMilliseconds: nil) }
+        }
+        harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == .failed(.cleanupFailed) })
+    }
+
+    @Test("cleanup load failure is recorded as loadFailed") func cleanupLoadFailed() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.cleanup = .failed(description: "llama") }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == .failed(.loadFailed) })
+        #expect(harness.service.read { $0.cleanupDeadlines.isEmpty })
+        #expect(!model.cleanupModelAllowed())
+    }
+
+    @Test("check again after a cleanup failure reaches the model") func checkAgainReachesTheModel() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.cleanupReply = { _ in CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil) }
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == .failed(.cleanupFailed) })
+        #expect(!model.cleanupModelAllowed())
+        harness.service.update {
+            $0.cleanupReply = { _ in
+                CleanupModelReply(text: ModelSelfTestsTests.goodCleanup, failure: nil, modelMilliseconds: 50)
+            }
+            $0.cleanupLatencies = [.milliseconds(400), .milliseconds(120)]
+        }
+        model.checkAgain(Self.s1)
+        #expect(await eventually { harness.phase(Self.s1) == Self.passed(120, nil) })
+        #expect(harness.service.read { $0.cleanupDeadlines } == [2_000, 2_000, 1_000])
+        #expect(harness.service.read { $0.prepares } == 2)
+        #expect(model.cleanupModelAllowed())
+    }
+
+    // MARK: Route-around and fallback (D9)
+
+    /// Ultra fails its check and v2 passes.
+    private func ultraFailedV2Passed() async -> Harness {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        harness.service.update { $0.transcripts[.ultra] = "nothing like the expected words" }
+        harness.start()
+        _ = await eventually {
+            harness.phase(Self.ultra) == .failed(.transcriptMismatch)
+                && harness.phase(Self.v2) == Self.passed(71, .parakeetV2)
+        }
+        return harness
+    }
+
+    @Test("route-around prefers a passed v2") func routeAroundPrefersV2() async {
+        let harness = await ultraFailedV2Passed()
+        defer { harness.cleanUp() }
+        #expect(harness.phase(Self.v2) == Self.passed(71, .parakeetV2))
+        #expect(harness.model.preferredEngine(pin: nil) == .parakeetV2)
+        #expect(harness.model.fallback(for: Self.ultra) == nil)
+        harness.service.update { $0.transcripts[.ultra] = nil }
+        harness.model.checkAgain(Self.ultra)
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.model.preferredEngine(pin: nil) == nil)
+    }
+
+    @Test("pinned engine is honored after a failure") func pinnedEngineHonored() async {
+        let harness = await ultraFailedV2Passed()
+        defer { harness.cleanUp() }
+        #expect(harness.phase(Self.ultra) == .failed(.transcriptMismatch))
+        #expect(harness.model.preferredEngine(pin: .ultra) == .ultra)
+    }
+
+    @Test("fallback offers Apple Speech when v2 failed") func fallbackOffersAppleSpeech() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.transcripts[.ultra] = "nothing like the expected words"
+            $0.transcripts[.parakeetV2] = "also nothing like them"
+            $0.status.appleLanguages = [.en]
+        }
+        let model = harness.start()
+        #expect(
+            await eventually {
+                harness.phase(Self.ultra)?.isFailed == true && harness.phase(Self.v2)?.isFailed == true
+            })
+        #expect(model.fallback(for: Self.ultra) == .appleSpeech)
+        #expect(model.preferredEngine(pin: nil) == nil)
+        model.useFallback(for: Self.ultra)
+        #expect(await eventually { harness.phase(Self.apple) == Self.passed(71, .appleSpeech) })
+        #expect(harness.service.read { $0.begins.last?.preferredEngine } == .appleSpeech)
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        let stamp = harness.makeStore().records[Self.apple]?.stamp
+        #expect(stamp == ModelSelfTestStamp(osBuild: "25B78", appBuild: "", revision: ""))
+    }
+
+    // MARK: The quiet gate adapter (D7)
+
+    @Test("signals gate holds until a second after the last settle") func signalsGateHoldOver() async {
+        let clock = TestClock()
+        let adapter = SignalsQuietGate(signals: AsyncStream { $0.finish() }, clock: clock)
+        let first = UUID()
+        let second = UUID()
+        adapter.receive(.keyDown(sessionID: first, uptimeNanoseconds: 1))
+        adapter.receive(.keyDown(sessionID: second, uptimeNanoseconds: 2))
+        adapter.receive(.settled(sessionID: first, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        #expect(adapter.gate.isHeld())
+        adapter.receive(.settled(sessionID: second, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        #expect(await eventually { clock.sleepers == 1 })
+        #expect(adapter.isHeld)
+        clock.advance(by: .milliseconds(999))
+        await settle()
+        #expect(adapter.isHeld)
+        clock.advance(by: .milliseconds(1))
+        #expect(await eventually { !adapter.isHeld })
+    }
+}

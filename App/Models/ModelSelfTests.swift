@@ -1,0 +1,683 @@
+import Foundation
+import HaloCore
+import HaloModels
+import HaloPlatform
+import Observation
+import os
+
+/// Where one model's self-test stands, as the ledger, Try it and Settings read it (add-model-self-test D1).
+enum ModelCheckPhase: Equatable, Sendable {
+    /// Waiting for its turn: the engine is not loading for it yet, or another sample run goes first.
+    case queued
+    /// Its own work runs: the service loads this model, or its sample run started, at `since`.
+    case checking(since: Date)
+    /// A nil time means the model loaded but no sample could be made (D2 step 4); the engine is nil for S1-mini.
+    case passed(milliseconds: Int?, engine: SpeechEngineID?)
+    case failed(ModelSelfTestFailure)
+
+    init(_ outcome: ModelSelfTestRecord.Outcome) {
+        switch outcome {
+        case .passed(let milliseconds, let engine): self = .passed(milliseconds: milliseconds, engine: engine)
+        case .failed(let failure): self = .failed(failure)
+        }
+    }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    var isPassed: Bool {
+        if case .passed = self { return true }
+        return false
+    }
+}
+
+/// The store's readiness and install completions as `ResourceCoordinator` publishes them; tests pass a fake.
+@MainActor protocol SelfTestInstalls: AnyObject {
+    var readiness: [ModelSpec.ID: ModelReadiness] { get }
+    var installCompletions: [ModelSpec.ID: Int] { get }
+}
+
+extension ResourceCoordinator: SelfTestInstalls {}
+
+/// The speech service as a check uses it (D2, D4, D5): `finish` ends a `.selfTest` session, and `cleanup` is the
+/// client's call itself, never the app's gated `DictationCleaner` (D10), so Check Again can reach the model.
+struct SelfTestService: Sendable {
+    var prepare: @Sendable () async throws -> SpeechServiceStatus
+    var status: @Sendable () async throws -> SpeechServiceStatus
+    var begin: @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID
+    var append: @Sendable (UUID, [Float]) async -> Void
+    var finish: @Sendable (UUID) async throws -> Transcript
+    var cancel: @Sendable (UUID) async -> Void
+    var cleanup: @Sendable (CleanupModelRequest) async throws -> CleanupModelReply
+
+    static func live(_ client: SpeechServiceClient) -> SelfTestService {
+        SelfTestService(
+            prepare: { try await client.prepare() },
+            status: { try await client.status() },
+            begin: { try await client.beginSession($0) },
+            append: { await client.appendAudio(sessionID: $0, samples: $1) },
+            finish: { try await client.finishSession(sessionID: $0, kind: .selfTest) },
+            cancel: { await client.cancelSession(sessionID: $0) },
+            cleanup: { try await client.cleanup($0) })
+    }
+}
+
+/// Proves each installed model runs on this Mac (add-model-self-test D1, D2, D4, D6, D7, D9, D10): after an install
+/// completes, at launch for a model with no result or a stale stamp, and on Check Again or a fallback, it waits for
+/// the engine with one shared status poll, waits for quiet, runs the fixed sample through the model one model at a
+/// time, and publishes and stores the result. Logs carry codes and milliseconds only (D12).
+@MainActor @Observable final class ModelSelfTests {
+    /// The latest check of each model, keyed by model id (and `apple-speech-en` for the Apple Speech fallback).
+    private(set) var checks: [String: ModelCheckPhase] = [:]
+    /// The speech service's latest status from a `prepare()` or the poll; nil until one answers.
+    private(set) var speechStatus: SpeechServiceStatus?
+
+    /// False only while S1-mini's latest check failed; the app's `DictationCleaner` reads it (D10).
+    nonisolated let cleanupModelAllowed: @Sendable () -> Bool
+
+    enum Reason: String {
+        case install, missing, stale, retry, fallback
+    }
+
+    private enum Subject {
+        case speech(SpeechEngineID)
+        case cleanup
+    }
+
+    /// A check waiting for its engine to load (D2 step 2).
+    private struct LoadWait {
+        var token = UUID()
+        var prepared = false
+        var elapsed: () -> Duration
+    }
+
+    /// The one sample run in flight (D6). `dropped` is set when the gate is held during it; `removed` when the model
+    /// was removed.
+    private struct Run {
+        let token = UUID()
+        let id: String
+        var sessionID: UUID?
+        var appending = false
+        var dropped = false
+        var removed = false
+    }
+
+    private enum RunEnd {
+        case finished(ModelSelfTestRecord.Outcome, detail: String? = nil)
+        case requeue
+        case gone
+    }
+
+    private enum FinishResult: Sendable {
+        case transcript(Transcript)
+        case failed(ModelSelfTestFailure)
+    }
+
+    /// The service's load order (`SpeechEngine.startLoads`), then the Apple Speech fallback.
+    private static let order = [
+        ModelRegistry.parakeetUltra.id, ModelRegistry.parakeetV2.id, ModelRegistry.s1MiniQ4KM.id,
+        ModelSelfTestStore.appleSpeechID,
+    ]
+    /// English routing order (`SpeechServiceStatus.engine(for:)`).
+    private static let speechOrder: [SpeechEngineID] = [.ultra, .parakeetV2, .appleSpeech]
+
+    @ObservationIgnored private let installs: any SelfTestInstalls
+    @ObservationIgnored private let service: SelfTestService
+    @ObservationIgnored private let store: ModelSelfTestStore
+    @ObservationIgnored private let quiet: QuietGate
+    @ObservationIgnored private var tryIt: QuietGate
+    @ObservationIgnored private let speechPin: @MainActor () -> SpeechEngineID?
+    @ObservationIgnored private let makeSample: @MainActor () async throws -> [Float]
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored private let loadTimeout: Duration
+    @ObservationIgnored private let finishCeiling: Duration
+    @ObservationIgnored private let allowed: OSAllocatedUnfairLock<Bool>
+
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var loading: [String: LoadWait] = [:]
+    @ObservationIgnored private var runnable: Set<String> = []
+    @ObservationIgnored private var running: Run?
+    /// The fallback the user chose runs before anything else (D9).
+    @ObservationIgnored private var priority: String?
+    @ObservationIgnored private var seenInstalls: [String: Int] = [:]
+    @ObservationIgnored private var deferredLogged: Set<String> = []
+    @ObservationIgnored private var poll: Task<Void, Never>?
+    @ObservationIgnored private var quietListener: Task<Void, Never>?
+    @ObservationIgnored private var tryItListener: Task<Void, Never>?
+
+    init(
+        installs: any SelfTestInstalls,
+        service: SelfTestService,
+        store: ModelSelfTestStore,
+        quiet: QuietGate,
+        tryIt: QuietGate = .alwaysOpen(),
+        speechPin: @escaping @MainActor () -> SpeechEngineID?,
+        makeSample: @escaping @MainActor () async throws -> [Float] = { try await SelfTestSpeechSample.make() },
+        clock: any Clock<Duration> = ContinuousClock(),
+        now: @escaping @MainActor () -> Date = Date.init,
+        pollInterval: Duration = .seconds(1),
+        loadTimeout: Duration = .seconds(180),
+        finishCeiling: Duration = .seconds(30)
+    ) {
+        self.installs = installs
+        self.service = service
+        self.store = store
+        self.quiet = quiet
+        self.tryIt = tryIt
+        self.speechPin = speechPin
+        self.makeSample = makeSample
+        self.clock = clock
+        self.now = now
+        self.pollInterval = pollInterval
+        self.loadTimeout = loadTimeout
+        self.finishCeiling = finishCeiling
+        let allowed = OSAllocatedUnfairLock(initialState: true)
+        self.allowed = allowed
+        cleanupModelAllowed = { allowed.withLock { $0 } }
+    }
+
+    isolated deinit {
+        for task in [poll, quietListener, tryItListener] { task?.cancel() }
+    }
+
+    // MARK: Commands
+
+    /// Starts watching the store, after the coordinator's first `refresh()`: a model with a matching record
+    /// publishes it, one with no record or a stale one is checked (D6).
+    func start() {
+        guard !started else { return }
+        started = true
+        quietListener = listen(to: quiet.heldChanges)
+        tryItListener = listen(to: tryIt.heldChanges)
+        watchInstalls()
+        if store.records[ModelSelfTestStore.appleSpeechID] != nil { startFromRecord(ModelSelfTestStore.appleSpeechID) }
+    }
+
+    /// Try it's busy gate (listening, hands-free or transcribing), bound once onboarding creates Try it.
+    func bindTryIt(_ gate: QuietGate) {
+        tryIt = gate
+        tryItListener?.cancel()
+        tryItListener = started ? listen(to: gate.heldChanges) : nil
+        pump()
+    }
+
+    /// Check Again on the ledger, in Settings or on Try it. Its `prepare()` restarts a failed load once.
+    func checkAgain(_ id: String) {
+        guard started, !isPending(id) else { return }
+        if id != ModelSelfTestStore.appleSpeechID {
+            guard case .ready? = installs.readiness[id] else { return }
+        }
+        enqueue(id, reason: .retry)
+    }
+
+    /// The fallback button for a failed speech model: checks the offered engine first (D9).
+    func useFallback(for id: String) {
+        guard let engine = fallback(for: id) else { return }
+        let target = Self.modelID(for: engine)
+        priority = target
+        if !isPending(target) { enqueue(target, reason: .fallback) }
+        pump()
+    }
+
+    // MARK: Routing (D9)
+
+    /// The engine dictation and Try it pass as preferred: the pin when the user chose one; else, when the engine
+    /// the routing table picks for English failed its check, the first later engine whose check passed; else nil.
+    func preferredEngine(pin: SpeechEngineID?) -> SpeechEngineID? {
+        if let pin { return pin }
+        let routed = speechStatus?.engine(for: .en) ?? .ultra
+        guard checks[Self.modelID(for: routed)]?.isFailed == true,
+            let index = Self.speechOrder.firstIndex(of: routed)
+        else { return nil }
+        return Self.speechOrder[(index + 1)...].first { checks[Self.modelID(for: $0)]?.isPassed == true }
+    }
+
+    /// The fallback engine offered for a failed speech model when no later engine passed: Parakeet v2 when it is
+    /// installed and its check has not finished, else Apple Speech when its English is installed and has not failed.
+    func fallback(for id: String) -> SpeechEngineID? {
+        guard checks[id]?.isFailed == true, case .speech(let failed)? = Self.subject(for: id),
+            let index = Self.speechOrder.firstIndex(of: failed)
+        else { return nil }
+        let later = Self.speechOrder[(index + 1)...]
+        if later.contains(where: { checks[Self.modelID(for: $0)]?.isPassed == true }) { return nil }
+        let v2 = ModelRegistry.parakeetV2.id
+        if later.contains(.parakeetV2), case .ready? = installs.readiness[v2] {
+            switch checks[v2] {
+            case nil, .queued?, .checking?: return .parakeetV2
+            default: break
+            }
+        }
+        if later.contains(.appleSpeech), speechStatus?.appleLanguages.contains(.en) == true,
+            checks[ModelSelfTestStore.appleSpeechID]?.isFailed != true
+        {
+            return .appleSpeech
+        }
+        return nil
+    }
+
+    // MARK: Triggers (D6)
+
+    private func watchInstalls() {
+        installsChanged()
+        withObservationTracking {
+            _ = installs.readiness
+            _ = installs.installCompletions
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchInstalls() }
+        }
+    }
+
+    private func installsChanged() {
+        for spec in ModelRegistry.all {
+            let id = spec.id
+            switch installs.readiness[id] {
+            case .ready?:
+                let completions = installs.installCompletions[id] ?? 0
+                if completions > seenInstalls[id, default: 0] {
+                    seenInstalls[id] = completions
+                    forget(id, deleteRecord: true)
+                    enqueue(id, reason: .install)
+                } else if checks[id] == nil {
+                    startFromRecord(id)
+                }
+            case .missing?, nil:
+                forget(id, deleteRecord: true)
+            case .failed?:
+                forget(id, deleteRecord: false)
+            case .downloading?, .verifying?:
+                break
+            }
+        }
+    }
+
+    /// Publishes a matching record without any work, else checks the model once.
+    private func startFromRecord(_ id: String) {
+        guard !isPending(id) else { return }
+        let record = store.records[id]
+        if let record, record.stamp == store.currentStamp(for: id) {
+            setPhase(ModelCheckPhase(record.outcome), for: id)
+        } else {
+            enqueue(id, reason: record == nil ? .missing : .stale)
+        }
+    }
+
+    /// The model was removed (or its files failed): its check stops and, for a removal, its record goes.
+    private func forget(_ id: String, deleteRecord: Bool) {
+        if var run = running, run.id == id, !run.removed {
+            if run.appending, let sessionID = run.sessionID { sendCancel(sessionID) }
+            run.removed = true
+            running = run
+        }
+        loading[id] = nil
+        runnable.remove(id)
+        if priority == id { priority = nil }
+        if checks[id] != nil { setPhase(nil, for: id) }
+        if deleteRecord { store.remove(id) }
+    }
+
+    private func isPending(_ id: String) -> Bool {
+        loading[id] != nil || runnable.contains(id) || (running?.id == id && running?.removed == false)
+    }
+
+    // MARK: Waiting for the engine (D2 step 2)
+
+    private func enqueue(_ id: String, reason: Reason) {
+        guard !isPending(id) else { return }
+        log("start model=\(id) reason=\(reason.rawValue)")
+        setPhase(.queued, for: id)
+        let wait = LoadWait(elapsed: clock.stopwatch())
+        loading[id] = wait
+        let prepare = service.prepare
+        Task { [weak self] in
+            let status = try? await prepare()
+            self?.prepared(id, token: wait.token, status: status)
+        }
+    }
+
+    /// One `prepare()` per check starts any load not yet started and restarts a failed one; only then does the
+    /// status poll read this check's engine, so a failed load from before Check Again is never read.
+    private func prepared(_ id: String, token: UUID, status: SpeechServiceStatus?) {
+        guard var wait = loading[id], wait.token == token else { return }
+        guard let status else {
+            loading[id] = nil
+            finish(id, .failed(.connection))
+            return
+        }
+        speechStatus = status
+        wait.prepared = true
+        loading[id] = wait
+        guard poll == nil else { return }
+        poll = Task { [weak self, clock, pollInterval] in
+            while !Task.isCancelled {
+                guard await self?.pollOnce() == true else { return }
+                try? await clock.sleep(for: pollInterval)
+            }
+        }
+    }
+
+    /// One status read for every check waiting on its engine; returns whether any is still waiting.
+    private func pollOnce() async -> Bool {
+        let status = try? await service.status()
+        guard !Task.isCancelled else { return false }
+        if let status { speechStatus = status }
+        for (id, wait) in loading where wait.prepared {
+            let state = status.map { Self.engineState(id, in: $0) }
+            let ms = Self.milliseconds(wait.elapsed())
+            switch state {
+            case .ready?:
+                log("load model=\(id) ms=\(ms) state=ready")
+                loading[id] = nil
+                runnable.insert(id)
+            case .failed?:
+                log("load model=\(id) ms=\(ms) state=failed")
+                loading[id] = nil
+                finish(id, .failed(.loadFailed))
+            default:
+                if wait.elapsed() >= loadTimeout {
+                    log("load model=\(id) ms=\(ms) state=timeout")
+                    loading[id] = nil
+                    finish(id, .failed(.loadTimedOut))
+                } else if checks[id] == .queued, let status, Self.earlierLoadsDone(id, in: status) {
+                    setPhase(.checking(since: now()), for: id)
+                }
+            }
+        }
+        pump()
+        let waiting = loading.values.contains { $0.prepared }
+        if !waiting { poll = nil }
+        return waiting
+    }
+
+    private static func engineState(_ id: String, in status: SpeechServiceStatus) -> SpeechEngineState {
+        switch subject(for: id) {
+        case .speech(.appleSpeech)?: status.appleLanguages.contains(.en) ? .ready : .loading
+        case .speech(let engine)?: status.engines[engine] ?? .notInstalled
+        case .cleanup?: status.cleanup
+        case nil: .notInstalled
+        }
+    }
+
+    /// Whether every model before `id` in the service's load order is ready, failed or not installed, so the
+    /// service is loading this model now (D8 `since`).
+    private static func earlierLoadsDone(_ id: String, in status: SpeechServiceStatus) -> Bool {
+        guard let index = order.firstIndex(of: id), id != ModelSelfTestStore.appleSpeechID else { return true }
+        return order[..<index].allSatisfy { engineState($0, in: status) != .loading }
+    }
+
+    // MARK: The run queue (D6, D7)
+
+    private func listen(to changes: AsyncStream<Bool>) -> Task<Void, Never> {
+        Task { [weak self] in
+            for await held in changes {
+                self?.gateChanged(held: held)
+            }
+        }
+    }
+
+    /// A held gate cancels an appending session at once (one one-way message) and drops any other result in
+    /// flight; a released gate lets the queue run.
+    private func gateChanged(held: Bool) {
+        guard held else { return pump() }
+        guard var run = running, !run.dropped, !run.removed else { return }
+        run.dropped = true
+        if run.appending, let sessionID = run.sessionID {
+            sendCancel(sessionID)
+            log("cancelled model=\(run.id) reason=keyDown")
+        }
+        running = run
+    }
+
+    /// Starts the next sample run when none is running and the gates are open: the fallback the user chose, then
+    /// the engine dictation routes to, then the service's load order.
+    private func pump() {
+        guard started, running == nil, let next = nextRunnable() else { return }
+        if quiet.isHeld() || tryIt.isHeld() {
+            if deferredLogged.insert(next).inserted {
+                log("deferred model=\(next) reason=\(quiet.isHeld() ? "dictating" : "tryIt")")
+            }
+            return
+        }
+        deferredLogged.remove(next)
+        runnable.remove(next)
+        let run = Run(id: next)
+        running = run
+        if case .checking? = checks[next] {} else { setPhase(.checking(since: now()), for: next) }
+        Task { [weak self] in
+            guard let self else { return }
+            let end: RunEnd
+            switch Self.subject(for: next) {
+            case .speech(let engine)?: end = await runSpeech(next, engine: engine, token: run.token)
+            case .cleanup?: end = await runCleanup(next, token: run.token)
+            case nil: end = .gone
+            }
+            ended(next, token: run.token, end)
+        }
+    }
+
+    private func nextRunnable() -> String? {
+        if let priority, runnable.contains(priority) { return priority }
+        let engine = speechPin() ?? preferredEngine(pin: nil) ?? speechStatus?.engine(for: .en) ?? .ultra
+        if runnable.contains(Self.modelID(for: engine)) { return Self.modelID(for: engine) }
+        return Self.order.first { runnable.contains($0) }
+    }
+
+    private func ended(_ id: String, token: UUID, _ end: RunEnd) {
+        guard running?.token == token else { return }
+        let removed = running?.removed == true
+        running = nil
+        if !removed {
+            switch end {
+            case .finished(let outcome, let detail): finish(id, outcome, detail: detail)
+            case .requeue: runnable.insert(id)
+            case .gone: break
+            }
+        }
+        pump()
+    }
+
+    /// Why the run must stop now: the model was removed, or a gate was held at any point since the run started
+    /// (or is held now, before its change arrives); nil to go on.
+    private func interrupted(_ token: UUID) -> RunEnd? {
+        guard let run = running, run.token == token, !run.removed else { return .gone }
+        return run.dropped || quiet.isHeld() || tryIt.isHeld() ? .requeue : nil
+    }
+
+    // MARK: The speech check (D2)
+
+    private func runSpeech(_ id: String, engine: SpeechEngineID, token: UUID) async -> RunEnd {
+        let sample: [Float]
+        do {
+            sample = try await makeSample()
+        } catch {
+            if let stop = interrupted(token) { return stop }
+            log("sample=unavailable")
+            return .finished(.passed(milliseconds: nil, engine: engine))
+        }
+        if let stop = interrupted(token) { return stop }
+        let sessionID = UUID()
+        running?.sessionID = sessionID
+        running?.appending = true
+        let request = SpeechSessionRequest(
+            sessionID: sessionID, language: .en, kind: .selfTest, preferredEngine: engine)
+        let served: SpeechEngineID
+        do {
+            served = try await service.begin(request)
+        } catch let error as SpeechServiceError {
+            if let stop = interrupted(token) { return stop }
+            if case .noEngine = error { return .finished(.failed(.noEngine)) }
+            return .finished(.failed(.sessionFailed))
+        } catch {
+            if let stop = interrupted(token) { return stop }
+            return .finished(.failed(.connection))
+        }
+        if let stop = interrupted(token) {
+            sendCancel(sessionID)
+            return stop
+        }
+        guard served == engine else {
+            sendCancel(sessionID)
+            return .finished(.failed(.noEngine))
+        }
+        let chunk = SpeechAudioFormat.sampleRate
+        for start in stride(from: 0, to: sample.count, by: chunk) {
+            await service.append(sessionID, Array(sample[start..<min(start + chunk, sample.count)]))
+            if let stop = interrupted(token) {
+                // The gate's change may not have arrived yet; a second cancel of one session is harmless.
+                sendCancel(sessionID)
+                return stop
+            }
+        }
+        running?.appending = false
+        let watch = clock.stopwatch()
+        let result = await finishSession(sessionID)
+        let ms = Self.milliseconds(watch())
+        if let stop = interrupted(token) { return stop }
+        switch result {
+        case .transcript(let transcript):
+            guard ModelSelfTestCheck.transcriptPasses(transcript.text) else {
+                return .finished(.failed(.transcriptMismatch))
+            }
+            return .finished(.passed(milliseconds: ms, engine: engine))
+        case .failed(let failure):
+            return .finished(.failed(failure))
+        }
+    }
+
+    /// `finishSession` with the 30 s ceiling; a ceiling hit or a service error is `sessionFailed`, a thrown
+    /// connection error `connection`.
+    private func finishSession(_ sessionID: UUID) async -> FinishResult {
+        let finish = service.finish
+        let clock = clock
+        let ceiling = finishCeiling
+        return await withCheckedContinuation { (continuation: CheckedContinuation<FinishResult, Never>) in
+            let once = OSAllocatedUnfairLock<CheckedContinuation<FinishResult, Never>?>(initialState: continuation)
+            let timer = Task {
+                do { try await clock.sleep(for: ceiling) } catch { return }
+                once.withLock { $0.take() }?.resume(returning: .failed(.sessionFailed))
+            }
+            Task {
+                let result: FinishResult
+                do {
+                    result = .transcript(try await finish(sessionID))
+                } catch is SpeechServiceError {
+                    result = .failed(.sessionFailed)
+                } catch {
+                    result = .failed(.connection)
+                }
+                timer.cancel()
+                once.withLock { $0.take() }?.resume(returning: result)
+            }
+        }
+    }
+
+    // MARK: The cleanup check (D4)
+
+    private func runCleanup(_ id: String, token: UUID) async -> RunEnd {
+        let warm = await cleanupRequest(deadlineMilliseconds: 2_000)
+        if let stop = interrupted(token) { return stop }
+        if let failure = warm.failure { return failure }
+        let timed = await cleanupRequest(deadlineMilliseconds: 1_000)
+        if let stop = interrupted(token) { return stop }
+        if let failure = timed.failure { return failure }
+        return .finished(.passed(milliseconds: timed.milliseconds, engine: nil))
+    }
+
+    /// One run of the fixed input through `CleanupPipeline` on the model route, with the check's deadline set on
+    /// the request before the client call, timed around that call.
+    private func cleanupRequest(deadlineMilliseconds: Int) async -> (failure: RunEnd?, milliseconds: Int?) {
+        let cleanup = service.cleanup
+        let clock = clock
+        let call = OSAllocatedUnfairLock<(threw: Bool, elapsed: Duration?)>(initialState: (false, nil))
+        let outcome = await CleanupPipeline.run(
+            transcript: ModelSelfTestSample.cleanupInput, language: .en, route: .model, reason: .none,
+            control: CleanupControl(style: .standard, lists: false, email: false), terminal: false
+        ) { request in
+            var request = request
+            request.deadlineMilliseconds = deadlineMilliseconds
+            let watch = sendableStopwatch(clock)
+            do {
+                let reply = try await cleanup(request)
+                let elapsed = watch()
+                call.withLock { $0.elapsed = elapsed }
+                return reply
+            } catch {
+                call.withLock { $0.threw = true }
+                return CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil)
+            }
+        }
+        let (threw, elapsed) = call.withLock { $0 }
+        if threw { return (.finished(.failed(.connection)), nil) }
+        guard outcome.route == .model else {
+            return (.finished(.failed(.cleanupFailed), detail: "reason=\(outcome.reason.rawValue)"), nil)
+        }
+        return (nil, elapsed.map(Self.milliseconds))
+    }
+
+    // MARK: Results
+
+    private func finish(_ id: String, _ outcome: ModelSelfTestRecord.Outcome, detail: String? = nil) {
+        store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+        setPhase(ModelCheckPhase(outcome), for: id)
+        if priority == id { priority = nil }
+        let engine: String
+        if case .speech(let speech)? = Self.subject(for: id) { engine = speech.rawValue } else { engine = "cleanup" }
+        switch outcome {
+        case .passed(let milliseconds, _):
+            log("result model=\(id) engine=\(engine) ok=1 ms=\(milliseconds.map(String.init) ?? "none")")
+        case .failed(let failure):
+            log("result model=\(id) engine=\(engine) ok=0 code=\(failure.rawValue)\(detail.map { " " + $0 } ?? "")")
+        }
+    }
+
+    private func setPhase(_ phase: ModelCheckPhase?, for id: String) {
+        checks[id] = phase
+        if id == ModelRegistry.s1MiniQ4KM.id {
+            let allows = phase?.isFailed != true
+            allowed.withLock { $0 = allows }
+        }
+    }
+
+    private func sendCancel(_ sessionID: UUID) {
+        let cancel = service.cancel
+        Task { await cancel(sessionID) }
+    }
+
+    /// Every self-test line: codes, ids and milliseconds only, at `.notice` (D12).
+    private func log(_ message: String) {
+        HaloLog.models.notice("selfTest \(message, privacy: .public)")
+    }
+
+    // MARK: Ids
+
+    private static func subject(for id: String) -> Subject? {
+        switch id {
+        case ModelRegistry.parakeetUltra.id: .speech(.ultra)
+        case ModelRegistry.parakeetV2.id: .speech(.parakeetV2)
+        case ModelSelfTestStore.appleSpeechID: .speech(.appleSpeech)
+        case ModelRegistry.s1MiniQ4KM.id: .cleanup
+        default: nil
+        }
+    }
+
+    static func modelID(for engine: SpeechEngineID) -> String {
+        switch engine {
+        case .ultra: ModelRegistry.parakeetUltra.id
+        case .parakeetV2: ModelRegistry.parakeetV2.id
+        case .appleSpeech: ModelSelfTestStore.appleSpeechID
+        }
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Int {
+        Int((duration / .milliseconds(1)).rounded())
+    }
+}
+
+/// `Clock.stopwatch()` for a nonisolated, `@Sendable` caller (the cleanup check's model closure).
+private nonisolated func sendableStopwatch<C: Clock<Duration>>(_ clock: C) -> @Sendable () -> Duration {
+    let start = clock.now
+    return { start.duration(to: clock.now) }
+}
