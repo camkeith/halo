@@ -82,7 +82,9 @@ extension LocalStore {
 
     // MARK: Journaled dictionary writes
 
-    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`.
+    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`. The user's own word and
+    /// sounds-like spellings lift the tombstones a replacement Undo left for those pairs (journaled, so Undo of the
+    /// add restores them).
     public func addWord(
         term: String, aliases: [String] = [], starred: Bool = false, author: ChangeAuthor = .owner,
         turnID: String? = nil, at time: Date = Date()
@@ -96,6 +98,7 @@ extension LocalStore {
                 _ = try Self.upsertAlias(
                     db, &journal, entryID: entryID, text: alias, source: .manual, via: nil, stamp: stamp)
             }
+            try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
             return try journal.commit(
                 db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp)
         }
@@ -103,7 +106,7 @@ extension LocalStore {
 
     /// Renames an entry and, when `aliases` is given, makes its aliases exactly that list: an alias with a key already
     /// on the entry keeps its row (and how it was learned) with the new spelling; the others are removed or added as
-    /// manual.
+    /// manual. The saved sounds-like spellings lift their tombstones, as in `addWord`.
     public func editWord(
         id: String, term: String, aliases: [String]? = nil, author: ChangeAuthor = .owner, turnID: String? = nil,
         at time: Date = Date()
@@ -137,6 +140,7 @@ extension LocalStore {
                             sql: "UPDATE dictionary_alias SET text = ? WHERE id = ?", arguments: [alias, aliasID])
                     }
                 }
+                try Self.liftTombstones(db, &journal, spans: aliases, term: term)
             }
             return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
         }
@@ -188,7 +192,8 @@ extension LocalStore {
     }
 
     /// Teach Halo (D13): the term as a manual entry (or the existing one) and, when given, a learned alias with
-    /// `learned_via = 'teach'`. Nil when the entry and alias are already there.
+    /// `learned_via = 'teach'`. Nil when the entry and alias are already there. Like `addWord`, it lifts the tombstones
+    /// for the taught word and alias.
     public func teach(
         term: String, alias: String?, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
     ) async throws -> String? {
@@ -204,6 +209,7 @@ extension LocalStore {
                     db, &journal, entryID: entryID, text: alias, source: .learned, via: .teach, stamp: stamp,
                     countSighting: false)
             }
+            try Self.liftTombstones(db, &journal, spans: [term] + (alias.map { [$0] } ?? []), term: term)
             return try Self.commitIfChanged(db, journal, "taught-word", author, turnID, stamp)
         }
     }
@@ -570,6 +576,22 @@ extension LocalStore {
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [id, trigger, key, expansion, stamp, stamp])
+        }
+    }
+
+    /// Deletes, through the journal, the tombstones for each (span, term) pair the user has just stated in the
+    /// dictionary, so a replacement they undid in Dictations applies again (add-personalization D10).
+    private static func liftTombstones(
+        _ db: Database, _ journal: inout PersonalizationJournal, spans: [String], term: String
+    ) throws {
+        let termKey = TermFold.key(term)
+        for span in spans {
+            let ids = try String.fetchAll(
+                db, sql: "SELECT id FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?",
+                arguments: [TermFold.key(span), termKey])
+            for id in ids {
+                try journal.delete(db, .vocabularyTombstone, id: id)
+            }
         }
     }
 

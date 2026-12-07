@@ -236,6 +236,30 @@ import Testing
         }
     }
 
+    /// A replacement the user undid leaves a tombstone; stating the pair again in the dictionary (Add, Edit or Teach
+    /// Halo) lifts it, and Undo of that edit puts it back. Other pairs stay blocked.
+    @Test func statingAPairLiftsItsTombstone() async throws {
+        try await withPersonalStore { store in
+            let shivon = TombstonePair(spanFold: "shivon", termFold: "siobhan")
+            let chevonne = TombstonePair(spanFold: "chevonne", termFold: "siobhan")
+            try await addTombstone(store, span: "Shivon", term: "Siobhan")
+            try await addTombstone(store, span: "Chevonne", term: "Siobhan")
+            let added = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            #expect(try await store.tombstones().map(\.pair) == [chevonne])
+            try await store.undoChangeSet(added)
+            #expect(Set(try await store.tombstones().map(\.pair)) == [shivon, chevonne])
+
+            _ = try await store.addWord(term: "Siobhan")
+            #expect(Set(try await store.tombstones().map(\.pair)) == [shivon, chevonne])
+            let entry = try #require(try await store.dictionaryEntries().first)
+            _ = try await store.editWord(id: entry.id, term: "Siobhan", aliases: ["Chevonne"])
+            #expect(try await store.tombstones().map(\.pair) == [shivon])
+
+            _ = try await store.teach(term: "Siobhan", alias: "Shivon")
+            #expect(try await store.tombstones().isEmpty)
+        }
+    }
+
     @Test func anAgentAuthorAndTurnAreStored() async throws {
         try await withPersonalStore { store in
             let set = try await store.addWord(term: "Siobhan", author: .agent, turnID: "turn-1")
