@@ -2,8 +2,9 @@ import SwiftUI
 
 /// The Try it step's body (design.md D10, D13): the Microphone row when it is missing; nothing more than the
 /// copy and Open Sound Settings when no input device is connected; the Globe line with Open Keyboard Settings
-/// under it, and the language picker, when idle; the gold "Listening" label, the timer and the meter
-/// while capturing; "Writing"; then the words in New York in a selectable practice field and the hallmark.
+/// under it, and the language picker, when idle; the "Listening" label in ink-2 and the timer while capturing (the
+/// plate's live mark carries the level, onboarding-live-mark D8); "Writing"; then the words in New York in a
+/// selectable practice field and the hallmark.
 struct TryItStepBody: View {
     let state: OnboardingViewState
     let actions: OnboardingActions
@@ -46,19 +47,18 @@ struct TryItStepBody: View {
                     .fixedSize()
                 }
             }
-        case .listening(let level, let elapsed, let handsFree):
+        case .listening(_, let elapsed, let handsFree):
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
                     Text("Listening")
                         .haloTextStyle(HaloTokens.Typography.label)
-                        .foregroundStyle(HaloTokens.Color.goldInk.color)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
                     Text(TryPhase.timerText(elapsed))
                         .haloTextStyle(HaloTokens.Typography.monoTimer)
                         .foregroundStyle(HaloTokens.Color.ink.color)
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
-                LevelMeterView(level: level, listening: true)
                 if handsFree {
                     Text("Click the button or press Return to stop. Esc cancels.")
                         .haloTextStyle(HaloTokens.Typography.callout)

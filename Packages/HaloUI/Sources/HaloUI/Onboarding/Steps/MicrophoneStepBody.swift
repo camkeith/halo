@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The Microphone step's body (design.md D10): the permission row; after the grant the input device, the
-/// microphone picker (add-dictation D12), the device or Bluetooth notice, the live meter and "Heard you" or the no-sound line; before it, the written path when the
-/// step opens Settings.
+/// microphone picker (add-dictation D12), the device or Bluetooth notice and one status row (onboarding-live-mark D6:
+/// the no-sound line, Too loud, "Heard you", Too quiet or Sounds good); the plate's live mark is the meter. Before the
+/// grant, the written path when the step opens Settings.
 struct MicrophoneStepBody: View {
     let state: OnboardingViewState
     let actions: OnboardingActions
@@ -35,21 +36,52 @@ struct MicrophoneStepBody: View {
                             .foregroundStyle(HaloTokens.Color.ink2.color)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    LevelMeterView(level: state.level, listening: true)
-                    if let proof = state.proofLine {
-                        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-                            StatusGlyph(state.microphonePhase == .heard ? .ready : .attention)
-                            Text(proof)
-                                .haloTextStyle(HaloTokens.Typography.callout)
-                                .foregroundStyle(HaloTokens.Color.ink.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
+                    MicrophoneStatusRow(status: state.microphoneStatus)
                 }
             } else if state.permission != .granted, !state.guideLines.isEmpty {
                 GuideLinesView(lines: state.guideLines)
             }
+        }
+    }
+}
+
+/// The Microphone step's one status row (onboarding-live-mark D6). It keeps one line of height while the meter shows,
+/// so the first verdict does not move the column, and fades its text in. A glyph row is ink; a plain verdict line is
+/// ink-2. Nothing here is gold. The verdict lines announce themselves once they have stood for 1 s; "Heard you" and
+/// the no-sound line are announced by the window.
+private struct MicrophoneStatusRow: View {
+    let status: OnboardingViewState.MicrophoneStatus?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// One callout line, or the glyph when it is taller.
+    private static let lineHeight = max(HaloTokens.Typography.callout.lineHeight, 16)
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let status {
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                    if let glyph = status.glyph { StatusGlyph(glyph) }
+                    Text(status.text)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle((status.glyph == nil ? HaloTokens.Color.ink2 : HaloTokens.Color.ink).color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .id(status.text)
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: Self.lineHeight, alignment: .topLeading)
+        .animation(
+            .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+            value: status?.text
+        )
+        .task(id: status?.text) {
+            guard let status, status.announcesItself else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(status.text).post()
         }
     }
 }

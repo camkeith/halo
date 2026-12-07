@@ -4,13 +4,17 @@ import SwiftUI
 /// The onboarding window's leading plate (design.md D9): Lydite stone with a fixed grain in both appearances,
 /// inset 12 pt from the leading and bottom edges and starting 12 pt below the 28 pt titlebar (so the window
 /// buttons sit on the ground, clear of its corner), with the xl radius, holding the glossy mark, the step index
-/// and the model ledger (D8).
+/// and the model ledger (D8). While a microphone session shows (the Microphone step's meter, Try it's recording,
+/// writing, result or message), the glossy mark crossfades to the bar's live mark (onboarding-live-mark D4).
 public struct PlateView: View {
     private let state: OnboardingViewState
     private let actions: OnboardingActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: Double
+    /// The live mark's model and the input it was last stepped with (onboarding-live-mark D4).
+    @State private var mark = FloatingBarModel.hidden
+    @State private var markInput: FloatingBarInput.Kind?
 
     @MainActor private static let glossyMark = HaloBrand.glossyMark
     /// The window's titlebar band, which holds the close and minimize buttons.
@@ -25,15 +29,55 @@ public struct PlateView: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+        let input = OnboardingLiveMark.input(for: state)
         VStack(alignment: .leading, spacing: 0) {
-            if let mark = Self.glossyMark {
-                Image(nsImage: mark)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 96, height: 96)
-                    .rotationEffect(.degrees(turn))
-                    .accessibilityHidden(true)
-                    .padding(.top, HaloTokens.Spacing.xl)
+            ZStack {
+                if let input {
+                    let shown = shownMark(for: input)
+                    let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
+                    LiveMarkView(model: shown, level: liveLevel, ribbonHeight: HaloBrand.plateMarkRibbonHeight)
+                        .frame(width: 96, height: 96)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Halo")
+                        .accessibilityValue(OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict) ?? "")
+                        .transition(.opacity)
+                } else if let glossy = Self.glossyMark {
+                    Image(nsImage: glossy)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 96, height: 96)
+                        .rotationEffect(.degrees(turn))
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: 96, height: 96)
+            .animation(
+                .easeInOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                value: input == nil
+            )
+            .padding(.top, HaloTokens.Spacing.xl)
+            .onChange(of: input, initial: true) { _, input in
+                guard let input else {
+                    mark = .hidden
+                    markInput = nil
+                    return
+                }
+                mark = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+                markInput = input
+            }
+            .task(id: input) {
+                guard let input,
+                    let after = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date())
+                        .recheckAfter
+                else { return }
+                try? await Task.sleep(for: after)
+                guard !Task.isCancelled, markInput == input else { return }
+                // At least the writing delay after finalizing began, so an early wake still shows writing.
+                let due = (mark.finalizingSince ?? Date()).addingTimeInterval(FloatingBarMotion.writingDelay)
+                mark =
+                    OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: max(Date(), due))
+                    .model
             }
             StepIndexView(state: state)
                 .padding(.top, HaloTokens.Spacing.xl3)
@@ -63,6 +107,20 @@ public struct PlateView: View {
                 withAnimation(.easeInOut(duration: HaloTokens.Motion.turn)) { turn = 0 }
             }
         }
+    }
+
+    /// The model the live mark draws. The first frame for a new input is already stepped; `onChange` only stores it.
+    private func shownMark(for input: FloatingBarInput.Kind) -> FloatingBarModel {
+        guard input != markInput else { return mark }
+        return OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+    }
+
+    /// The live level for the mark's display link: the app's capture when it supplies one (D9), else the state's.
+    private var liveLevel: @MainActor () -> Double {
+        if let level = actions.level { return level }
+        var level = state.level
+        if state.currentStep == .tryIt, case .listening(let tryLevel, _, _) = state.tryPhase { level = tryLevel }
+        return { [level] in level }
     }
 }
 
