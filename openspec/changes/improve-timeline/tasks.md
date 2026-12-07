@@ -15,7 +15,7 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Confirm the branch and baseline the HaloUI suite before any change, so a later failure is known to be new. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && test "$(git branch --show-current)" = feature/improve-timeline && mkdir -p build && rm -f build/baseline-ui.log && swift test --package-path Packages/HaloUI 2>&1 | tee build/baseline-ui.log | tail -3; ! grep -E '(Test|Suite) .* failed' build/baseline-ui.log && echo ok` prints `ok`.
+- [x] 1.1 Confirm the branch and baseline the HaloUI suite before any change, so a later failure is known to be new. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && test "$(git branch --show-current)" = feature/improve-timeline && mkdir -p build && rm -f build/baseline-ui.log && swift test --package-path Packages/HaloUI 2>&1 | tee build/baseline-ui.log | tail -3; ! grep -E '(Test|Suite) .* failed' build/baseline-ui.log && echo ok` prints `ok`.
 
 ## 2. Layout tokens (D5, D6)
 
