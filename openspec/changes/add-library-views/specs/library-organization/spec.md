@@ -164,7 +164,15 @@ The Trash view SHALL list trashed notes, newest trash first, with the title, the
 
 ### Requirement: Trash actions
 
-The Trash view SHALL offer Restore, Delete Now and Empty Trash: Restore and Empty Trash in the toolbar (Empty Trash as a text button), and Delete Now in the row menu and on the Delete key, so no two trash glyphs sit side by side. Delete Now and Empty Trash SHALL ask for confirmation with a destructive button and SHALL state that they cannot be undone. Restore SHALL return a note to its folder when that folder exists, otherwise to the top level. Move to Trash (Command-Delete) and Restore SHALL be undoable from Edit › Undo through the change journal.
+The Trash view SHALL offer Restore, Delete Now and Empty Trash: Restore and Empty Trash in the toolbar (Empty Trash as a text button), and Delete Now in the row menu and on the Delete key, so no two trash glyphs sit side by side. Delete Now and Empty Trash SHALL ask for confirmation with a destructive button and SHALL state that they cannot be undone.
+
+#### Scenario: Empty Trash
+- **WHEN** Empty Trash is confirmed with four notes in Trash
+- **THEN** all four are purged, the purge scan finds none of their tokens, and Trash shows its empty state
+
+### Requirement: Trash restore and undo
+
+Restore SHALL return a note to its folder when that folder exists, otherwise to the top level. Move to Trash (Command-Delete) and Restore SHALL be undoable from Edit › Undo through the change journal.
 
 #### Scenario: Restore to a deleted top-level folder
 - **WHEN** a note trashed from top-level folder Clients is restored after Clients was deleted
@@ -173,10 +181,6 @@ The Trash view SHALL offer Restore, Delete Now and Empty Trash: Restore and Empt
 #### Scenario: Restore to a deleted nested folder
 - **WHEN** a note trashed from folder Clients inside Work is restored after Clients was deleted
 - **THEN** the note is in Work and not in Trash
-
-#### Scenario: Empty Trash
-- **WHEN** Empty Trash is confirmed with four notes in Trash
-- **THEN** all four are purged, the purge scan finds none of their tokens, and Trash shows its empty state
 
 #### Scenario: Undo Move to Trash
 - **WHEN** a note is moved to Trash with Command-Delete and Edit › Undo is chosen

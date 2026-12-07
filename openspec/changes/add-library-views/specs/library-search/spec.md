@@ -108,19 +108,23 @@ Every term and phrase SHALL reach FTS5 as a quoted string with inner double quot
 
 ### Requirement: Results
 
-Search SHALL return hits grouped by kind (notes, meetings, dictations; only visible kinds), each with title (a dictation's preview), creation time and, when the query has positive text, an excerpt whose matched words are marked. Hits SHALL be ordered by relevance, then newest first. Each kind SHALL return at most 200 hits, with the total shown when it is larger. Results grouped by kind SHALL be headed "Best matches" (with "showing 200 of 1,204" when capped), and each of their rows SHALL show its date, never a time alone, so the relevance order reads as intended. Trashed notes SHALL NOT be returned. Results SHALL honor the Lens range.
+Search SHALL return hits grouped by kind (notes, meetings, dictations; only visible kinds), each with title (a dictation's preview), creation time and, when the query has positive text, an excerpt whose matched words are marked. Hits SHALL be ordered by relevance, then newest first. Each kind SHALL return at most 200 hits, with the total shown when it is larger.
 
 #### Scenario: Excerpt marking in ink
 - **WHEN** a note body contains "the pricing tiers changed" and the query is `pricing`
 - **THEN** the hit's excerpt contains "pricing" marked as a match, drawn in semibold ink and never in gold
 
-#### Scenario: Trashed note
-- **WHEN** a matching note is in Trash
-- **THEN** it is not in the results
-
 #### Scenario: Cap
 - **WHEN** 250 dictations match
 - **THEN** 200 are returned and the total 250 is reported
+
+### Requirement: Result grouping and filters
+
+Results grouped by kind SHALL be headed "Best matches" (with "showing 200 of 1,204" when capped), and each of their rows SHALL show its date, never a time alone, so the relevance order reads as intended. Trashed notes SHALL NOT be returned. Results SHALL honor the Lens range.
+
+#### Scenario: Trashed note
+- **WHEN** a matching note is in Trash
+- **THEN** it is not in the results
 
 #### Scenario: Lens range
 - **WHEN** the Lens range is 2026-12-01 and dictations matching `pricing` exist on 2026-11-30 and 2026-12-01

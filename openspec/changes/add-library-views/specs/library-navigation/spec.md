@@ -200,11 +200,15 @@ Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. T
 
 ### Requirement: Timeline day ledger
 
-Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date in Martian Mono on the trailing edge. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle with a two-digit hour, the title, a caption line, and the right-hand column of "One ledger for dictations". While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
+Timeline SHALL group items by local calendar day, newest first.
 
 #### Scenario: Daylight-saving day
 - **WHEN** items are created at 00:30 and 23:30 local time on 2026-11-01 in America/New_York
 - **THEN** both items are under the same day header
+
+### Requirement: Timeline rows
+
+Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date in Martian Mono on the trailing edge. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle with a two-digit hour, the title, a caption line, and the right-hand column of "One ledger for dictations". While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
 
 #### Scenario: Search rows carry the excerpt
 - **WHEN** the query is `pricing` in Home Timeline with Notes visible
@@ -220,11 +224,15 @@ A row's caption SHALL hold the kind only when the section shows more than one ki
 
 ### Requirement: One ledger for dictations
 
-Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time with a two-digit hour in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown; day headers read "Today", "Yesterday" or the weekday on the leading edge and the short date ("Fri, Dec 4", with the year only when it is not this year) in Martian Mono on the trailing edge. A dictation's facts SHALL be built by one rule for every list, so the same dictation reads the same in each.
+Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time with a two-digit hour in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown.
 
 #### Scenario: Same row in Home and Dictations
 - **WHEN** a recovered dictation spoken into Safari for 7 seconds is shown in Home Timeline and in the Dictations list
 - **THEN** both rows show its time in the gutter, "Safari" under the title, and "0:07" over the info glyph and "Recovered" on the right
+
+### Requirement: Ledger day headers and shared facts
+
+Day headers SHALL read "Today", "Yesterday" or the weekday on the leading edge and the short date ("Fri, Dec 4", with the year only when it is not this year) in Martian Mono on the trailing edge. A dictation's facts SHALL be built by one rule for every list, so the same dictation reads the same in each.
 
 #### Scenario: Fineness on Home
 - **WHEN** a dictation the cleanup changed (96% your words) is shown in Home Timeline and in the Dictations list with fineness shown
