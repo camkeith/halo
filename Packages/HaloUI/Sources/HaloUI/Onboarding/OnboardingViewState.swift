@@ -3,7 +3,7 @@ import Foundation
 /// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
 /// one case, one view and one line in the App's flow.
 public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
-    case welcome, microphone, typing, hotkey, tryIt, anywhere, complete
+    case welcome, microphone, typing, hotkey, tryIt, shortcuts, anywhere, complete
 }
 
 /// A permission step's state (DESIGN.md "Row states", design.md D5).
@@ -299,6 +299,8 @@ public struct CompletionRow: Sendable, Equatable, Identifiable {
         case hallmark
         /// A measured figure in Martian Mono.
         case figure
+        /// The "Your shortcuts" block (add-onboarding-shortcuts D9); the status and value are the key listener's.
+        case shortcuts(HealthStatus)
     }
 
     public var name: String
@@ -400,6 +402,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var guideLines: [String]
     /// The mark's one turn on the window's first appearance in a process (design.md D9).
     public var animateTurn: Bool
+    /// The Shortcuts step (add-onboarding-shortcuts D1); nil on the other steps.
+    public var shortcuts: ShortcutsStepState?
+    /// The sheet Complete's "Your shortcuts" block reads (add-onboarding-shortcuts D9).
+    public var completionSheet: ShortcutSheet?
 
     public init(
         currentStep: OnboardingStep,
@@ -426,7 +432,9 @@ public struct OnboardingViewState: Sendable, Equatable {
         memoryKnown: Bool = true,
         completion: [CompletionRow] = [],
         guideLines: [String] = [],
-        animateTurn: Bool = false
+        animateTurn: Bool = false,
+        shortcuts: ShortcutsStepState? = nil,
+        completionSheet: ShortcutSheet? = nil
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
@@ -453,6 +461,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.completion = completion
         self.guideLines = guideLines
         self.animateTurn = animateTurn
+        self.shortcuts = shortcuts
+        self.completionSheet = completionSheet
     }
 
     // MARK: Step index
@@ -465,6 +475,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .typing: typingListName
         case .hotkey: "Input Monitoring"
         case .tryIt: "Try it"
+        case .shortcuts: "Shortcuts"
         case .anywhere: "Any app"
         case .complete: "Complete"
         }
@@ -516,9 +527,13 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     /// The hotkey step's and the Any app step's privacy line while the idle listener sees modifier changes only
-    /// (add-dictation D3, D12, D14).
-    public static let modifiersOnlyLine =
-        "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
+    /// (add-dictation D3, D12, D14), naming Fn.
+    public static let modifiersOnlyLine = modifiersOnlyLine(key: "Fn")
+
+    /// The privacy line with the dictation key as its example (add-onboarding-shortcuts D19).
+    public static func modifiersOnlyLine(key: String) -> String {
+        "When you're not dictating, Halo sees only modifier keys like \(key), never the letters you type."
+    }
 
     /// "<Key>" in the Any app copy: "Control and Option" while the Globe key does something and the key is Fn,
     /// as Try it (add-dictation D14).
@@ -529,6 +544,11 @@ public struct OnboardingViewState: Sendable, Equatable {
     /// "Fn key", or "Control and Option keys".
     private var keyNoun: String {
         keyName == "Control and Option" ? "Control and Option keys" : "\(keyName) key"
+    }
+
+    /// The hotkey step's object (add-onboarding-shortcuts D19): "the Right Option key", or "Control and Option".
+    private var hotkeyObject: String {
+        keyName == "Control and Option" ? keyName : "the \(keyName) key"
     }
 
     public var headline: String {
@@ -553,11 +573,13 @@ public struct OnboardingViewState: Sendable, Equatable {
             default: return "Let Halo type for you."
             }
         case .hotkey:
-            return permission == .granted ? "Halo can notice the Fn key." : "Let Halo notice the Fn key."
+            return permission == .granted ? "Halo can notice \(hotkeyObject)." : "Let Halo notice \(hotkeyObject)."
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
             return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+        case .shortcuts:
+            return "Your shortcuts."
         case .anywhere:
             switch anywherePhase {
             case .typed(let app, _, _): return "Typed into \(app)."
@@ -602,8 +624,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .hotkey:
             if permission == .granted { return nil }
             return protectionOverride
-                ? "Input Monitoring lets Halo start dictation when you hold Fn in any app."
-                : "Typing is off, so Halo needs Input Monitoring to notice when you hold Fn in other apps."
+                ? "Input Monitoring lets Halo start dictation when you hold \(keyName) in any app."
+                : "Typing is off, so Halo needs Input Monitoring to notice when you hold \(keyName) in other apps."
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
@@ -613,6 +635,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return nil
             case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
             case .ready:
@@ -651,7 +675,7 @@ public struct OnboardingViewState: Sendable, Equatable {
                     + "or what you type."
             }
         case .hotkey:
-            return permission == .granted ? nil : Self.modifiersOnlyLine
+            return permission == .granted ? nil : Self.modifiersOnlyLine(key: keyName)
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
@@ -661,11 +685,13 @@ public struct OnboardingViewState: Sendable, Equatable {
                     : "Or click the button to start and click again to stop."
             default: return nil
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
             case .ready:
                 return "Halo types only while you hold its key, into the field you're in. It never records your screen."
-            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine
+            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine(key: keyName)
             case .microphoneNeeded: return microphoneDoesLine
             default: return nil
             }
@@ -770,7 +796,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .hotkeyOff, .notNoticed: return "Input Monitoring"
             default: return nil
             }
-        case .welcome, .complete: return nil
+        case .welcome, .shortcuts, .complete: return nil
         }
     }
 
@@ -834,6 +860,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
             }
+        case .shortcuts:
+            return .continue
         case .anywhere:
             switch anywherePhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
@@ -889,6 +917,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return [.tryAgain]
             default: return [.skip]
             }
+        case .shortcuts:
+            return []
         case .anywhere:
             switch anywherePhase {
             case .ready: return [.openPracticeNote]
@@ -1047,6 +1077,8 @@ public struct OnboardingActions: Sendable {
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
+    /// The Shortcuts step and Complete's Keyboard Shortcuts button (add-onboarding-shortcuts D17).
+    public var shortcuts: ShortcutsStepActions
 
     public init(
         primary: @escaping @MainActor @Sendable () -> Void = {},
@@ -1068,7 +1100,8 @@ public struct OnboardingActions: Sendable {
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
-        openPrivacy: @escaping @MainActor @Sendable () -> Void = {}
+        openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
+        shortcuts: ShortcutsStepActions = ShortcutsStepActions()
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -1090,6 +1123,7 @@ public struct OnboardingActions: Sendable {
         self.setMicrophone = setMicrophone
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
+        self.shortcuts = shortcuts
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.

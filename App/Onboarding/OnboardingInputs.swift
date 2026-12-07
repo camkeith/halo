@@ -150,7 +150,7 @@ extension OnboardingModel {
         case .hotkey:
             if report.hotkeyReady { return .granted }
             return inputs.stale ? .stale : .notRequested
-        case .welcome, .anywhere, .complete:
+        case .welcome, .shortcuts, .anywhere, .complete:
             return .notRequested
         }
     }

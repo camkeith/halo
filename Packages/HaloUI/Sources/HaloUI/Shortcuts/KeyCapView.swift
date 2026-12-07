@@ -131,6 +131,8 @@ public struct KeyCapView: View {
                         .overlay { shape.fill(HaloTokens.Color.graphite.color).opacity(isDown ? 1 : 0) }
                 }
                 .overlay { shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1) }
+                // A cap never gives up its padding to a tight row.
+                .fixedSize()
                 .animation(
                     reduceMotion
                         ? .easeInOut(duration: HaloTokens.Motion.reduceMotionFade)

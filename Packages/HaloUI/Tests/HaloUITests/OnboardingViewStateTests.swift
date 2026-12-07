@@ -416,6 +416,36 @@ import Testing
         #expect(OnboardingViewState.modifiersOnlyLine == line)
     }
 
+    /// The hotkey step names the key Halo tells the user to press (add-onboarding-shortcuts D19).
+    @Test func hotkeyStepNamesTheKey() {
+        func hotkey(_ key: String, granted: Bool = false, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.hotkey, protectionOverride: true) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+                if granted { $0.permission = .granted }
+            }
+        }
+        #expect(hotkey("Fn").headline == "Let Halo notice the Fn key.")
+        #expect(hotkey("Fn", granted: true).headline == "Halo can notice the Fn key.")
+        #expect(hotkey("Right Option").headline == "Let Halo notice the Right Option key.")
+        #expect(hotkey("Right Option", granted: true).headline == "Halo can notice the Right Option key.")
+        #expect(hotkey("Control and Option").headline == "Let Halo notice Control and Option.")
+        #expect(hotkey("Control and Option", granted: true).headline == "Halo can notice Control and Option.")
+        // Fn while the Globe key acts: Halo tells the user to press Control and Option.
+        #expect(hotkey("Fn", globe: .emojiAndSymbols).headline == "Let Halo notice Control and Option.")
+        #expect(
+            hotkey("Right Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Right Option, never the letters you "
+                + "type.")
+        #expect(
+            hotkey("Control and Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Control and Option, never the "
+                + "letters you type.")
+        #expect(
+            hotkey("Right Option").paragraph
+                == "Input Monitoring lets Halo start dictation when you hold Right Option in any app.")
+    }
+
     /// Every Any app phase's headline, primary and secondary titles and announcement (add-dictation D12, D14).
     @Test func anywhereCopy() {
         func any(_ phase: AnywherePhase, done: Bool = false, globe: GlobeKey = .doNothing, key: String = "Fn")

@@ -26,7 +26,11 @@ public struct PlateView: View {
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            if let mark = Self.glossyMark {
+            if state.currentStep == .shortcuts, let step = state.shortcuts {
+                // The Shortcuts step's demonstration stands where the mark stands (add-onboarding-shortcuts D6).
+                ShortcutsDemoStage(step: step, actions: actions.shortcuts)
+                    .padding(.top, HaloTokens.Spacing.xl)
+            } else if let mark = Self.glossyMark {
                 Image(nsImage: mark)
                     .resizable()
                     .interpolation(.high)
@@ -63,6 +67,66 @@ public struct PlateView: View {
                 withAnimation(.easeInOut(duration: HaloTokens.Motion.turn)) { turn = 0 }
             }
         }
+    }
+}
+
+/// The Shortcuts step's stage (add-onboarding-shortcuts D6): the instructed key's cap with Replay, the floating
+/// bar in rehearsal ink (never gold: nothing listens), and the two labels that take ink with the phase they show.
+/// The cap, the bar and the labels are one accessibility element; Replay is its own button.
+private struct ShortcutsDemoStage: View {
+    let step: ShortcutsStepState
+    let actions: ShortcutsStepActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var barVisible: Bool { step.bar.kind != .hidden }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                KeyCapGroup(step.stageCaps, isDown: step.stageKeyDown)
+                    .accessibilityHidden(true)
+                Spacer(minLength: HaloTokens.Spacing.sm)
+                Button(action: actions.replay) {
+                    Label(ShortcutsStepState.replayTitle, systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+            }
+            ZStack {
+                if barVisible {
+                    FloatingBarView(
+                        model: step.bar, level: actions.level, pause: {}, hide: {}, rehearsal: true
+                    )
+                    // The bar's transparent shadow room overhangs the plate's padding, not the stage's rows.
+                    .padding(-FloatingBarFrame.shadowMargin)
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: FloatingBarFrame.barHeight)
+            .animation(
+                .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                value: barVisible
+            )
+            .accessibilityHidden(true)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                ForEach(Array(step.stageLabels.enumerated()), id: \.offset) { index, label in
+                    if index > 0 { Spacer(minLength: HaloTokens.Spacing.sm) }
+                    Text(label.text)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(
+                            (step.stageEmphasis == label.emphasis ? HaloTokens.Color.ink : HaloTokens.Color.ink3).color
+                        )
+                        .animation(
+                            .easeOut(
+                                duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                            value: step.stageEmphasis)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(ShortcutsStepState.demoAccessibilityLabel)
     }
 }
 

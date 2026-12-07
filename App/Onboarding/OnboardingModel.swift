@@ -492,7 +492,7 @@ import Observation
     private func startStep() {
         guard visible else { return }
         switch step {
-        case .microphone, .typing, .hotkey, .tryIt, .anywhere:
+        case .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere:
             if liveToken == nil { liveToken = monitor.beginLive() }
             monitor.refresh()
         case .welcome, .complete:
@@ -540,7 +540,7 @@ import Observation
         case .microphone, .tryIt: report.microphone == .granted
         case .typing: report.scope == .full
         case .hotkey: report.hotkeyReady
-        case .welcome, .anywhere, .complete: false
+        case .welcome, .shortcuts, .anywhere, .complete: false
         }
     }
 
@@ -695,6 +695,8 @@ import Observation
             } else {
                 requestInputMonitoring()
             }
+        case .shortcuts:
+            advance()
         case .anywhere:
             switch state.anywherePhase {
             case .microphoneNeeded(let denied): denied ? openWithGuide(.microphone) : requestMicrophone()
@@ -717,7 +719,7 @@ import Observation
         case .hotkey: openWithGuide(.inputMonitoring)
         case .anywhere:
             if case .copied = state.anywherePhase { openWithGuide(.typing) } else { practiceNote.create() }
-        case .tryIt, .complete: break
+        case .tryIt, .shortcuts, .complete: break
         }
     }
 
