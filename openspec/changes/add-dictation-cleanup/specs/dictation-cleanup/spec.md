@@ -119,11 +119,14 @@ The service SHALL give the model the model card's exact system prompt, the contr
 - **THEN** ggml reports exactly one backend device, of type CPU, and no Metal device was created
 
 ### Requirement: Output guard
-Every model output SHALL pass the app's dash pass and guard before Halo uses it. The guard SHALL compare against the raw transcript and SHALL trip on an empty output for an input with words other than fillers, a markdown escape the input did not have, a lost identifier when the input has no correction cue, an output word the input does not license, an output-to-input word ratio below 0.7 (0.45 with a correction cue, not counting the words restated after the cue) or above 1.35, a content word dropped when the input has no correction cue, or a correction cue dropped while every other word of the input is kept.
+Every model output SHALL pass the app's dash pass and guard before Halo uses it. The guard SHALL compare against the raw transcript and SHALL trip on an empty output for an input with words other than fillers, a markdown escape the input did not have, a lost identifier when the input has no correction cue, or an output word the input does not license.
 
 #### Scenario: Lost identifier
 - **WHEN** the input contains `getUserById` and no correction cue, and the model output does not
 - **THEN** the guard trips with `lostIdentifier`
+
+### Requirement: Guard length and word checks
+The guard SHALL also trip on an output-to-input word ratio below 0.7 (0.45 with a correction cue, not counting the words restated after the cue) or above 1.35, on a content word dropped when the input has no correction cue, and on a correction cue dropped while every other word of the input is kept.
 
 #### Scenario: Lost word
 - **WHEN** the input is "my three priorities are hiring fundraising and shipping the beta" and the model returns a list whose last item is "Shipping"

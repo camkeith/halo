@@ -125,9 +125,9 @@ Conventions for every task:
 
 ## 14. Final checks
 
-- [ ] 14.1 `make lint` exits 0.
-- [ ] 14.2 `make build` exits 0 and `make smoke` exits 0 with check 17 passing, on a plain build before `make test`.
-- [ ] 14.3 `make test` passes per the conventions; the summary lists `CleanupContractTests`, `CleanupRulesTests`, `CleanupGuardTests`, `CasingPassTests`, `CleanupRoutingTests`, `CleanupPipelineTests`, `CleanupScoreTests`, `CleanupCasesTests`, `CleanupRulesHarnessTests`, `LlamaRuntimeTests`, `CleanupEngineTests`, `SpeechServiceResponderTests`, `CleanupSettingsTests`, `CaretContextRangesTests`, `DictationCleanupTests`, `CleanupSettingsStateTests`, `StatusItemTests`, `TryItSessionTests`, `G0RunnerTests`.
-- [ ] 14.4 `make docs-check` and `make g0-check` exit 0.
-- [ ] 14.5 `openspec validate add-dictation-cleanup --strict` prints that the change is valid.
-- [ ] 14.6 `git status --short` lists nothing uncommitted except the deferred evidence files under `build/` (ignored).
+- [x] 14.1 `make lint` exits 0.
+- [x] 14.2 `make build` exits 0 and `make smoke` exits 0 with check 17 passing, on a plain build before `make test`.
+- [x] 14.3 `make test` passes per the conventions; the summary lists `CleanupContractTests`, `CleanupRulesTests`, `CleanupGuardTests`, `CasingPassTests`, `CleanupRoutingTests`, `CleanupPipelineTests`, `CleanupScoreTests`, `CleanupCasesTests`, `CleanupRulesHarnessTests`, `LlamaRuntimeTests`, `CleanupEngineTests`, `SpeechServiceResponderTests`, `CleanupSettingsTests`, `CaretContextRangesTests`, `DictationCleanupTests`, `CleanupSettingsStateTests`, `StatusItemTests`, `TryItSessionTests`, `G0RunnerTests`.
+- [x] 14.4 `make docs-check` and `make g0-check` exit 0.
+- [x] 14.5 `openspec validate add-dictation-cleanup --strict` prints that the change is valid.
+- [x] 14.6 `git status --short` lists nothing uncommitted except the deferred evidence files under `build/` (ignored).
