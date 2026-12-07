@@ -43,6 +43,61 @@ import Testing
         }
         #expect(tombstones > 0)
     }
+
+    /// Title, body, alias, property name and value, and a link target that only names a ghost each carry their own
+    /// token. After Delete Now none of them is in any table or decrypted page (tag and attachment tokens join in
+    /// tasks 7.2 and 7.6).
+    @Test func purgedIndexNamesAreAbsentFromTablesAndPages() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let title = purgeToken()
+        let body = purgeToken()
+        let alias = purgeToken()
+        let propertyName = purgeToken()
+        let propertyValue = purgeToken()
+        let ghost = purgeToken()
+        let text = "---\naliases: \(alias)\n\(propertyName): \(propertyValue)\n---\n\(body) [[\(ghost)]]"
+        let keep = try await store.createNote(title: "Keep", body: "unrelated", at: Date())
+        let note = try await store.createNote(title: title, body: text, at: Date())
+        try await store.setPropertyType(name: propertyName, type: .number, at: Date())
+        for token in [title, body, alias, propertyName, ghost] {
+            #expect(try await textHit(store, token: token) != nil)
+        }
+
+        try await store.deleteNoteNow(id: note)
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        let pages = try await decryptedPages(reopened)
+        for token in [title, body, alias, propertyName, propertyValue, ghost] {
+            #expect(try await textHit(reopened, token: token) == nil)
+            #expect(!contains(Data(token.utf8), in: pages))
+        }
+        #expect(try await reopened.noteBody(id: keep) == "unrelated")
+    }
+
+    @Test func purgedNamesDoNotLinger() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await store.setNoteIndexer(FakeNoteIndexer())
+        let note = try await store.createNote(title: "Pay", body: "---\nsalary_bob: 1\n---\n", at: Date())
+        #expect(try await store.propertyTypes().map(\.nameKey) == ["salary_bob"])
+        try await store.deleteNoteNow(id: note)
+        let named = try await store.withDatabase { db in
+            try Int.fetchOne(
+                db,
+                sql: """
+                    SELECT (SELECT COUNT(*) FROM property_type WHERE name_key = 'salary_bob' OR name = 'salary_bob')
+                      + (SELECT COUNT(*) FROM note_property WHERE name_key = 'salary_bob')
+                    """) ?? -1
+        }
+        #expect(named == 0)
+    }
 }
 
 private func purgeToken() -> String {

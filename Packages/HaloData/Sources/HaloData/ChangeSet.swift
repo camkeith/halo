@@ -33,7 +33,7 @@ enum ChangeJournal {
     /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party.
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
-        dailyDate: String? = nil, isTemplate: Bool = false
+        dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
     ) throws -> String {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         let taint =
@@ -45,10 +45,12 @@ enum ChangeJournal {
         let noteID = UUID().uuidString.lowercased()
         try db.execute(
             sql: """
-                INSERT INTO note (id, created_at, title, body, title_key, daily_date, is_template)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO note (id, created_at, title, body, title_key, daily_date, is_template, indexed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-            arguments: [noteID, createdAt, title, body, NoteTitles.key(title), dailyDate, isTemplate ? 1 : 0]
+            arguments: [
+                noteID, createdAt, title, body, NoteTitles.key(title), dailyDate, isTemplate ? 1 : 0, indexedAt,
+            ]
         )
         let beforeID: String
         let afterID: String
@@ -85,7 +87,8 @@ enum ChangeJournal {
 
     /// One change set. The same body and the same taint do not insert a version. A failed commit writes nothing.
     /// `runs == nil` keeps unchanged labels and uses the author default for new units. An empty list claims
-    /// every unit is first-party.
+    /// every unit is first-party. `indexedAt` is stored with the row update (nil when no indexer runs), so the
+    /// index does not cost a second full-text update of the body.
     static func commit(
         _ db: Database,
         noteID: String,
@@ -94,7 +97,8 @@ enum ChangeJournal {
         author: ChangeAuthor,
         turnID: String?,
         runs: [TaintRun]?,
-        createdAt: String
+        createdAt: String,
+        indexedAt: String? = nil
     ) throws -> String {
         guard
             let row = try Row.fetchOne(
@@ -153,8 +157,8 @@ enum ChangeJournal {
         }
         if titleChanged || bodyChanged {
             try db.execute(
-                sql: "UPDATE note SET title = ?, title_key = ?, body = ? WHERE id = ?",
-                arguments: [title, NoteTitles.key(title), body, noteID]
+                sql: "UPDATE note SET title = ?, title_key = ?, body = ?, indexed_at = ? WHERE id = ?",
+                arguments: [title, NoteTitles.key(title), body, indexedAt, noteID]
             )
         }
         return try insertSet(
@@ -312,7 +316,9 @@ enum ChangeJournal {
     }
 
     /// Reverts one change set. `expired`, `tombstone`, and `undone` write nothing and return that state.
-    static func undo(_ db: Database, changeSetID: String, createdAt: String) throws -> UndoResult {
+    static func undo(_ db: Database, changeSetID: String, createdAt: String, indexedAt: String? = nil) throws
+        -> UndoResult
+    {
         guard
             let raw = try String.fetchOne(
                 db, sql: "SELECT undo_state FROM change_set WHERE id = ?", arguments: [changeSetID])
@@ -322,6 +328,9 @@ enum ChangeJournal {
             return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
         }
         let fields = try storedFields(db, changeSetID: changeSetID)
+        if !fields.isEmpty, fields.allSatisfy({ $0.objectKind == "property" }) {
+            return try undoProperty(db, changeSetID: changeSetID, fields: fields, createdAt: createdAt)
+        }
         guard let noteID = fields.first?.objectID else { throw StoreError.invalidJournal }
         guard fields.allSatisfy({ $0.objectKind == "note" && $0.objectID == noteID }) else {
             throw StoreError.invalidJournal
@@ -371,14 +380,17 @@ enum ChangeJournal {
             previousRuns: merged.previousRuns,
             runs: merged.runs,
             previousVersion: currentVersion,
-            hadBodyField: fields.contains { $0.name == "body" }
+            hadBodyField: fields.contains { $0.name == "body" },
+            indexedAt: indexedAt
         )
         return UndoResult(
             changeSetID: changeSetID, state: .undone, keptFields: merged.keptFields, recordedChangeSetID: recorded)
     }
 
     /// Available sets with this exact turn id, newest first. An unknown turn returns an empty list.
-    static func undoTurn(_ db: Database, turnID: String, createdAt: String) throws -> [UndoResult] {
+    static func undoTurn(_ db: Database, turnID: String, createdAt: String, indexedAt: String? = nil) throws
+        -> [UndoResult]
+    {
         let ids = try String.fetchAll(
             db,
             sql: """
@@ -391,7 +403,7 @@ enum ChangeJournal {
         var results: [UndoResult] = []
         results.reserveCapacity(ids.count)
         for id in ids {
-            results.append(try undo(db, changeSetID: id, createdAt: createdAt))
+            results.append(try undo(db, changeSetID: id, createdAt: createdAt, indexedAt: indexedAt))
         }
         return results
     }
@@ -419,6 +431,57 @@ enum ChangeJournal {
             }
         }
         return try ChangeMessage.text(key: key, noteExists: noteExists, title: title)
+    }
+
+    /// Sets one property name's type as an owner `changed-property-type` set (object kind `property`, field `type`).
+    /// The set's refs are empty, so the name lives only in `property_type` and the field row, and both go when no
+    /// note uses the name any more (`NoteGraph.pruneProperties`). Nil when the type is already set.
+    static func setPropertyType(
+        _ db: Database, name: String, nameKey: String, type: StoredPropertyType, createdAt: String
+    ) throws -> String? {
+        guard !nameKey.isEmpty else { throw StoreError.invalidJournal }
+        let current = try String.fetchOne(
+            db, sql: "SELECT type FROM property_type WHERE name_key = ?", arguments: [nameKey])
+        guard current != type.rawValue else { return nil }
+        try db.execute(
+            sql: """
+                INSERT INTO property_type (name_key, name, type) VALUES (?, ?, ?)
+                ON CONFLICT (name_key) DO UPDATE SET type = excluded.type
+                """,
+            arguments: [nameKey, name, type.rawValue])
+        return try insertSet(
+            db, noteID: nameKey, author: .owner, turnID: nil, messageKey: "changed-property-type",
+            createdAt: createdAt, fields: [Field(name: "type", beforeValue: current, afterValue: type.rawValue)],
+            objectKind: "property", refs: "[]")
+    }
+
+    /// Reverts a property type when the row still holds the set's after value; otherwise keeps it.
+    private static func undoProperty(
+        _ db: Database, changeSetID: String, fields: [StoredField], createdAt: String
+    ) throws -> UndoResult {
+        var kept: [String] = []
+        var recorded: [Field] = []
+        for field in fields {
+            let current = try String.fetchOne(
+                db, sql: "SELECT type FROM property_type WHERE name_key = ?", arguments: [field.objectID])
+            guard let current, current == field.afterValue else {
+                kept.append("type")
+                continue
+            }
+            if let before = field.beforeValue {
+                try db.execute(
+                    sql: "UPDATE property_type SET type = ? WHERE name_key = ?", arguments: [before, field.objectID])
+            } else {
+                try db.execute(sql: "DELETE FROM property_type WHERE name_key = ?", arguments: [field.objectID])
+            }
+            recorded.append(Field(name: "type", beforeValue: current, afterValue: field.beforeValue))
+        }
+        let recordedID = try insertSet(
+            db, noteID: fields[0].objectID, author: .owner, turnID: nil, messageKey: "undid-property-type",
+            createdAt: createdAt, fields: recorded.isEmpty ? [Field(name: "type")] : recorded,
+            objectKind: "property", refs: "[]")
+        try db.execute(sql: "UPDATE change_set SET undo_state = 'undone' WHERE id = ?", arguments: [changeSetID])
+        return UndoResult(changeSetID: changeSetID, state: .undone, keptFields: kept, recordedChangeSetID: recordedID)
     }
 
     private struct StoredField {
@@ -453,8 +516,9 @@ enum ChangeJournal {
         )
         return try rows.map { row in
             let name: String = row["field_name"]
-            guard name == "title" || name == "body" || name == "trashed_at" else { throw StoreError.invalidJournal }
             let objectKind: String = row["object_kind"]
+            let noteField = objectKind == "note" && (name == "title" || name == "body" || name == "trashed_at")
+            guard noteField || (objectKind == "property" && name == "type") else { throw StoreError.invalidJournal }
             let objectID: String = row["object_id"]
             let beforeVersionID: String? = row["before_version_id"]
             let afterVersionID: String? = row["after_version_id"]
@@ -534,7 +598,8 @@ enum ChangeJournal {
         previousRuns: [TaintRun],
         runs: [TaintRun],
         previousVersion: String?,
-        hadBodyField: Bool
+        hadBodyField: Bool,
+        indexedAt: String?
     ) throws -> String {
         var fields: [Field] = []
         let bodyChanged = body != previousBody || runs != previousRuns
@@ -554,8 +619,8 @@ enum ChangeJournal {
         }
         if bodyChanged || titleChanged {
             try db.execute(
-                sql: "UPDATE note SET title = ?, title_key = ?, body = ? WHERE id = ?",
-                arguments: [title, NoteTitles.key(title), body, noteID]
+                sql: "UPDATE note SET title = ?, title_key = ?, body = ?, indexed_at = ? WHERE id = ?",
+                arguments: [title, NoteTitles.key(title), body, indexedAt, noteID]
             )
         }
         if fields.isEmpty {
@@ -611,7 +676,9 @@ enum ChangeJournal {
         turnID: String?,
         messageKey: String,
         createdAt: String,
-        fields: [Field]
+        fields: [Field],
+        objectKind: String = "note",
+        refs: String? = nil
     ) throws -> String {
         let setID = UUID().uuidString.lowercased()
         let seq = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(seq), 0) + 1 FROM change_set") ?? 1
@@ -623,7 +690,7 @@ enum ChangeJournal {
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?)
                 """,
             arguments: [
-                setID, seq, createdAt, author.rawValue, turnID, messageKey, messageRefs(noteID: noteID), pin,
+                setID, seq, createdAt, author.rawValue, turnID, messageKey, refs ?? messageRefs(noteID: noteID), pin,
             ]
         )
         for field in fields {
@@ -632,10 +699,10 @@ enum ChangeJournal {
                     INSERT INTO change_field (
                       id, change_set_id, object_kind, object_id, field_name,
                       before_version_id, after_version_id, before_value, after_value
-                    ) VALUES (?, ?, 'note', ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
-                    UUID().uuidString.lowercased(), setID, noteID, field.name, field.beforeVersionID,
+                    UUID().uuidString.lowercased(), setID, objectKind, noteID, field.name, field.beforeVersionID,
                     field.afterVersionID, field.beforeValue, field.afterValue,
                 ]
             )
@@ -700,6 +767,8 @@ enum ChangeMessage {
         case "removed-history": "Removed a note from history"
         case "marked-own": "Marked a note as their own"
         case "undone": "Undid a note"
+        case "changed-property-type": "Changed a property type"
+        case "undid-property-type": "Undid a property type change"
         default: throw StoreError.invalidJournal
         }
     }

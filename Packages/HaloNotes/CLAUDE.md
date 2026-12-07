@@ -25,6 +25,7 @@ The Halo Markdown profile in pure Swift: parsing notes into plain `Sendable` val
 | `TagEditor` | `Sources/HaloNotes/TagEditor.swift` | `adding(path:in:)`, `removing(path:includingDescendants:in:)` (drops a body tag's `#`), `renaming(from:to:in:)`, `isValidPath(_:)`; paths compare level by level through `TitleKey` |
 | `TemplateExpander`, `MomentFormat` | `Sources/HaloNotes/Templates.swift` | `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}`, `{{time:FORMAT}}` with Moment tokens; `Expansion.run(start:end:)` maps a template taint run onto the expansion |
 | `HTMLToMarkdown` | `Sources/HaloNotes/HTMLToMarkdown.swift` | `convert(_:)` with its own tolerant tokenizer; never renders HTML or loads a resource; nesting capped at 128 |
+| `MentionFinder` | `Sources/HaloNotes/MentionFinder.swift` | `mentions(of:in:)`: whole-word, case-insensitive occurrences of a title or alias outside code, links, body tags and front matter; the longer term wins an overlap (unlinked mentions, D10) |
 | `BlockIDs`, `TodayAppend`, `MentionLinker` | `Sources/HaloNotes/SmallEdits.swift` | `ensure(in:blockRange:existing:)` (six base-36 characters, ` ^id`), `line(text:time:)` and `appending(_:to:)` for Today, `link(occurrence:in:title:)` |
 
 ## Rules

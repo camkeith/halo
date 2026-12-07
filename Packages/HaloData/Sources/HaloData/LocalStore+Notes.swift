@@ -12,10 +12,13 @@ extension LocalStore {
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
-            try await self.write { db in
-                try ChangeJournal.createNote(
+            let input = self.noteIndexer?.index(title: title, body: body)
+            return try await self.write { db in
+                let id = try ChangeJournal.createNote(
                     db, title: title, body: body, createdAt: stamp, runs: runs, dailyDate: dailyDate,
-                    isTemplate: isTemplate)
+                    isTemplate: isTemplate, indexedAt: input == nil ? nil : stamp)
+                if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
+                return id
             }
         }
     }

@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import GRDB
 import HaloCore
+import os
 
 private enum ClassAProbe {
     static let file: Bool = {
@@ -91,6 +92,9 @@ public actor LocalStore {
     public internal(set) var lastRecoveryCounts = DictationRecoveryCounts(recovered: 0, empty: 0)
     private var derivedHandlers: [any DerivedDataHandler] = []
     private var journalHandlerReady = false
+    /// Parses bodies for the index (add-notes-editor D6). Nil in store unit tests: body writes leave `indexed_at` NULL.
+    var noteIndexer: (any NoteIndexing)?
+    private let writeFlag = OSAllocatedUnfairLock(initialState: false)
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
@@ -229,10 +233,13 @@ public actor LocalStore {
         }
     }
 
-    /// Appends a handler. Open registers the journal handler. Later calls run after that handler.
+    /// Appends a handler. Open registers the journal and graph handlers. Later calls run after those.
     public func registerDerivedData(_ handler: any DerivedDataHandler) {
         derivedHandlers.append(handler)
     }
+
+    /// Tests only: the registered handlers' kinds, in call order.
+    var derivedHandlerKinds: [String] { derivedHandlers.map(\.kind) }
 
     /// The change set's sentence, from its template key and the note's live title.
     public func changeMessage(id: String) async throws -> String {
@@ -481,20 +488,28 @@ public actor LocalStore {
 
     private func insertNoteNow(title: String?, body: String, createdAt: Date) async throws -> String {
         let stamp = StoreTime.string(from: createdAt)
+        let input = noteIndexer?.index(title: title ?? "", body: body)
         return try await write { db in
-            try ChangeJournal.createNote(db, title: title, body: body, createdAt: stamp)
+            let id = try ChangeJournal.createNote(
+                db, title: title, body: body, createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
+            return id
         }
     }
 
+    /// The body is parsed before the write transaction (D6), so the parse never holds the SQLite writer.
     private func commitNoteNow(
         id: String, title: String?, body: String, author: ChangeAuthor, turnID: String?, runs: [TaintRun]?,
         at time: Date
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
+        let input = noteIndexer?.index(title: title ?? "", body: body)
         return try await write { db in
-            try ChangeJournal.commit(
+            let set = try ChangeJournal.commit(
                 db, noteID: id, title: title, body: body, author: author, turnID: turnID, runs: runs,
-                createdAt: stamp)
+                createdAt: stamp, indexedAt: input == nil ? nil : stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+            return set
         }
     }
 
@@ -502,22 +517,69 @@ public actor LocalStore {
         -> String
     {
         let stamp = StoreTime.string(from: time)
+        let input = try await currentIndexInput(noteID: id)
         return try await write { db in
-            try ChangeJournal.markOwn(db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+            let set = try ChangeJournal.markOwn(
+                db, noteID: id, start: start, end: end, author: author, createdAt: stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: author.rawValue) }
+            return set
         }
     }
 
+    /// Undo's body is a three-way merge known only inside the transaction, so it is parsed there (D6).
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
         let stamp = StoreTime.string(from: time)
+        let indexer = noteIndexer
         return try await write { db in
-            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp)
+            let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: [id])
+            let result = try ChangeJournal.undo(
+                db, changeSetID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp)
+            if let indexer, result.state == .undone {
+                try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer)
+            }
+            return result
         }
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
         let stamp = StoreTime.string(from: time)
+        let indexer = noteIndexer
         return try await write { db in
-            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp)
+            let setIDs = try String.fetchAll(
+                db, sql: "SELECT id FROM change_set WHERE turn_id = ? AND undo_state = 'available'", arguments: [id])
+            let noteIDs = try ChangeJournal.noteIDs(db, changeSetIDs: setIDs)
+            let results = try ChangeJournal.undoTurn(
+                db, turnID: id, createdAt: stamp, indexedAt: indexer == nil ? nil : stamp)
+            if let indexer { try Self.reindexInside(db, noteIDs: noteIDs, indexer: indexer) }
+            return results
+        }
+    }
+
+    /// Parses the stored title and body before a write that keeps the body (restore, Mark as Mine, reindex).
+    /// Nil when no indexer is registered or the note is gone.
+    func currentIndexInput(noteID: String) async throws -> NoteIndexInput? {
+        guard let indexer = noteIndexer else { return nil }
+        let row = try await read { db -> (title: String?, body: String)? in
+            guard
+                let row = try Row.fetchOne(db, sql: "SELECT title, body FROM note WHERE id = ?", arguments: [noteID])
+            else { return nil }
+            let title: String? = row["title"]
+            let body: String = row["body"]
+            return (title, body)
+        }
+        guard let row else { return nil }
+        return indexer.index(title: row.title ?? "", body: row.body)
+    }
+
+    private static func reindexInside(_ db: Database, noteIDs: [String], indexer: any NoteIndexing) throws {
+        for noteID in noteIDs {
+            guard
+                let row = try Row.fetchOne(db, sql: "SELECT title, body FROM note WHERE id = ?", arguments: [noteID])
+            else { continue }
+            let title: String? = row["title"]
+            let body: String = row["body"]
+            let input = indexer.index(title: title ?? "", body: body)
+            try NoteGraph.write(db, noteID: noteID, input: input, author: ChangeAuthor.owner.rawValue)
         }
     }
 
@@ -530,8 +592,10 @@ public actor LocalStore {
 
     private func restoreNoteNow(id: String, at time: Date) async throws {
         let stamp = StoreTime.string(from: time)
+        let input = try await currentIndexInput(noteID: id)
         try await write { db in
             try ChangeJournal.restore(db, noteID: id, createdAt: stamp)
+            if let input { try NoteGraph.write(db, noteID: id, input: input, author: ChangeAuthor.owner.rawValue) }
         }
     }
 
@@ -742,7 +806,9 @@ public actor LocalStore {
     private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
         let cap = capBytes ?? HistoryThinning.defaultCap
         let outcome = try await write { db in
-            try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+            let outcome = try HistoryThinning.apply(db, at: StoreTime.string(from: instant), capBytes: cap)
+            try NoteGraph.dropStaleEvidence(db, noteID: nil)
+            return outcome
         }
         let overCap = outcome.report.overCap ? "1" : "0"
         let line = "thin dropped=\(outcome.dropped) pinned=\(outcome.pinnedVersions) overCap=\(overCap)"
@@ -1022,10 +1088,12 @@ public actor LocalStore {
         }
     }
 
-    /// The journal handler has to be registered before retention, so a due trash purge drops versions.
+    /// The journal and graph handlers have to be registered before retention, so a due trash purge drops versions,
+    /// edges, aliases and properties.
     private func registerJournalHandler() {
         if journalHandlerReady { return }
         derivedHandlers.append(JournalDerivedData())
+        derivedHandlers.append(GraphDerivedData())
         journalHandlerReady = true
     }
 
@@ -1056,7 +1124,17 @@ public actor LocalStore {
 
     func write<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
         guard let pool else { throw StoreError.notOpen }
-        return try await pool.write(updates)
+        let flag = writeFlag
+        return try await pool.write { db in
+            flag.withLock { $0 = true }
+            defer { flag.withLock { $0 = false } }
+            return try updates(db)
+        }
+    }
+
+    /// Tests only: true while a write transaction of this store is open.
+    nonisolated var isInWriteTransaction: Bool {
+        writeFlag.withLock { $0 }
     }
 
     func read<T: Sendable>(_ value: @Sendable (Database) throws -> T) async throws -> T {
