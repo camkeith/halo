@@ -316,7 +316,7 @@ public actor ModelManager {
         let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
         try await admit(
             peak: target.model.kvBytesPerToken * Int64(prompt.count + request.maxTokens)
-                + FitEstimator.prefillTransient(stepTokens: step),
+                + FitEstimator.prefillTransient(stepTokens: step, context: prompt.count + request.maxTokens),
             interactive: interactive)
 
         let parameters = GenerationParameters(

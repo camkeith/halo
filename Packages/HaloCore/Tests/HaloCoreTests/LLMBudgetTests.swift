@@ -25,11 +25,24 @@ import Testing
             fixedStateBytes: 50_000_000, maxContext: 262_144)
         let expected: Int64 =
             2_200_000_000 + FitEstimator.runtimeBytes + 50_000_000 + 32_768 * 40_000
-            + FitEstimator.prefillTransientBytesPerStepToken * 512
+            + FitEstimator.prefillTransient(stepTokens: 512, context: 40_000)
         #expect(FitEstimator.resident(geometry: geometry, context: FitEstimator.notesContext) == expected)
         #expect(
             FitEstimator.resident(geometry: geometry, context: 0, stepTokens: 16)
                 < FitEstimator.resident(geometry: geometry, context: 0, stepTokens: 512))
+    }
+
+    @Test func transientIsTheLargerOfActivationsAndScores() {
+        // Short contexts: the step's activations; long contexts: the unfused attention scores (task 9.4).
+        #expect(
+            FitEstimator.prefillTransient(stepTokens: 512, context: 2_000)
+                == FitEstimator.prefillTransientBytesPerStepToken * 512)
+        #expect(
+            FitEstimator.prefillTransient(stepTokens: 512, context: 40_000)
+                == FitEstimator.attentionScoreBytesPerStepContextToken * 512 * 40_000)
+        #expect(
+            FitEstimator.prefillTransient(stepTokens: 256, context: 40_000)
+                < FitEstimator.prefillTransient(stepTokens: 512, context: 40_000))
     }
 
     @Test func admissionAtExactlyPeakPlusMargin() {

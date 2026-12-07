@@ -36,8 +36,10 @@ public struct ModelGeometry: Codable, Hashable, Sendable {
 }
 
 /// The fit formula (D5): `1.1 x textWeightBytes + 0.6 GiB + fixedStateBytes + kvBytesPerToken x context +
-/// prefillTransient(step)`. Unvalidated until task 9.4 refits `prefillTransientBytesPerStepToken` (K7), so no copy
-/// says "Doesn't fit" before then; admission is the authority.
+/// prefillTransient(step, context)`. Refitted by task 9.4 (K7) on the tier defaults in Swift at step 512, 2k to 40k
+/// tokens: the prefill transient is the larger of the step's activations and its attention scores. The tier
+/// defaults use `head_dim` 256, which MLX 0.31.4 attends unfused during prefill, so a step holds score matrices of
+/// 16 heads x step x context; at 40k context they outgrow every other prefill buffer.
 public enum FitEstimator {
     /// Job contexts in tokens (D5).
     public static let notesContext = 40_000
@@ -48,18 +50,21 @@ public enum FitEstimator {
 
     /// 0.6 GiB of runtime overhead.
     public static let runtimeBytes: Int64 = 644_245_094
-    /// Prefill activations per token of step. Seeded from the 4B one-pass measurement (gap-whole-stack: 5.44 GB
-    /// MLX peak at 36.8k tokens, step 512, about 0.9 GB above weights, runtime and KV); refitted by task 9.4.
-    public static let prefillTransientBytesPerStepToken: Int64 = 1_800_000
+    /// Prefill activations per token of step (task 9.4).
+    public static let prefillTransientBytesPerStepToken: Int64 = 550_000
+    /// Attention scores per token of step per token of context (task 9.4).
+    public static let attentionScoreBytesPerStepContextToken: Int64 = 58
 
-    public static func prefillTransient(stepTokens: Int) -> Int64 {
-        prefillTransientBytesPerStepToken * Int64(stepTokens)
+    public static func prefillTransient(stepTokens: Int, context: Int) -> Int64 {
+        let step = Int64(stepTokens)
+        return max(
+            prefillTransientBytesPerStepToken * step, attentionScoreBytesPerStepContextToken * step * Int64(context))
     }
 
     /// Predicted resident peak for `context` tokens prefilled in `stepTokens` steps.
     public static func resident(geometry: ModelGeometry, context: Int, stepTokens: Int = stepTokens) -> Int64 {
         geometry.textWeightBytes + geometry.textWeightBytes / 10 + runtimeBytes + geometry.fixedStateBytes
-            + geometry.kvBytesPerToken * Int64(context) + prefillTransient(stepTokens: stepTokens)
+            + geometry.kvBytesPerToken * Int64(context) + prefillTransient(stepTokens: stepTokens, context: context)
     }
 }
 

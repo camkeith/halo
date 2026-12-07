@@ -132,25 +132,74 @@ struct LLMRealModelTests {
         #expect(result.finish != .cancelled)
     }
 
-    /// Measured peak bytes at 2k, 16k and 40k tokens (step 512) against `FitEstimator`; task 9.4 refits the
-    /// transient from these lines.
+    /// One `fitRefit` measurement (task 9.4).
+    struct FitRow: Codable {
+        var model: String
+        var promptTokens: Int
+        var peakBytes: Int64
+        var weightBytes: Int64
+        var kvBytesPerToken: Int64
+        /// The formula without its prefill transient: 1.1 x weights + runtime + KV.
+        var baseBytes: Int64
+        /// What the transient had to be: the peak less the base.
+        var residualBytes: Int64
+        var predictedBytes: Int64
+    }
+
+    struct FitReport: Codable {
+        var stepTokens: Int
+        var bytesPerStepToken: Int64
+        var attentionScoreBytesPerStepContextToken: Int64
+        var rows: [FitRow]
+    }
+
+    /// Measured peak bytes at 2k, 16k and 40k tokens, prefilled in 512-token steps (interactive), against
+    /// `FitEstimator` with the resident text weights and the KV geometry from `config.json` (D5, K7). Writes
+    /// `/private/tmp/halo-fit.json`; every prediction is within 0.3 GB of its measurement.
     @Test func fitRefit() async throws {
+        var rows: [FitRow] = []
         for spec in Self.installed {
             _ = await manager.activate(ActivateRequest(spec: spec, loadNow: true))
+            let status = await manager.status()
+            let weights = try #require(
+                status.residency.compactMap { residency -> Int64? in
+                    guard residency.modelID == spec.id, case .resident(let bytes) = residency.state else { return nil }
+                    return bytes
+                }.first, "\(spec.id) resident")
+            let config = try Data(
+                contentsOf: ModelStoreLocation.installDirectory(for: spec, root: Self.root).appending(
+                    path: "config.json"))
+            let kv = KVGeometry.bytesPerToken(config)
             for context in [2_000, 16_000, 40_000] {
                 let text = String(
                     repeating: "The quarterly review covered hiring, budget and travel. ", count: context / 10)
-                Memory.peakMemory = 0
-                let result = try await manager.generate(ask(text, role: .notes, maxTokens: 1))
-                let directory = ModelStoreLocation.installDirectory(for: spec, root: Self.root)
-                let predicted = MLXModelLoader(gate: gate.flag).predictedBytes(
-                    spec: spec, directory: directory, context: result.stats.promptTokens)
+                let result = try await manager.generate(ask(text, role: .agent, maxTokens: 1))
+                let tokens = result.stats.promptTokens
+                let geometry = ModelGeometry(
+                    textWeightBytes: weights, decodeBytesPerToken: weights, kvBytesPerToken: kv, fixedStateBytes: 0,
+                    maxContext: tokens)
+                let predicted = FitEstimator.resident(geometry: geometry, context: tokens)
+                let base = predicted - FitEstimator.prefillTransient(stepTokens: 512, context: tokens)
+                let row = FitRow(
+                    model: spec.id, promptTokens: tokens, peakBytes: result.stats.peakBytes, weightBytes: weights,
+                    kvBytesPerToken: kv, baseBytes: base, residualBytes: result.stats.peakBytes - base,
+                    predictedBytes: predicted)
                 print(
-                    "fitRefit model=\(spec.id) promptTokens=\(result.stats.promptTokens) peakBytes=\(result.stats.peakBytes) predictedBytes=\(predicted)"
+                    "fitRefit model=\(spec.id) promptTokens=\(tokens) peakBytes=\(row.peakBytes) predictedBytes=\(predicted)"
                 )
-                #expect(result.stats.peakBytes > 0)
+                rows.append(row)
             }
             await manager.unload()
+        }
+        let report = FitReport(
+            stepTokens: 512, bytesPerStepToken: FitEstimator.prefillTransientBytesPerStepToken,
+            attentionScoreBytesPerStepContextToken: FitEstimator.attentionScoreBytesPerStepContextToken, rows: rows)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(report).write(to: URL(fileURLWithPath: "/private/tmp/halo-fit.json"), options: .atomic)
+        for row in rows {
+            #expect(row.peakBytes > 0)
+            #expect(abs(row.predictedBytes - row.peakBytes) <= 300_000_000, "\(row.model) \(row.promptTokens)")
         }
     }
 }
