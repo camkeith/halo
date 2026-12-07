@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloUI
     import ScreenCaptureKit
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
@@ -119,6 +120,55 @@
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("dictations-search-failed", { D.window(.searchFailed) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            // add-personalization D19: Dictionary, Snippets, the other panes, Dictations and the notices.
+            ("settings-dictionary", { S.dictionaryWindow() }),
+            ("settings-dictionary-empty", { S.dictionaryWindow(DictionarySettingsViewState(now: S.personalNow)) }),
+            ("settings-dictionary-learned", { S.dictionaryWindow(S.dictionaryLearnedState) }),
+            ("settings-dictionary-search", { S.dictionaryWindow(S.dictionarySearchState) }),
+            (
+                "settings-dictionary-duplicate",
+                { S.dictionaryWindow(S.dictionaryDuplicateState, opening: .newRow(word: "PG Vector", aliases: "")) }
+            ),
+            ("settings-dictionary-common-alias", { S.dictionaryWindow(S.dictionaryCommonAliasState) }),
+            ("settings-dictionary-boost-missing", { S.dictionaryWindow(boosting: .missing) }),
+            ("settings-dictionary-boost-downloading", { S.dictionaryWindow(boosting: .downloading(percent: 42)) }),
+            ("settings-dictionary-boost-checking", { S.dictionaryWindow(boosting: .checking) }),
+            ("settings-dictionary-boost-failed", { S.dictionaryWindow(boosting: .downloadFailed) }),
+            ("settings-dictionary-boost-starting", { S.dictionaryWindow(boosting: .starting) }),
+            ("settings-dictionary-boost-service-failed", { S.dictionaryWindow(boosting: .serviceFailed) }),
+            ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),
+            ("settings-dictionary-import-over-limit", { S.dictionaryWindow(S.dictionaryImportOverLimitState) }),
+            ("settings-dictionary-import-refused", { S.dictionaryWindow(S.dictionaryImportRefusedState) }),
+            ("settings-dictionary-clear-learned", { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }),
+            ("settings-dictionary-delete-all", { S.dictionaryWindow(S.dictionaryState, opening: .deleteAll) }),
+            ("settings-snippets", { S.snippetsWindow() }),
+            ("settings-snippets-empty", { S.snippetsWindow(SnippetsSettingsViewState()) }),
+            ("settings-snippets-edit", { S.snippetsWindow(editor: S.snippetEditor) }),
+            ("settings-snippets-duplicate", { S.snippetsWindow(editor: S.snippetDuplicateEditor) }),
+            ("settings-snippets-too-long", { S.snippetsWindow(editor: S.snippetTooLongEditor) }),
+            ("settings-dictation-learning", { S.window(S.dictation, startsAtBottom: true) }),
+            ("settings-dictation-teach-shortcut", { S.window(S.dictation, shortcuts: S.teachShortcuts) }),
+            ("settings-privacy-personalization", { S.privacyBottomWindow() }),
+            ("settings-models-boosting", { S.modelsBoostingWindow(installed: false) }),
+            ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
+            ("settings-about-attribution", { S.aboutBottomWindow() }),
+            ("dictations-replacements", { D.window(.replacements) }),
+            ("dictations-changes", { D.window(.changes) }),
+            ("dictations-replacement-popover", { D.window(.replacementPopover) }),
+            ("dictations-clipboard-missing", { D.window(.clipboardMissing) }),
+            ("dictations-correct", { D.window(.correct) }),
+            ("dictations-learned", { D.window(.learned) }),
+            ("dictations-corrected", { D.window(.corrected) }),
+            ("floating-bar-learned", { B.window(.personal(B.personal("learned"))) }),
+            ("floating-bar-teach-confirm", { B.window(.personal(B.personal("teach-confirm"))) }),
+            ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),
+            ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
+            ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
+            ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
+            ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
+            ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
+            ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
+            ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -128,6 +178,7 @@
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
         private typealias D = DictationsFixtures
+        private typealias B = FloatingBarFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -162,7 +213,8 @@
             return true
         }
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow.
+        /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
+        /// and child windows (a popover) where they lie over it (add-personalization D19).
         static func capture(_ window: NSWindow) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -176,8 +228,9 @@
                 width: frame.width,
                 height: frame.height
             )
+            let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
             return try await grab(
-                windowID: CGWindowID(window.windowNumber),
+                windowIDs: ([window] + attached).map { CGWindowID($0.windowNumber) },
                 displayID: displayID,
                 sourceRect: sourceRect,
                 scale: window.backingScaleFactor
@@ -186,19 +239,20 @@
 
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
-            windowID: CGWindowID,
+            windowIDs: [CGWindowID],
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
-            guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
+            let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
+            guard scWindows.contains(where: { $0.windowID == windowIDs.first }) else {
                 throw SnapshotError.missingWindow
             }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
-            let filter = SCContentFilter(display: display, including: [scWindow])
+            let filter = SCContentFilter(display: display, including: scWindows)
             let configuration = SCStreamConfiguration()
             configuration.sourceRect = sourceRect
             configuration.width = Int(sourceRect.width * scale)
@@ -239,7 +293,10 @@
                     try await Task.sleep(for: .seconds(1.5))
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    let key = isGuide ? "panel" : "\(window.isKeyWindow)"
+                    // With a sheet or a popover open, that window is key in place of its parent.
+                    let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
+                    let isKey = window.isKeyWindow || attached.contains(where: \.isKeyWindow)
+                    let key = isGuide ? "panel" : "\(isKey)"
                     let image = try await capture(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
@@ -257,6 +314,11 @@
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
         /// it while a transform animation still exists, crashes in `objc_release`.
         static func dismiss(_ window: NSWindow) {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet)
+                retainedWindows.append(sheet)
+            }
+            for child in window.childWindows ?? [] { child.orderOut(nil) }
             window.animationBehavior = .none
             window.isReleasedWhenClosed = false
             window.orderOut(nil)

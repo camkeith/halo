@@ -503,3 +503,53 @@ Plan review of 2026-12-07 (scope, platform, verification and product lenses). Ev
   - **Correct… and the learned line.** The sheet is an editable TextKit 2 `NSTextView` in the reading style; Save is off while the text is empty or unchanged. Learning looks up the before and after words in the app's spell checker memo and the app glossary's tombstones; the pairs go through `PersonalizationStore.learnCorrection` (one `learned-words` set, `learned_via = 'correction'`, logged with `PersonalizationLogLine.learned`). The line is cleared by a selection change and by a retry of that dictation; its Undo undoes the set and keeps the corrected text. A line naming two or more spellings opens a popover listing them.
   - **Retry and recovery.** Retry, Transcribe and launch recovery (`DictationRecovery`, the first transcription of a recovered dictation) run `DictationsModel.personalize`: the app glossary and snippets as dictation last copied them, no names on screen, no boost vocabulary, and no clipboard read (a `{clipboard}` snippet keeps the `clipboardMissing` note rather than reading the clipboard at an unexpected moment). A Retry of a corrected dictation, from the detail or a row menu, selects it and asks in its detail. `DictationSummary.corrected` lets the row menu drop Undo AI Edit for a corrected dictation, as the detail disables it.
   - **Undo.** A replacement's Undo and Undo All rebuild the glossary through `PersonalizationStore.rebuild()`, so the tombstone applies to the next dictation; Add to Dictionary writes a manual entry (a duplicate is ignored) and hides its button for the rest of the run.
+- **2026-12-07, fixtures and whole-window snapshots (tasks 10.1 and 10.2).** Decisions taken while applying:
+  - **Attached sheets and popovers.** `WindowSnapshot.capture` includes the window's attached sheet and child windows (a popover) in the capture filter, a window counts as key when it or its sheet or popover is key, and `dismiss` ends the sheet first. The Dictionary pane takes an `opening` (a filled-in new row, or the Clear Learned Words or Delete All Words confirmation), the Snippets pane its existing `editor`, and the detail scroll view holds `correcting` beside `changesExpanded`, so the fixtures open them as the live window does. The island notices render `IslandBodyView` on the hull in a fixture window, dark in both captures, as `IslandHost` keeps it.
+  - **Fixes the review found.** The dictionary notes ("Already in your dictionary as “pgvector”." and the common-alias note) truncated in their column: they keep room for two lines and wrap. The Added column was too narrow for "Yesterday, from the same field": its ideal width is 200 pt and Sounds like's 170 pt. The suggestion row's Add and Dismiss read as plain text: they use the secondary small button style. A replacement popover opened about 200 pt below its words: NSPopover kept the origin of its first, taller size, so the popover now gets its fitting size before it opens. Opening the Changes list drew it over the text: the footer measures again on the next turn, after SwiftUI settles the disclosure. The island cut a learning notice to one line: its title now takes up to two lines, which the 56 pt notice holds.
+  - **Key windows.** Both full `make snapshots` runs on 2026-12-07 wrote all 294 PNGs and ended with "snapshot done", but every window reported `key=false` (including the unchanged entries) while another app was frontmost and a sibling worktree's Halo was running, so macOS refused activation and the target exits 2 at its key check. The PNGs show the inactive look; the floating bar's notice body is still mid-transition (blurred) in that state, for the existing `floating-bar-notice` too. The run with every window key is for the lead-scheduled idle-Mac run.
+  - **Review, one line per entry (light and dark; 720 by 620 pt Settings window, nine tabs visible, no overflow item, ground under the toolbar with no band or hairline, 24 pt side insets, nothing gold except Models' hallmarks and the Dictations hallmark).**
+    - `settings-dictionary`: 40 entries sorted by use, the starred Siobhan Gallagher first, every source; the Table is the only scroll view, rows on the header's columns; footer "Listens for up to 50 of these words in English dictation." with the ready glyph.
+    - `settings-dictionary-empty`: header kept, "Teach Halo your words." with its sentence, Add Word and the Services footnote; no footer.
+    - `settings-dictionary-learned`: Learned selected; the two suggestions first with Add and Dismiss buttons, then Mairéad, Tailscale and Joaquín newest first with their full "Today, from a correction", "From Teach Halo" and "Yesterday, from the same field".
+    - `settings-dictionary-search`: "sio" shows Siobhan Gallagher only.
+    - `settings-dictionary-duplicate`: the new row "PG Vector" with "Already in your dictionary as “pgvector”." wrapped under it and pgvector selected.
+    - `settings-dictionary-common-alias`: SQL's "sequel" with "Halo will write “SQL” every time you say “sequel”." wrapped in its column.
+    - `settings-dictionary-boost-missing`: the two-line 103 MB line from Hugging Face, "Downloading leaves this Mac.", and Download.
+    - `settings-dictionary-boost-downloading`: "Downloading, 42%." with the info glyph and no button.
+    - `settings-dictionary-boost-checking`: "Checking the download."
+    - `settings-dictionary-boost-failed`: "The download did not pass its check." with the attention glyph and Download again.
+    - `settings-dictionary-boost-starting`: "Starting on this Mac."
+    - `settings-dictionary-boost-service-failed`: "Word boosting could not start. Spelling still applies." with the attention glyph.
+    - `settings-dictionary-import`: the sheet attached to the window, "Import 212 words." with the duplicate and length counts, Cancel and Import.
+    - `settings-dictionary-import-over-limit`: "Import 988 words." with "Halo imports up to 1,000 at a time. 500 rows were left out."
+    - `settings-dictionary-import-refused`: "Halo can't import this file." with the formats line and OK.
+    - `settings-dictionary-clear-learned`: the attached confirmation with its message, the destructive Clear Learned Words and Cancel.
+    - `settings-dictionary-delete-all`: the attached confirmation with its message, Delete All Words and Cancel.
+    - `settings-snippets`: four snippets by use, first lines in ink-2, the footer footnote.
+    - `settings-snippets-empty`: "Say it once, type it always." with its sentence and Add Snippet.
+    - `settings-snippets-edit`: Edit Snippet attached, Insert Variable, the count 52 / 4,000 in Martian Mono, and "Today it would type: …" with the date, time and "(your clipboard)" on two lines.
+    - `settings-snippets-duplicate`: New Snippet with "My Address" and "Another snippet uses this phrase." with the attention glyph; Save off.
+    - `settings-snippets-too-long`: 4,001 characters, "1 character over the limit." and the count in the warning color; Save off.
+    - `settings-dictation-learning`: the Learning section with both switches and their footnotes in full, Notch below.
+    - `settings-dictation-teach-shortcut`: "Teach Halo the selected word" with ⌃⌥T and its footnote in Shortcuts.
+    - `settings-privacy-personalization`: On this Mac with the personalization line in full above Privacy Policy.
+    - `settings-models-boosting`: "Word boosting (Parakeet CTC 110M)", "Dictionary words · 102.8 MB", unchecked.
+    - `settings-models-boosting-installed`: the installed row with Ready, 0.1 GB, revision, the gold hallmark and its four buttons.
+    - `settings-about-attribution`: the Parakeet CTC 110M CC-BY-4.0 credit in Models above Acknowledgements.
+    - `dictations-replacements`: three dotted ink-3 underlines (Siobhan Gallagher, Okonkwo, the link), "3 changes" closed.
+    - `dictations-changes`: the list open below the text with three rows, Add to Dictionary on the screen name, Undo on each, Undo All.
+    - `dictations-replacement-popover`: the popover's arrow on "Okonkwo", "a name on screen", the Undo line, Undo and Add to Dictionary.
+    - `dictations-clipboard-missing`: the snippet popover with the clipboard line between the sentence and the Undo line.
+    - `dictations-correct`: Correct Dictation attached to the main window, the text in the reading style, Cancel and Save (off until changed).
+    - `dictations-learned`: "Halo will write “Niamh” for “Nev”." with Undo under the corrected text.
+    - `dictations-corrected`: the corrected text with its markers and Undo AI Edit in place, turned off.
+    - `floating-bar-learned`: the bar notice with "Halo will write “Siobhan” for “Shivon”." and Undo (inactive capture, see Key windows).
+    - `floating-bar-teach-confirm`: "Add “Mairéad” to your dictionary?" with Cancel and Add (inactive capture).
+    - `floating-bar-teach-needs-selection`: "Select a word, then use Teach Halo." (inactive capture).
+    - `floating-bar-teach-needs-copy`: "Copy the word, then use Teach Halo." (inactive capture).
+    - `floating-bar-teach-too-long`: the two-line too-long message (inactive capture).
+    - `island-learned`: the notice on the black hull, two lines, Undo; never gold.
+    - `island-teach-confirm`: "Add “Mairéad” to your dictionary?" with Add.
+    - `island-teach-needs-selection`: one line with OK.
+    - `island-teach-needs-copy`: one line with OK.
+    - `island-teach-too-long`: two lines with OK.

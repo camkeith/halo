@@ -21,9 +21,25 @@ public struct DictionarySettingsView: View {
     @State private var userSorted = false
     @FocusState private var focus: Field?
 
-    public init(state: DictionarySettingsViewState, actions: DictionarySettingsActions) {
+    /// What the pane opens with instead of its plain table; the snapshot fixtures use it.
+    public enum Opening: Sendable {
+        /// The new row, filled in; a `state.duplicate` shows its message under it.
+        case newRow(word: String, aliases: String)
+        case clearLearned
+        case deleteAll
+    }
+
+    public init(state: DictionarySettingsViewState, actions: DictionarySettingsActions, opening: Opening? = nil) {
         self.state = state
         self.actions = actions
+        _selection = State(initialValue: state.duplicate.map { [$0.id] } ?? [])
+        switch opening {
+        case .newRow(let word, let aliases):
+            _draft = State(initialValue: Draft(id: Item.draftID, word: word, aliases: aliases))
+        case .clearLearned: _confirm = State(initialValue: .clearLearned)
+        case .deleteAll: _confirm = State(initialValue: .deleteAll)
+        case nil: break
+        }
     }
 
     public var body: some View {
@@ -140,11 +156,12 @@ public struct DictionarySettingsView: View {
             TableColumn(S.soundsLikeTitle, value: \.soundsLike) { item in
                 soundsLikeCell(item)
             }
-            .width(min: 120, ideal: 200)
+            .width(min: 120, ideal: 170)
             TableColumn(S.addedTitle, value: \.addedOrder) { item in
                 addedCell(item)
             }
-            .width(min: 110, ideal: 150)
+            // Wide enough for "Yesterday, from the same field" in Learned.
+            .width(min: 110, ideal: 200)
             TableColumn(S.usedTitle, value: \.uses) { item in
                 usedCell(item)
             }
@@ -283,7 +300,7 @@ public struct DictionarySettingsView: View {
                 Button(S.suggestionAddTitle) { actions.addSuggestion(suggestion.id) }
                 Button(S.dismissTitle) { actions.dismissSuggestion(suggestion.id) }
             }
-            .controlSize(.small)
+            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
         case .entry(let row):
             Text(state.addedText(row))
                 .haloTextStyle(HaloTokens.Typography.callout)
@@ -300,10 +317,13 @@ public struct DictionarySettingsView: View {
         }
     }
 
+    /// A note under a cell's text. The table measures a row before its column's width is known, so the note keeps
+    /// room for two lines and wraps in the column instead of truncating.
     private func note(_ text: String) -> some View {
         Text(text)
             .haloTextStyle(HaloTokens.Typography.caption)
             .foregroundStyle(HaloTokens.Color.ink2.color)
+            .lineLimit(2, reservesSpace: true)
             .fixedSize(horizontal: false, vertical: true)
     }
 

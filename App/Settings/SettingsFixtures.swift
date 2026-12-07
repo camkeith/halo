@@ -19,7 +19,8 @@
             loginItem: GeneralSettingsViewState.LoginItem = .enabled, privacy: PrivacySettingsViewState? = nil,
             advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
             dictionary: DictionarySettingsViewState = dictionaryState,
-            snippets: SnippetsSettingsViewState = snippetsState
+            snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
+            editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -30,12 +31,13 @@
                 })
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
-            let dictionaryView = DictionarySettingsView(state: dictionary, actions: DictionarySettingsActions())
-            let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions())
+            let dictionaryView = DictionarySettingsView(
+                state: dictionary, actions: DictionarySettingsActions(), opening: opening)
+            let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
-            let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
+            let models = ModelsSettingsView(state: models ?? modelsState, actions: ModelsSettingsActions())
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
@@ -54,16 +56,18 @@
             return window
         }
 
-        /// Scrolls the form to its end once SwiftUI has measured every row (the snapshot settles for 1.5 s), because
-        /// a grouped form's estimated row heights stop a bottom scroll anchor short of the last footer.
-        private static func scrollToEnd(_ window: NSWindow) {
+        /// Scrolls the form to its end, or `down` points from its top, once SwiftUI has measured every row (the
+        /// snapshot settles for 1.5 s), because a grouped form's estimated row heights stop a bottom scroll anchor
+        /// short of the last footer.
+        private static func scrollToEnd(_ window: NSWindow, down: CGFloat? = nil) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
                 guard let content = window.contentView, let scroll = firstScrollView(in: content),
                     let document = scroll.documentView
                 else { return }
                 let clip = scroll.contentView
-                let y = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let end = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let y = down.map { min($0 - scroll.contentInsets.top, end) } ?? end
                 clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(y, clip.bounds.minY)))
                 scroll.reflectScrolledClipView(clip)
             }
@@ -78,7 +82,6 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
-        static func snippetsWindow() -> NSWindow { paneWindow(3) }
         static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
         static func modelsWindow() -> NSWindow { paneWindow(5) }
         static func privacyWindow() -> NSWindow { paneWindow(6) }
@@ -101,14 +104,57 @@
 
         private static func paneWindow(
             _ index: Int, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            dictionary: DictionarySettingsViewState = dictionaryState,
+            snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
+            editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
+            down: CGFloat? = nil
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
+            let window = SettingsFixtures.window(
+                dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
+                opening: opening, editor: editor, models: models)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
+            if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
             return window
         }
 
+        // MARK: Personalization windows (add-personalization D19)
+
+        /// Dictionary with `state`, or opening its new row or a confirmation.
+        static func dictionaryWindow(
+            _ state: DictionarySettingsViewState, opening: DictionarySettingsView.Opening? = nil
+        ) -> NSWindow {
+            paneWindow(2, dictionary: state, opening: opening)
+        }
+
+        /// The full dictionary with the boosting footer in `boosting`.
+        static func dictionaryWindow(boosting: DictionarySettingsViewState.Boosting) -> NSWindow {
+            var state = dictionaryState
+            state.boosting = boosting
+            return dictionaryWindow(state)
+        }
+
+        static func snippetsWindow(
+            _ state: SnippetsSettingsViewState = snippetsState, editor: SnippetEditorState? = nil
+        ) -> NSWindow {
+            paneWindow(3, snippets: state, editor: editor)
+        }
+
+        /// Models scrolled to the word-boosting row at the end of Speech, missing or installed.
+        static func modelsBoostingWindow(installed: Bool) -> NSWindow {
+            let state = ModelsSettingsViewState.make(
+                modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
+            return paneWindow(5, models: state, down: installed ? 380 : 300)
+        }
+
+        static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
+        static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+
         static var modelsState: ModelsSettingsViewState {
+            ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
+        }
+
+        private static func modelsInput(boosting: ModelsSettingsInput.Model) -> ModelsSettingsInput {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
                 phase: ModelsSettingsInput.Phase, checked: Bool = true
@@ -118,23 +164,22 @@
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
                     inUse: inUse, phase: phase, checked: checked)
             }
-            return ModelsSettingsViewState.make(
-                ModelsSettingsInput(
-                    chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
-                    choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                    routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
-                    models: [
-                        model(
-                            ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                            required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
-                        model(
-                            ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                            inUse: false, phase: .missing, checked: false),
-                        model(
-                            ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                            required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
-                        boostingModel(phase: .missing),
-                    ]))
+            return ModelsSettingsInput(
+                chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
+                choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
+                routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                models: [
+                    model(
+                        ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
+                        required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                    model(
+                        ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
+                        inUse: false, phase: .missing, checked: false),
+                    model(
+                        ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
+                        required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                    boosting,
+                ])
         }
 
         /// The word-boosting model's row as Settings › Models builds it (add-personalization D16).
@@ -163,24 +208,121 @@
                 searchKeys: ([word] + aliases).map { TermFold.key($0) }, commonAlias: commonAlias)
         }
 
-        /// A dictionary with every source, a starred row and boosting ready.
+        /// The first rows of the dictionary: every source and path, a starred row.
+        private static var dictionaryRows: [DictionarySettingsViewState.Row] {
+            [
+                dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
+                dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
+                dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
+                dictionaryRow(
+                    "4", "Joaquín", source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
+                dictionaryRow("5", "Calendly", source: .imported, uses: 5),
+                dictionaryRow(
+                    "6", "Mairéad", aliases: ["Marid"], source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
+                dictionaryRow("7", "Okonkwo", uses: 2),
+                dictionaryRow(
+                    "8", "Tailscale", source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-7_200), path: .teach), uses: 0),
+            ]
+        }
+
+        /// Imported team names and terms that fill the dictionary to 40 entries.
+        private static let importedWords = [
+            "Anaïs Moreau", "Bjørn Halvorsen", "Ciarán Byrne", "Dagný Jónsdóttir", "Eoghan Walsh", "Folasade Adeyemi",
+            "Grafana", "Hyun-woo Park", "Ifeoma Okafor", "Jiří Novák", "Kafka", "Lachlan McKenzie", "Mīra Ozola",
+            "Nguyễn Thảo", "OAuth", "Pádraig Ó Sé", "Qdrant", "Rangi Parata", "Saoirse Kavanagh", "Terraform",
+            "Úna Breathnach", "Vercel", "Wojciech Zieliński", "Xiomara Ruiz", "Yusuf Demir", "Zoë Lindqvist",
+            "Figma", "Linear", "Postgres", "Redis", "SwiftUI", "WebAssembly",
+        ]
+
+        /// A dictionary of 40 entries with every source, a starred row and boosting ready.
         static var dictionaryState: DictionarySettingsViewState {
-            DictionarySettingsViewState(
-                rows: [
-                    dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
-                    dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
-                    dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
-                    dictionaryRow(
-                        "4", "Joaquín", source: .learned,
-                        learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
-                    dictionaryRow("5", "Calendly", source: .imported, uses: 5),
-                    dictionaryRow(
-                        "6", "Mairéad", aliases: ["Marid"], source: .learned,
-                        learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
-                    dictionaryRow("7", "Okonkwo", uses: 2),
-                    dictionaryRow("8", "Tailscale", uses: 0),
-                ],
-                boosting: .ready, now: personalNow)
+            let imported = importedWords.enumerated().map { index, word in
+                dictionaryRow("i\(index)", word, source: index.isMultiple(of: 3) ? .manual : .imported, uses: index % 9)
+            }
+            return DictionarySettingsViewState(rows: dictionaryRows + imported, boosting: .ready, now: personalNow)
+        }
+
+        /// The Learned filter: two suggestions, then the learned entries, newest first.
+        static var dictionaryLearnedState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.filter = .learned
+            state.suggestions = [
+                .init(id: "s1", wrong: "Nev", right: "Niamh", searchKeys: [TermFold.key("Niamh")]),
+                .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
+            ]
+            return state
+        }
+
+        /// The search "sio": Siobhan by her name.
+        static var dictionarySearchState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.search = "sio"
+            state.searchKey = TermFold.key("sio")
+            return state
+        }
+
+        /// The new row "PG Vector" next to "pgvector": the duplicate message, and the entry selected.
+        static var dictionaryDuplicateState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.duplicate = state.rows.first { $0.word == "pgvector" }
+            return state
+        }
+
+        /// A manual alias that is a common word, with its note.
+        static var dictionaryCommonAliasState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.rows.insert(
+                dictionaryRow("sql", "SQL", aliases: ["sequel"], uses: 40, commonAlias: "sequel"), at: 0)
+            return state
+        }
+
+        /// An import waiting for its confirmation: the counts of a 216-row file.
+        static var dictionaryImportState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.pendingImport = ImportSummary(kind: .words, adding: 212, duplicates: 3, tooLong: 1)
+            return state
+        }
+
+        /// A file of 1,500 rows: the first 1,000 read, 500 left out.
+        static var dictionaryImportOverLimitState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.pendingImport = ImportSummary(kind: .words, adding: 988, duplicates: 12, overLimit: 500)
+            return state
+        }
+
+        static var dictionaryImportRefusedState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
+            return state
+        }
+
+        /// The sheet editing a snippet with a variable, its preview on the fixed day.
+        static var snippetEditor: SnippetEditorState {
+            snippetEditor(id: "4", trigger: "booked", expansion: "Booked for {date} at {time}. Reply here: {clipboard}")
+        }
+
+        /// A new snippet whose trigger another snippet uses.
+        static var snippetDuplicateEditor: SnippetEditorState {
+            snippetEditor(id: nil, trigger: "My Address", expansion: "1 Harbour Street")
+        }
+
+        /// A new snippet one character over the limit.
+        static var snippetTooLongEditor: SnippetEditorState {
+            let paragraph = "Thanks for reaching out. Our office hours are Monday to Friday, nine to five. "
+            let text = String(String(repeating: paragraph, count: 60).prefix(SnippetEditorState.maximumExpansion + 1))
+            return snippetEditor(id: nil, trigger: "office hours", expansion: text)
+        }
+
+        private static func snippetEditor(id: String?, trigger: String, expansion: String) -> SnippetEditorState {
+            let now = personalNow
+            return SnippetEditorState(
+                id: id, trigger: trigger, expansion: expansion,
+                takenKeys: Set(snippetsState.rows.filter { $0.id != id }.map { SnippetFold.key($0.trigger) }),
+                triggerKey: SnippetFold.key,
+                preview: { SnippetsPaneModel.preview($0, date: now, locale: Locale(identifier: "en_US")) })
         }
 
         static var snippetsState: SnippetsSettingsViewState {
@@ -211,6 +353,14 @@
             .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+        ])
+
+        /// The defaults with a Teach Halo chord recorded (add-personalization D13).
+        static let teachShortcuts = ShortcutLookup.fixed(menuKeys: [
+            .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
+            .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
+            .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .teachHalo: MenuKeyEquivalent(keyEquivalent: "t", modifierMask: [.control, .option]),
         ])
 
         static let customShortcuts = ShortcutLookup.fixed(menuKeys: [

@@ -64,6 +64,15 @@ public final class DictationDetailScrollView: NSScrollView {
         }
     }
 
+    /// Whether the Correct… sheet is open (D11). Held here like `changesExpanded`, so the whole-window snapshots can
+    /// open it.
+    public var correcting = false {
+        didSet {
+            guard correcting != oldValue, let state else { return }
+            renderFooter(state)
+        }
+    }
+
     init() {
         reading = ReadingTextView(usingTextLayoutManager: true)
         textView = reading
@@ -142,8 +151,13 @@ public final class DictationDetailScrollView: NSScrollView {
         let expanded = Binding<Bool>(
             get: { [weak self] in self?.changesExpanded ?? false },
             set: { [weak self] in self?.changesExpanded = $0 })
+        let correcting = Binding<Bool>(
+            get: { [weak self] in self?.correcting ?? false },
+            set: { [weak self] in self?.correcting = $0 })
         footer.setRoot(
-            AnyView(DictationDetailFooter(state: state, actions: actions, changesExpanded: expanded)))
+            AnyView(
+                DictationDetailFooter(
+                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting)))
     }
 
     /// Opens the popover of the replacement `ordinal` over its words (D10): what Halo wrote and why, Undo and, for a
@@ -157,7 +171,7 @@ public final class DictationDetailScrollView: NSScrollView {
         popover.behavior = .transient
         let id = state.id
         let actions = actions
-        popover.contentViewController = NSHostingController(
+        let content = NSHostingController(
             rootView: DictationReplacementPopover(
                 marker: marker,
                 undo: { [weak popover] in
@@ -168,6 +182,10 @@ public final class DictationDetailScrollView: NSScrollView {
                     popover?.close()
                     actions.addToDictionary(id, marker.term)
                 }))
+        popover.contentViewController = content
+        // The popover's final size before it opens: a popover that shrinks after opening keeps its origin and
+        // leaves its arrow away from the words.
+        popover.contentSize = content.view.fittingSize
         replacementPopover = popover
         popover.show(relativeTo: rect, of: reading, preferredEdge: .maxY)
     }
@@ -224,6 +242,11 @@ private final class FittingHostingView: NSHostingView<AnyView> {
         measure.rootView = view
         measuredWidth = -1
         remeasure()
+        // SwiftUI settles some changes (a disclosure opening) after this turn, so measure once more then.
+        Task { @MainActor [weak self] in
+            self?.measuredWidth = -1
+            self?.remeasure()
+        }
     }
 
     override func layout() {
@@ -357,11 +380,11 @@ private struct DictationDetailFooter: View {
     let state: DictationDetailState
     let actions: DictationsActions
     @Binding var changesExpanded: Bool
+    @Binding var correcting: Bool
 
     @State private var popover = false
     @State private var learnedPopover = false
     @State private var confirmingDelete = false
-    @State private var correcting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
