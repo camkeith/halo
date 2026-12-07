@@ -4,8 +4,8 @@ Run every command from `/Users/cameronkeith/.paradev/projects/halo-worktrees/add
 
 ## 1. License file
 
-- [ ] 1.1 Download the official text into a new empty scratch directory and check it: `curl -sSf https://polyformproject.org/licenses/small-business/1.0.0.txt -o <scratch>/sb.txt && shasum -a 256 <scratch>/sb.txt && wc -c < <scratch>/sb.txt`. Verify: the hash is `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6` and the size 4389; if either differs, stop and report (D2), do not continue with another source.
-- [ ] 1.2 Write `LICENSE`: `cp <scratch>/sb.txt LICENSE && printf '\nRequired Notice: Copyright 2026 camkeith (https://github.com/camkeith)\n' >> LICENSE`. Verify: `head -c 4389 LICENSE | shasum -a 256` prints the pinned hash; `head -1 LICENSE` prints `# PolyForm Small Business License 1.0.0`; `tail -1 LICENSE` prints the Required Notice line; `wc -c < LICENSE` prints 4461; `grep -c '@' LICENSE` prints 0.
+- [x] 1.1 Download the official text into a new empty scratch directory and check it: `curl -sSf https://polyformproject.org/licenses/small-business/1.0.0.txt -o <scratch>/sb.txt && shasum -a 256 <scratch>/sb.txt && wc -c < <scratch>/sb.txt`. Verify: the hash is `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6` and the size 4389; if either differs, stop and report (D2), do not continue with another source.
+- [x] 1.2 Write `LICENSE`: `cp <scratch>/sb.txt LICENSE && printf '\nRequired Notice: Copyright 2026 camkeith (https://github.com/camkeith)\n' >> LICENSE`. Verify: `head -c 4389 LICENSE | shasum -a 256` prints the pinned hash; `head -1 LICENSE` prints `# PolyForm Small Business License 1.0.0`; `tail -1 LICENSE` prints the Required Notice line; `wc -c < LICENSE` prints 4461; `grep -c '@' LICENSE` prints 0.
 
 ## 2. Licensing and contributing pages
 
