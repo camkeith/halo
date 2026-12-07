@@ -197,6 +197,21 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         installs.register(specs)
     }
 
+    /// The bundled catalog, `ModelCatalog.json` in the app's resources (D15), decoded once at launch. A missing or
+    /// undecodable file returns nil, so the Best block stays absent, and logs a code.
+    nonisolated static func bundledCatalog(in bundle: Bundle = .main) -> ModelCatalog? {
+        guard let url = bundle.url(forResource: "ModelCatalog", withExtension: "json") else {
+            HaloLog.llm.notice("llm catalog unavailable reason=missing")
+            return nil
+        }
+        do {
+            return try ModelCatalog.decode(Data(contentsOf: url))
+        } catch {
+            HaloLog.llm.notice("llm catalog unavailable reason=undecodable")
+            return nil
+        }
+    }
+
     isolated deinit {
         for task in tasks { task.cancel() }
         checkTask?.cancel()

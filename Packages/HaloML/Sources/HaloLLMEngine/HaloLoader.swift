@@ -165,7 +165,7 @@ public struct HaloLoader: Sendable {
 
     /// Validates every listed safetensors header, runs `sanitize` over unevaluated placeholders of the declared
     /// shapes and dtypes, and maps each surviving key to the span it passes through unchanged.
-    private func plan(model: any LanguageModel, spec: ModelSpec, directory: URL) throws -> [ReadJob] {
+    func plan(model: any LanguageModel, spec: ModelSpec, directory: URL) throws -> [ReadJob] {
         var placeholders: [String: MLXArray] = [:]
         var sources: [ObjectIdentifier: ReadJob] = [:]
         var metadata: [String: String] = [:]

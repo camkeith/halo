@@ -61,13 +61,15 @@ extension MLXMemoryHooks {
 }
 
 extension ModelManager {
-    /// The service's manager: Halo's store, the real memory and power probes, MLX's allocator and the service's
-    /// own defaults.
-    public static func production(gate: GPUGate, defaults: UserDefaults = .standard) -> ModelManager {
+    /// The service's manager: Halo's store (or `root`, for the gate runner), the real memory and power probes,
+    /// MLX's allocator and the service's own defaults.
+    public static func production(
+        gate: GPUGate, defaults: UserDefaults = .standard, root: URL = ModelStoreLocation.defaultRoot()
+    ) -> ModelManager {
         let flag = gate.flag
         return ModelManager(
             environment: Environment(
-                loader: MLXModelLoader(gate: flag), verifier: ServiceVerifier(shouldPause: { flag.isHeld }),
+                loader: MLXModelLoader(gate: flag), verifier: ServiceVerifier(root: root, shouldPause: { flag.isHeld }),
                 memory: HostMemoryProbe(), transaction: XPCTransactionHook(), gate: gate, mlx: .mlx,
                 machine: .current(), defaults: ServiceDefaults(defaults)))
     }

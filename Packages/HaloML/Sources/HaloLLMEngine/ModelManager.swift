@@ -289,12 +289,24 @@ public actor ModelManager {
     /// Generates one reply. Cancellation (by `cancel`, an unload, critical pressure or the caller) returns finish
     /// `.cancelled`.
     public func generate(_ request: LLMRequest) async throws -> LLMResult {
+        try await generate(request) { tokenizer in
+            try tokenizer.render(
+                request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
+        }
+    }
+
+    /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
+    /// tool schemas and tool turns this way; the contract's requests render their messages without tools.
+    func generate(
+        _ request: LLMRequest, render: @escaping @Sendable (any ChatTemplateTokenizer) throws -> [Int]
+    ) async throws -> LLMResult {
         switch request.role {
         case .embeddings, .cleanup: throw LLMServiceError.unsupportedRole
         case .agent, .rewrite, .notes: break
         }
         do {
-            return try await runJob(id: request.id) { [self] in try await generateHoldingToken(request) }
+            return try await runJob(id: request.id) { [self] in try await generateHoldingToken(request, render: render)
+            }
         } catch is CancellationError {
             return .cancelled(modelID: selection?.id ?? "")
         }
@@ -304,7 +316,9 @@ public actor ModelManager {
         jobs[requestID]?.cancel()
     }
 
-    private func generateHoldingToken(_ request: LLMRequest) async throws -> LLMResult {
+    private func generateHoldingToken(
+        _ request: LLMRequest, render: (any ChatTemplateTokenizer) throws -> [Int]
+    ) async throws -> LLMResult {
         let interactive = request.role.isInteractive
         try await acquire(request.id, interactive ? .interactive : .background)
         defer { release(request.id) }
@@ -312,8 +326,7 @@ public actor ModelManager {
         let (target, loaded) = try await model(for: request.role)
         let loadMilliseconds = loaded ? (env.now() - loadStart).milliseconds : 0
         jobs[request.id]?.epoch = target.epoch
-        let prompt = try target.model.tokenizer.render(
-            request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
+        let prompt = try render(target.model.tokenizer)
         let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
         let context = prompt.count + request.maxTokens
         let kv = target.model.kvBytesPerToken

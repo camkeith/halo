@@ -90,7 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let llmClient = LLMServiceClient.embedded()
-        let llm = LanguageModelCoordinator(client: llmClient, installs: coordinator, defaults: .standard)
+        let llm = LanguageModelCoordinator(
+            client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
+            defaults: .standard)
         languageModels = llm
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).

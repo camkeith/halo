@@ -29,7 +29,7 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check
+	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -117,6 +117,18 @@ snapshots:
 test-core:
 	swift test --package-path Packages/HaloCore
 
+# Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
+# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
+# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
+LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
+catalog:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
+
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:
 	@status=0; \
@@ -124,6 +136,7 @@ lint:
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
 	Scripts/lint-guards.sh || status=1; \
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status
 
 format:

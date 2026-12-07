@@ -4,6 +4,17 @@ import Foundation
 /// result comes from Halo's Swift gate (`make catalog`); `Scripts/catalog-lint.py` enforces it. Dates are ISO 8601.
 public struct ModelCatalog: Codable, Hashable, Sendable {
     public static let schemaVersion = 1
+    /// The gate's prompts (`GateRunner` in HaloLLMEngine). A result is comparable only on the same prompt version.
+    public static let currentPromptVersion = 1
+    /// The gate's fixtures and bars (`Evals/llm-gate/`). Results of another gate version are not comparable.
+    public static let currentGateVersion = 1
+    /// The ranking rule (D15), written into the catalog header for maintainers.
+    public static let selectionRuleText =
+        "Main model: eligible entries run on the linked engine, fit the LLM budget at the notes context (40k "
+        + "tokens) and pass Ask and notes on Halo's Swift gate plus a passed or pending local quick check. Clean "
+        + "passes first, then the notes reference F1, the Ask reference score and smaller memory; overlapping 90% "
+        + "Wilson intervals are not distinguishable. Best is the first entry meeting this chip's speed target, "
+        + "else the fastest clean pass, labelled slower than Halo's target."
 
     public var schema: Int
     public var sequence: Int
