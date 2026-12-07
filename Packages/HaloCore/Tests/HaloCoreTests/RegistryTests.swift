@@ -6,7 +6,7 @@ import Testing
         value.count == hexLength && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    @Test(arguments: ModelRegistry.all) func entryIsFullyPinned(_ spec: ModelSpec) {
+    @Test(arguments: ModelRegistry.all + ModelRegistry.languageModels) func entryIsFullyPinned(_ spec: ModelSpec) {
         #expect(Self.matches(spec.revision, hexLength: 40))
         #expect(!spec.license.isEmpty)
         #expect(!spec.attribution.isEmpty)
