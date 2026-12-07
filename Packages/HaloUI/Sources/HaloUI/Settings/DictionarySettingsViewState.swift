@@ -347,6 +347,14 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     /// "No words match “pgvector”."
     public var noMatchesTitle: String { "No words match \u{201C}\(search)\u{201D}." }
 
+    /// All with no entry yet but suggestions waiting: "Halo has 2 suggestions for you."
+    public var suggestionsWaitingTitle: String {
+        suggestions.count == 1 ? "Halo has a suggestion for you." : "Halo has \(suggestions.count) suggestions for you."
+    }
+    public static let suggestionsWaitingSentence =
+        "Halo saw you fix a word once. Add it to your dictionary or dismiss it under Learned."
+    public static let showSuggestionsTitle = "Show Suggestions"
+
     /// What the table area shows.
     public enum Content: Sendable, Equatable {
         case locked, empty, table
@@ -354,13 +362,17 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         case noMatches
         /// The Learned filter with nothing learned and no suggestion.
         case learnedEmpty
+        /// All with no entry and no search, while suggestions wait under Learned.
+        case suggestionsWaiting
     }
 
     public var content: Content {
         if locked { return .locked }
         if isEmpty { return .empty }
         if visibleRows.isEmpty && visibleSuggestions.isEmpty {
-            return searchKey.isEmpty && filter == .learned ? .learnedEmpty : .noMatches
+            guard searchKey.isEmpty else { return .noMatches }
+            // With no search, All is empty only when every item is a suggestion, which Learned shows.
+            return filter == .learned ? .learnedEmpty : .suggestionsWaiting
         }
         return .table
     }

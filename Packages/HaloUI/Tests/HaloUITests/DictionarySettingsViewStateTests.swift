@@ -209,4 +209,29 @@ import Testing
         #expect(S.addSuggestionLabel(suggestion) == "Add Niamh for Nev")
         #expect(S.dismissSuggestionLabel(suggestion) == "Dismiss Nev \u{2192} Niamh")
     }
+
+    /// A first sighting writes a suggestion and no entry: All points to Learned instead of "No words match “”.",
+    /// and Learned shows the suggestion with no learned row.
+    @Test func suggestionsOnlyPointToLearned() {
+        let suggestion = S.Suggestion(id: "s", wrong: "Nev", right: "Niamh")
+        var only = S(suggestions: [suggestion], boosting: .ready, now: Self.now, calendar: Self.calendar)
+        #expect(!only.isEmpty)
+        #expect(only.content == .suggestionsWaiting)
+        #expect(only.suggestionsWaitingTitle == "Halo has a suggestion for you.")
+        #expect(
+            S.suggestionsWaitingSentence
+                == "Halo saw you fix a word once. Add it to your dictionary or dismiss it under Learned.")
+        #expect(S.showSuggestionsTitle == "Show Suggestions")
+        only.suggestions.append(S.Suggestion(id: "t", wrong: "Shivon", right: "Siobhan"))
+        #expect(only.suggestionsWaitingTitle == "Halo has 2 suggestions for you.")
+        only.search = "zzz"
+        only.searchKey = "zzz"
+        #expect(only.content == .noMatches)
+        only.search = ""
+        only.searchKey = ""
+        only.filter = .learned
+        #expect(only.content == .table)
+        #expect(only.visibleRows.isEmpty)
+        #expect(only.visibleSuggestions.count == 2)
+    }
 }

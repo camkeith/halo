@@ -60,6 +60,11 @@ public struct DictionarySettingsView: View {
             case .learnedEmpty:
                 SettingsTableEmptyState(
                     title: S.learnedEmptyTitle, sentence: S.learnedEmptySentence, footnote: S.learnedEmptyFootnote)
+            case .suggestionsWaiting:
+                SettingsTableEmptyState(
+                    title: state.suggestionsWaitingTitle, sentence: S.suggestionsWaitingSentence,
+                    actionTitle: S.showSuggestionsTitle, footnote: S.emptyFootnote,
+                    action: { actions.setFilter(.learned) })
             case .table:
                 table
             }
@@ -199,10 +204,13 @@ public struct DictionarySettingsView: View {
                 } header: {
                     Text(state.suggestionsHeader)
                 }
-                Section {
-                    ForEach(entryItems) { TableRow($0) }
-                } header: {
-                    Text(S.learnedSectionTitle)
+                // With no learned word yet, the suggestions stand alone instead of above an empty header.
+                if !entryItems.isEmpty {
+                    Section {
+                        ForEach(entryItems) { TableRow($0) }
+                    } header: {
+                        Text(S.learnedSectionTitle)
+                    }
                 }
             }
         }
