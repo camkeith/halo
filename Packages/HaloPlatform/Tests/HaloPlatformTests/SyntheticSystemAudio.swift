@@ -166,9 +166,11 @@ final class SyntheticSystemAudio: SystemAudioSource {
     }
 }
 
-/// A fixed list of audio processes with running input and output flags (add-meeting-capture D22).
-final class FakeProcessList: AudioProcessList {
+/// A list of audio processes with running input and output flags (add-meeting-capture D22); `set` calls the
+/// watcher's change callback as the live listeners would.
+final class FakeProcessList: AudioProcessWatcher {
     private let list: Mutex<[AudioProcess]>
+    private let onChange = Mutex<(@Sendable () -> Void)?>(nil)
 
     init(_ processes: [AudioProcess] = []) {
         list = Mutex(processes)
@@ -178,6 +180,15 @@ final class FakeProcessList: AudioProcessList {
 
     func set(_ processes: [AudioProcess]) {
         list.withLock { $0 = processes }
+        onChange.withLock { $0 }?()
+    }
+
+    func startWatching(_ onChange: @escaping @Sendable () -> Void) {
+        self.onChange.withLock { $0 = onChange }
+    }
+
+    func stopWatching() {
+        onChange.withLock { $0 = nil }
     }
 
     /// One process with the given flags.
