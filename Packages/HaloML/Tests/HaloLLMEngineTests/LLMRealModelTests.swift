@@ -22,6 +22,20 @@ struct LLMRealModelTests {
 
     static var installed: [ModelSpec] { ModelRegistry.languageModels.filter(isInstalled) }
 
+    /// Whether admission (D6) would let `spec` run at `context` now. A model that does not fit beside what the Mac
+    /// is running is skipped with a printed reason rather than left waiting for memory.
+    static func admitsNow(_ spec: ModelSpec, context: Int, test: String) -> Bool {
+        let probe = HostMemoryProbe()
+        let predicted = MLXModelLoader(gate: OpenChunkGate()).predictedBytes(
+            spec: spec, directory: ModelStoreLocation.installDirectory(for: spec, root: root), context: context)
+        let free = probe.freeBytes()
+        guard Admission.admits(freeBytes: free, peakBytes: predicted, memoryBytes: probe.memoryBytes) else {
+            print("\(test) skipped model=\(spec.id) reason=memory predictedBytes=\(predicted) freeBytes=\(free)")
+            return false
+        }
+        return true
+    }
+
     let gate = GPUGate()
     let manager: ModelManager
 
@@ -37,9 +51,13 @@ struct LLMRealModelTests {
 
     @Test func loaderParity() async throws {
         for spec in Self.installed {
-            // Two copies of the weights must fit with room to spare.
-            guard spec.totalBytes * 5 / 2 < Int64(ProcessInfo.processInfo.physicalMemory) else {
-                print("loaderParity skipped model=\(spec.id) reason=memory")
+            // Two copies of the weights must fit in free memory with half a copy to spare (the 35B-A3B on 48 GB
+            // does not).
+            let probe = HostMemoryProbe()
+            let free = probe.freeBytes()
+            guard Admission.admits(freeBytes: free, peakBytes: spec.totalBytes * 5 / 2, memoryBytes: probe.memoryBytes)
+            else {
+                print("loaderParity skipped model=\(spec.id) reason=memory freeBytes=\(free)")
                 continue
             }
             let directory = try await ServiceVerifier().verifiedDirectory(for: spec)
@@ -85,7 +103,7 @@ struct LLMRealModelTests {
     }
 
     @Test func quickCheckPasses() async throws {
-        for spec in Self.installed {
+        for spec in Self.installed where Self.admitsNow(spec, context: 0, test: "quickCheck") {
             let result = try await manager.quickCheck(spec)
             #expect(result.passed, "\(spec.id): \(result.failure ?? "")")
             print("quickCheck model=\(spec.id) stages=\(result.stages)")
@@ -139,7 +157,7 @@ struct LLMRealModelTests {
         var peakBytes: Int64
         var weightBytes: Int64
         var kvBytesPerToken: Int64
-        /// The formula without its prefill transient: 1.1 x weights + runtime + KV.
+        /// The formula without its prefill transient: weights + runtime + KV.
         var baseBytes: Int64
         /// What the transient had to be: the peak less the base.
         var residualBytes: Int64
@@ -149,7 +167,7 @@ struct LLMRealModelTests {
     struct FitReport: Codable {
         var stepTokens: Int
         var bytesPerStepToken: Int64
-        var attentionScoreBytesPerStepContextToken: Int64
+        var kvTransientPercent: Int64
         var rows: [FitRow]
     }
 
@@ -158,7 +176,7 @@ struct LLMRealModelTests {
     /// `/private/tmp/halo-fit.json`; every prediction is within 0.3 GB of its measurement.
     @Test func fitRefit() async throws {
         var rows: [FitRow] = []
-        for spec in Self.installed {
+        for spec in Self.installed where Self.admitsNow(spec, context: 40_012, test: "fitRefit") {
             _ = await manager.activate(ActivateRequest(spec: spec, loadNow: true))
             let status = await manager.status()
             let weights = try #require(
@@ -179,7 +197,8 @@ struct LLMRealModelTests {
                     textWeightBytes: weights, decodeBytesPerToken: weights, kvBytesPerToken: kv, fixedStateBytes: 0,
                     maxContext: tokens)
                 let predicted = FitEstimator.resident(geometry: geometry, context: tokens)
-                let base = predicted - FitEstimator.prefillTransient(stepTokens: 512, context: tokens)
+                let base =
+                    predicted - FitEstimator.prefillTransient(stepTokens: 512, context: tokens, kvBytesPerToken: kv)
                 let row = FitRow(
                     model: spec.id, promptTokens: tokens, peakBytes: result.stats.peakBytes, weightBytes: weights,
                     kvBytesPerToken: kv, baseBytes: base, residualBytes: result.stats.peakBytes - base,
@@ -193,7 +212,7 @@ struct LLMRealModelTests {
         }
         let report = FitReport(
             stepTokens: 512, bytesPerStepToken: FitEstimator.prefillTransientBytesPerStepToken,
-            attentionScoreBytesPerStepContextToken: FitEstimator.attentionScoreBytesPerStepContextToken, rows: rows)
+            kvTransientPercent: FitEstimator.kvTransientPercent, rows: rows)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: URL(fileURLWithPath: "/private/tmp/halo-fit.json"), options: .atomic)

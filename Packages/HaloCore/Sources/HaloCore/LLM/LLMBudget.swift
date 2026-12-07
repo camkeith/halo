@@ -35,11 +35,11 @@ public struct ModelGeometry: Codable, Hashable, Sendable {
     }
 }
 
-/// The fit formula (D5): `1.1 x textWeightBytes + 0.6 GiB + fixedStateBytes + kvBytesPerToken x context +
-/// prefillTransient(step, context)`. Refitted by task 9.4 (K7) on the tier defaults in Swift at step 512, 2k to 40k
-/// tokens: the prefill transient is the larger of the step's activations and its attention scores. The tier
-/// defaults use `head_dim` 256, which MLX 0.31.4 attends unfused during prefill, so a step holds score matrices of
-/// 16 heads x step x context; at 40k context they outgrow every other prefill buffer.
+/// The fit formula (D5), refitted by task 9.4 (K7) on the three tier defaults in Swift at step 512 and 2k, 16k and
+/// 40k tokens: `textWeightBytes + 0.6 GiB + fixedStateBytes + kvBytesPerToken x context + prefillTransient`. Halo's
+/// loader holds one copy of the weights, so the models design's 1.1 x weights overstated the 35B-A3B by about 2 GB.
+/// The prefill transient is the step's activations plus a buffer that grows with the KV cache (82% of the cache in
+/// every measurement). Every prediction was within 0.2 GB of its measured peak.
 public enum FitEstimator {
     /// Job contexts in tokens (D5).
     public static let notesContext = 40_000
@@ -51,20 +51,19 @@ public enum FitEstimator {
     /// 0.6 GiB of runtime overhead.
     public static let runtimeBytes: Int64 = 644_245_094
     /// Prefill activations per token of step (task 9.4).
-    public static let prefillTransientBytesPerStepToken: Int64 = 550_000
-    /// Attention scores per token of step per token of context (task 9.4).
-    public static let attentionScoreBytesPerStepContextToken: Int64 = 58
+    public static let prefillTransientBytesPerStepToken: Int64 = 383_000
+    /// The share of the KV cache that prefill holds again while it runs, in percent (task 9.4).
+    public static let kvTransientPercent: Int64 = 82
 
-    public static func prefillTransient(stepTokens: Int, context: Int) -> Int64 {
-        let step = Int64(stepTokens)
-        return max(
-            prefillTransientBytesPerStepToken * step, attentionScoreBytesPerStepContextToken * step * Int64(context))
+    public static func prefillTransient(stepTokens: Int, context: Int, kvBytesPerToken: Int64) -> Int64 {
+        prefillTransientBytesPerStepToken * Int64(stepTokens) + kvBytesPerToken * Int64(context) * kvTransientPercent
+            / 100
     }
 
     /// Predicted resident peak for `context` tokens prefilled in `stepTokens` steps.
     public static func resident(geometry: ModelGeometry, context: Int, stepTokens: Int = stepTokens) -> Int64 {
-        geometry.textWeightBytes + geometry.textWeightBytes / 10 + runtimeBytes + geometry.fixedStateBytes
-            + geometry.kvBytesPerToken * Int64(context) + prefillTransient(stepTokens: stepTokens, context: context)
+        geometry.textWeightBytes + runtimeBytes + geometry.fixedStateBytes + geometry.kvBytesPerToken * Int64(context)
+            + prefillTransient(stepTokens: stepTokens, context: context, kvBytesPerToken: geometry.kvBytesPerToken)
     }
 }
 
@@ -111,8 +110,8 @@ public enum ResidencyPlanner {
 
 /// The live line on Macs below 16 GiB, which have no static budget (D5).
 public enum EightGigabyteVerdict {
-    /// The 4B at the rewrite context plus the 0.5 GiB margin, about 4.8 GB (D5); task 9.4 revisits it with the
-    /// refitted formula.
+    /// The 4B at the rewrite context plus the 0.5 GiB margin, about 4.8 GB (D5). The refitted formula gives 4.89 GB
+    /// over the 4B's file bytes (what the service's admission counts) and 4.22 GB over its resident text weights.
     public static let neededBytes: Int64 = 4_800_000_000
     public static let runsNow = "Runs now"
 

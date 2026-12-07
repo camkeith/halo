@@ -310,13 +310,16 @@ public actor ModelManager {
         defer { release(request.id) }
         let loadStart = env.now()
         let (target, loaded) = try await model(for: request.role)
+        let loadMilliseconds = loaded ? (env.now() - loadStart).milliseconds : 0
         jobs[request.id]?.epoch = target.epoch
         let prompt = try target.model.tokenizer.render(
             request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
         let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
+        let context = prompt.count + request.maxTokens
+        let kv = target.model.kvBytesPerToken
         try await admit(
-            peak: target.model.kvBytesPerToken * Int64(prompt.count + request.maxTokens)
-                + FitEstimator.prefillTransient(stepTokens: step, context: prompt.count + request.maxTokens),
+            peak: kv * Int64(context)
+                + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
             interactive: interactive)
 
         let parameters = GenerationParameters(
@@ -331,7 +334,7 @@ public actor ModelManager {
 
         let stats = LLMStats(
             modelID: target.spec.id, promptTokens: prompt.count, generatedTokens: output.tokens.count,
-            loadMilliseconds: loaded ? (env.now() - loadStart).milliseconds : 0,
+            loadMilliseconds: loadMilliseconds,
             timeToFirstTokenMilliseconds: output.timeToFirstTokenMilliseconds,
             prefillTokensPerSecond: output.prefillTokensPerSecond, decodeTokensPerSecond: output.decodeTokensPerSecond,
             peakBytes: env.mlx.peakBytes(), preemptions: output.preemptions, guardWaits: output.guardWaits)

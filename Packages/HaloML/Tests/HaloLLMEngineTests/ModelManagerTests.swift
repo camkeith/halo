@@ -157,6 +157,21 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(h.loader.loads.withLock { $0 } == [spec4B.id])
     }
 
+    @Test func loadTimeEndsWhenTheModelIsResident() async throws {
+        // Every step takes 1 s. The load's warm-up and calibration steps count; the request's own runner, the last
+        // one made, never does (task 9.5).
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        h.log.onStep.withLock { $0 = { _, _ in clock.advance(by: .seconds(1)) } }
+        #expect(await h.manager.activate(ActivateRequest(spec: spec4B)) == .selected)
+        let result = try await h.manager.generate(
+            LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 4))
+        #expect(h.loader.loads.withLock { $0 } == [spec4B.id])
+        let generationSteps = h.log.steps(of: h.log.runnerCount).count
+        #expect(generationSteps >= 2)
+        #expect(result.stats.loadMilliseconds == (h.log.all.count - generationSteps) * 1_000)
+    }
+
     @Test func aSecondModelBorrowsTheMainSlotAndReturnsItAfterFiveMinutes() async throws {
         let clock = ManualClock()
         let h = try await Harness(gibibytes: 16, clock: clock)

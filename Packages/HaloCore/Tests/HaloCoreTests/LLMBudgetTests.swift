@@ -24,25 +24,44 @@ import Testing
             textWeightBytes: 2_000_000_000, decodeBytesPerToken: 3_000_000_000, kvBytesPerToken: 32_768,
             fixedStateBytes: 50_000_000, maxContext: 262_144)
         let expected: Int64 =
-            2_200_000_000 + FitEstimator.runtimeBytes + 50_000_000 + 32_768 * 40_000
-            + FitEstimator.prefillTransient(stepTokens: 512, context: 40_000)
+            2_000_000_000 + FitEstimator.runtimeBytes + 50_000_000 + 32_768 * 40_000
+            + FitEstimator.prefillTransient(stepTokens: 512, context: 40_000, kvBytesPerToken: 32_768)
         #expect(FitEstimator.resident(geometry: geometry, context: FitEstimator.notesContext) == expected)
         #expect(
             FitEstimator.resident(geometry: geometry, context: 0, stepTokens: 16)
                 < FitEstimator.resident(geometry: geometry, context: 0, stepTokens: 512))
     }
 
-    @Test func transientIsTheLargerOfActivationsAndScores() {
-        // Short contexts: the step's activations; long contexts: the unfused attention scores (task 9.4).
+    @Test func transientIsActivationsPlusAShareOfTheCache() {
+        // The step's activations, plus 82% of the KV cache (task 9.4).
         #expect(
-            FitEstimator.prefillTransient(stepTokens: 512, context: 2_000)
+            FitEstimator.prefillTransient(stepTokens: 512, context: 0, kvBytesPerToken: 32_768)
                 == FitEstimator.prefillTransientBytesPerStepToken * 512)
         #expect(
-            FitEstimator.prefillTransient(stepTokens: 512, context: 40_000)
-                == FitEstimator.attentionScoreBytesPerStepContextToken * 512 * 40_000)
+            FitEstimator.prefillTransient(stepTokens: 512, context: 40_000, kvBytesPerToken: 32_768)
+                == 383_000 * 512 + 32_768 * 40_000 * 82 / 100)
         #expect(
-            FitEstimator.prefillTransient(stepTokens: 256, context: 40_000)
-                < FitEstimator.prefillTransient(stepTokens: 512, context: 40_000))
+            FitEstimator.prefillTransient(stepTokens: 256, context: 40_000, kvBytesPerToken: 32_768)
+                < FitEstimator.prefillTransient(stepTokens: 512, context: 40_000, kvBytesPerToken: 32_768))
+    }
+
+    @Test func refitMatchesTheDevMacMeasurements() {
+        // Task 9.4 on the M4 Max: resident text weights, KV bytes per token and measured peaks at step 512. Every
+        // prediction is within 0.3 GB.
+        let rows: [(weights: Int64, kv: Int64, tokens: Int, peak: Int64)] = [
+            (2_367_118_848, 32_768, 2_012, 3_523_140_924), (2_367_118_848, 32_768, 16_012, 4_052_195_944),
+            (2_367_118_848, 32_768, 40_012, 5_747_249_768), (5_038_041_600, 32_768, 2_012, 6_014_521_098),
+            (5_038_041_600, 32_768, 16_012, 6_769_716_752), (5_038_041_600, 32_768, 40_012, 8_449_633_806),
+            (19_508_787_456, 20_480, 2_012, 20_244_917_562), (19_508_787_456, 20_480, 16_012, 20_749_989_096),
+            (19_508_787_456, 20_480, 40_012, 21_676_881_096),
+        ]
+        for row in rows {
+            let geometry = ModelGeometry(
+                textWeightBytes: row.weights, decodeBytesPerToken: row.weights, kvBytesPerToken: row.kv,
+                fixedStateBytes: 0, maxContext: row.tokens)
+            let predicted = FitEstimator.resident(geometry: geometry, context: row.tokens)
+            #expect(abs(predicted - row.peak) <= 300_000_000, "\(row.weights) \(row.tokens)")
+        }
     }
 
     @Test func admissionAtExactlyPeakPlusMargin() {
