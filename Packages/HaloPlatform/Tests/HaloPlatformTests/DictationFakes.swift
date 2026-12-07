@@ -239,12 +239,14 @@ final class FakeSpeech: Sendable {
         var waiting: [CheckedContinuation<Void, Never>] = []
         var holdBegin = false
         var beginWaiting: [CheckedContinuation<Void, Never>] = []
+        var vocabularies: [BoostVocabularyRequest] = []
     }
 
     private let state = Mutex(State())
 
     var log: [String] { state.withLock { $0.log } }
     var requests: [SpeechSessionRequest] { state.withLock { $0.requests } }
+    var vocabularies: [BoostVocabularyRequest] { state.withLock { $0.vocabularies } }
 
     func setText(_ text: String, forSession number: Int) { state.withLock { $0.texts[number] = text } }
     func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
@@ -314,7 +316,14 @@ final class FakeSpeech: Sendable {
                     text: text, engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 300,
                     decodeMilliseconds: 40)
             },
-            cancel: { id in self.record("cancel \(self.number(of: id))") })
+            cancel: { id in self.record("cancel \(self.number(of: id))") },
+            setVocabulary: { request in
+                self.state.withLock { state in
+                    state.vocabularies.append(request)
+                    let number = (state.requests.firstIndex { $0.sessionID == request.sessionID } ?? -1) + 1
+                    state.log.append("vocabulary \(number)")
+                }
+            })
     }
 
     private func record(_ entry: String) { state.withLock { $0.log.append(entry) } }
@@ -332,8 +341,10 @@ final class FakeTargetAX: AccessibilityClient {
         var held = false
         var waiting: [CheckedContinuation<Void, Never>] = []
         var targetReads = 0
-        var caretContext: CaretContext?
-        var caretReads = 0
+        var context = ContextRead.empty
+        var selection: String?
+        var selectionReads = 0
+        var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] = []
     }
 
     let world: World
@@ -344,10 +355,21 @@ final class FakeTargetAX: AccessibilityClient {
     func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
     func hold() { state.withLock { $0.held = true } }
     var targetReads: Int { state.withLock { $0.targetReads } }
-    /// Caret context reads so far.
-    var caretReads: Int { state.withLock { $0.caretReads } }
-    /// What the next caret context reads answer; its element token is replaced by the token asked for.
-    func setCaretContext(_ context: CaretContext?) { state.withLock { $0.caretContext = context } }
+    /// The focused element's selected text, for Teach Halo.
+    func setSelection(_ text: String?) { state.withLock { $0.selection = text } }
+    var selectionReads: Int { state.withLock { $0.selectionReads } }
+    /// What the next context reads return.
+    func setContext(_ read: ContextRead) { state.withLock { $0.context = read } }
+    /// Every context read, with the options it asked for.
+    var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] {
+        state.withLock { $0.contextReads }
+    }
+    /// Context reads that asked for the caret context (add-dictation-cleanup D5, now part of the one context read).
+    var caretReads: Int { state.withLock { $0.contextReads.count { $0.options.caret } } }
+    /// What the next context reads answer for the caret context.
+    func setCaretContext(_ context: CaretContext?) {
+        state.withLock { $0.context.caret = context.map { ContextCaret(before: $0.before, after: $0.after) } }
+    }
 
     func release() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -377,12 +399,23 @@ final class FakeTargetAX: AccessibilityClient {
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
 
-    func caretContext(token: ElementToken) async -> CaretContext? {
+    func selectedText(token: ElementToken) async -> String? {
         state.withLock { state in
-            state.caretReads += 1
-            return state.caretContext.map {
-                CaretContext(before: $0.before, after: $0.after, elementToken: String(token.rawValue))
-            }
+            state.selectionReads += 1
+            return state.selection
+        }
+    }
+
+    /// Returns the set context with only the requested fields, as the live walker does.
+    func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
+        state.withLock { state in
+            state.contextReads.append((token, window, options))
+            let read = state.context
+            return ContextRead(
+                caret: options.caret ? read.caret : nil, around: options.around ? read.around : nil,
+                aroundCaret: options.around ? read.aroundCaret : nil,
+                windowTitle: options.screenNames ? read.windowTitle : nil, thread: options.thread ? read.thread : [],
+                fieldRegion: options.learn ? read.fieldRegion : nil)
         }
     }
 }
@@ -458,8 +491,18 @@ final class DictationRig {
     let world = World()
     let ax: FakeTargetAX
     let snapshotter: FakeSnapshotter
+    let personalization: PersonalizationSettings
+    /// The glossary and snippets the controller copies at key-down.
+    var appGlossary = AppGlossary.empty
+    var snippetSet = SnippetSet.empty
+    /// The clipboard text a `{clipboard}` snippet reads.
+    var clipboardText: String?
+    /// What the controller reported learning from the same field.
+    var learnedPairs: [(id: UUID, pairs: [LearnedPair])] = []
     var announcements: [String] = []
     var scope = ControlScope.full
+    /// Whether the frontmost app is trusted for Halo (the per-target check the context read needs).
+    var trusted = true
     var microphoneAccess = MicrophoneAccess.granted
     var frontmost: FrontmostApp? = DictationRig.notes
     var active = false
@@ -471,6 +514,7 @@ final class DictationRig {
 
     init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
@@ -478,7 +522,7 @@ final class DictationRig {
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         let inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
+            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
         controller = DictationController(
@@ -491,18 +535,22 @@ final class DictationRig {
                 shortcuts: .fixed(chords: [.pauseDictation: Self.pauseChord]),
                 settings: settings,
                 capture: microphone,
-                microphoneAccess: { [unowned self] in microphoneAccess },
-                inputs: { [unowned self] in inputs },
+                microphoneAccess: { [weak self] in self?.microphoneAccess ?? .denied },
+                inputs: { [weak self] in
+                    self?.inputs ?? InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
+                },
                 transcriber: speech.transcriber,
                 cleaner: cleanup.cleaner,
                 cleanupSettings: cleanupSettings,
-                lowPower: { [unowned self] in lowPower },
+                lowPower: { [weak self] in self?.lowPower ?? false },
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [unowned self] in scope },
-                trusted: { _ in true },
-                frontmost: { [unowned self] in frontmost },
-                isActive: { [unowned self] in
+                scope: { [weak self] in self?.scope ?? .notGranted },
+                trusted: { [weak self] _ in self?.trusted ?? false },
+                // Weak: a session's tasks can outlive a test that already has its answer.
+                frontmost: { [weak self] in self?.frontmost },
+                isActive: { [weak self] in
+                    guard let self else { return false }
                     handledEvents += 1
                     return active
                 },
@@ -510,8 +558,22 @@ final class DictationRig {
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
                 timebase: timebase,
-                history: history))
+                history: history,
+                personalization: personalization,
+                commonWords: SpellCheckerCommonWords(
+                    lookup: SpellLookup(
+                        languages: { ["en"] }, isCorrect: { word, _ in Self.commonWords.contains(word) })),
+                glossary: { [weak self] in self?.appGlossary ?? .empty },
+                snippets: { [weak self] in self?.snippetSet ?? .empty },
+                snippetClipboard: { [weak self] in self?.clipboardText },
+                learned: { [weak self] id, pairs in self?.learnedPairs.append((id, pairs)) }))
     }
+
+    /// The words the fake spell checker knows; every other word is a name.
+    static let commonWords: Set<String> = [
+        "thanks", "sounds", "good", "hello", "there", "send", "it", "to", "the", "line", "one", "two", "re", "plan",
+        "my", "sig", "ask", "about",
+    ]
 
     isolated deinit {
         UserDefaults.standard.removePersistentDomain(forName: suiteName)

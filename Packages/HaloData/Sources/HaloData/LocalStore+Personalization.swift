@@ -1,0 +1,617 @@
+import Foundation
+import GRDB
+import HaloCore
+
+/// The dictionary, aliases, snippets, learn candidates and tombstones (add-personalization D2, D10 to D16).
+/// Every edit is one journaled change set (`PersonalizationJournal`); usage counts, candidates and tombstones written
+/// by dictation are not edits and are not journaled. A writer that would change nothing returns nil.
+extension LocalStore {
+    public static let maximumTermLength = 60
+    public static let maximumExpansionLength = 4_000
+
+    // MARK: Reads
+
+    public func dictionaryEntries() async throws -> [DictionaryEntryRecord] {
+        try await withDatabase { try Self.entryRows($0) }
+    }
+
+    /// The aliases of one entry, or of every entry when `entryID` is nil.
+    public func aliases(entryID: String? = nil) async throws -> [DictionaryAliasRecord] {
+        try await withDatabase { try Self.aliasRows($0, entryID: entryID) }
+    }
+
+    public func tombstones() async throws -> [VocabularyTombstoneRecord] {
+        try await withDatabase { try Self.tombstoneRows($0) }
+    }
+
+    /// What a glossary rebuild reads: every entry, alias, tombstone and snippet, in one read so they agree.
+    public struct PersonalizationTables: Sendable {
+        public var entries: [DictionaryEntryRecord]
+        public var aliases: [DictionaryAliasRecord]
+        public var tombstones: [VocabularyTombstoneRecord]
+        public var snippets: [SnippetRecord]
+    }
+
+    public func personalizationTables() async throws -> PersonalizationTables {
+        try await withDatabase { db in
+            PersonalizationTables(
+                entries: try Self.entryRows(db), aliases: try Self.aliasRows(db, entryID: nil),
+                tombstones: try Self.tombstoneRows(db), snippets: try Self.snippetRows(db))
+        }
+    }
+
+    /// Every candidate, dismissed ones included, most recently seen first.
+    public func learnCandidates() async throws -> [LearnCandidateRecord] {
+        try await withDatabase { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM learn_candidate ORDER BY last_seen_at DESC, id").map {
+                try LearnCandidateRecord(row: $0)
+            }
+        }
+    }
+
+    public func snippets() async throws -> [SnippetRecord] {
+        try await withDatabase { try Self.snippetRows($0) }
+    }
+
+    private static func entryRows(_ db: Database) throws -> [DictionaryEntryRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM dictionary_entry ORDER BY created_at, id").map {
+            try DictionaryEntryRecord(row: $0)
+        }
+    }
+
+    private static func aliasRows(_ db: Database, entryID: String?) throws -> [DictionaryAliasRecord] {
+        let rows =
+            if let entryID {
+                try Row.fetchAll(
+                    db, sql: "SELECT * FROM dictionary_alias WHERE entry_id = ? ORDER BY rowid", arguments: [entryID])
+            } else {
+                try Row.fetchAll(db, sql: "SELECT * FROM dictionary_alias ORDER BY entry_id, rowid")
+            }
+        return try rows.map { try DictionaryAliasRecord(row: $0) }
+    }
+
+    private static func tombstoneRows(_ db: Database) throws -> [VocabularyTombstoneRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM vocabulary_tombstone ORDER BY created_at, id").map {
+            try VocabularyTombstoneRecord(row: $0)
+        }
+    }
+
+    private static func snippetRows(_ db: Database) throws -> [SnippetRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM snippet ORDER BY created_at, id").map { try SnippetRecord(row: $0) }
+    }
+
+    // MARK: Journaled dictionary writes
+
+    /// Adds an entry with manual aliases. A key already in the dictionary throws `duplicate`. The user's own word and
+    /// sounds-like spellings lift the tombstones a replacement Undo left for those pairs (journaled, so Undo of the
+    /// add restores them).
+    public func addWord(
+        term: String, aliases: [String] = [], starred: Bool = false, author: ChangeAuthor = .owner,
+        turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            let entryID = try Self.insertEntry(
+                db, &journal, term: term, source: .manual, starred: starred, stamp: stamp)
+            for alias in aliases {
+                _ = try Self.upsertAlias(
+                    db, &journal, entryID: entryID, text: alias, source: .manual, via: nil, stamp: stamp)
+            }
+            try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
+            return try journal.commit(
+                db, messageKey: "added-word", author: author, turnID: turnID, createdAt: stamp)
+        }
+    }
+
+    /// Renames an entry and, when `aliases` is given, makes its aliases exactly that list: an alias with a key already
+    /// on the entry keeps its row (and how it was learned) with the new spelling; the others are removed or added as
+    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`.
+    public func editWord(
+        id: String, term: String, aliases: [String]? = nil, author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            let key = try Self.termKey(term)
+            if let existing = try String.fetchOne(
+                db, sql: "SELECT term FROM dictionary_entry WHERE folded = ? AND id != ?", arguments: [key, id])
+            {
+                throw StoreError.duplicate(existingTerm: existing)
+            }
+            var journal = PersonalizationJournal()
+            try journal.track(db, .dictionaryEntry, id: id) {
+                try db.execute(
+                    sql: "UPDATE dictionary_entry SET term = ?, folded = ? WHERE id = ?", arguments: [term, key, id])
+            }
+            if let aliases {
+                let wanted = try aliases.map(Self.termKey)
+                let current = try Row.fetchAll(
+                    db, sql: "SELECT id, folded FROM dictionary_alias WHERE entry_id = ?", arguments: [id])
+                for row in current where !wanted.contains(row["folded"]) {
+                    try journal.delete(db, .dictionaryAlias, id: row["id"])
+                }
+                for alias in aliases {
+                    let aliasID = try Self.upsertAlias(
+                        db, &journal, entryID: id, text: alias, source: .manual, via: nil, stamp: stamp,
+                        countSighting: false)
+                    try journal.track(db, .dictionaryAlias, id: aliasID) {
+                        try db.execute(
+                            sql: "UPDATE dictionary_alias SET text = ? WHERE id = ?", arguments: [alias, aliasID])
+                    }
+                }
+                try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
+            }
+            return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
+        }
+    }
+
+    public func setStarred(
+        id: String, starred: Bool, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            try journal.track(db, .dictionaryEntry, id: id) {
+                try db.execute(
+                    sql: "UPDATE dictionary_entry SET starred = ? WHERE id = ?", arguments: [starred ? 1 : 0, id])
+            }
+            return try Self.commitIfChanged(db, journal, "starred-word", author, turnID, stamp)
+        }
+    }
+
+    /// Removes entries with their aliases, each row journaled so Undo restores them.
+    public func removeWords(
+        ids: [String], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for id in ids {
+                try Self.removeEntry(db, &journal, id: id)
+            }
+            return try Self.commitIfChanged(db, journal, "removed-word", author, turnID, stamp)
+        }
+    }
+
+    /// Applies learned pairs (auto-learn A, B; D11, D12): the right side becomes (or stays) an entry, with source
+    /// `learned` when new, and the wrong side a learned alias with `learned_via`, or one more sighting of it. A pair
+    /// whose sides share a key (a casing or accent fix) needs only the entry. Matching candidates are removed.
+    public func learn(
+        pairs: [LearnedPair], via: LearnedVia, author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for pair in pairs {
+                try Self.applyLearned(db, &journal, pair: pair, via: via, stamp: stamp)
+            }
+            return try Self.commitIfChanged(db, journal, "learned-words", author, turnID, stamp)
+        }
+    }
+
+    /// Teach Halo (D13): the term as a manual entry (or the existing one) and, when given, a learned alias with
+    /// `learned_via = 'teach'`. Nil when the entry and alias are already there. Like `addWord`, it lifts the tombstones
+    /// for the taught word and alias.
+    public func teach(
+        term: String, alias: String?, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            let key = try Self.termKey(term)
+            let entryID =
+                try String.fetchOne(db, sql: "SELECT id FROM dictionary_entry WHERE folded = ?", arguments: [key])
+                ?? Self.insertEntry(db, &journal, term: term, source: .manual, starred: false, stamp: stamp)
+            if let alias, try Self.termKey(alias) != key {
+                _ = try Self.upsertAlias(
+                    db, &journal, entryID: entryID, text: alias, source: .learned, via: .teach, stamp: stamp,
+                    countSighting: false)
+            }
+            try Self.liftTombstones(db, &journal, spans: [term] + (alias.map { [$0] } ?? []), term: term)
+            return try Self.commitIfChanged(db, journal, "taught-word", author, turnID, stamp)
+        }
+    }
+
+    /// One import (D15): terms as `imported` entries, and two-column rows as an `imported` alias of the right side
+    /// (its entry is added when missing). Rows whose key is taken are skipped.
+    public func importWords(
+        _ rows: [ImportResult.Row], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for row in rows {
+                switch row {
+                case .term(let term):
+                    let key = try Self.termKey(term)
+                    if try Self.entryID(db, key: key) == nil {
+                        _ = try Self.insertEntry(
+                            db, &journal, term: term, source: .imported, starred: false, stamp: stamp)
+                    }
+                case .alias(let wrong, let right):
+                    let key = try Self.termKey(right)
+                    let entryID =
+                        try Self.entryID(db, key: key)
+                        ?? Self.insertEntry(db, &journal, term: right, source: .imported, starred: false, stamp: stamp)
+                    if try Self.termKey(wrong) != key {
+                        _ = try Self.upsertAlias(
+                            db, &journal, entryID: entryID, text: wrong, source: .imported, via: nil, stamp: stamp,
+                            countSighting: false)
+                    }
+                case .snippet:
+                    throw StoreError.invalidJournal
+                }
+            }
+            return try Self.commitIfChanged(db, journal, "imported-words", author, turnID, stamp)
+        }
+    }
+
+    /// Removes learned entries (with their aliases), learned aliases on other entries, every candidate and every
+    /// tombstone, in one undoable set (D16).
+    public func clearLearned(author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date())
+        async throws -> String?
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            let aliasIDs = try String.fetchAll(
+                db, sql: "SELECT id FROM dictionary_alias WHERE source = 'learned' ORDER BY rowid")
+            for id in aliasIDs {
+                try journal.delete(db, .dictionaryAlias, id: id)
+            }
+            let entryIDs = try String.fetchAll(
+                db, sql: "SELECT id FROM dictionary_entry WHERE source = 'learned' ORDER BY rowid")
+            for id in entryIDs {
+                try Self.removeEntry(db, &journal, id: id)
+            }
+            try Self.removeAll(db, &journal, .learnCandidate)
+            try Self.removeAll(db, &journal, .vocabularyTombstone)
+            return try Self.commitIfChanged(db, journal, "cleared-learned-words", author, turnID, stamp)
+        }
+    }
+
+    /// Removes every entry, alias, candidate and tombstone, in one undoable set (D16).
+    public func deleteAllWords(author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date())
+        async throws -> String?
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for id in try String.fetchAll(db, sql: "SELECT id FROM dictionary_entry ORDER BY rowid") {
+                try Self.removeEntry(db, &journal, id: id)
+            }
+            try Self.removeAll(db, &journal, .learnCandidate)
+            try Self.removeAll(db, &journal, .vocabularyTombstone)
+            return try Self.commitIfChanged(db, journal, "deleted-all-words", author, turnID, stamp)
+        }
+    }
+
+    /// The user's Add on a suggestion (D12): the candidate becomes a learned entry and alias from the same field.
+    public func addCandidateAsWord(
+        id: String, author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            guard
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT wrong_text, right_text FROM learn_candidate WHERE id = ?", arguments: [id])
+            else { throw StoreError.invalidJournal }
+            var journal = PersonalizationJournal()
+            let pair = LearnedPair(wrong: row["wrong_text"], right: row["right_text"])
+            try Self.applyLearned(db, &journal, pair: pair, via: .field, stamp: stamp)
+            try journal.delete(db, .learnCandidate, id: id)
+            return try journal.commit(
+                db, messageKey: "learned-words", author: author, turnID: turnID, createdAt: stamp)
+        }
+    }
+
+    // MARK: Journaled snippet writes
+
+    public func addSnippet(
+        trigger: String, expansion: String, author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
+    ) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            try Self.insertSnippet(db, &journal, trigger: trigger, expansion: expansion, stamp: stamp)
+            return try journal.commit(
+                db, messageKey: "added-snippet", author: author, turnID: turnID, createdAt: stamp)
+        }
+    }
+
+    public func editSnippet(
+        id: String, trigger: String, expansion: String, author: ChangeAuthor = .owner, turnID: String? = nil,
+        at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        let expansion = SnippetFold.cleanExpansion(expansion)
+        return try await withWrite { db in
+            let key = try Self.snippetKey(trigger, expansion: expansion)
+            if let existing = try String.fetchOne(
+                db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ? AND id != ?", arguments: [key, id])
+            {
+                throw StoreError.duplicate(existingTerm: existing)
+            }
+            let current = try Row.fetchOne(
+                db, sql: "SELECT trigger_phrase, expansion FROM snippet WHERE id = ?", arguments: [id])
+            guard let current else { return nil }
+            let oldTrigger: String = current["trigger_phrase"]
+            let oldExpansion: String = current["expansion"]
+            if oldTrigger == trigger, oldExpansion == expansion { return nil }
+            var journal = PersonalizationJournal()
+            try journal.track(db, .snippet, id: id) {
+                try db.execute(
+                    sql:
+                        "UPDATE snippet SET trigger_phrase = ?, folded = ?, expansion = ?, updated_at = ? WHERE id = ?",
+                    arguments: [trigger, key, expansion, stamp, id])
+            }
+            return try Self.commitIfChanged(db, journal, "edited-snippet", author, turnID, stamp)
+        }
+    }
+
+    public func removeSnippets(
+        ids: [String], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for id in ids {
+                try journal.delete(db, .snippet, id: id)
+            }
+            return try Self.commitIfChanged(db, journal, "removed-snippet", author, turnID, stamp)
+        }
+    }
+
+    /// One snippet import. Rows whose trigger key is taken are skipped.
+    public func importSnippets(
+        _ rows: [ImportResult.Row], author: ChangeAuthor = .owner, turnID: String? = nil, at time: Date = Date()
+    ) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            var journal = PersonalizationJournal()
+            for row in rows {
+                guard case .snippet(let trigger, let expansion) = row else { throw StoreError.invalidJournal }
+                let key = try Self.snippetKey(trigger, expansion: expansion)
+                let taken = try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS (SELECT 1 FROM snippet WHERE folded = ?)", arguments: [key])
+                if taken == true { continue }
+                try Self.insertSnippet(db, &journal, trigger: trigger, expansion: expansion, stamp: stamp)
+            }
+            return try Self.commitIfChanged(db, journal, "imported-snippets", author, turnID, stamp)
+        }
+    }
+
+    // MARK: Unjournaled writes
+
+    /// One more hit for each entry that matched in a settled dictation (D3). Usage is not an edit.
+    public func recordUse(entryIDs: [String], at time: Date = Date()) async throws {
+        let stamp = StoreTime.string(from: time)
+        try await withWrite { db in
+            for id in entryIDs {
+                try db.execute(
+                    sql: "UPDATE dictionary_entry SET hit_count = hit_count + 1, last_used_at = ? WHERE id = ?",
+                    arguments: [stamp, id])
+            }
+        }
+    }
+
+    public func recordSnippetUse(ids: [String]) async throws {
+        try await withWrite { db in
+            for id in ids {
+                try db.execute(sql: "UPDATE snippet SET use_count = use_count + 1 WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    /// One sighting of a pair in the same field (D12). Returns the candidate's count after this sighting, or 0 for a
+    /// dismissed pair, which is never counted or promoted.
+    public func recordCandidate(wrong: String, right: String, at time: Date = Date()) async throws -> Int {
+        let stamp = StoreTime.string(from: time)
+        return try await withWrite { db in
+            let key = try Self.termKey(wrong)
+            if let row = try Row.fetchOne(
+                db, sql: "SELECT id, count, dismissed FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?",
+                arguments: [key, right])
+            {
+                let dismissed: Int = row["dismissed"]
+                if dismissed != 0 { return 0 }
+                let count: Int = row["count"]
+                let id: String = row["id"]
+                try db.execute(
+                    sql: "UPDATE learn_candidate SET count = ?, last_seen_at = ? WHERE id = ?",
+                    arguments: [count + 1, stamp, id])
+                return count + 1
+            }
+            try db.execute(
+                sql: """
+                    INSERT INTO learn_candidate (id, wrong_folded, wrong_text, right_text, first_seen_at, last_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [Self.newID(), key, wrong, right, stamp, stamp])
+            return 1
+        }
+    }
+
+    public func dismissCandidate(id: String) async throws {
+        try await withWrite { db in
+            try db.execute(sql: "UPDATE learn_candidate SET dismissed = 1 WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// Undoes one change set now, through the journal.
+    @discardableResult
+    public func undoChangeSet(_ id: String) async throws -> UndoResult {
+        try await undoChangeSet(id: id, at: Date())
+    }
+
+    // MARK: Helpers (inside the caller's transaction)
+
+    static func termKey(_ text: String) throws -> String {
+        let key = TermFold.key(text)
+        guard !key.isEmpty, (1...maximumTermLength).contains(text.count) else { throw StoreError.invalidText }
+        return key
+    }
+
+    private static func snippetKey(_ trigger: String, expansion: String) throws -> String {
+        let key = SnippetFold.key(trigger)
+        guard !key.isEmpty, (1...maximumTermLength).contains(trigger.count),
+            (1...maximumExpansionLength).contains(expansion.count)
+        else { throw StoreError.invalidText }
+        return key
+    }
+
+    private static func entryID(_ db: Database, key: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT id FROM dictionary_entry WHERE folded = ?", arguments: [key])
+    }
+
+    private static func insertEntry(
+        _ db: Database, _ journal: inout PersonalizationJournal, term: String, source: VocabularySource,
+        starred: Bool, stamp: String
+    ) throws -> String {
+        let key = try termKey(term)
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT term FROM dictionary_entry WHERE folded = ?", arguments: [key])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+        let id = newID()
+        try journal.track(db, .dictionaryEntry, id: id) {
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_entry (id, term, folded, source, starred, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [id, term, key, source.rawValue, starred ? 1 : 0, stamp])
+        }
+        return id
+    }
+
+    /// Inserts an alias, or, when the entry already has one with this key and `countSighting` is true, counts one
+    /// more sighting. Returns the alias id.
+    private static func upsertAlias(
+        _ db: Database, _ journal: inout PersonalizationJournal, entryID: String, text: String,
+        source: VocabularySource, via: LearnedVia?, stamp: String, countSighting: Bool = true
+    ) throws -> String {
+        let key = try termKey(text)
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? AND folded = ?", arguments: [entryID, key])
+        {
+            if countSighting {
+                try journal.track(db, .dictionaryAlias, id: existing) {
+                    try db.execute(
+                        sql: "UPDATE dictionary_alias SET count = count + 1, last_seen_at = ? WHERE id = ?",
+                        arguments: [stamp, existing])
+                }
+            }
+            return existing
+        }
+        let id = newID()
+        try journal.track(db, .dictionaryAlias, id: id) {
+            try db.execute(
+                sql: """
+                    INSERT INTO dictionary_alias (id, entry_id, text, folded, source, learned_via, last_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [id, entryID, text, key, source.rawValue, via?.rawValue, stamp])
+        }
+        return id
+    }
+
+    private static func applyLearned(
+        _ db: Database, _ journal: inout PersonalizationJournal, pair: LearnedPair, via: LearnedVia, stamp: String
+    ) throws {
+        let rightKey = try termKey(pair.right)
+        let wrongKey = try termKey(pair.wrong)
+        let entryID =
+            try entryID(db, key: rightKey)
+            ?? insertEntry(db, &journal, term: pair.right, source: .learned, starred: false, stamp: stamp)
+        if wrongKey != rightKey {
+            _ = try upsertAlias(
+                db, &journal, entryID: entryID, text: pair.wrong, source: .learned, via: via, stamp: stamp)
+        }
+        let candidates = try String.fetchAll(
+            db, sql: "SELECT id FROM learn_candidate WHERE wrong_folded = ? AND right_text = ?",
+            arguments: [wrongKey, pair.right])
+        for id in candidates {
+            try journal.delete(db, .learnCandidate, id: id)
+        }
+    }
+
+    private static func removeEntry(_ db: Database, _ journal: inout PersonalizationJournal, id: String) throws {
+        let aliasIDs = try String.fetchAll(
+            db, sql: "SELECT id FROM dictionary_alias WHERE entry_id = ? ORDER BY rowid", arguments: [id])
+        for aliasID in aliasIDs {
+            try journal.delete(db, .dictionaryAlias, id: aliasID)
+        }
+        try journal.delete(db, .dictionaryEntry, id: id)
+    }
+
+    private static func removeAll(
+        _ db: Database, _ journal: inout PersonalizationJournal, _ kind: PersonalizationKind
+    ) throws {
+        for id in try String.fetchAll(db, sql: "SELECT id FROM \(kind.table) ORDER BY rowid") {
+            try journal.delete(db, kind, id: id)
+        }
+    }
+
+    private static func insertSnippet(
+        _ db: Database, _ journal: inout PersonalizationJournal, trigger: String, expansion: String, stamp: String
+    ) throws {
+        // Control characters never reach the library, from the editor or an import (D14).
+        let expansion = SnippetFold.cleanExpansion(expansion)
+        let key = try snippetKey(trigger, expansion: expansion)
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT trigger_phrase FROM snippet WHERE folded = ?", arguments: [key])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+        let id = newID()
+        try journal.track(db, .snippet, id: id) {
+            try db.execute(
+                sql: """
+                    INSERT INTO snippet (id, trigger_phrase, folded, expansion, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [id, trigger, key, expansion, stamp, stamp])
+        }
+    }
+
+    /// Deletes, through the journal, the tombstones for each (span, term) pair the user has just stated in the
+    /// dictionary, so a replacement they undid in Dictations applies again (add-personalization D10).
+    private static func liftTombstones(
+        _ db: Database, _ journal: inout PersonalizationJournal, spans: [String], term: String
+    ) throws {
+        let termKey = TermFold.key(term)
+        for span in spans {
+            let ids = try String.fetchAll(
+                db, sql: "SELECT id FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?",
+                arguments: [TermFold.key(span), termKey])
+            for id in ids {
+                try journal.delete(db, .vocabularyTombstone, id: id)
+            }
+        }
+    }
+
+    static func insertTombstone(_ db: Database, span: String, term: String, stamp: String) throws {
+        let spanKey = TermFold.key(span)
+        let termKey = TermFold.key(term)
+        guard !spanKey.isEmpty, !termKey.isEmpty else { return }
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO vocabulary_tombstone (id, span_folded, term_folded, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+            arguments: [newID(), spanKey, termKey, stamp])
+    }
+
+    private static func commitIfChanged(
+        _ db: Database, _ journal: PersonalizationJournal, _ key: String, _ author: ChangeAuthor, _ turnID: String?,
+        _ stamp: String
+    ) throws -> String? {
+        if journal.changes.isEmpty { return nil }
+        return try journal.commit(db, messageKey: key, author: author, turnID: turnID, createdAt: stamp)
+    }
+}

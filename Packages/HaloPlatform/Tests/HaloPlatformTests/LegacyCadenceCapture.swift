@@ -264,7 +264,11 @@ final class RealClockDictationRig {
                 voiceOverRunning: { false },
                 announcer: Announcer { _ in },
                 clock: SystemInsertionClock(),
-                timebase: .live))
+                timebase: .live,
+                personalization: PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!),
+                commonWords: SpellCheckerCommonWords(
+                    lookup: SpellLookup(languages: { ["en"] }, isCorrect: { _, _ in true }))
+            ))
     }
 
     isolated deinit {
