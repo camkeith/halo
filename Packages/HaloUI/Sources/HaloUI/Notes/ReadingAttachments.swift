@@ -244,6 +244,10 @@ final class TaskBoxView: NSButton, ReadingAttachmentContent {
     func fittingSize(width: CGFloat) -> NSSize { intrinsicContentSize }
 
     @objc private func toggle(_ sender: Any?) { onToggle() }
+
+    // A checkbox with its checked state for VoiceOver, whatever the cell reports.
+    override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
+    override func accessibilityValue() -> Any? { NSNumber(value: state == .on ? 1 : 0) }
 }
 
 /// The SF Symbol of a callout type (design D5).
@@ -589,7 +593,7 @@ struct RemoteImageView: View {
                         Button("Load All (\(group.images.count))") { Task { await group.loadAll() } }
                             .buttonStyle(HaloButtonStyle(.plain, size: .small))
                     }
-                    Button("Load image") { Task { await group.load(index) } }
+                    Button(Self.loadTitle) { Task { await group.load(index) } }
                         .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                         .accessibilityHint("Leaves this Mac: \(image.host)")
                 }
@@ -598,6 +602,13 @@ struct RemoteImageView: View {
             .frame(height: 64)
             .frame(maxWidth: .infinity)
             .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.lg))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Self.placeholderLabel(host: image.host))
         }
     }
+
+    /// What VoiceOver reads for a placeholder, before its Load image button (task 11.5).
+    static let loadTitle = "Load image"
+
+    static func placeholderLabel(host: String) -> String { "Remote image from \(host), not loaded" }
 }

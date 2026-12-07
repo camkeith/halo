@@ -46,12 +46,16 @@ public final class NoteEditorScrollView: NSScrollView {
             view.readingStyle = readingStyle
         }
         readingView.isEditable = false
-        readingView.setAccessibilityLabel("Reading view")
+        readingView.setAccessibilityLabel(Self.readingLabel)
+        sourceView.setAccessibilityLabel(Self.sourceLabel)
         sourceView.undoManagerFallback = { [weak self] in self?.window?.undoManager }
         documentView = sourceView
     }
 
     required init?(coder: NSCoder) { nil }
+
+    public static let sourceLabel = "Note"
+    public static let readingLabel = "Reading view"
 
     /// The text view showing now.
     public var activeTextView: HaloTextView { mode == .source ? sourceView : readingView }

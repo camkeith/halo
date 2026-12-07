@@ -72,11 +72,12 @@ struct CompletionListView: View {
 
     private(set) var panel: NSPanel?
     private var host: NSHostingView<CompletionListView>?
+    private var container: CompletionListContainer?
     private weak var parent: NSWindow?
 
     var isVisible: Bool { panel?.isVisible ?? false }
     /// The list's accessibility element, which carries the selected row's title as its value.
-    var accessibilityElement: NSView? { host }
+    var accessibilityElement: NSView? { container }
 
     func show(
         _ model: CompletionModel, below rect: NSRect, in window: NSWindow, choose: @escaping @MainActor (Int) -> Void
@@ -88,10 +89,13 @@ struct CompletionListView: View {
             host.rootView = view
         } else {
             let host = NSHostingView(rootView: view)
-            host.setAccessibilityLabel(Self.accessibilityLabel)
-            host.setAccessibilityRole(.list)
-            panel.contentView = host
+            let container = CompletionListContainer()
+            host.frame = container.bounds
+            host.autoresizingMask = [.width, .height]
+            container.addSubview(host)
+            panel.contentView = container
             self.host = host
+            self.container = container
         }
         let origin = NSPoint(x: rect.minX, y: rect.minY - size.height - HaloTokens.Spacing.xs)
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
@@ -106,9 +110,9 @@ struct CompletionListView: View {
 
     /// VoiceOver hears the selected row: the list's value is its title (design D11, task 11.5).
     func announce(_ row: CompletionItem?) {
-        guard let host else { return }
-        host.setAccessibilityValue(row?.title)
-        NSAccessibility.post(element: host, notification: .selectedChildrenChanged)
+        guard let container else { return }
+        container.selectedTitle = row?.title
+        NSAccessibility.post(element: container, notification: .selectedChildrenChanged)
     }
 
     func hide() {
@@ -132,4 +136,15 @@ struct CompletionListView: View {
         self.panel = panel
         return panel
     }
+}
+
+/// The popover's accessibility element: a list labelled "Suggestions" whose value is the
+/// selected row's title, holding the hosted rows.
+final class CompletionListContainer: NSView {
+    var selectedTitle: String?
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { CompletionPanel.accessibilityLabel }
+    override func accessibilityValue() -> Any? { selectedTitle }
 }
