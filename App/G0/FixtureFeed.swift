@@ -60,6 +60,13 @@
             recording = nil
         }
 
+        /// Ends the recording one chunk after the release, as the legacy capture does, so the fixture's chunk that
+        /// covers the release instant is sent (add-capture-hub D7).
+        func finishRecording(through hostTime: UInt64) async {
+            try? await Task.sleep(for: .milliseconds(100))
+            endRecording()
+        }
+
         /// The samples in `MicrophoneCapture.chunkSize` chunks, the last one padded with silence.
         static func chunks(_ samples: [Float]) -> [[Float]] {
             let size = MicrophoneCapture.chunkSize
