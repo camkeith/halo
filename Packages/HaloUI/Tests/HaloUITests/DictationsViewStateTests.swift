@@ -152,7 +152,7 @@ import Testing
         #expect(state.copy && state.actionsEnabled)
         #expect(state.notices == ["Audio deleted after 7 days. The text stays."])
         let menu = rowState(row("a", Self.at1402, canPlay: false, retry: [Self.v2])).menu
-        #expect(menu == [.copy, .delete])
+        #expect(menu == [.copy, .correct, .delete])
     }
 
     @Test func unreadableAudioSaysExactlyThatWithNoAudioControls() {
@@ -370,10 +370,25 @@ import Testing
 
     @Test func rowMenuListsWhatApplies() {
         let full = rowState(row("a", Self.at1402, retry: [Self.v2, Self.apple], aiEditUndone: false)).menu
-        #expect(full == [.copy, .play, .retry([Self.v2, Self.apple]), .toggleAIEdit(undone: false), .delete])
-        #expect(full.map(\.title) == ["Copy", "Play", "Retry", "Undo AI Edit", "Delete\u{2026}"])
+        #expect(
+            full == [.copy, .play, .retry([Self.v2, Self.apple]), .toggleAIEdit(undone: false), .correct, .delete])
+        #expect(full.map(\.title) == ["Copy", "Play", "Retry", "Undo AI Edit", "Correct\u{2026}", "Delete\u{2026}"])
         let plain = rowState(row("a", Self.at1402)).menu
-        #expect(plain.map(\.title) == ["Copy", "Play", "Delete\u{2026}"])
+        #expect(plain.map(\.title) == ["Copy", "Play", "Correct\u{2026}", "Delete\u{2026}"])
+        // An untranscribed row has nothing to correct.
+        #expect(!rowState(row("a", Self.at1402, status: .untranscribed)).menu.contains(.correct))
+    }
+
+    /// Correct… from a menu opens the sheet only for a transcribed dictation with text (D11).
+    @Test func aMenuCorrectOpensOnlyWithText() {
+        var input = detail()
+        input.opensCorrect = true
+        #expect(detailState(input).opensCorrect)
+        #expect(!detailState(detail()).opensCorrect)
+        var untranscribed = detail(raw: "", status: .untranscribed)
+        untranscribed.opensCorrect = true
+        #expect(!detailState(untranscribed).opensCorrect)
+        #expect(DictationsCopy.correctHelp == "Correct Dictation (\u{2318}E)")
     }
 
     // MARK: Copy sweep
@@ -515,6 +530,33 @@ import Testing
         #expect(sentence(.alias, .learned) == wrote + "a word Halo learned.")
         #expect(sentence(.ctc, .dictionary) == wrote + "recognized from your dictionary.")
         #expect(sentence(.snippet, .snippet) == wrote + "the snippet \u{201C}Shivon\u{201D}.")
+    }
+
+    /// The popover says what Undo does for the kind: a snippet still expands, other kinds stop until the pair is
+    /// saved in the dictionary; only the last dictation's Undo changes Paste Last Transcript (D10).
+    @Test func undoLineForEachKindAndRecency() {
+        func line(_ kind: DictationReplacementKind, last: Bool) -> String? {
+            detailState(
+                DictationDetailInput(
+                    id: "a", createdAt: Self.at1402, rawText: "for Siobhan", isLastTranscript: last,
+                    replacements: [
+                        DictationReplacementInput(
+                            ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: kind,
+                            source: kind == .snippet ? .snippet : .dictionary)
+                    ])
+            ).markers.first?.undoLine
+        }
+        let stop = "Undo here and stop this replacement. To turn it back on, "
+        let paste = " The text you inserted stays as it is; Paste Last Transcript gets your words."
+        let stays = " The text you inserted stays as it is."
+        #expect(
+            line(.alias, last: true)
+                == stop + "add \u{201C}Shivon\u{201D} under Sounds like for \u{201C}Siobhan\u{201D} in Settings "
+                + "\u{203A} Dictionary." + paste)
+        #expect(
+            line(.exact, last: false) == stop + "save \u{201C}Siobhan\u{201D} in Settings \u{203A} Dictionary." + stays)
+        #expect(line(.snippet, last: false) == "Undo here. The snippet still expands next time." + stays)
+        #expect(line(.snippet, last: true) == "Undo here. The snippet still expands next time." + paste)
     }
 
     @Test func clipboardLineOnlyWithTheNote() {

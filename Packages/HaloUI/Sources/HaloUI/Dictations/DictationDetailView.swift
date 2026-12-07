@@ -146,6 +146,12 @@ public final class DictationDetailScrollView: NSScrollView {
         self.state = state
         header.setRoot(AnyView(DictationDetailHeader(state: state)))
         renderFooter(state)
+        if state.opensCorrect {
+            // Correct… from a menu: open the sheet once, then tell the model, outside this update.
+            if state.correct, state.actionsEnabled { correcting = true }
+            let opened = actions.correctOpened
+            Task { @MainActor in opened() }
+        }
         reading.markers = state.markers
         guard state.shownText != shownText || state.markers != markers else { return }
         if state.shownText != shownText || state.markers.isEmpty { replacementPopover?.close() }
@@ -616,9 +622,10 @@ private struct DictationDetailFooter: View {
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
             if state.correct {
+                // ⌘E is Edit › Correct Dictation…, which opens this sheet too.
                 Button(DictationsCopy.correct) { correcting = true }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .keyboardShortcut("e", modifiers: .command)
+                    .help(DictationsCopy.correctHelp)
                     .disabled(!state.actionsEnabled)
             }
             if let undo = state.undoAIEdit {
@@ -659,7 +666,7 @@ public struct DictationReplacementPopover: View {
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
             }
-            Text(DictationsCopy.replacementUndoLine)
+            Text(marker.undoLine)
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
             HStack(spacing: HaloTokens.Spacing.sm) {

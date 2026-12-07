@@ -462,6 +462,112 @@ import Testing
         #expect(last.replaced.isEmpty)
     }
 
+    /// Undo All, Correct… and Add to Dictionary are each one Edit › Undo, with Redo (D10, D11).
+    @Test func undoAllIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        var second = Self.shivon
+        second.occurrence = 1
+        let session = try await dictate(
+            fixture.store, "Siobhan met Siobhan", minutesAgo: 5, replacements: [Self.shivon, second])
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.undoAllReplacements(id: id)
+        #expect(model.state.detail?.shownText == "Shivon met Shivon")
+        #expect(undo.undoActionName == "Restore All Spoken Words")
+        #expect(personal.snapshot.glossary.glossary.tombstones.count == 1)
+
+        undo.undo()
+        #expect(await eventually { model.state.detail?.shownText == "Siobhan met Siobhan" })
+        #expect(model.state.detail?.markers.count == 2)
+        #expect(last.replaced.last?.1 == "Siobhan met Siobhan")
+        #expect(await eventually { personal.snapshot.glossary.glossary.tombstones.isEmpty })
+        #expect(try await fixture.store.tombstones().isEmpty)
+
+        #expect(undo.canRedo)
+        undo.redo()
+        #expect(await eventually { model.state.detail?.shownText == "Shivon met Shivon" })
+        #expect(try await fixture.store.tombstones().count == 1)
+    }
+
+    @Test func aCorrectionIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        let session = try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5)
+        last.id = session
+        let id = DictationHistory.key(session)
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.correct(id: id, text: "send it to Siobhan")
+        #expect(undo.undoActionName == "Correction")
+        #expect(try await fixture.store.dictionaryEntries().map(\.term) == ["Siobhan"])
+
+        undo.undo()
+        #expect(await eventually { model.state.detail?.shownText == "send it to Shivon" })
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == nil)
+        #expect(last.replaced.last?.1 == "send it to Shivon")
+        #expect(await eventuallyAsync { (try? await fixture.store.dictionaryEntries().isEmpty) == true })
+        #expect(model.state.detail?.learnedLine == nil)
+        #expect(model.state.detail?.notices.contains(DictationsCopy.correctedByYou) == false)
+
+        undo.redo()
+        #expect(await eventually { model.state.detail?.shownText == "send it to Siobhan" })
+        #expect(try await fixture.store.dictation(id: id)?.correctedText == "send it to Siobhan")
+    }
+
+    @Test func anAddFromThePopoverIsUndoableFromTheEditMenu() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let personal = await Personal(fixture)
+        _ = try await dictate(
+            fixture.store, "thanks Oluwaseun", minutesAgo: 5,
+            replacements: [
+                StoredReplacement(
+                    original: "Oluwasean", replacement: "Oluwaseun", occurrence: 0, kind: .fuzzy, source: .screen)
+            ])
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, personal: personal)
+        let undo = UndoManager()
+        model.undoManager = undo
+        await model.addToDictionary(term: "Oluwaseun")
+        #expect(undo.undoActionName == "Add Word")
+        undo.undo()
+        #expect(await eventually { model.state.detail?.markers.first?.addToDictionary == true })
+        #expect(try await fixture.store.dictionaryEntries().isEmpty)
+        undo.redo()
+        #expect(await eventually { model.state.detail?.markers.first?.addToDictionary == false })
+        #expect(try await fixture.store.dictionaryEntries().map(\.term) == ["Oluwaseun"])
+    }
+
+    /// Edit › Correct Dictation… and the row menu's Correct… (⌘E) push the detail and open its sheet once (D11).
+    @Test func correctFromAMenuOpensTheDetailsSheetOnce() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "send it to Shivon", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.state.ownedSections = LibraryOwnerViews.sections
+        library.state.select(.section(.dictations))
+        #expect(model.canCorrect(id: id))
+        #expect(!model.canCorrect(id: "missing"))
+        #expect(LibraryOwnerViews.correctableDictation(library: library, dictations: model) == id)
+
+        LibraryOwnerViews.requestCorrect(id, library: library, dictations: model)
+        #expect(library.state.path == [.item(.dictation, id)])
+        #expect(await eventually { model.state.detail?.opensCorrect == true })
+        #expect(LibraryOwnerViews.correctableDictation(library: library, dictations: model) == id)
+        // Asking again while the detail shows does not push it twice.
+        LibraryOwnerViews.requestCorrect(id, library: library, dictations: model)
+        #expect(library.state.path == [.item(.dictation, id)])
+        model.actions.correctOpened()
+        #expect(model.state.detail?.opensCorrect == false)
+    }
+
     @Test func aNameOnScreenIsAddedFromItsPopover() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -696,11 +802,17 @@ final class GatedReads: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
-    func setCorrectedText(id: String, text: String) async throws {
+    func setCorrectedText(id: String, text: String?) async throws {
         try await store.setCorrectedText(id: id, text: text)
     }
     func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String? {
         try await store.undoReplacement(dictationID: dictationID, ordinal: ordinal, at: time)
+    }
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark? {
+        try await store.replacementMark(dictationID: dictationID)
+    }
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
+        try await store.restoreReplacements(mark)
     }
     func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
     func deleteAllDictations() async throws { try await store.deleteAllDictations() }
@@ -733,11 +845,17 @@ struct FailingStore: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
-    func setCorrectedText(id: String, text: String) async throws {
+    func setCorrectedText(id: String, text: String?) async throws {
         try await store.setCorrectedText(id: id, text: text)
     }
     func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String? {
         try await store.undoReplacement(dictationID: dictationID, ordinal: ordinal, at: time)
+    }
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark? {
+        try await store.replacementMark(dictationID: dictationID)
+    }
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
+        try await store.restoreReplacements(mark)
     }
     func deleteDictation(id: String) async throws { throw Failure() }
     func deleteAllDictations() async throws { throw Failure() }

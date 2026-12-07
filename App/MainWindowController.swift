@@ -99,8 +99,21 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.moveToTrash)
     }
 
+    /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
+    @objc func correctDictation(_ sender: Any?) {
+        guard let dictations, let id = correctableDictation else { return }
+        show()
+        LibraryOwnerViews.requestCorrect(id, library: model, dictations: dictations)
+    }
+
+    /// The dictation Edit › Correct Dictation… would open, or nil.
+    var correctableDictation: String? {
+        LibraryOwnerViews.correctableDictation(library: model, dictations: dictations)
+    }
+
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
     }

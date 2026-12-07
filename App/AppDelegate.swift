@@ -869,12 +869,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func moveLibraryItemsToTrash(_ sender: Any?) {
         performLibrary(.moveToTrash)
     }
+
+    /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.
+    @objc func correctDictation(_ sender: Any?) {
+        guard mainWindowController?.correctableDictation != nil else { return }
+        mainWindowController?.correctDictation(sender)
+    }
 }
 
 extension AppDelegate: NSMenuItemValidation {
     /// The library's items while the main window is not in the responder chain (it is closed, or another app window
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
+        if menuItem.action == #selector(correctDictation(_:)) {
+            return mainWindowController?.correctableDictation != nil
+        }
+        return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }

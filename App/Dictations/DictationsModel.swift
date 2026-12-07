@@ -16,8 +16,10 @@ protocol DictationsStore: Sendable {
     func retryDictation(id: String, fields: DictationTextFields) async throws
     func restorePreviousTranscript(id: String) async throws -> Bool
     func setAIEditUndone(id: String, _ undone: Bool) async throws
-    func setCorrectedText(id: String, text: String) async throws
+    func setCorrectedText(id: String, text: String?) async throws
     func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String?
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark?
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String?
     func deleteDictation(id: String) async throws
     func deleteAllDictations() async throws
 }
@@ -81,6 +83,8 @@ extension LocalStore: DictationsStore {}
     private(set) var recovering: Set<String> = []
     /// The learned line under the text (add-personalization D11).
     private(set) var learned: Learned?
+    /// The dictation whose Correct… sheet a menu asked for, until the detail opens it (add-personalization D11).
+    private(set) var pendingCorrect: String?
     /// A Retry of a corrected dictation waiting for "Retry replaces your corrected text." (D23): its id and engine.
     private(set) var pendingRetry: (id: String, engine: String)?
     /// Names on screen added from a popover in this run, so their Add to Dictionary goes away at once.
@@ -307,7 +311,9 @@ extension LocalStore: DictationsStore {}
             addToDictionary: { [weak self] _, term in Task { await self?.addToDictionary(term: term) } },
             correct: { [weak self] id, text in Task { await self?.correct(id: id, text: text) } },
             undoLearned: { [weak self] in Task { await self?.undoLearned() } },
-            confirmRetry: { [weak self] retry in Task { await self?.confirmRetry(retry) } })
+            confirmRetry: { [weak self] retry in Task { await self?.confirmRetry(retry) } },
+            requestCorrect: { [weak self] id in self?.requestCorrect(id: id) },
+            correctOpened: { [weak self] in self?.pendingCorrect = nil })
     }
 
     private func rowInput(_ summary: DictationSummary) -> DictationRowInput {
@@ -345,7 +351,7 @@ extension LocalStore: DictationsStore {}
             correctedText: record.correctedText, replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
-            confirmingRetry: pendingRetry?.id == record.id)
+            confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id)
     }
 
     private func replacementInput(_ item: StoredReplacement) -> DictationReplacementInput {
@@ -530,20 +536,52 @@ extension LocalStore: DictationsStore {}
 
     /// Undoes one replacement in the kept text: the original words come back there, a tombstone stops the pair
     /// (not for a snippet), and Paste Last Transcript follows when this is the last dictation. The text already
-    /// inserted in the other app stays as it is.
+    /// inserted in the other app stays as it is. Edit › Undo puts the replacement back.
     func undoReplacement(id: String, ordinal: Int) async {
-        guard await undoReplacements(id: id, ordinals: [ordinal]) else { return }
-        await history?.post(.changed(id: id))
-        await refresh(id: id)
+        await undoReplacementsUndoably(id: id, ordinals: [ordinal], actionName: "Restore Spoken Words")
     }
 
-    /// Undo All: every live replacement of the dictation, one after the other.
+    /// Undo All: every live replacement of the dictation, one after the other, as one Edit › Undo.
     func undoAllReplacements(id: String) async {
         guard let store, let found = try? await store.dictation(id: id) else { return }
         let ordinals = found.replacements.filter { !$0.undone }.map(\.ordinal)
-        guard await undoReplacements(id: id, ordinals: ordinals) else { return }
+        await undoReplacementsUndoably(id: id, ordinals: ordinals, actionName: "Restore All Spoken Words")
+    }
+
+    /// Reads the dictation's mark, undoes `ordinals`, and registers putting the mark back (and doing it again on
+    /// Redo) with the window's undo manager.
+    private func undoReplacementsUndoably(id: String, ordinals: [Int], actionName: String) async {
+        guard let store, let mark = try? await store.replacementMark(dictationID: id),
+            await undoReplacements(id: id, ordinals: ordinals)
+        else { return }
         await history?.post(.changed(id: id))
         await refresh(id: id)
+        registerUndo(
+            actionName: actionName,
+            undo: { model in await model.restoreReplacements(mark) },
+            redo: { model in
+                guard await model.undoReplacements(id: id, ordinals: ordinals) else { return }
+                await model.history?.post(.changed(id: id))
+                await model.refresh(id: id)
+            })
+    }
+
+    /// Edit › Undo of a replacement Undo: the text, rows and tombstones as they were, Paste Last Transcript with
+    /// them, and a rebuilt glossary.
+    private func restoreReplacements(_ mark: LocalStore.ReplacementMark) async {
+        guard let store else { return }
+        let shown: String?
+        do {
+            shown = try await store.restoreReplacements(mark)
+        } catch {
+            HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return
+        }
+        guard let shown else { return }
+        followLastTranscript(id: mark.dictationID, text: shown)
+        await environment.personalization()?.rebuild()
+        await history?.post(.changed(id: mark.dictationID))
+        await refresh(id: mark.dictationID)
     }
 
     /// True when at least one replacement was undone. The glossary is rebuilt so the tombstones apply to the next
@@ -567,22 +605,39 @@ extension LocalStore: DictationsStore {}
         return true
     }
 
-    /// Adds a name on screen from a replacement's popover to the dictionary (D10), as Added by you.
+    /// Adds a name on screen from a replacement's popover to the dictionary (D10), as Added by you. Edit › Undo
+    /// removes it again, as "Undo Add Word" does in Settings.
     func addToDictionary(term: String) async {
-        guard let personal = environment.personalization() else { return }
+        guard let changeSet = await addWord(term) else { return }
+        registerUndo(
+            actionName: ChangeMessage.undoName(forKey: "added-word") ?? "",
+            undo: { model in
+                await model.environment.personalization()?.undo(changeSet)
+                model.addedTerms.remove(TermFold.key(term))
+                if let selection = model.selection { await model.refresh(id: selection) }
+            },
+            redo: { model in _ = await model.addWord(term) })
+    }
+
+    /// The add itself: the change set, or nil when the word was already there or the write failed.
+    private func addWord(_ term: String) async -> String? {
+        guard let personal = environment.personalization() else { return nil }
+        var changeSet: String?
         do {
-            _ = try await personal.edit { try await $0.addWord(term: term) }
+            changeSet = try await personal.edit { try await $0.addWord(term: term) }
         } catch StoreError.duplicate {
             // Already in the dictionary: nothing to add.
         } catch {
-            return
+            return nil
         }
         addedTerms.insert(TermFold.key(term))
         if let selection { await refresh(id: selection) }
+        return changeSet
     }
 
     /// Correct… (D11): stores the corrected text, follows it with Paste Last Transcript, and with Learn from my
-    /// corrections on applies the pairs the edit teaches as one change set, shown under the text with Undo.
+    /// corrections on applies the pairs the edit teaches as one change set, shown under the text with Undo. Edit ›
+    /// Undo puts the text back as it was and undoes what the correction taught; Redo saves the text again.
     func correct(id: String, text: String) async {
         let corrected = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let store, !corrected.isEmpty, let found = try? await store.dictation(id: id), found.state == .done
@@ -607,8 +662,48 @@ extension LocalStore: DictationsStore {}
                 learned = Learned(dictationID: id, changeSetID: changeSet, pairs: pairs)
             }
         }
+        let taught = learned?.changeSetID
+        let previous = found.correctedText
+        registerUndo(
+            actionName: "Correction",
+            undo: { model in
+                await model.setCorrection(id: id, text: previous, shown: before)
+                if let taught {
+                    if model.learned?.changeSetID == taught { model.learned = nil }
+                    await model.environment.personalization()?.undo(taught)
+                }
+            },
+            redo: { model in await model.setCorrection(id: id, text: corrected, shown: corrected) })
         await history?.post(.changed(id: id))
         await refresh(id: id)
+    }
+
+    /// Edit › Undo and Redo of Correct…: stores `text` (nil for no correction) and follows `shown` with Paste Last
+    /// Transcript.
+    private func setCorrection(id: String, text: String?, shown: String) async {
+        guard let store else { return }
+        do {
+            try await store.setCorrectedText(id: id, text: text)
+        } catch {
+            HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return
+        }
+        followLastTranscript(id: id, text: shown)
+        await history?.post(.changed(id: id))
+        await refresh(id: id)
+    }
+
+    /// True when `id` is a transcribed dictation with text, which Correct… can edit.
+    func canCorrect(id: String) -> Bool {
+        summaries.first { $0.id == id }.map { $0.state == .done && !$0.preview.isEmpty } ?? false
+    }
+
+    /// Correct… from a menu (the row menu, Edit › Correct Dictation…): selects `id`, and its detail opens the sheet
+    /// once it shows (D11). The caller pushes the detail.
+    func requestCorrect(id: String) {
+        guard canCorrect(id: id) else { return }
+        pendingCorrect = id
+        Task { await select(id: id) }
     }
 
     /// The learned line's Undo: the journal's Undo of that change set. The corrected text stays.
@@ -738,6 +833,23 @@ extension LocalStore: DictationsStore {}
             MainActor.assumeIsolated {
                 model.registerSwap(id: id, actionName: actionName)
                 _ = Task { await model.swapTranscripts(id: id) }
+            }
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    /// Registers `undo` with the window's undo manager, and `redo` as its inverse: each handler registers the other
+    /// before it returns, so `UndoManager` files it as the redo while undoing (and as the undo while redoing), and the
+    /// store follows in a task, as `registerSwap` does.
+    private func registerUndo(
+        actionName: String, undo: @escaping @MainActor (DictationsModel) async -> Void,
+        redo: @escaping @MainActor (DictationsModel) async -> Void
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.registerUndo(actionName: actionName, undo: redo, redo: undo)
+                _ = Task { await undo(model) }
             }
         }
         undoManager.setActionName(actionName)

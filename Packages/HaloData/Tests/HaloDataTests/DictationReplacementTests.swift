@@ -68,6 +68,40 @@ import Testing
         }
     }
 
+    /// Edit › Undo of Undo All: the mark read before puts back the text, the rows and only the tombstones the Undo
+    /// added; a pair tombstoned before stays.
+    @Test func aMarkPutsUndoneReplacementsBack() async throws {
+        try await withReplacementStore { store in
+            let owen = StoredReplacement(
+                original: "Owen", replacement: "Eoin", occurrence: 0, kind: .exact, source: .learned)
+            let id = try await finished(store, "Siobhan met Siobhan and Eoin", twoSiobhans + [owen])
+            try await addTombstone(store, span: "Owen", term: "Eoin")
+            let mark = try #require(try await store.replacementMark(dictationID: id))
+            _ = try await store.undoReplacement(dictationID: id, ordinal: 0)
+            _ = try await store.undoReplacement(dictationID: id, ordinal: 1)
+            #expect(try await store.dictation(id: id)?.shownText == "Shivon met Shivon and Eoin")
+            #expect(try await store.replacementMark(dictationID: id) != mark)
+
+            #expect(try await store.restoreReplacements(mark) == "Siobhan met Siobhan and Eoin")
+            let record = try #require(try await store.dictation(id: id))
+            #expect(record.correctedText == nil)
+            #expect(record.replacements.map(\.undone) == [false, false, false])
+            #expect(record.replacements.map(\.occurrence) == [0, 1, 0])
+            #expect(
+                try await store.tombstones().map(\.pair) == [TombstonePair(spanFold: "owen", termFold: "eoin")])
+            #expect(try await store.replacementMark(dictationID: id) == mark)
+        }
+    }
+
+    @Test func aCorrectionCanBeCleared() async throws {
+        try await withReplacementStore { store in
+            let id = try await finished(store, "Hello Siobhan", [twoSiobhans[0]])
+            try await store.setCorrectedText(id: id, text: "Hello Siobhan Murphy")
+            try await store.setCorrectedText(id: id, text: nil)
+            #expect(try await store.dictation(id: id)?.shownText == "Hello Siobhan")
+        }
+    }
+
     @Test func retryClearsTheCorrectionAndStoresTheNewLog() async throws {
         try await withReplacementStore { store in
             let id = try await finished(store, "Hello Siobhan", [twoSiobhans[0]])

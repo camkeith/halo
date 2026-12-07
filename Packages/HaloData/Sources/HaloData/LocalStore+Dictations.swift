@@ -381,8 +381,9 @@ extension LocalStore {
         }
     }
 
-    /// Stores the text saved by Correct… (add-personalization D11). It becomes the shown text.
-    public func setCorrectedText(id: String, text: String) async throws {
+    /// Stores the text saved by Correct… (add-personalization D11). It becomes the shown text; nil puts back the text
+    /// without a correction (Edit › Undo of the first Correct…).
+    public func setCorrectedText(id: String, text: String?) async throws {
         try await exclusive {
             try await self.write { db in
                 try db.execute(
@@ -431,6 +432,93 @@ extension LocalStore {
                 return text
             }
         }
+    }
+
+    /// A dictation's replacement state before a replacement Undo, so Edit › Undo can put it back (D10): the corrected
+    /// text, each row's undone flag and occurrence, and which of its pairs were already tombstoned.
+    public struct ReplacementMark: Sendable, Equatable {
+        struct Row: Sendable, Equatable {
+            let undone: Bool
+            let occurrence: Int
+        }
+
+        public let dictationID: String
+        let correctedText: String?
+        /// By ordinal.
+        let rows: [Int: Row]
+        let tombstoned: Set<TombstonePair>
+    }
+
+    /// Reads the mark `restoreReplacements` puts back; nil for a missing or unfinished dictation.
+    public func replacementMark(dictationID: String) async throws -> ReplacementMark? {
+        try await withDatabase { db -> ReplacementMark? in
+            guard
+                let dictation = try Row.fetchOne(
+                    db, sql: "SELECT corrected_text FROM dictation WHERE id = ? AND state = 'done'",
+                    arguments: [dictationID])
+            else { return nil }
+            let replacements = try Self.replacements(db, id: dictationID)
+            var tombstoned: Set<TombstonePair> = []
+            for pair in Self.tombstonePairs(replacements) where try Self.isTombstoned(db, pair) {
+                tombstoned.insert(pair)
+            }
+            return ReplacementMark(
+                dictationID: dictationID, correctedText: dictation["corrected_text"],
+                rows: Dictionary(
+                    uniqueKeysWithValues: replacements.map {
+                        ($0.ordinal, ReplacementMark.Row(undone: $0.undone, occurrence: $0.occurrence))
+                    }),
+                tombstoned: tombstoned)
+        }
+    }
+
+    /// Puts a dictation's replacements back as `mark` read them, in one transaction: the corrected text, each row's
+    /// undone flag and occurrence, and no tombstone for its pairs that was not there then. Returns the shown text, or
+    /// nil when the dictation is gone.
+    public func restoreReplacements(_ mark: ReplacementMark) async throws -> String? {
+        try await exclusive {
+            try await self.write { db -> String? in
+                try db.execute(
+                    sql: "UPDATE dictation SET corrected_text = ? WHERE id = ? AND state = 'done'",
+                    arguments: [mark.correctedText, mark.dictationID])
+                guard db.changesCount > 0 else { return nil }
+                for (ordinal, row) in mark.rows {
+                    try db.execute(
+                        sql: """
+                            UPDATE dictation_replacement SET undone = ?, occurrence = ?
+                            WHERE dictation_id = ? AND ordinal = ?
+                            """,
+                        arguments: [row.undone ? 1 : 0, row.occurrence, mark.dictationID, ordinal])
+                }
+                let replacements = try Self.replacements(db, id: mark.dictationID)
+                for pair in Self.tombstonePairs(replacements) where !mark.tombstoned.contains(pair) {
+                    try db.execute(
+                        sql: "DELETE FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?",
+                        arguments: [pair.spanFold, pair.termFold])
+                }
+                guard
+                    let dictation = try Row.fetchOne(
+                        db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [mark.dictationID])
+                else { return nil }
+                return try Self.record(dictation, recording: nil, replacements: replacements).shownText
+            }
+        }
+    }
+
+    /// The tombstone pairs a replacement Undo writes for these rows: every kind but a snippet (D10).
+    private static func tombstonePairs(_ replacements: [StoredReplacement]) -> Set<TombstonePair> {
+        Set(
+            replacements.filter { $0.kind != .snippet }.compactMap { row in
+                let pair = TombstonePair(spanFold: TermFold.key(row.original), termFold: TermFold.key(row.replacement))
+                return pair.spanFold.isEmpty || pair.termFold.isEmpty ? nil : pair
+            })
+    }
+
+    private static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+            arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
     /// Deletes every dictation and its audio except a live `recording` journal.
