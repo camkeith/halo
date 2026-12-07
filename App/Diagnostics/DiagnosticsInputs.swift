@@ -289,6 +289,8 @@ struct DiagnosticsInputs: Equatable {
         }
         if let speech = inputs.speech {
             lines.append("appleLanguages=\(speech.appleLanguages.map(\.rawValue).joined(separator: ","))")
+            // S1-mini's load in the service (add-dictation-cleanup D10): `cleanup=failed` when it could not start.
+            lines.append("cleanup=\(engineCode(speech.cleanup))")
         }
         return lines.joined(separator: "\n") + "\n"
     }

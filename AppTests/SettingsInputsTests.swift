@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
@@ -26,7 +27,7 @@ import Testing
     ) -> SettingsInputs {
         SettingsInputs(
             settings: SettingsFixtures.settings(change), report: report, environment: environment,
-            backgroundDelivery: .seen, speech: speech)
+            backgroundDelivery: .seen, speech: speech, apps: SettingsFixtures.apps)
     }
 
     private static func state(_ inputs: SettingsInputs) -> DictationSettingsViewState {
@@ -253,6 +254,106 @@ import Testing
         #expect(SettingsInputs.shortcutText(.toggleDictation, lookup: lookup) == nil)
         #expect(
             SettingsInputs.shortcutText(.toggleDictation, lookup: SettingsFixtures.customShortcuts) == "⌃⌥D")
+    }
+
+    // MARK: Cleanup (add-dictation-cleanup D10)
+
+    private static let notes = InstalledApp(
+        id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app")
+    private static let terminal = InstalledApp(
+        id: "com.apple.Terminal", name: "Terminal", path: "/System/Applications/Utilities/Terminal.app")
+
+    private static func cleanupState(
+        apps: [InstalledApp], _ change: (CleanupSettings) -> Void = { _ in }
+    ) -> CleanupRowsState {
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings(), report: OnboardingFixtures.granted,
+            environment: SettingsFixtures.environment, speech: SettingsFixtures.readySpeech,
+            cleanup: SettingsFixtures.cleanup(change), apps: .fixed(apps), cleanupModel: SettingsFixtures.s1Ready)
+        return Self.state(inputs).cleanup
+    }
+
+    @Test func addedAppIsARowOnlyWhenInstalled() {
+        let installed = Self.cleanupState(apps: [Self.terminal, Self.notes]) { $0.add("com.apple.Notes") }
+        #expect(installed.apps.map(\.name) == ["Terminal", "Notes"])
+        #expect(installed.apps.last?.removeLabel == "Remove Notes")
+        #expect(installed.apps.last?.isFixed == false)
+        #expect(installed.apps.last?.iconKey == "/System/Applications/Notes.app")
+        let missing = Self.cleanupState(apps: [Self.terminal]) { $0.add("com.apple.Notes") }
+        #expect(missing.apps.map(\.name) == ["Terminal"])
+        // A default app the user removed is not listed.
+        let xcode = InstalledApp(id: "com.apple.dt.Xcode", name: "Xcode", path: "/Applications/Xcode.app")
+        #expect(Self.cleanupState(apps: [xcode]).apps.map(\.name) == ["Xcode"])
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.apps.isEmpty)
+    }
+
+    @Test func installedTerminalIsAFixedRowFirst() {
+        let cursor = InstalledApp(
+            id: "com.todesktop.230313mzl4w4u92", name: "Cursor", path: "/Applications/Cursor.app")
+        let state = Self.cleanupState(apps: [cursor, Self.terminal])
+        #expect(state.apps.map(\.name) == ["Terminal", "Cursor"])
+        #expect(state.apps.map(\.isFixed) == [true, false])
+        // Removing a terminal changes nothing.
+        #expect(Self.cleanupState(apps: [Self.terminal]) { $0.remove("com.apple.Terminal") }.apps.count == 1)
+    }
+
+    @Test func storedValuesAndReadinessReachTheState() {
+        let state = Self.cleanupState(apps: []) {
+            $0.enabled = false
+            $0.style = .veryCasual
+            $0.lists = false
+            $0.matchContext = false
+        }
+        #expect(!state.enabled && !state.lists && !state.matchContext)
+        #expect(state.style == .veryCasual)
+        #expect(state.model == .ready && state.service == .ready)
+        var inputs = Self.inputs()
+        inputs.cleanupModel = .downloading(completedBytes: 42, totalBytes: 100)
+        #expect(Self.state(inputs).cleanup.profileLine == "Downloading, 42%. Cleanup uses rules until it is ready.")
+        inputs.cleanupModel = .failed(.download(description: "offline"))
+        #expect(Self.state(inputs).cleanup.offersDownload)
+        inputs.language = .de
+        #expect(Self.state(inputs).cleanup.languageName == "German")
+    }
+
+    @Test func downloadS1MiniRequestsExactlyThatModel() {
+        let world = SettingsWindowTests.FakeWorld()
+        let controller = SettingsWindowController(sources: SettingsWindowTests.sources(world))
+        controller.dictationActions.downloadCleanupModel()
+        #expect(world.downloads == [ModelRegistry.s1MiniQ4KM.id])
+    }
+
+    @Test func powerStateNotificationAddsAndRemovesTheLowPowerRow() {
+        final class Power { var on = false }
+        let center = NotificationCenter()
+        let power = Power()
+        let lowPower = LowPowerState(center: center, read: { power.on })
+        func rows() -> [String] {
+            var inputs = Self.inputs()
+            inputs.lowPower = lowPower.isOn
+            return Self.state(inputs).statusRows.map(\.id)
+        }
+        #expect(rows().isEmpty)
+        power.on = true
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows() == ["cleanupLowPower"])
+        power.on = false
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows().isEmpty)
+    }
+
+    @Test func failedServiceGivesTheStatusRow() {
+        var inputs = Self.inputs(
+            speech: {
+                var speech = SettingsFixtures.readySpeech
+                speech.cleanup = .failed(description: "load")
+                return speech
+            }())
+        inputs.cleanupModel = SettingsFixtures.s1Ready
+        let rows = Self.state(inputs).statusRows
+        #expect(rows.map(\.text) == ["AI cleanup could not start. Dictation uses rules."])
+        #expect(rows.first?.action == .showDiagnostics)
+        #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Cleanup uses rules.")
     }
 
     // MARK: Inactive time

@@ -195,6 +195,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showHaloIn: HaloIn
     public var showLatency: Bool
     public var showLastDictation: Bool
+    /// The Cleanup section (add-dictation-cleanup D10).
+    public var cleanup: CleanupRowsState
 
     public init(
         hotkeyReady: Bool = true,
@@ -221,7 +223,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         level: Double = -.infinity,
         showHaloIn: HaloIn = .automatic,
         showLatency: Bool = true,
-        showLastDictation: Bool = true
+        showLastDictation: Bool = true,
+        cleanup: CleanupRowsState = CleanupRowsState()
     ) {
         self.hotkeyReady = hotkeyReady
         self.listener = listener
@@ -248,6 +251,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showHaloIn = showHaloIn
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
+        self.cleanup = cleanup
     }
 
     // MARK: Status
@@ -316,7 +320,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
                     text: "\(secureInputApp ?? "An app") has secure input on. Holding \(name) still works; "
                         + "Halo won't type into password fields."))
         }
-        return rows
+        return rows + cleanup.statusRows
     }
 
     // MARK: Shortcuts
@@ -407,6 +411,199 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var meterListens: Bool { false }
 }
 
+/// The Dictation pane's Cleanup section (add-dictation-cleanup D10): the toggles, the style, the apps that keep the
+/// user's wording, the S1-mini profile line, the line for a language other than English and the cleanup Status rows.
+public struct CleanupRowsState: Sendable, Equatable {
+    /// The cleanup style; raw values match HaloCore's `CleanupStyle`.
+    public enum Style: String, Sendable, Equatable, CaseIterable, Identifiable {
+        case standard, casual, veryCasual
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .standard: "Standard"
+            case .casual: "Casual"
+            case .veryCasual: "Very casual"
+            }
+        }
+
+        public var description: String {
+            switch self {
+            case .standard: "Full sentences and punctuation."
+            case .casual: "Your phrasing, light punctuation."
+            case .veryCasual: "Lowercase, no final period."
+            }
+        }
+    }
+
+    /// One installed app in "Keep my wording in". `id` is its bundle id; `iconKey` is what the App's icon builder
+    /// reads (the app's path).
+    public struct App: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var iconKey: String
+        /// A terminal: always in the list, with "Always" in place of a remove button.
+        public var isFixed: Bool
+
+        public init(id: String, name: String, iconKey: String, isFixed: Bool) {
+            self.id = id
+            self.name = name
+            self.iconKey = iconKey
+            self.isFixed = isFixed
+        }
+
+        /// The remove button's accessibility label.
+        public var removeLabel: String { "Remove \(name)" }
+    }
+
+    /// S1-mini in the model store.
+    public enum Model: Sendable, Equatable {
+        case missing
+        case downloading(percent: Int)
+        case verifying
+        case failed
+        case ready
+    }
+
+    /// S1-mini in the speech service: `starting` covers not loaded yet and loading.
+    public enum Service: String, Sendable, Equatable, CaseIterable {
+        case starting, ready, failed
+    }
+
+    public var enabled: Bool
+    public var style: Style
+    public var lists: Bool
+    public var matchContext: Bool
+    /// The installed apps of the effective list, fixed rows first.
+    public var apps: [App]
+    public var model: Model
+    public var service: Service
+    /// The dictation language's id and name.
+    public var language: String
+    public var languageName: String
+    /// Low Power Mode is on.
+    public var lowPower: Bool
+
+    public init(
+        enabled: Bool = true, style: Style = .standard, lists: Bool = true, matchContext: Bool = true,
+        apps: [App] = [], model: Model = .ready, service: Service = .ready, language: String = "en",
+        languageName: String = "English", lowPower: Bool = false
+    ) {
+        self.enabled = enabled
+        self.style = style
+        self.lists = lists
+        self.matchContext = matchContext
+        self.apps = apps
+        self.model = model
+        self.service = service
+        self.language = language
+        self.languageName = languageName
+        self.lowPower = lowPower
+    }
+
+    // MARK: Copy
+
+    /// The Cleanup section's id, for scrolling to it.
+    public static let sectionID = "cleanup"
+    /// The "Keep my wording in" section's id.
+    public static let appsSectionID = "cleanup.apps"
+    public static let title = "Cleanup"
+    public static let enabledTitle = "Clean up dictation"
+    public static let enabledFootnote =
+        "Removes filler words, applies spoken corrections like “scratch that”, and formats punctuation. "
+        + "“New line” and “new paragraph” work either way. Your exact words stay available: hold Option in the "
+        + "Halo menu to paste them as spoken."
+    public static let styleTitle = "Style"
+    public static let listsTitle = "Format lists"
+    public static let listsFootnote = "Three or more items become a bulleted list."
+    public static let matchContextTitle = "Match the text around the cursor"
+    public static let matchContextFootnote =
+        "Halo reads a few characters on each side of the cursor when you start dictating, to fit capitals and "
+        + "spaces. They stay on this Mac and are not saved."
+    public static let appsTitle = "Keep my wording in"
+    public static let fixedCaption = "Always"
+    public static let addAppTitle = "Add App…"
+    public static let restoreDefaultsTitle = "Restore Defaults"
+    public static let appsFootnote =
+        "In these apps Halo removes filler words and applies spoken punctuation, but never rewrites what you said. "
+        + "Terminals always work this way."
+    /// The naming clause: the model's name with this exact capitalization.
+    public static let profileName = "S1-mini by Superwhisper"
+    public static let downloadTitle = "Download S1-mini"
+
+    // MARK: Controls
+
+    /// Match the text around the cursor, and with `modelControlsEnabled` Style and Format lists, have an effect.
+    public var controlsEnabled: Bool { enabled }
+
+    /// Style and Format lists shape the model's output, which runs only for English. They stay enabled while the
+    /// model is not downloaded, because they apply once it is.
+    public var modelControlsEnabled: Bool { enabled && language == "en" }
+
+    // MARK: Profile
+
+    /// S1-mini's real readiness, from the store first and then the service.
+    public var profileLine: String {
+        switch model {
+        case .missing: "Not downloaded. Cleanup uses rules until it is."
+        case .downloading(let percent): "Downloading, \(percent)%. Cleanup uses rules until it is ready."
+        case .verifying: "Checking the download."
+        case .failed: "The download did not pass its check. Cleanup uses rules."
+        case .ready:
+            switch service {
+            case .starting: "Starting on this Mac."
+            case .ready: "Runs on this Mac."
+            case .failed: "Could not start. Cleanup uses rules."
+            }
+        }
+    }
+
+    /// Download S1-mini shows in the profile line while the model is missing or its download failed its check.
+    public var offersDownload: Bool { model == .missing || model == .failed }
+
+    // MARK: Language
+
+    /// The languages with their own rule set (D3).
+    private static let ruleLanguages: Set<String> = ["de", "fr", "es", "pt", "it", "nl"]
+    /// The languages Apple's transcriber serves, which get the spacing pass only.
+    private static let spacingLanguages: Set<String> = ["ja", "zh"]
+
+    /// What cleanup does in a language other than English; nil for English.
+    public var languageLine: String? {
+        guard language != "en" else { return nil }
+        let does =
+            if Self.ruleLanguages.contains(language) {
+                "uses language rules"
+            } else if Self.spacingLanguages.contains(language) {
+                "fixes spacing"
+            } else {
+                "removes repeated words and fixes spacing"
+            }
+        return "Cleanup in \(languageName) \(does). AI cleanup is English only."
+    }
+
+    // MARK: Status
+
+    /// The rows the pane's Status section adds: Low Power Mode and a model the service could not start, each only
+    /// while cleanup is on, because only then do they change what the next dictation does.
+    public var statusRows: [DictationSettingsViewState.StatusRow] {
+        guard enabled else { return [] }
+        var rows: [DictationSettingsViewState.StatusRow] = []
+        if lowPower {
+            rows.append(
+                .init(id: "cleanupLowPower", status: .info, text: "Low Power Mode is on, so cleanup uses rules only."))
+        }
+        if model == .ready, service == .failed {
+            rows.append(
+                .init(
+                    id: "cleanupFailed", status: .attention, text: "AI cleanup could not start. Dictation uses rules.",
+                    action: .showDiagnostics))
+        }
+        return rows
+    }
+}
+
 /// The Dictation pane's actions; defaults do nothing, for fixtures.
 public struct DictationSettingsActions: Sendable {
     public var setKey: @MainActor @Sendable (DictationSettingsViewState.Key) -> Void
@@ -423,6 +620,16 @@ public struct DictationSettingsActions: Sendable {
     public var setShowHaloIn: @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void
     public var setShowLatency: @MainActor @Sendable (Bool) -> Void
     public var setShowLastDictation: @MainActor @Sendable (Bool) -> Void
+    public var setCleanupEnabled: @MainActor @Sendable (Bool) -> Void
+    public var setCleanupStyle: @MainActor @Sendable (CleanupRowsState.Style) -> Void
+    public var setCleanupLists: @MainActor @Sendable (Bool) -> Void
+    public var setCleanupMatchContext: @MainActor @Sendable (Bool) -> Void
+    /// Opens the file panel for an application.
+    public var addRulesOnlyApp: @MainActor @Sendable () -> Void
+    /// A bundle id.
+    public var removeRulesOnlyApp: @MainActor @Sendable (String) -> Void
+    public var restoreRulesOnlyDefaults: @MainActor @Sendable () -> Void
+    public var downloadCleanupModel: @MainActor @Sendable () -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -436,7 +643,15 @@ public struct DictationSettingsActions: Sendable {
         downloadModels: @escaping @MainActor @Sendable () -> Void = {},
         setShowHaloIn: @escaping @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void = { _ in },
         setShowLatency: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
-        setShowLastDictation: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
+        setShowLastDictation: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setCleanupEnabled: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setCleanupStyle: @escaping @MainActor @Sendable (CleanupRowsState.Style) -> Void = { _ in },
+        setCleanupLists: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setCleanupMatchContext: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
+        removeRulesOnlyApp: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        restoreRulesOnlyDefaults: @escaping @MainActor @Sendable () -> Void = {},
+        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -450,5 +665,13 @@ public struct DictationSettingsActions: Sendable {
         self.setShowHaloIn = setShowHaloIn
         self.setShowLatency = setShowLatency
         self.setShowLastDictation = setShowLastDictation
+        self.setCleanupEnabled = setCleanupEnabled
+        self.setCleanupStyle = setCleanupStyle
+        self.setCleanupLists = setCleanupLists
+        self.setCleanupMatchContext = setCleanupMatchContext
+        self.addRulesOnlyApp = addRulesOnlyApp
+        self.removeRulesOnlyApp = removeRulesOnlyApp
+        self.restoreRulesOnlyDefaults = restoreRulesOnlyDefaults
+        self.downloadCleanupModel = downloadCleanupModel
     }
 }

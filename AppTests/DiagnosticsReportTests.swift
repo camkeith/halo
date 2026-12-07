@@ -43,6 +43,18 @@ import Testing
         #expect(!text.contains("Built-in Microphone"))
     }
 
+    @Test func reportHasTheCleanupCodeAndNoText() {
+        var inputs = Self.inputs
+        inputs.speech?.cleanup = .failed(description: "llama load failed at /Users/someone/Models")
+        let text = DiagnosticsInputs.reportText(inputs)
+        #expect(text.contains("cleanup=failed\n"))
+        #expect(!text.contains("llama load failed"))
+        #expect(!text.contains("/Users/"))
+        #expect(!text.contains("Built-in Microphone"))
+        inputs.speech?.cleanup = .ready
+        #expect(DiagnosticsInputs.reportText(inputs).contains("cleanup=ready\n"))
+    }
+
     @Test func stateHasFourSectionsAndOneFixPerRow() {
         let state = DiagnosticsInputs.makeState(Self.inputs)
         #expect(state.sections.map(\.title) == ["Permissions", "Keyboard", "Models and speech", "System"])

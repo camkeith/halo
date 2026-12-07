@@ -278,6 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                cleanup: dictation.cleanupSettings,
                 alwaysOn: alwaysOn,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
@@ -320,6 +321,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     progress.downloadConsent = true
                     onboardingInstalls?.download(ids)
                 },
+                downloadModel: { [weak self] id in
+                    guard let self else { return }
+                    // A copy that failed its check is replaced through staging; otherwise the download starts or
+                    // resumes the way Download Models does.
+                    if case .failed = coordinator?.readiness[id] {
+                        _ = coordinator?.redownload(id)
+                        return
+                    }
+                    progress.downloadConsent = true
+                    onboardingInstalls?.download([id])
+                },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
@@ -329,7 +341,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
-                openBrowser: { NSWorkspace.shared.open($0) }))
+                openBrowser: { NSWorkspace.shared.open($0) },
+                apps: .live,
+                lowPower: LowPowerState()))
     }
 
     private func diagnosticsController() -> DiagnosticsWindowController? {

@@ -16,6 +16,8 @@ import Observation
 final class DictationWiring {
     let controller: DictationController
     let settings: DictationSettings
+    /// The cleanup settings the controller reads and Settings writes (add-dictation-cleanup D10).
+    let cleanupSettings: CleanupSettings
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -47,6 +49,8 @@ final class DictationWiring {
         let settings = DictationSettings(
             defaults: .standard, globe: { [weak monitor] in monitor?.report.globe ?? .doNothing })
         self.settings = settings
+        let cleanupSettings = CleanupSettings(defaults: .standard)
+        self.cleanupSettings = cleanupSettings
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -65,7 +69,7 @@ final class DictationWiring {
                 inputs: { InputEnvironment.current() },
                 transcriber: .live(speech),
                 cleaner: .passThrough,
-                cleanupSettings: CleanupSettings(defaults: .standard),
+                cleanupSettings: cleanupSettings,
                 lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
                 inserter: inserter,
                 accessibility: accessibility,
