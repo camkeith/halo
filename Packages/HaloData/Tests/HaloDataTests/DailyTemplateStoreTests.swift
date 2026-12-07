@@ -31,9 +31,6 @@ import Testing
             await #expect(throws: StoreError.invalidJournal) {
                 try await store.createNote(title: "Bad", dailyDate: "7 Dec 2026", at: when)
             }
-            await #expect(throws: StoreError.invalidJournal) {
-                try await store.createNote(title: "Both", dailyDate: "2026-12-09", isTemplate: true, at: when)
-            }
         }
     }
 

@@ -128,9 +128,8 @@ import Testing
         }
     }
 
-    /// Title, body, alias, property name and value, a link target that only names a ghost, and a body tag each carry
-    /// their own token. After Delete Now none of them is in any table or decrypted page (the attachment token joins
-    /// in task 7.6).
+    /// Title, body, alias, property name and value, a link target that only names a ghost, a body tag and an
+    /// attachment name each carry their own token. After Delete Now none of them is in any table or decrypted page.
     @Test func purgedIndexNamesAreAbsentFromTablesAndPages() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -144,11 +143,17 @@ import Testing
         let propertyValue = purgeToken()
         let ghost = purgeToken()
         let tag = purgeToken()
-        let text = "---\naliases: \(alias)\n\(propertyName): \(propertyValue)\n---\n\(body) [[\(ghost)]] #\(tag)"
+        let attachment = purgeToken()
+        let text =
+            "---\naliases: \(alias)\n\(propertyName): \(propertyValue)\n---\n\(body) [[\(ghost)]] #\(tag)"
+            + " ![[\(attachment).png]]"
         let keep = try await store.createNote(title: "Keep", body: "unrelated", at: Date())
         let note = try await store.createNote(title: title, body: text, at: Date())
         try await store.setPropertyType(name: propertyName, type: .number, at: Date())
-        for token in [title, body, alias, propertyName, ghost, tag] {
+        try await store.addAttachment(
+            noteID: note, name: "\(attachment).png", contentType: "image/png", data: Data([1, 2, 3]),
+            taint: .thirdParty, at: Date())
+        for token in [title, body, alias, propertyName, ghost, tag, attachment] {
             #expect(try await textHit(store, token: token) != nil)
         }
 
@@ -157,7 +162,7 @@ import Testing
         let reopened = fixture.store()
         try await reopened.open()
         let pages = try await decryptedPages(reopened)
-        for token in [title, body, alias, propertyName, propertyValue, ghost, tag] {
+        for token in [title, body, alias, propertyName, propertyValue, ghost, tag, attachment] {
             #expect(try await textHit(reopened, token: token) == nil)
             #expect(!contains(Data(token.utf8), in: pages))
         }

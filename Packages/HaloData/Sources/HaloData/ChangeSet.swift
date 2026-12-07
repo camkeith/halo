@@ -33,7 +33,7 @@ enum ChangeJournal {
     /// Throws `titleTaken` when a note not in Trash holds the title. `runs` nil labels the body first-party. A
     /// `folderID` that names no folder throws `invalidFolder`. A `dailyDate` (`YYYY-MM-DD`) held by a note not in
     /// Trash throws `dailyNoteExists`; one held by a trashed note is released from it, so the trashed note becomes an
-    /// ordinary note (add-notes-editor D16). A daily note is never a template.
+    /// ordinary note (add-notes-editor D16).
     static func createNote(
         _ db: Database, title: String?, body: String, createdAt: String, runs: [TaintRun]? = nil,
         folderID: String? = nil, dailyDate: String? = nil, isTemplate: Bool = false, indexedAt: String? = nil
@@ -41,7 +41,7 @@ enum ChangeJournal {
         try NoteTitles.requireFree(db, title: title, excluding: nil)
         try Folders.requireFolder(db, id: folderID)
         if let dailyDate {
-            guard !isTemplate, dailyDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
+            guard dailyDate.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
             else { throw StoreError.invalidJournal }
             let holder = try Row.fetchOne(
                 db, sql: "SELECT trashed_at FROM note WHERE daily_date = ?", arguments: [dailyDate])

@@ -6,6 +6,7 @@ import HaloCore
 /// (add-notes-editor D4, D6, D9). Everything here runs inside the caller's write transaction.
 enum NoteGraph {
     static func noteKey(_ noteID: String) -> String { "note:\(noteID)" }
+    static func attachmentKey(_ id: String) -> String { "attachment:\(id)" }
     static func ghostKey(_ titleKey: String) -> String { "ghost:\(titleKey)" }
 
     /// Rewrites the note's index rows from `input` and sets `indexed_at` to the current version's time. Edges are
@@ -151,12 +152,16 @@ enum NoteGraph {
         var order: [String] = []
         var desired: [String: (destination: String, type: String, first: IndexedLink, all: [Occurrence])] = [:]
         for link in links where !link.targetKey.isEmpty {
+            let embed = link.kind == .embed
+            let cacheKey = (embed ? "embed\u{0}" : "") + link.targetKey
             let destination: String
-            if let known = resolved[link.targetKey] {
+            if let known = resolved[cacheKey] {
                 destination = known
             } else {
-                destination = try resolve(db, key: link.targetKey, text: link.targetText, at: instant)
-                resolved[link.targetKey] = destination
+                destination =
+                    try (embed ? resolveAttachment(db, key: link.targetKey, at: instant) : nil)
+                    ?? resolve(db, key: link.targetKey, text: link.targetText, at: instant)
+                resolved[cacheKey] = destination
             }
             let id = destination + "\u{0}" + link.edgeType
             let occurrence = Occurrence(link: link, taint: taint(start: link.start, end: link.end, runs: runs))
@@ -249,6 +254,28 @@ enum NoteGraph {
         let ghost = ghostKey(key)
         try ensureNode(db, key: ghost, kind: "ghost", noteID: nil, label: text, at: instant)
         return ghost
+    }
+
+    /// An embed names an attachment (D12) before a note: attachment names are unique library-wide by `TitleKey`.
+    private static func resolveAttachment(_ db: Database, key: String, at instant: String) throws -> String? {
+        guard let id = try String.fetchOne(db, sql: "SELECT id FROM attachment WHERE name_key = ?", arguments: [key])
+        else { return nil }
+        try ensureNode(db, key: attachmentKey(id), kind: "attachment", noteID: nil, label: nil, at: instant)
+        return attachmentKey(id)
+    }
+
+    /// A new attachment takes over the ghost of its name, so an embed written before the file arrived resolves.
+    static func adoptAttachment(_ db: Database, id: String, nameKey: String, at instant: String) throws {
+        let ghost = ghostKey(nameKey)
+        let embeds = try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM edge WHERE dst_key = ? AND type = 'EMBEDS')", arguments: [ghost])
+        guard embeds == true else { return }
+        let node = attachmentKey(id)
+        try ensureNode(db, key: node, kind: "attachment", noteID: nil, label: nil, at: instant)
+        try db.execute(
+            sql: "UPDATE edge SET dst_key = ? WHERE dst_key = ? AND type = 'EMBEDS'", arguments: [node, ghost])
+        try mergeLiveDuplicates(db, destination: node)
+        try deleteOrphanGhosts(db)
     }
 
     private static func ensureNode(
@@ -344,17 +371,62 @@ enum NoteGraph {
                 """,
             arguments: arguments)
         try deleteOrphanGhosts(db)
+        try deleteUnusedAttachments(db, noteID: noteID)
+    }
+
+    /// Deletes the attachment rows (of one note, or of every note) that no live `EMBEDS` edge and no remaining
+    /// evidence references (D9, D12), with their nodes. The files go after commit and the TRUNCATE checkpoint
+    /// (`LocalStore.sweepAttachmentFiles`). Returns how many rows went.
+    @discardableResult
+    static func deleteUnusedAttachments(_ db: Database, noteID: String?) throws -> Int {
+        let ids = try String.fetchAll(
+            db,
+            sql: """
+                SELECT attachment.id FROM attachment
+                WHERE (?1 IS NULL OR attachment.note_id = ?1)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM edge
+                    WHERE edge.dst_key = 'attachment:' || attachment.id
+                      AND (
+                        edge.expired_at IS NULL
+                        OR EXISTS (SELECT 1 FROM edge_evidence WHERE edge_evidence.edge_id = edge.id)
+                      )
+                  )
+                """,
+            arguments: [noteID])
+        for id in ids { try deleteAttachmentRow(db, id: id) }
+        return ids.count
+    }
+
+    /// The attachment row and its node. Edges still pointing at it become ghosts of their link text.
+    static func deleteAttachmentRow(_ db: Database, id: String) throws {
+        try orphan(db, node: attachmentKey(id))
+        try db.execute(sql: "DELETE FROM attachment WHERE id = ?", arguments: [id])
     }
 
     /// Removes the note's outgoing edges, points incoming edges at ghosts built from their stored link text, and
-    /// drops the note's aliases, properties, tag memberships and node, pruning what no note uses any more. Runs
-    /// before the note row is deleted.
+    /// drops the note's aliases, properties, tag memberships, attachments and node, pruning what no note uses any
+    /// more. Runs before the note row is deleted.
     static func purge(_ db: Database, noteID: String) throws {
         let node = noteKey(noteID)
         try db.execute(
             sql: "DELETE FROM edge_evidence WHERE edge_id IN (SELECT id FROM edge WHERE src_key = ?)",
             arguments: [node])
         try db.execute(sql: "DELETE FROM edge WHERE src_key = ?", arguments: [node])
+        for id in try String.fetchAll(db, sql: "SELECT id FROM attachment WHERE note_id = ?", arguments: [noteID]) {
+            try deleteAttachmentRow(db, id: id)
+        }
+        try orphan(db, node: node)
+        try db.execute(sql: "DELETE FROM note_alias WHERE note_id = ?", arguments: [noteID])
+        try db.execute(sql: "DELETE FROM note_property WHERE note_id = ?", arguments: [noteID])
+        try pruneProperties(db)
+        // The note's memberships go first; its row's delete would cascade them only after this handler.
+        try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ?", arguments: [noteID])
+        try pruneTags(db)
+    }
+
+    /// Points every edge into `node` at a ghost built from the edge's stored link text, then deletes the node.
+    private static func orphan(_ db: Database, node: String) throws {
         let incoming = try Row.fetchAll(
             db, sql: "SELECT id, dst_text, dst_text_key, recorded_at FROM edge WHERE dst_key = ?", arguments: [node])
         for row in incoming {
@@ -368,12 +440,6 @@ enum NoteGraph {
         }
         try db.execute(sql: "DELETE FROM graph_node WHERE key = ?", arguments: [node])
         try deleteOrphanGhosts(db)
-        try db.execute(sql: "DELETE FROM note_alias WHERE note_id = ?", arguments: [noteID])
-        try db.execute(sql: "DELETE FROM note_property WHERE note_id = ?", arguments: [noteID])
-        try pruneProperties(db)
-        // The note's memberships go first; its row's delete would cascade them only after this handler.
-        try db.execute(sql: "DELETE FROM note_tag WHERE note_id = ?", arguments: [noteID])
-        try pruneTags(db)
     }
 
     // MARK: Reads

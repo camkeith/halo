@@ -21,6 +21,10 @@ public enum StoreError: Error, Equatable, Sendable {
     case conflict
     /// A note not in Trash is already the daily note for that date.
     case dailyNoteExists
+    /// Notes keep images (PNG, JPEG, HEIC, GIF, WebP, TIFF) and PDFs only.
+    case attachmentType
+    /// An attachment is over the 100 MB limit.
+    case attachmentTooLarge
 
     var reason: String {
         switch self {
@@ -42,6 +46,8 @@ public enum StoreError: Error, Equatable, Sendable {
         case .titleTaken: "titleTaken"
         case .conflict: "conflict"
         case .dailyNoteExists: "dailyNoteExists"
+        case .attachmentType: "attachmentType"
+        case .attachmentTooLarge: "attachmentTooLarge"
         }
     }
 }

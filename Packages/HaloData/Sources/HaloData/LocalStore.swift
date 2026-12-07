@@ -280,6 +280,7 @@ public actor LocalStore {
         try await exclusive {
             try await self.purgeNoteNow(id: id)
             try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
         }
     }
 
@@ -315,11 +316,12 @@ public actor LocalStore {
                 try await self.purgeNoteNow(id: id)
             }
             try await self.requireFullTruncate()
+            try await self.sweepAttachmentFiles()
         }
     }
 
     /// Drops every non-current version. The current body stays. A change set that pointed at a removed version
-    /// becomes a tombstone, so Undo skips it.
+    /// becomes a tombstone, so Undo skips it. Attachments that only the removed versions embedded are deleted.
     public func removeNoteHistory(id: String) async throws {
         try await exclusive {
             try await self.removeNoteHistoryNow(id: id)
@@ -517,11 +519,14 @@ public actor LocalStore {
         }
     }
 
-    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes.
+    /// Applies the history horizon, then the storage cap. A nil cap is 2147483648 bytes. Attachments that only the
+    /// thinned versions embedded are deleted.
     @discardableResult
     public func thinHistory(at instant: Date, capBytes: Int? = nil) async throws -> StorageReport {
         try await exclusive {
-            try await self.thinNow(at: instant, capBytes: capBytes)
+            let report = try await self.thinNow(at: instant, capBytes: capBytes)
+            try await self.sweepAttachmentFiles()
+            return report
         }
     }
 
@@ -833,6 +838,7 @@ public actor LocalStore {
             try ChangeJournal.removeHistory(db, noteID: id, handlers: handlers)
         }
         try await requireFullTruncate()
+        try await sweepAttachmentFiles()
     }
 
     func deleteDictationNow(id: String) async throws {
@@ -1193,6 +1199,7 @@ public actor LocalStore {
         for path in paths {
             try removeRelative(path)
         }
+        try await sweepAttachmentFiles()
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
 
@@ -1256,6 +1263,7 @@ public actor LocalStore {
         // can still hold a wrapped file key in a freed page or the WAL.
         try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
+        try await sweepAttachmentFiles()
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         }
@@ -1521,7 +1529,7 @@ public actor LocalStore {
     private func createDirectories() throws {
         let previous = umask(0o077)
         defer { _ = umask(previous) }
-        for url in [root, audioURL, stagingURL, exportsURL] {
+        for url in [root, audioURL, stagingURL, exportsURL, attachmentsURL] {
             var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
             if url != root, url != exportsURL, Self.canApplyClassAOnDirectory {
                 attributes[.protectionKey] = FileProtectionType.complete
@@ -1536,6 +1544,8 @@ public actor LocalStore {
         try protect(audioURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(stagingURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: true)
         try protect(exportsURL, complete: false, excludeBackup: true)
+        // Attachments are backed up (add-notes-editor D12): Class A only, never excluded.
+        try protect(attachmentsURL, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
     }
 
     /// True when this process can set `NSURLFileProtectionComplete` on a file and read it back.
@@ -1614,7 +1624,7 @@ public actor LocalStore {
         return url
     }
 
-    private func writePrivate(_ data: Data, to url: URL) throws {
+    func writePrivate(_ data: Data, to url: URL) throws {
         let previous = umask(0o077)
         defer { _ = umask(previous) }
         do {
