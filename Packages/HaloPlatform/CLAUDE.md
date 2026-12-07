@@ -32,6 +32,8 @@ macOS integration for `Halo.app`: the permission regimes, control scope detectio
 
 UI consumers render `DictationState`. `DictationOutcome` records how a session ended, including a `DictationFailure` when it failed. Subscribe to `DictationController.signals()` for `DictationSignal` events. Every keyDown has exactly one settled event for its session ID, including cancellation and discard. DictationGuard opens its protection interval at keyDown and closes it at settled. The controller's Announcer owns VoiceOver announcements. The bar and notch render state without announcing a second time.
 
+Dictation history (add-dictation-history D3): `DictationController.Dependencies.history` is a `DictationHistorySink` of synchronous `@MainActor @Sendable` closures (`.none` does nothing): `willCapture` (top of `startCapture()`, before `capture.start()`, so playback stops before the microphone starts), `began`, `audio`, `transcribed`, `settled`, `untranscribed` and `discarded`. Every `began` gets exactly one terminal: `transcribed` then `settled`, or `untranscribed` (a failure after at least one journaled chunk), or `discarded` (early Esc, empty words, or a failure with no audio), including the late-Esc, holding and focus-change paths. The capture tee in `beginSession` hands each chunk to `audio` as it arrives, before `forward` waits for `transcriber.begin`, so the journal runs from the first chunk. No closure awaits or touches disk; the App queues the events. `DictationHistoryText` carries the `Transcript` plus `cleanedText`, `cleanupModel` and `cleanupMilliseconds`, nil until `add-dictation-cleanup`. `DictationController.replaceLastTranscript(id:text:)` swaps `LastTranscript.text` when that session is still the last one (Undo AI Edit, Restore). `DictationHistorySettings` (`@MainActor @Observable` over `UserDefaults`): `history.keep` (`oneDay`, `sevenDays`, `thirtyDays` default, `forever`, `off`), `history.audio` (`untilTranscribed`, `oneDay`, `sevenDays`, `thirtyDays`, `sameAsDictations` default; `audioChoices` lists only those shorter than the keep window, and a shorter keep window resets a longer audio choice to Same as dictations), `history.showFineness` (default true), `effectiveAudioSeconds` (`min(audio, keep)`) and `reset()`.
+
 The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`, `insertionTiming`, `processingEstimate`, `warming`, `hideState`, `captureDot` and outcomes. Meeting-pause events remain F1. Tests inject ShortcutLookup because the real KeyboardShortcuts names use UserDefaults.standard.
 
 | Public API | Source under `Sources/HaloPlatform` |
@@ -43,6 +45,8 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `DictationMode`, `InsertionVerification`, `CopyReason`, `HoldReason`, `DictationFailure`, `DictationState`, `DictationOutcome`, `DictationSignal` | `Dictation/DictationState.swift` |
 | `DictationTranscriber` | `Dictation/DictationTranscriber.swift` |
 | `LastTranscript` | `Dictation/LastTranscript.swift` |
+| `DictationHistorySink`, `DictationHistoryStart`, `DictationHistoryText` | `History/DictationHistorySink.swift` |
+| `DictationKeep`, `DictationAudioKeep`, `DictationHistorySettings` | `History/DictationHistorySettings.swift` |
 | `SessionHotkey`, `CarbonSessionHotkeys` | `Hotkeys/CarbonSessionHotkeys.swift` |
 | `SessionNumber`, `DictationKeyBehavior`, `MachineInput`, `MachineEffect`, `MachineSignal`, `ActiveSession`, `MachineSnapshot`, `DictationMachine` | `Hotkeys/DictationMachine.swift` |
 | `ShortcutAction`, `MenuKeyEquivalent`, `ShortcutLookup`, `DictationShortcuts`, `LiveShortcuts`, `ShortcutRecorder` | `Hotkeys/DictationShortcuts.swift` |
@@ -70,7 +74,7 @@ Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshott
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing).
 
-Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`, `CaptureMeterTests`, `MeterLinkWakeTests`, `AXReaderPolicyTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
+Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `ControlPermissionTests`, `SystemSettingsPaneTests`, `HealthReportTests`, `InputDeviceTests`, `MicrophoneCaptureTests`, `MicrophoneCheckTests`, `AlwaysOnSettingsTests`, `CaptureMeterTests`, `MeterLinkWakeTests`, `AXReaderPolicyTests`, `DictationHistorySinkTests` (one terminal event per session on every path, the capture tee), `DictationHistorySettingsTests` and `LastTranscriptTests`. They use fake probes, synthetic buffers, temporary `UserDefaults` suites and fixed instants; none requests a permission, opens System Settings or starts the microphone.
 
 ## Rules
 
