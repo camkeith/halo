@@ -42,7 +42,9 @@ final class NoteLayoutFragment: NSTextLayoutFragment {
         let margin = CGRect(
             x: -frame.minX - Self.ruleOffset - Self.ruleWidth, y: 0,
             width: containerWidth + Self.ruleOffset + Self.ruleWidth + 2, height: frame.height)
-        return super.renderingSurfaceBounds.union(margin)
+        var bounds = super.renderingSurfaceBounds.union(margin)
+        if let text = paragraphText, let rect = blockFillRect(text, at: .zero) { bounds = bounds.union(rect) }
+        return bounds
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
@@ -56,12 +58,30 @@ final class NoteLayoutFragment: NSTextLayoutFragment {
         super.draw(at: point, in: context)
     }
 
-    private func drawBlockFill(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+    /// The block fill's rectangle in drawing coordinates. In source mode it is the whole
+    /// fragment. In the Reading view (`.haloBlockPadding`) a rounded edge sits `padding` outside
+    /// the text lines, inside the paragraph spacing, so the fill never covers the gap to the
+    /// next block, and a square edge runs to the fragment's edge to meet the next paragraph.
+    private func blockFillRect(_ text: NSAttributedString, at point: CGPoint) -> CGRect? {
         guard let raw = text.attribute(.haloBlockDecoration, at: 0, effectiveRange: nil) as? String,
             let decoration = NoteBlockDecoration(rawValue: raw)
-        else { return }
+        else { return nil }
         let frame = layoutFragmentFrame
-        let rect = CGRect(x: point.x - frame.minX, y: point.y, width: containerWidth, height: frame.height)
+        var top: CGFloat = 0
+        var bottom = frame.height
+        if let padding = text.attribute(.haloBlockPadding, at: 0, effectiveRange: nil) as? CGFloat,
+            let first = textLineFragments.first, let last = textLineFragments.last
+        {
+            if decoration.roundsTop { top = first.typographicBounds.minY - padding }
+            if decoration.roundsBottom { bottom = last.typographicBounds.maxY + padding }
+        }
+        return CGRect(x: point.x - frame.minX, y: point.y + top, width: containerWidth, height: bottom - top)
+    }
+
+    private func drawBlockFill(_ text: NSAttributedString, at point: CGPoint, in context: CGContext) {
+        guard let raw = text.attribute(.haloBlockDecoration, at: 0, effectiveRange: nil) as? String,
+            let decoration = NoteBlockDecoration(rawValue: raw), let rect = blockFillRect(text, at: point)
+        else { return }
         let radius = HaloTokens.Radius.lg
         var corners: CACornerMask = []
         if decoration.roundsTop { corners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }

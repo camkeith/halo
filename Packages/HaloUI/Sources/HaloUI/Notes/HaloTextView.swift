@@ -51,6 +51,12 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
         }
     }
 
+    /// The Reading view's renderer; nil in source mode.
+    public var readingRenderer: ReadingRenderer?
+    /// Receives a click on a `.link` (the Reading view). A link never falls through to
+    /// AppKit, which would open it with `NSWorkspace` (design D12).
+    public var linkHandler: (@MainActor (Any) -> Void)?
+
     private var contentStorage: NSTextContentStorage?
     private let layoutDelegate = NoteLayoutDelegate()
     private var pendingEdit: (range: NSRange, newLength: Int)?
@@ -343,6 +349,13 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
 
     @objc private func readingStyleDidChange(_ notification: Notification) {
         sourceStyler?.styleAll()
+        readingRenderer?.restyle()
+    }
+
+    // MARK: Links (design D5, D12)
+
+    public override func clicked(onLink link: Any, at charIndex: Int) {
+        linkHandler?(link)
     }
 
     // MARK: Editing hooks
