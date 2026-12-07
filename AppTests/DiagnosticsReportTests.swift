@@ -83,6 +83,13 @@ import Testing
         )
     }
 
+    /// The attention snapshot shows Secure Input on with its holder, so the review reads it (add-dictation D17).
+    @Test func attentionFixtureShowsTheSecureInputHolder() {
+        let row = Self.row("secureInput", OnboardingFixtures.diagnosticsAttention)
+        #expect(row?.words == "On")
+        #expect(row?.consequence?.hasPrefix("1Password has secure input on.") == true)
+    }
+
     @Test func secureInputWithAnUnknownHolder() {
         var inputs = Self.inputs
         inputs.report.secureInput = true
