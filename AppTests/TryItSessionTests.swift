@@ -59,6 +59,20 @@ import Testing
         #expect(harness.session.fastest == 0.05)
     }
 
+    /// The release finishes the recording through its instant, so the chunk the capture still held when the
+    /// recording stopped reaches the speech service (add-capture-hub D7, task 7.3).
+    @Test func releaseKeepsTheChunkTheCaptureStillHeld() async {
+        let harness = Harness()
+        harness.capture.heldChunk = [Float](repeating: 0, count: MicrophoneCapture.chunkSize)
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.appended == 10 })
+        let release = mach_absolute_time()
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect((harness.capture.finishedThrough ?? 0) >= release)
+        #expect(harness.speech.appended == 11)
+    }
+
     @Test func shortKeyHoldIsNotSent() async {
         let harness = Harness()
         harness.session.keyDown()

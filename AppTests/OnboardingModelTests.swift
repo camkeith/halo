@@ -115,9 +115,14 @@ import Testing
         /// The host time the last `finishRecording(through:)` was given, nil until one is called.
         var finishedThrough: UInt64?
 
-        /// Records the instant, then ends the stream exactly as `endRecording()` does.
+        /// A chunk the capture still holds at release: `finishRecording(through:)` delivers it, `endRecording()`
+        /// does not.
+        var heldChunk: [Float]?
+
+        /// Records the instant, delivers a held chunk, then ends the stream exactly as `endRecording()` does.
         func finishRecording(through hostTime: UInt64) async {
             finishedThrough = hostTime
+            if let heldChunk { recording?.yield(heldChunk) }
             endRecording()
         }
     }

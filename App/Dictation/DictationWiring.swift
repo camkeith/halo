@@ -13,8 +13,13 @@ import Observation
 /// removed when it is not, so the tap never asks macOS for a permission the user has not given), recreates the tap
 /// after wake and when the user session becomes active, ends a session when the Mac sleeps, and prepares capture
 /// again on wake, the Microphone grant, a microphone setting change, a device change and a lid change.
+///
+/// Dictation records through the `.dictation` client of the app's one `CaptureHub` (add-capture-hub D1, D11); the
+/// hub sleeps after the controller ends its session and wakes before the controller prepares again (D9).
 final class DictationWiring {
     let controller: DictationController
+    /// The app's one microphone input, shared with onboarding and the Settings meter (add-capture-hub D1).
+    let hub: CaptureHub
     let settings: DictationSettings
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
@@ -39,8 +44,9 @@ final class DictationWiring {
             mElement: kAudioObjectPropertyElementMain),
     ]
 
-    init(monitor: HealthMonitor, speech: SpeechServiceClient) {
+    init(monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub) {
         self.monitor = monitor
+        self.hub = hub
         let tap = KeyEventTap()
         self.tap = tap
         // The Globe key's action from the health report, so a key event never reads preferences.
@@ -60,7 +66,7 @@ final class DictationWiring {
                 hotkeys: { CarbonSessionHotkeys(onPress: $0) },
                 shortcuts: shortcuts.lookup,
                 settings: settings,
-                capture: MicrophoneCapture(),
+                capture: Self.capture(hub),
                 microphoneAccess: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
                 inputs: { InputEnvironment.current() },
                 transcriber: .live(speech),
@@ -78,9 +84,11 @@ final class DictationWiring {
         shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
+            wiring.hub.systemWillSleep()
         }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { wiring in
             wiring.tap.recreate(reason: .wake)
+            wiring.hub.systemDidWake()
             wiring.controller.prepareCapture()
         }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
@@ -122,6 +130,18 @@ final class DictationWiring {
 
     /// Halo's inactive time in total since the listener started, in seconds.
     var inactiveSeconds: TimeInterval { inactive.seconds(at: Date()) }
+
+    /// The hub's `.dictation` client; in Debug, `-HaloLegacyCapture YES` passes the legacy capture instead, the
+    /// paired baseline (add-capture-hub D11).
+    private static func capture(_ hub: CaptureHub) -> any MicrophoneCapturing {
+        #if DEBUG
+            if UserDefaults.standard.bool(forKey: "HaloLegacyCapture") {
+                HaloLog.app.notice("capture path=legacy")
+                return MicrophoneCapture()
+            }
+        #endif
+        return hub.client(role: .dictation)
+    }
 
     /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
     static func typingAllowed(_ app: FrontmostApp) -> Bool {
