@@ -1,0 +1,5 @@
+module CLlama {
+    header "llama.h"
+    header "ggml-cpu.h"
+    export *
+}

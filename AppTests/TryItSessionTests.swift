@@ -3,6 +3,7 @@ import HaloCore
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -24,17 +25,23 @@ import Testing
         var captureRunning = true
         let suiteName = "TryItSessionTests.\(UUID().uuidString)"
         let settings: DictationSettings
+        let cleanupSettings: CleanupSettings
         private(set) var session: TryItSession!
 
-        init(language: DictationLanguage = .en) {
+        /// `cleaner` defaults to one that answers `modelNotReady`, so cleanup takes the rules.
+        init(language: DictationLanguage = .en, cleaner: DictationCleaner = .passThrough) {
             speech = FakeSpeech(clock: clock)
-            settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+            let defaults = UserDefaults(suiteName: suiteName)!
+            settings = DictationSettings(defaults: defaults, globe: { .doNothing })
             settings.language = language
+            cleanupSettings = CleanupSettings(defaults: defaults)
             let capture = capture
             session = TryItSession(
                 capture: { [unowned self] in captureRunning ? capture : nil }, transcriber: speech.transcriber,
                 conditions: { [unowned self] in conditions },
-                settings: settings, clock: clock)
+                settings: settings,
+                cleanup: TryItCleanup(settings: cleanupSettings, cleaner: cleaner, lowPower: { false }),
+                clock: clock)
         }
 
         deinit {
@@ -57,6 +64,94 @@ import Testing
         #expect(await eventually { harness.session.phase == expected })
         #expect(harness.speech.finished == 1)
         #expect(harness.session.fastest == 0.05)
+    }
+
+    /// One hands-free test with the fake speech service answering `text`.
+    private func result(_ harness: Harness, text: String) async -> TryPhase {
+        harness.speech.transcript.text = text
+        harness.session.toggle()
+        _ = await eventually { harness.speech.appended == 10 }
+        harness.session.toggle()
+        _ = await eventually { if case .result = harness.session.phase { true } else { false } }
+        return harness.session.phase
+    }
+
+    /// A transcript with fillers goes through the cleaner; the cleaned text shows with the S1-mini hallmark
+    /// (add-dictation-cleanup D15).
+    @Test func modelCleanupShowsTheCleanedTextAndNamesS1Mini() async {
+        let requests = Mutex<[String]>([])
+        let cleaner = DictationCleaner { request in
+            requests.withLock { $0.append(request.text) }
+            return CleanupModelReply(text: "Hello from Halo.", failure: nil, modelMilliseconds: 80)
+        }
+        let harness = Harness(cleaner: cleaner)
+        let phase = await result(harness, text: "um hello from halo")
+        #expect(
+            phase
+                == .result(
+                    text: "Hello from Halo.", hallmark: "on this Mac · Parakeet Ultra · S1-mini · 0.05 s",
+                    caption: nil, spoken: "um hello from halo"))
+        #expect(requests.withLock { $0 } == ["hello from halo"])
+    }
+
+    /// A rules outcome (the model not ready) still removes the fillers but keeps the current hallmark. With no caret
+    /// context the casing pass leaves the words as the rules give them (D11).
+    @Test func rulesCleanupKeepsTheCurrentHallmark() async {
+        let harness = Harness()
+        let phase = await result(harness, text: "um hello from halo")
+        #expect(
+            phase
+                == .result(
+                    text: "hello from halo", hallmark: "on this Mac · Parakeet Ultra · 0.05 s", caption: nil,
+                    spoken: "um hello from halo"))
+    }
+
+    /// With cleanup off the words show as spoken, under the current hallmark.
+    @Test func cleanupOffShowsTheWordsAsSpoken() async {
+        let harness = Harness()
+        harness.cleanupSettings.enabled = false
+        let phase = await result(harness, text: "um hello from halo")
+        #expect(
+            phase
+                == .result(text: "um hello from halo", hallmark: "on this Mac · Parakeet Ultra · 0.05 s", caption: nil))
+    }
+
+    /// A filler-only dictation cleans to nothing, which reads as silence.
+    @Test func fillerOnlyReadsAsSilence() async {
+        let harness = Harness()
+        harness.speech.transcript.text = "um uh"
+        harness.session.toggle()
+        _ = await eventually { harness.speech.appended == 10 }
+        harness.session.toggle()
+        #expect(await eventually { harness.session.phase == .message(TryPhase.silenceMessage) })
+    }
+
+    /// The release finishes the recording through its instant, so the chunk the capture still held when the
+    /// recording stopped reaches the speech service (add-capture-hub D7, task 7.3).
+    @Test func releaseKeepsTheChunkTheCaptureStillHeld() async {
+        let harness = Harness()
+        harness.capture.heldChunk = [Float](repeating: 0, count: MicrophoneCapture.chunkSize)
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.appended == 10 })
+        let release = mach_absolute_time()
+        harness.session.toggle()
+        #expect(await eventually { harness.speech.finished == 1 })
+        #expect((harness.capture.finishedThrough ?? 0) >= release)
+        #expect(harness.speech.appended == 11)
+    }
+
+    /// Each press starts the capture before it records, so a hub client places the recording at the press and
+    /// never at the step's earlier start or an earlier attempt (add-capture-hub D6, no pre-roll).
+    @Test func eachPressStartsTheCaptureBeforeItRecords() async {
+        let harness = Harness()
+        harness.session.toggle()
+        #expect(harness.capture.startAttempts == 1)
+        #expect(harness.capture.recordings == 1)
+        harness.session.toggle()
+        #expect(await eventually { if case .result = harness.session.phase { true } else { false } })
+        harness.session.toggle()
+        #expect(harness.capture.startAttempts == 2)
+        #expect(harness.capture.recordings == 2)
     }
 
     @Test func shortKeyHoldIsNotSent() async {

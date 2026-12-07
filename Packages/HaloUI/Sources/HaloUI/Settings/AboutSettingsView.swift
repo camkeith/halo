@@ -34,6 +34,7 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "jinja", name: "swift-jinja", detail: "Apache License 2.0."),
         Credit(id: "collections", name: "swift-collections", detail: "Apache License 2.0."),
         Credit(id: "yyjson", name: "yyjson", detail: "MIT license."),
+        Credit(id: "llama", name: "llama.cpp and ggml", detail: "MIT license. Included with Halo."),
     ]
 
     public init(version: String, build: String, models: [Credit]) {

@@ -1,0 +1,591 @@
+import Foundation
+
+/// A route pushed onto the detail column's navigation stack (design.md D3).
+public enum LibraryRoute: Hashable, Sendable {
+    case item(ItemKind, String)
+}
+
+/// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another
+/// owner's types; the App answers with an `AnyView` or nil.
+public enum LibraryItemRef: Hashable, Sendable {
+    case item(ItemKind, String)
+    case section(LibrarySection)
+}
+
+/// A sidebar row: a section, one folder, or one tag path.
+public enum LibraryDestination: Hashable, Sendable {
+    case section(LibrarySection)
+    case folder(String)
+    case tag(String)
+
+    /// The section whose modes, kinds and copy apply.
+    public var section: LibrarySection {
+        switch self {
+        case .section(let section): section
+        case .folder: .folders
+        case .tag: .tags
+        }
+    }
+}
+
+/// The sidebar footer (D2): the installed dictation model, or the way to get one. Both open Settings › Models.
+public struct LibraryFooter: Equatable, Sendable {
+    /// The installed speech model's display name, or nil when none is installed.
+    public var modelName: String?
+
+    public init(modelName: String? = nil) {
+        self.modelName = modelName
+    }
+
+    public var title: String { modelName ?? "Get a speech model" }
+
+    /// "On this Mac" under an installed model; nothing under the download line.
+    public var subtitle: String? { modelName == nil ? nil : "On this Mac" }
+
+    public var accessibilityLabel: String {
+        modelName.map { "\($0), on this Mac. Opens Models settings." }
+            ?? "Get a speech model. Opens Models settings."
+    }
+}
+
+/// Home's header above its Timeline: the dictation key and this week's dictations and time spoken.
+public struct HomeHeader: Equatable, Sendable {
+    public static let instruction = "Hold to dictate in any app"
+    public static let weekTitle = "This week"
+
+    /// The configured dictation key ("Fn").
+    public let keyName: String
+    /// "7 dictations · 1:51", the count and the total length spoken this week.
+    public let week: String
+    public let accessibilityLabel: String
+
+    /// This calendar week's dictations among `dictations`, counted against `now`.
+    public init(keyName: String, dictations: [LibraryItem], calendar: Calendar, now: Date) {
+        self.keyName = keyName
+        let week = calendar.dateInterval(of: .weekOfYear, for: now)
+        let thisWeek = dictations.filter { item in
+            week.map { $0.start <= item.createdAt && item.createdAt < $0.end } ?? false
+        }
+        let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
+        let count = ItemKind.dictation.count(thisWeek.count)
+        self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        accessibilityLabel =
+            "Hold \(keyName) to dictate in any app. This week: \(count), "
+            + DictationsViewState.spokenDuration(milliseconds) + " spoken."
+    }
+}
+
+/// A trashed note as the Trash view lists it (mirrors `HaloData.TrashRow`).
+public struct LibraryTrashItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var trashedAt: Date
+    public var eraseAt: Date
+
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date) {
+        self.id = id
+        self.title = title
+        self.trashedAt = trashedAt
+        self.eraseAt = eraseAt
+    }
+}
+
+/// An organization sheet on the main window (D6). Built here and reachable only with Notes.
+public enum LibrarySheet: Hashable, Sendable, Identifiable {
+    case moveToFolder(noteIDs: [String])
+    case tags(noteIDs: [String])
+    case newFolder(parentID: String?)
+    case renameFolder(id: String)
+    case renameTag(id: String)
+
+    public var id: Self { self }
+}
+
+/// A confirmation on the main window (D6, D13), or what an Undo could not do (D12).
+public enum LibraryAlert: Hashable, Sendable, Identifiable {
+    case deleteFolder(id: String)
+    case deleteTag(id: String)
+    case deleteNow(id: String)
+    case emptyTrash
+    /// The store's reason the change can no longer be undone ("This change is too old to undo.").
+    case undoUnavailable(String)
+    /// Undo kept a field that changed after the change.
+    case undoKeptLaterChange
+    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
+    /// sentence says why.
+    case changeNotMade(String)
+
+    public var id: Self { self }
+
+    /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
+    public var isNotice: Bool {
+        switch self {
+        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
+        case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
+        }
+    }
+}
+
+/// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
+/// Trash are, and say they cannot be undone.
+public struct LibraryAlertCopy: Equatable, Sendable {
+    public let title: String
+    public let message: String?
+    public let confirm: String
+    public let isDestructive: Bool
+}
+
+/// A command the window cannot carry out itself; the App does.
+public enum LibraryAppCommand: Equatable, Sendable {
+    case openSettings
+    case diagnostics
+    case copyLastTranscript
+}
+
+/// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
+/// views change navigation, selection and the Lens through the binding and ask for store work through
+/// `LibraryActions`. Snapshots and tests build it directly with fixture data.
+public struct LibraryWindowState: Equatable, Sendable {
+    public var registry: LibrarySectionRegistry
+    public var snapshot: LibrarySnapshot
+    public var trash: [LibraryTrashItem]
+    public var load: LibraryLoadState
+    public var destination: LibraryDestination
+    /// The last mode per section; a missing entry is the section's default (D4).
+    public var modes: [LibrarySection: LibraryViewMode]
+    public var lens: Lens
+    public var kinds: KindSelection
+    public var path: [LibraryRoute]
+    /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
+    public var selection: Set<String>
+    public var listSort: ListSort
+    public var calendarPeriod: CalendarGrid.Period
+    /// Results for `lens.query`, or nil before the first answer for the current query.
+    public var search: SearchResultsState?
+    /// The operators the empty, focused search field lists (from `SearchQuery`, per visible kinds).
+    public var searchHints: [String]
+    /// Incremented to ask the toolbar search field for focus (Command-Shift-F, K9).
+    public var focusSearchRequest: Int
+    /// The open palette or switcher.
+    public var overlay: CommandOverlayState.Mode?
+    public var footer: LibraryFooter
+    /// The configured dictation key, as the status menu names it.
+    public var dictationKeyName: String
+    /// Dictation text by id (cleaned, else raw) for the read-only item view.
+    public var texts: [String: String]
+    /// Row ids whose time glyph shows the copied checkmark right now.
+    public var copied: Set<String>
+    public var hasLastTranscript: Bool
+    public var copyLastTranscriptHint: String?
+    public var sheet: LibrarySheet?
+    public var alert: LibraryAlert?
+    public var calendar: Calendar
+    /// A fixed instant for fixtures and tests; nil is the clock.
+    public var fixedNow: Date?
+    /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
+    public var skeletonDelay: TimeInterval
+    /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
+    /// them, and the owner's root is the Timeline, inside the Lens range; List draws the library's table.
+    public var ownedSections: Set<LibrarySection>
+    /// The creation instants of the rows each owner's root lists, as the owner reports them, so the toolbar count
+    /// is the count of rows shown (an owner can list fewer items than the library, for example while history is
+    /// off).
+    public var ownerRowDates: [LibrarySection: [Date]]
+    /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
+    public var showFineness: Bool
+
+    public init(
+        registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
+        trash: [LibraryTrashItem] = [], load: LibraryLoadState = .ready,
+        destination: LibraryDestination = .section(.home), modes: [LibrarySection: LibraryViewMode] = [:],
+        lens: Lens = .allTime, kinds: KindSelection = KindSelection(), path: [LibraryRoute] = [],
+        selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
+        search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
+        overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
+        dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
+        hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
+        alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
+        skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],
+        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true
+    ) {
+        self.registry = registry
+        self.snapshot = snapshot
+        self.trash = trash
+        self.load = load
+        self.destination = destination
+        self.modes = modes
+        self.lens = lens
+        self.kinds = kinds
+        self.path = path
+        self.selection = selection
+        self.listSort = listSort
+        self.calendarPeriod = calendarPeriod
+        self.search = search
+        self.searchHints = searchHints
+        self.focusSearchRequest = focusSearchRequest
+        self.overlay = overlay
+        self.footer = footer
+        self.dictationKeyName = dictationKeyName
+        self.texts = texts
+        self.copied = copied
+        self.hasLastTranscript = hasLastTranscript
+        self.copyLastTranscriptHint = copyLastTranscriptHint
+        self.sheet = sheet
+        self.alert = alert
+        self.calendar = calendar
+        self.fixedNow = fixedNow
+        self.skeletonDelay = skeletonDelay
+        self.ownedSections = ownedSections
+        self.ownerRowDates = ownerRowDates
+        self.showFineness = showFineness
+    }
+
+    public var now: Date { fixedNow ?? Date() }
+
+    public var section: LibrarySection { destination.section }
+
+    // MARK: Modes
+
+    /// The modes the current destination offers (DESIGN.md: Dictations has Timeline and List, as Notes does). An
+    /// owned section's Timeline is the owner's root (D3, D18).
+    public var availableModes: [LibraryViewMode] {
+        LibraryViewMode.modes(for: section)
+    }
+
+    public func mode(for section: LibrarySection) -> LibraryViewMode {
+        guard let mode = modes[section], LibraryViewMode.modes(for: section).contains(mode) else {
+            return LibraryViewMode.defaultMode(for: section)
+        }
+        return mode
+    }
+
+    public var mode: LibraryViewMode { mode(for: section) }
+
+    /// Sets the current section's mode when it applies there (a View menu item for another mode is disabled).
+    public mutating func setMode(_ mode: LibraryViewMode) {
+        guard availableModes.contains(mode) else { return }
+        modes[section] = mode
+    }
+
+    // MARK: Navigation
+
+    /// A sidebar choice: the stack returns to its root, the selection clears and an open overlay closes.
+    public mutating func select(_ destination: LibraryDestination) {
+        guard destination != self.destination else {
+            path = []
+            return
+        }
+        self.destination = destination
+        path = []
+        selection = []
+        overlay = nil
+    }
+
+    public var canGoBack: Bool { !path.isEmpty }
+
+    /// View › Back: pops one route. The collection keeps its selection.
+    public mutating func back() {
+        guard !path.isEmpty else { return }
+        path.removeLast()
+    }
+
+    /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
+    /// anywhere else (Home, search, the palette and the switcher), so Back returns to that section (D18).
+    public mutating func open(_ route: LibraryRoute) {
+        if case .item(let kind, _) = route, ownedSections.contains(kind.section),
+            destination != .section(kind.section)
+        {
+            select(.section(kind.section))
+        }
+        path.append(route)
+    }
+
+    // MARK: What the collection shows
+
+    /// The current destination's items as a view state: a folder lists its own notes, a tag its notes and those
+    /// of descendants (through the Lens).
+    public var viewState: LibraryViewState {
+        var scoped = snapshot
+        if case .folder(let id) = destination {
+            scoped.notes = snapshot.notes.filter { $0.folderID == id }
+        }
+        return LibraryViewState(section: section, snapshot: scoped, registry: registry, showFineness: showFineness)
+    }
+
+    /// The window's Lens plus the destination's own tag.
+    public var effectiveLens: Lens {
+        var lens = lens
+        if case .tag(let path) = destination { lens.tagPaths.insert(path) }
+        return lens
+    }
+
+    public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
+
+    public var content: CollectionContent {
+        if case .tag = destination {
+            // A tag lists only notes carrying it, so "no items" is the tag's empty state, not a filter.
+            var bare = Lens.allTime
+            bare.tagPaths = effectiveLens.tagPaths
+            if viewState.filtered(lens: bare, kinds: currentKinds).isEmpty { return .libraryEmpty }
+        }
+        return viewState.content(lens: effectiveLens, kinds: currentKinds, calendar: calendar, now: now)
+    }
+
+    /// The library-empty copy for the destination.
+    public var emptyCopy: EmptyStateCopy {
+        switch destination {
+        case .folder(let id):
+            return .folder(named: snapshot.folders.first { $0.id == id }?.name ?? "this folder")
+        case .tag(let path):
+            return .tag(path)
+        case .section(let section):
+            return .section(section, registry: registry, keyName: dictationKeyName)
+        }
+    }
+
+    /// What the collection column draws `elapsed` seconds into a load (D20).
+    public func body(elapsed: TimeInterval) -> LibraryBody {
+        if load == .loading { return elapsed >= skeletonDelay ? .skeleton : .blank }
+        return LibraryBody.resolve(
+            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry)
+    }
+
+    public var timelineDays: [TimelineDay] {
+        viewState.timeline(lens: effectiveLens, kinds: currentKinds, calendar: calendar, now: now)
+    }
+
+    public var listRows: [ListRow] {
+        viewState.list(lens: effectiveLens, kinds: currentKinds, sort: listSort, calendar: calendar)
+    }
+
+    /// The visible period: the one that holds the Lens range start, or today for All time (D7).
+    public var calendarGrid: CalendarGrid {
+        let anchor = lens.range?.start ?? now
+        let items = viewState.filtered(lens: effectiveLens, kinds: currentKinds)
+        switch calendarPeriod {
+        case .week: return .week(containing: anchor, calendar: calendar, items: items)
+        case .month: return .month(containing: anchor, calendar: calendar, items: items)
+        }
+    }
+
+    public var trashRows: [TrashRowState] {
+        trash.sorted { $0.trashedAt > $1.trashedAt }
+            .map {
+                TrashRowState(
+                    id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
+                    calendar: calendar)
+            }
+    }
+
+    /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
+    /// narrows the rows, so the week's figures never sit over a list they do not describe.
+    public var homeHeader: HomeHeader? {
+        guard section == .home, mode == .timeline, currentKinds.contains(.dictation), !lens.showsClear else {
+            return nil
+        }
+        return HomeHeader(
+            keyName: dictationKeyName, dictations: snapshot.items(of: [.dictation]), calendar: calendar, now: now)
+    }
+
+    /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
+    /// active how many matches it found ("2 results"). Nothing while the library loads, cannot be read, or the query
+    /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
+    /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
+    public var subtitle: String {
+        guard load == .ready else { return "" }
+        if isSearching {
+            guard let search else { return "" }
+            let count = search.total.formatted(.number.locale(calendar.locale ?? .current))
+            return search.total == 1 ? "1 result" : "\(count) results"
+        }
+        let kinds = currentKinds
+        let count: Int
+        if case .section(.trash) = destination {
+            count = trash.count
+        } else if ownedSections.contains(section), mode == .timeline, let dates = ownerRowDates[section] {
+            count =
+                lens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count } ?? dates.count
+        } else {
+            count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
+        }
+        guard count > 0 else { return "" }
+        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
+        return "\(count) \(count == 1 ? "item" : "items")"
+    }
+
+    /// The toolbar title: the section, folder or tag.
+    public var title: String {
+        switch destination {
+        case .section(let section): section.title
+        case .folder(let id): snapshot.folders.first { $0.id == id }?.name ?? LibrarySection.folders.title
+        case .tag(let path): "#" + path
+        }
+    }
+
+    /// The query is searched whenever it holds more than spaces.
+    public var isSearching: Bool { !lens.query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The detail root draws the results: a query is active and the library could be read. A library that could not
+    /// open shows why, with Try Again, even while a query is typed (D20).
+    public var showsSearchResults: Bool { isSearching && load != .unavailable }
+
+    // MARK: Items and selection
+
+    /// Every item of the snapshot by route, for the item view and the overlay.
+    public func item(_ kind: ItemKind, _ id: String) -> LibraryItem? {
+        snapshot.items(of: [kind]).first { $0.id == id }
+    }
+
+    /// The selected rows as routes, in the order the current collection draws them.
+    public var orderedSelection: [LibraryRoute] {
+        visibleRowIDs.filter(selection.contains).compactMap(Self.route(rowID:))
+    }
+
+    /// Selected dictation ids in row order (Copy, D3).
+    public var selectedDictationIDs: [String] {
+        orderedSelection.compactMap { route in
+            guard case .item(.dictation, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// Selected note ids in row order (the organization actions, Notes only).
+    public var selectedNoteIDs: [String] {
+        orderedSelection.compactMap { route in
+            guard case .item(.note, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// Row ids in drawing order for the current mode, or for the results while searching.
+    public var visibleRowIDs: [String] {
+        if isSearching, let search {
+            return mode == .timeline
+                ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
+                : search.groups.flatMap { $0.rows.map(\.id) }
+        }
+        switch mode {
+        case .list: return listRows.map(\.id)
+        default: return timelineDays.flatMap { $0.rows.map(\.id) }
+        }
+    }
+
+    /// `<kind>:<id>` back to a route.
+    public static func route(rowID: String) -> LibraryRoute? {
+        guard let colon = rowID.firstIndex(of: ":"), let kind = ItemKind(rawValue: String(rowID[..<colon])) else {
+            return nil
+        }
+        return .item(kind, String(rowID[rowID.index(after: colon)...]))
+    }
+
+    public static func rowID(_ kind: ItemKind, _ id: String) -> String { "\(kind.rawValue):\(id)" }
+
+    // MARK: Calendar
+
+    /// A day number or "+N more": Timeline with the Lens range set to that day (D7).
+    public mutating func openDay(_ day: Date) {
+        guard let range = calendar.dateInterval(of: .day, for: day) else { return }
+        lens.range = range
+        setMode(.timeline)
+    }
+
+    /// Previous Period and Next Period: the Lens range follows the visible period.
+    public mutating func stepCalendar(by periods: Int) {
+        lens.range = calendarGrid.shifted(by: periods).interval
+    }
+
+    /// Today: the period that holds today.
+    public mutating func calendarToday() {
+        lens.range = calendarGrid.grid(containing: now).interval
+    }
+
+    /// Week or Month: keeps the period that holds the current anchor.
+    public mutating func setCalendarPeriod(_ period: CalendarGrid.Period) {
+        guard period != calendarPeriod else { return }
+        let anchor = lens.range?.start ?? now
+        calendarPeriod = period
+        if lens.range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
+    }
+
+    // MARK: Palette
+
+    public var paletteContext: PaletteContext {
+        PaletteContext(
+            registry: registry, section: section, mode: mode, availableModes: availableModes,
+            hasLastTranscript: hasLastTranscript,
+            copyLastTranscriptHint: copyLastTranscriptHint)
+    }
+
+    /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
+    /// its route (the view only offers it when an item view exists).
+    public mutating func run(_ target: OverlayRow.Target) -> LibraryAppCommand? {
+        overlay = nil
+        switch target {
+        case .command(let command):
+            switch command {
+            case .goTo(let section): select(.section(section))
+            case .viewAs(let mode): setMode(mode)
+            case .searchLibrary: focusSearchRequest += 1
+            case .showTrash: select(.section(.trash))
+            case .newFolder: sheet = .newFolder(parentID: nil)
+            case .previousPeriod: stepCalendar(by: -1)
+            case .nextPeriod: stepCalendar(by: 1)
+            case .today: calendarToday()
+            case .openSettings: return .openSettings
+            case .diagnostics: return .diagnostics
+            case .copyLastTranscript: return .copyLastTranscript
+            }
+        case .item(let kind, let id):
+            open(.item(kind, id))
+        case .folder(let id):
+            select(.folder(id))
+        case .tag(let path):
+            select(.tag(path))
+        case .search(let text):
+            path = []
+            lens.query = text
+        }
+        return nil
+    }
+
+    // MARK: Alerts
+
+    public func copy(for alert: LibraryAlert) -> LibraryAlertCopy {
+        switch alert {
+        case .deleteFolder(let id):
+            let folder = snapshot.folders.first { $0.id == id }
+            let parent = folder?.parentID.flatMap { parentID in snapshot.folders.first { $0.id == parentID } }
+            let destination = parent.map { "'\($0.name)'" } ?? "the top level"
+            return LibraryAlertCopy(
+                title: "Delete the folder '\(folder?.name ?? "")'?", message: "Its notes move to \(destination).",
+                confirm: "Delete", isDestructive: false)
+        case .deleteTag(let id):
+            let tag = snapshot.tags.first { $0.id == id }
+            let count = tag?.noteCount ?? 0
+            return LibraryAlertCopy(
+                title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
+                confirm: "Remove", isDestructive: false)
+        case .deleteNow(let id):
+            let title = trash.first { $0.id == id }?.title ?? ""
+            return LibraryAlertCopy(
+                title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
+                isDestructive: true)
+        case .emptyTrash:
+            return LibraryAlertCopy(
+                title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
+                confirm: "Empty Trash", isDestructive: true)
+        case .undoUnavailable(let reason):
+            return LibraryAlertCopy(
+                title: "Nothing was undone", message: reason, confirm: "OK", isDestructive: false)
+        case .undoKeptLaterChange:
+            return LibraryAlertCopy(
+                title: "Part of this change was kept",
+                message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
+                isDestructive: false)
+        case .changeNotMade(let reason):
+            return LibraryAlertCopy(
+                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
+        }
+    }
+}

@@ -77,6 +77,22 @@ struct MicrophoneCaptureTests {
         #expect(chunks.last == Array((first + second).dropFirst(MicrophoneCapture.chunkSize)))
     }
 
+    @Test func legacyFinishWaitsTheFixedTailThenEndsWithPendingSamples() async {
+        let capture = MicrophoneCapture()
+        let stream = capture.beginRecording()
+        let pending = (0..<500).map(Float.init)
+        capture.append(converted: pending)
+        let clock = ContinuousClock()
+        let started = clock.now
+        await capture.finishRecording(through: mach_absolute_time())
+        let elapsed = clock.now - started
+        var chunks: [[Float]] = []
+        for await chunk in stream { chunks.append(chunk) }
+        #expect(elapsed >= .milliseconds(100))
+        #expect(elapsed < .seconds(1))
+        #expect(chunks == [pending])
+    }
+
     @Test func validateRunsAfterPinning() throws {
         var calls: [String] = []
         let pinned = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))

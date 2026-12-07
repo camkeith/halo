@@ -1,0 +1,858 @@
+import Foundation
+
+// The Dictations section's values (add-dictation-history D10): pure inputs in, display state out. No store and no
+// HaloData import; the App maps its records into the inputs below, and fixtures build them from fixed values.
+
+/// A speech engine the user can retry with: its raw id and its display name ("Parakeet TDT v2").
+public struct DictationEngineOption: Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// Fineness as `HaloCore.Fineness` words it (D6). HaloUI does not measure; it only shows.
+public struct DictationFineness: Equatable, Sendable {
+    public let perMille: Int
+    /// "100% your words" or "96% your words, 4% cleaned up".
+    public let line: String
+    /// "96% your words", nil at 1000.
+    public let compactLine: String?
+    /// "fineness 962".
+    public let popover: String
+
+    public init(perMille: Int, line: String, compactLine: String?, popover: String) {
+        self.perMille = perMille
+        self.line = line
+        self.compactLine = compactLine
+        self.popover = popover
+    }
+}
+
+/// Where a dictation is in its life, as the list shows it.
+public enum DictationItemStatus: Equatable, Sendable {
+    case done
+    case untranscribed
+}
+
+/// How a dictation settled.
+public enum DictationItemOutcome: Equatable, Sendable {
+    case inserted, insertedUnverified, copied, held, cancelled, failed, recovered
+}
+
+/// What happened to a dictation's audio.
+public enum DictationAudio: Equatable, Sendable {
+    case available
+    /// Deleted by the audio window; the words name the window ("7 days", "24 hours").
+    case deletedAfter(String)
+    /// Deleted when the dictation was transcribed ("Until transcribed").
+    case deletedWhenTranscribed
+    /// Recovery found a damaged frame before the last one.
+    case unreadable
+}
+
+/// A transcription running or failed for one item (D9).
+public enum DictationTranscription: Equatable, Sendable {
+    case idle
+    case running
+    /// The engine's display name.
+    case failed(engine: String)
+}
+
+/// One list row's inputs, from a stored summary.
+public struct DictationRowInput: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var createdAt: Date
+    /// At most 200 characters of the shown text; empty when not transcribed.
+    public var preview: String
+    public var appName: String?
+    public var audioMilliseconds: Int?
+    public var status: DictationItemStatus
+    public var outcome: DictationItemOutcome?
+    public var recovered: Bool
+    public var fineness: DictationFineness?
+    public var canPlay: Bool
+    public var retryEngines: [DictationEngineOption]
+    /// Nil when cleaned equals raw (D7); otherwise whether the AI edit is undone.
+    public var aiEditUndone: Bool?
+    public var transcribing: Bool
+
+    public init(
+        id: String, createdAt: Date, preview: String, appName: String? = nil, audioMilliseconds: Int? = nil,
+        status: DictationItemStatus = .done, outcome: DictationItemOutcome? = .inserted, recovered: Bool = false,
+        fineness: DictationFineness? = nil, canPlay: Bool = true, retryEngines: [DictationEngineOption] = [],
+        aiEditUndone: Bool? = nil, transcribing: Bool = false
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.preview = preview
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.status = status
+        self.outcome = outcome
+        self.recovered = recovered
+        self.fineness = fineness
+        self.canPlay = canPlay
+        self.retryEngines = retryEngines
+        self.aiEditUndone = aiEditUndone
+        self.transcribing = transcribing
+    }
+}
+
+/// The selected dictation's inputs, from its full record.
+public struct DictationDetailInput: Equatable, Sendable {
+    public var id: String
+    public var createdAt: Date
+    public var rawText: String
+    public var cleanedText: String
+    public var aiEditUndone: Bool
+    public var status: DictationItemStatus
+    public var outcome: DictationItemOutcome?
+    public var recovered: Bool
+    public var appName: String?
+    public var audioMilliseconds: Int?
+    /// Display name of the language ("English").
+    public var language: String?
+    /// Display name of the engine that produced the current text.
+    public var engine: String?
+    public var decodeMilliseconds: Int?
+    /// Fineness of the shown text against the raw text.
+    public var fineness: DictationFineness?
+    public var cleanupRan: Bool
+    /// Display name of the engine behind the kept previous transcript; nil when there is none.
+    public var previousEngine: String?
+    public var audio: DictationAudio
+    public var retryEngines: [DictationEngineOption]
+    /// True when this dictation is the controller's most recent transcript (Paste Last Transcript).
+    public var isLastTranscript: Bool
+    public var isPlaying: Bool
+    /// Seconds played so far.
+    public var playbackPosition: Double
+    public var transcription: DictationTranscription
+    /// True for about a second after Copy put this text on the clipboard.
+    public var copied: Bool
+    /// True after a delete of this dictation failed.
+    public var deleteFailed: Bool
+
+    public init(
+        id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
+        status: DictationItemStatus = .done, outcome: DictationItemOutcome? = .inserted, recovered: Bool = false,
+        appName: String? = nil, audioMilliseconds: Int? = nil, language: String? = nil, engine: String? = nil,
+        decodeMilliseconds: Int? = nil, fineness: DictationFineness? = nil, cleanupRan: Bool = false,
+        previousEngine: String? = nil, audio: DictationAudio = .available,
+        retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
+        playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
+        deleteFailed: Bool = false
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.rawText = rawText
+        self.cleanedText = cleanedText ?? rawText
+        self.aiEditUndone = aiEditUndone
+        self.status = status
+        self.outcome = outcome
+        self.recovered = recovered
+        self.appName = appName
+        self.audioMilliseconds = audioMilliseconds
+        self.language = language
+        self.engine = engine
+        self.decodeMilliseconds = decodeMilliseconds
+        self.fineness = fineness
+        self.cleanupRan = cleanupRan
+        self.previousEngine = previousEngine
+        self.audio = audio
+        self.retryEngines = retryEngines
+        self.isLastTranscript = isLastTranscript
+        self.isPlaying = isPlaying
+        self.playbackPosition = playbackPosition
+        self.transcription = transcription
+        self.copied = copied
+        self.deleteFailed = deleteFailed
+    }
+
+    /// The text the user sees: the cleaned text unless the AI edit was undone (D7).
+    public var shownText: String { aiEditUndone ? rawText : cleanedText }
+}
+
+/// Whether the section can list at all.
+public enum DictationsAvailability: Equatable, Sendable {
+    case ready
+    case loading
+    /// "Keep dictations" is "Don't keep".
+    case historyOff
+    /// The encrypted library is not open (R3).
+    case libraryLocked
+}
+
+/// Formatting context: tests pass fixed values; the App passes the user's.
+public struct DictationsClock: Sendable {
+    public var now: Date
+    public var locale: Locale
+    public var timeZone: TimeZone
+    public var calendar: Calendar
+
+    public init(now: Date, locale: Locale, timeZone: TimeZone, calendar: Calendar = Calendar(identifier: .gregorian)) {
+        self.now = now
+        self.locale = locale
+        self.timeZone = timeZone
+        var calendar = calendar
+        calendar.timeZone = timeZone
+        calendar.locale = locale
+        self.calendar = calendar
+    }
+
+    public static func current(now: Date = Date()) -> DictationsClock {
+        DictationsClock(
+            now: now, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    }
+}
+
+// MARK: - Display state
+
+/// A row marker (D10). Never gold: the glyph is info or attention.
+public enum DictationMarker: Equatable, Sendable {
+    case recovered, notTranscribed, copied, notInserted, cancelled
+
+    public var title: String {
+        switch self {
+        case .recovered: "Recovered"
+        case .notTranscribed: "Not transcribed"
+        case .copied: "Copied"
+        case .notInserted: "Not inserted"
+        case .cancelled: "Cancelled"
+        }
+    }
+
+    public var status: HealthStatus {
+        switch self {
+        case .recovered, .copied, .cancelled: .info
+        case .notTranscribed, .notInserted: .attention
+        }
+    }
+}
+
+/// A ledger row's trailing column (DESIGN.md: the duration and the summary state on the right): a dictation's
+/// length over its marker, or its fineness when no marker applies. One builder for the Dictations list, Home,
+/// folders, tags and search, so the same dictation reads the same everywhere.
+public struct DictationLedger: Equatable, Sendable {
+    /// "0:12".
+    public let length: String?
+    public let marker: DictationMarker?
+    /// "96% your words": only below 1000, only when no marker applies and fineness is shown.
+    public let fineness: String?
+
+    /// An empty column, for items that are not dictations.
+    public init() {
+        length = nil
+        marker = nil
+        fineness = nil
+    }
+
+    public init(
+        milliseconds: Int?, status: DictationItemStatus, outcome: DictationItemOutcome?, recovered: Bool,
+        fineness: DictationFineness?, showFineness: Bool
+    ) {
+        length = milliseconds.map(DictationsViewState.duration)
+        let marker = DictationsViewState.marker(status: status, outcome: outcome, recovered: recovered)
+        self.marker = marker
+        self.fineness =
+            if marker == nil, showFineness, let fineness, fineness.perMille < 1000 { fineness.compactLine } else { nil }
+    }
+
+    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil }
+
+    /// The column in words, for one-line forms and VoiceOver: the length, then the marker or the fineness.
+    public var words: [String] { [length, marker?.title, fineness].compactMap { $0 } }
+}
+
+/// One row menu entry, built from the same rules as the detail controls.
+public enum DictationMenuItem: Equatable, Sendable {
+    case copy
+    case play
+    case transcribe
+    /// One engine is a plain "Retry with <name>"; more are a "Retry" submenu.
+    case retry([DictationEngineOption])
+    case toggleAIEdit(undone: Bool)
+    case delete
+
+    public var title: String {
+        switch self {
+        case .copy: "Copy"
+        case .play: "Play"
+        case .transcribe: "Transcribe"
+        case .retry(let engines): engines.count == 1 ? "Retry with \(engines[0].name)" : "Retry"
+        case .toggleAIEdit(let undone): DictationsCopy.aiEditTitle(undone: undone)
+        case .delete: "Delete\u{2026}"
+        }
+    }
+}
+
+public struct DictationRowState: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let createdAt: Date
+    /// One line; newlines folded to spaces. "Audio only" when there is no text yet.
+    public let preview: String
+    public let hasText: Bool
+    public let time: String
+    public let app: String?
+    /// The trailing column: the length over the marker or the fineness.
+    public let ledger: DictationLedger
+    public let transcribing: Bool
+    public let accessibilityLabel: String
+    public let menu: [DictationMenuItem]
+
+    /// "0:12".
+    public var duration: String? { ledger.length }
+    public var marker: DictationMarker? { ledger.marker }
+    /// "96% your words", only below 1000, only when no marker applies and fineness is shown.
+    public var compactFineness: String? { ledger.fineness }
+}
+
+public struct DictationDaySection: Equatable, Sendable, Identifiable {
+    public var id: String { title }
+    /// "Today", "Yesterday", or the localized weekday and date ("Thursday 3 December").
+    public let title: String
+    /// The library ledger's day header (add-library-views D5): "Today", "Yesterday" or the weekday.
+    public let header: String
+    /// The short date on the header's trailing edge, set in Martian Mono ("Thu, Dec 3").
+    public let date: String
+    public let rows: [DictationRowState]
+}
+
+/// Play or pause, labelled as a verb (D10), with the position in Martian Mono.
+public struct DictationPlayState: Equatable, Sendable {
+    public let isPlaying: Bool
+    /// "Play dictation" or "Pause dictation".
+    public let label: String
+    /// "0:04 / 0:12".
+    public let position: String
+    /// "4 seconds of 12".
+    public let accessibilityValue: String
+}
+
+/// Restore Previous Transcript (D9).
+public struct DictationRestoreState: Equatable, Sendable {
+    public let title: String
+    /// Names the previous engine.
+    public let help: String
+}
+
+public struct DictationDetailState: Equatable, Sendable {
+    public let id: String
+    /// The day alone, on one line: "Thursday 3 December".
+    public let title: String
+    /// The time, in Martian Mono before the subtitle: "14:02".
+    public let time: String
+    /// "Notes · 0:12 · English".
+    public let subtitle: String
+    /// "Copied to the clipboard", "Recovered after Halo quit unexpectedly", or nil for a clean insertion.
+    public let outcomeLine: String?
+    public let shownText: String
+    /// "on this Mac · Parakeet Ultra · 0.21 s · 14:02"; nil when not transcribed.
+    public let hallmark: String?
+    public let finenessLine: String?
+    /// The popover's lines: "fineness 962" and, when no cleanup ran, "No cleanup ran".
+    public let finenessPopover: [String]?
+    public let finenessAccessibilityValue: String?
+    public let play: DictationPlayState?
+    /// Nil when no other engine can serve this dictation (D9).
+    public let retry: [DictationEngineOption]?
+    /// "Transcribe" for an untranscribed item with readable audio.
+    public let transcribe: String?
+    public let copy: Bool
+    /// "Copy", or "Copied" for about a second after a copy.
+    public let copyTitle: String
+    /// False while a transcription runs: Retry, Transcribe, Restore and Delete stay in place, dimmed, so focus
+    /// does not jump.
+    public let actionsEnabled: Bool
+    /// "Undo AI Edit" or "Redo AI Edit"; nil when cleaned equals raw (D7).
+    public let undoAIEdit: String?
+    public let restorePrevious: DictationRestoreState?
+    /// "Transcribing" while a retry or recovery pass runs.
+    public let progress: String?
+    /// "Couldn't transcribe with Parakeet TDT v2. The text is unchanged.", or a failed delete.
+    public let failureLine: String?
+    public let notices: [String]
+
+    /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
+    public var retryTitle: String? {
+        guard let retry, !retry.isEmpty else { return nil }
+        return DictationMenuItem.retry(retry).title
+    }
+}
+
+/// What the section shows instead of, or above, the list.
+public enum DictationsEmptyKind: Equatable, Sendable {
+    case none
+    /// The chord's spoken name ("Fn", "Control and Option") and the keep window ("30 days"); nil window is Forever.
+    case empty(chord: String, windowWords: String?)
+    case historyOff
+    /// The list shows, under `DictationsCopy.historyOffLine`.
+    case historyOffWithRecovered
+    case libraryLocked
+    case loading
+
+    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics }
+
+    public var title: String? {
+        switch self {
+        case .empty: "No dictations yet"
+        case .historyOff: "History is off"
+        case .libraryLocked: "The library is locked."
+        case .none, .historyOffWithRecovered, .loading: nil
+        }
+    }
+
+    public var sentence: String? {
+        switch self {
+        case .empty(let chord, let window):
+            let kept =
+                window.map { "Each dictation is kept here, encrypted, for \($0)." }
+                ?? "Each dictation is kept here, encrypted, until you delete it."
+            return "Hold \(chord) in any app and speak. \(kept)"
+        case .historyOff: return "Halo doesn't keep dictations. Turn history on in Settings \u{203A} Privacy."
+        case .libraryLocked:
+            return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
+        case .historyOffWithRecovered: return DictationsCopy.historyOffLine
+        case .none, .loading: return nil
+        }
+    }
+
+    public var action: Action? {
+        switch self {
+        case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
+        case .libraryLocked: .openDiagnostics
+        case .none, .loading: nil
+        }
+    }
+
+    public var actionTitle: String? {
+        switch action {
+        case .openPrivacySettings: "Open Privacy Settings"
+        case .openDiagnostics: "Open Diagnostics"
+        case nil: nil
+        }
+    }
+
+    /// True when the rows are shown.
+    public var showsList: Bool {
+        switch self {
+        case .none, .historyOffWithRecovered: true
+        default: false
+        }
+    }
+
+    /// True when there is no list to show at all (no dictations, history off, or the library locked): the state
+    /// takes the whole content area instead of a narrow list column beside an empty detail.
+    public var fillsSection: Bool {
+        switch self {
+        case .empty, .historyOff, .libraryLocked: true
+        default: false
+        }
+    }
+}
+
+/// Every fixed string of the section, in one place (D5, D9, D10).
+public enum DictationsCopy {
+    public static let historyOffLine = "History is off. These dictations are kept for 24 hours."
+    public static let untranscribed = "Not transcribed yet. The audio is safe."
+    public static let audioUnreadable = "Audio can't be read."
+    public static let transcribing = "Transcribing"
+    public static let restorePrevious = "Restore Previous Transcript"
+    public static let pasteLastFollows = "Paste Last Transcript now pastes this text."
+    public static let noCleanup = "No cleanup ran"
+    public static let audioOnly = "Audio only"
+    public static let deleteTitle = "Delete this dictation?"
+    public static let deleteMessage = "Its text, its audio and its search entries are removed from this Mac."
+    public static let deleteButton = "Delete"
+    public static let playLabel = "Play dictation"
+    public static let pauseLabel = "Pause dictation"
+    public static let textLabel = "Dictation text"
+    public static let copy = "Copy"
+    public static let copied = "Copied"
+    public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
+    public static let transcribed = "Transcribed"
+
+    public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }
+
+    public static func audioDeleted(_ audio: DictationAudio) -> String? {
+        switch audio {
+        case .deletedAfter(let window): "Audio deleted after \(window). The text stays."
+        case .deletedWhenTranscribed: "Audio deleted after transcription. The text stays."
+        case .available, .unreadable: nil
+        }
+    }
+
+    public static func retryFailed(engine: String) -> String {
+        "Couldn't transcribe with \(engine). The text is unchanged."
+    }
+
+    public static func outcomeLine(_ outcome: DictationItemOutcome?, recovered: Bool) -> String? {
+        if recovered { return "Recovered after Halo quit unexpectedly" }
+        switch outcome {
+        case .copied: return "Copied to the clipboard"
+        case .held: return "Held for Paste Last"
+        case .cancelled: return "Cancelled; kept for Paste Last"
+        case .inserted, .insertedUnverified, .failed, .recovered, nil: return nil
+        }
+    }
+}
+
+/// The Dictations section, ready to draw: rows grouped by day, the selected detail and the empty kind.
+public struct DictationsViewState: Equatable, Sendable {
+    public var sections: [DictationDaySection]
+    public var selection: String?
+    public var detail: DictationDetailState?
+    public var emptyKind: DictationsEmptyKind
+    public var showFineness: Bool
+
+    /// Row ids in display order, for the keyboard.
+    public var orderedIDs: [String] { sections.flatMap { $0.rows.map(\.id) } }
+
+    /// How many rows the list shows.
+    public var rowCount: Int { sections.reduce(0) { $0 + $1.rows.count } }
+
+    /// The rows inside `range`, the window's Lens range (add-library-views D5): a day left with no row drops out,
+    /// and a selection outside the range clears with its detail. Nil keeps every row.
+    public func within(_ range: DateInterval?) -> DictationsViewState {
+        guard let range else { return self }
+        var result = self
+        result.sections = sections.compactMap { section in
+            let rows = section.rows.filter { range.start <= $0.createdAt && $0.createdAt < range.end }
+            guard !rows.isEmpty else { return nil }
+            return DictationDaySection(title: section.title, header: section.header, date: section.date, rows: rows)
+        }
+        if let selection, !result.orderedIDs.contains(selection) {
+            result.selection = nil
+            result.detail = nil
+        }
+        return result
+    }
+
+    public init(
+        sections: [DictationDaySection] = [], selection: String? = nil,
+        detail: DictationDetailState? = nil, emptyKind: DictationsEmptyKind = .none, showFineness: Bool = true
+    ) {
+        self.sections = sections
+        self.selection = selection
+        self.detail = detail
+        self.emptyKind = emptyKind
+        self.showFineness = showFineness
+    }
+
+    /// Builds the section from plain inputs. `chord` and `keepWindow` word the empty state. Search is the library's,
+    /// whose results replace this root while a query is active (add-library-views D18).
+    public static func build(
+        rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?,
+        availability: DictationsAvailability = .ready, chord: String = "Fn", keepWindow: String? = "30 days",
+        showFineness: Bool = true, clock: DictationsClock
+    ) -> DictationsViewState {
+        let emptyKind: DictationsEmptyKind
+        switch availability {
+        case .libraryLocked: emptyKind = .libraryLocked
+        case .loading: emptyKind = .loading
+        case .historyOff where rows.isEmpty: emptyKind = .historyOff
+        case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
+        case .historyOff: emptyKind = .historyOffWithRecovered
+        case .ready: emptyKind = .none
+        }
+        let sections = emptyKind.showsList ? group(rows, showFineness: showFineness, clock: clock) : []
+        let shown = selection.flatMap { id in rows.contains { $0.id == id } ? id : nil }
+        let detailState =
+            emptyKind.showsList
+            ? detail.flatMap { $0.id == shown ? Self.detail($0, showFineness: showFineness, clock: clock) : nil } : nil
+        return DictationsViewState(
+            sections: sections, selection: shown, detail: detailState, emptyKind: emptyKind,
+            showFineness: showFineness)
+    }
+
+    /// The id after (or before) the selection in display order; the first row when nothing is selected.
+    public func neighbor(of id: String?, offset: Int) -> String? {
+        let ids = orderedIDs
+        guard !ids.isEmpty else { return nil }
+        guard let id, let index = ids.firstIndex(of: id) else { return ids.first }
+        return ids[min(max(index + offset, 0), ids.count - 1)]
+    }
+
+    // MARK: Rows
+
+    static func group(_ rows: [DictationRowInput], showFineness: Bool, clock: DictationsClock) -> [DictationDaySection]
+    {
+        let sorted = rows.sorted { lhs, rhs in
+            lhs.createdAt != rhs.createdAt ? lhs.createdAt > rhs.createdAt : lhs.id > rhs.id
+        }
+        var sections: [DictationDaySection] = []
+        var currentDay: Date?
+        var bucket: [DictationRowState] = []
+        func flush() {
+            guard let day = currentDay, !bucket.isEmpty else { return }
+            sections.append(
+                DictationDaySection(
+                    title: dayTitle(day, clock: clock),
+                    header: LibraryFormat.dayHeader(day, calendar: clock.calendar, now: clock.now),
+                    date: LibraryFormat.headerDate(day, calendar: clock.calendar, now: clock.now), rows: bucket))
+            bucket = []
+        }
+        for row in sorted {
+            let day = clock.calendar.startOfDay(for: row.createdAt)
+            if day != currentDay {
+                flush()
+                currentDay = day
+            }
+            bucket.append(Self.row(row, showFineness: showFineness, clock: clock))
+        }
+        flush()
+        return sections
+    }
+
+    static func row(_ input: DictationRowInput, showFineness: Bool, clock: DictationsClock) -> DictationRowState {
+        let ledger = DictationLedger(
+            milliseconds: input.audioMilliseconds, status: input.status, outcome: input.outcome,
+            recovered: input.recovered, fineness: input.fineness, showFineness: showFineness)
+        let marker = ledger.marker
+        let compact = ledger.fineness
+        let hasText = !input.preview.isEmpty
+        let preview = hasText ? oneLine(input.preview) : DictationsCopy.audioOnly
+        let time = Self.time(input.createdAt, clock: clock)
+        var spoken = [time]
+        if let app = input.appName, !app.isEmpty { spoken.append(app) }
+        if let ms = input.audioMilliseconds { spoken.append(Self.spokenDuration(ms)) }
+        if let marker { spoken.append(marker.title) }
+        if let compact { spoken.append(compact) }
+        if input.transcribing { spoken.append(DictationsCopy.transcribing) }
+        spoken.append(preview)
+        var menu: [DictationMenuItem] = []
+        if hasText { menu.append(.copy) }
+        if input.canPlay { menu.append(.play) }
+        if !input.transcribing {
+            if input.status == .untranscribed, input.canPlay {
+                menu.append(.transcribe)
+            } else if input.status == .done, input.canPlay, !input.retryEngines.isEmpty {
+                menu.append(.retry(input.retryEngines))
+            }
+        }
+        if let undone = input.aiEditUndone, input.status == .done { menu.append(.toggleAIEdit(undone: undone)) }
+        if !input.transcribing { menu.append(.delete) }
+        return DictationRowState(
+            id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
+            app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
+            accessibilityLabel: spoken.joined(separator: ", "),
+            menu: menu)
+    }
+
+    static func marker(status: DictationItemStatus, outcome: DictationItemOutcome?, recovered: Bool) -> DictationMarker?
+    {
+        if recovered || outcome == .recovered { return .recovered }
+        if status == .untranscribed { return .notTranscribed }
+        switch outcome {
+        case .copied: return .copied
+        case .held: return .notInserted
+        case .cancelled: return .cancelled
+        case .inserted, .insertedUnverified, .failed, .recovered, nil: return nil
+        }
+    }
+
+    // MARK: Detail
+
+    static func detail(_ input: DictationDetailInput, showFineness: Bool, clock: DictationsClock)
+        -> DictationDetailState
+    {
+        let time = Self.time(input.createdAt, clock: clock)
+        let title = dayTitle(input.createdAt, clock: clock, relative: false)
+        var subtitle: [String] = []
+        if let app = input.appName, !app.isEmpty { subtitle.append(app) }
+        if let ms = input.audioMilliseconds { subtitle.append(Self.duration(ms)) }
+        if let language = input.language, !language.isEmpty { subtitle.append(language) }
+        let done = input.status == .done
+        let running = input.transcription == .running
+        let readable = input.audio == .available
+        let hallmark: String? =
+            done
+            ? (["on this Mac", input.engine, input.decodeMilliseconds.map(Self.seconds), time] as [String?])
+                .compactMap { $0 }.joined(separator: " \u{00B7} ")
+            : nil
+        let fineness = done && showFineness ? input.fineness : nil
+        let popover = fineness.map { [$0.popover] + (input.cleanupRan ? [] : [DictationsCopy.noCleanup]) }
+        let play: DictationPlayState? = readable ? Self.play(input) : nil
+        let retry: [DictationEngineOption]? = done && readable && !input.retryEngines.isEmpty ? input.retryEngines : nil
+        let transcribe: String? = !done && readable ? "Transcribe" : nil
+        let differs = input.cleanedText != input.rawText
+        let undo: String? = done && differs ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
+        let restore: DictationRestoreState? =
+            done
+            ? input.previousEngine.map {
+                DictationRestoreState(
+                    title: DictationsCopy.restorePrevious, help: "Brings back the \($0) transcript.")
+            } : nil
+        var failure: String?
+        if case .failed(let engine) = input.transcription { failure = DictationsCopy.retryFailed(engine: engine) }
+        if input.deleteFailed { failure = DictationsCopy.deleteFailed }
+        var notices: [String] = []
+        if input.audio == .unreadable {
+            notices.append(DictationsCopy.audioUnreadable)
+        } else {
+            if !done { notices.append(DictationsCopy.untranscribed) }
+            if let deleted = DictationsCopy.audioDeleted(input.audio) { notices.append(deleted) }
+        }
+        if done, differs, input.aiEditUndone, input.isLastTranscript { notices.append(DictationsCopy.pasteLastFollows) }
+        return DictationDetailState(
+            id: input.id, title: title, time: time, subtitle: subtitle.joined(separator: " \u{00B7} "),
+            outcomeLine: DictationsCopy.outcomeLine(input.outcome, recovered: input.recovered),
+            shownText: done ? input.shownText : "", hallmark: hallmark, finenessLine: fineness?.line,
+            finenessPopover: popover,
+            finenessAccessibilityValue: fineness.map(\.popover), play: play, retry: retry,
+            transcribe: transcribe, copy: done && !input.shownText.isEmpty,
+            copyTitle: input.copied ? DictationsCopy.copied : DictationsCopy.copy,
+            actionsEnabled: !running, undoAIEdit: undo,
+            restorePrevious: restore, progress: running ? DictationsCopy.transcribing : nil, failureLine: failure,
+            notices: notices)
+    }
+
+    static func play(_ input: DictationDetailInput) -> DictationPlayState {
+        let total = Double(input.audioMilliseconds ?? 0) / 1000
+        let position = min(max(input.playbackPosition, 0), max(total, 0))
+        let positionText = "\(clockText(position)) / \(clockText(total))"
+        let spoken = "\(Int(position.rounded(.down))) seconds of \(Int(total.rounded()))"
+        return DictationPlayState(
+            isPlaying: input.isPlaying, label: input.isPlaying ? DictationsCopy.pauseLabel : DictationsCopy.playLabel,
+            position: positionText, accessibilityValue: spoken)
+    }
+
+    // MARK: Formatting
+
+    /// "Today", "Yesterday", or the `EEEEdMMMM` form in the clock's locale.
+    static func dayTitle(_ date: Date, clock: DictationsClock, relative: Bool = true) -> String {
+        if relative {
+            let day = clock.calendar.startOfDay(for: date)
+            let today = clock.calendar.startOfDay(for: clock.now)
+            if day == today { return "Today" }
+            if let yesterday = clock.calendar.date(byAdding: .day, value: -1, to: today), day == yesterday {
+                return "Yesterday"
+            }
+        }
+        var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: clock.locale, calendar: clock.calendar)
+            .weekday(.wide).day(.defaultDigits).month(.wide)
+        style.timeZone = clock.timeZone
+        return date.formatted(style)
+    }
+
+    /// The library's time ("14:02", "02:02 PM"), so the Dictations list, Home and the detail agree
+    /// (`LibraryFormat.time`).
+    static func time(_ date: Date, clock: DictationsClock) -> String {
+        LibraryFormat.time(date, calendar: clock.calendar)
+    }
+
+    /// "0:12", "12:04".
+    static func duration(_ milliseconds: Int) -> String {
+        clockText(Double(milliseconds) / 1000)
+    }
+
+    static func clockText(_ seconds: Double) -> String {
+        let whole = Int(seconds.rounded(.down))
+        return "\(whole / 60):" + String(format: "%02d", whole % 60)
+    }
+
+    /// "12 seconds", "1 minute 5 seconds".
+    static func spokenDuration(_ milliseconds: Int) -> String {
+        let whole = max(0, Int((Double(milliseconds) / 1000).rounded()))
+        let minutes = whole / 60
+        let seconds = whole % 60
+        func unit(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+        if minutes == 0 { return unit(seconds, "second") }
+        return seconds == 0 ? unit(minutes, "minute") : "\(unit(minutes, "minute")) \(unit(seconds, "second"))"
+    }
+
+    /// "0.21 s", always with a period and two decimals.
+    static func seconds(_ milliseconds: Int) -> String {
+        String(format: "%.2f s", Double(milliseconds) / 1000)
+    }
+
+    static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+}
+
+// MARK: - Actions and keyboard
+
+/// The section's actions. Every closure runs on the main actor; row menu actions name their row.
+public struct DictationsActions: Sendable {
+    public var select: @MainActor @Sendable (String?) -> Void
+    /// Opens a dictation's detail: the main window pushes it onto its navigation stack (add-library-views D3, D18).
+    public var open: @MainActor @Sendable (String) -> Void
+    public var play: @MainActor @Sendable (String) -> Void
+    public var pause: @MainActor @Sendable () -> Void
+    /// Row id and engine id.
+    public var retry: @MainActor @Sendable (String, String) -> Void
+    public var transcribe: @MainActor @Sendable (String) -> Void
+    public var copy: @MainActor @Sendable (String) -> Void
+    public var delete: @MainActor @Sendable (String) -> Void
+    public var toggleAIEdit: @MainActor @Sendable (String) -> Void
+    public var restorePrevious: @MainActor @Sendable (String) -> Void
+    public var openPrivacySettings: @MainActor @Sendable () -> Void
+    public var openDiagnostics: @MainActor @Sendable () -> Void
+
+    public init(
+        select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        open: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        play: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        pause: @escaping @MainActor @Sendable () -> Void = {},
+        retry: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
+        transcribe: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        delete: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        toggleAIEdit: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
+        openDiagnostics: @escaping @MainActor @Sendable () -> Void = {}
+    ) {
+        self.select = select
+        self.open = open
+        self.play = play
+        self.pause = pause
+        self.retry = retry
+        self.transcribe = transcribe
+        self.copy = copy
+        self.delete = delete
+        self.toggleAIEdit = toggleAIEdit
+        self.restorePrevious = restorePrevious
+        self.openPrivacySettings = openPrivacySettings
+        self.openDiagnostics = openDiagnostics
+    }
+}
+
+/// The keyboard map (D10): ↑ and ↓ move, Return opens the detail (the main window's Open, add-library-views D18), ⌘C
+/// copies, Space plays or pauses, Delete asks first, ⌘F searches. These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
+/// (Return on the fineness line opens its popover); in the reading text, Space pages and ⌘C copies the text view's
+/// own selection, as `NSTextView` does.
+public enum DictationsKeyCommand: Equatable, Sendable {
+    case selectPrevious, selectNext, open, copy, playPause, confirmDelete, search
+
+    public enum Key: Equatable, Sendable {
+        case up, down, returnKey, space, delete, commandC, commandF
+    }
+
+    public enum Focus: Equatable, Sendable {
+        case list, readingText, searchField
+    }
+
+    public static func action(for key: Key, focus: Focus) -> DictationsKeyCommand? {
+        if key == .commandF { return .search }
+        switch focus {
+        case .list:
+            switch key {
+            case .up: return .selectPrevious
+            case .down: return .selectNext
+            case .returnKey: return .open
+            case .commandC: return .copy
+            case .space: return .playPause
+            case .delete: return .confirmDelete
+            case .commandF: return .search
+            }
+        case .readingText, .searchField:
+            return nil
+        }
+    }
+}

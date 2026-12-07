@@ -150,9 +150,13 @@ struct GuidePresenter {
 }
 
 /// The global dictation as onboarding uses it (add-dictation design.md D12): the stored settings (Try it's language,
-/// the microphone), the Any app step's source, Try it's suspension, the 27.3 listener start and the input devices.
+/// the microphone), the Any app step's source, Try it's suspension, the 27.3 listener start, the input devices, and
+/// what Try it cleans with (add-dictation-cleanup D15: the user's cleanup settings, the model host, Low Power Mode).
 struct OnboardingDictation {
     var settings: DictationSettings
+    var cleanupSettings: CleanupSettings
+    var cleaner: DictationCleaner
+    var lowPower: @MainActor () -> Bool
     var source: AnywhereSource
     /// Try it suspends global dictation while it shows.
     var setSuspended: @MainActor (Bool) -> Void
@@ -163,7 +167,9 @@ struct OnboardingDictation {
     @MainActor static func live(_ wiring: DictationWiring) -> OnboardingDictation {
         let controller = wiring.controller
         return OnboardingDictation(
-            settings: wiring.settings, source: .live(controller), setSuspended: { controller.suspended = $0 },
+            settings: wiring.settings, cleanupSettings: wiring.cleanupSettings, cleaner: wiring.cleaner,
+            lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, source: .live(controller),
+            setSuspended: { controller.suspended = $0 },
             startListener: { controller.startListening() }, environment: { InputEnvironment.current() })
     }
 }

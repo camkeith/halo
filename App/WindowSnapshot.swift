@@ -11,7 +11,42 @@
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
-            ("main-window", MainWindowController.makeWindow),
+            ("main-window", { MainWindowController.makeWindow() }),
+            ("library-shipping-home-timeline", { L.window(L.shipped()) }),
+            ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
+            ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
+            ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
+            ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
+            ("library-shipping-search-results", { L.window(L.searching("call")) }),
+            ("library-shipping-search-none", { L.window(L.searching("passport")) }),
+            ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
+            ("library-shipping-search-problem", { L.window(L.searching("pricing tag:work")) }),
+            ("library-shipping-search-hint", { L.window(L.shipped(), focusSearch: true) }),
+            ("library-shipping-search-capped", { L.window(L.searchCapped) }),
+            ("library-shipping-lens-empty", { L.window(L.lensEmpty) }),
+            ("library-shipping-lens-custom", { L.customRange }),
+            ("library-shipping-palette", { L.window(L.overlay(.palette, registry: L.shipping)) }),
+            ("library-shipping-footer-no-model", { L.window(L.noModel) }),
+            ("library-shipping-loading", { L.window(L.load(.loading)) }),
+            ("library-shipping-unavailable", { L.window(L.load(.unavailable)) }),
+            ("library-home-timeline", { L.window(L.state()) }),
+            ("library-home-timeline-lens", { L.window(L.lensed) }),
+            ("library-home-list", { L.window(L.state(mode: .list)) }),
+            ("library-home-list-multiselect", { L.window(L.multiselect) }),
+            ("library-home-calendar-month", { L.window(L.state(mode: .calendar)) }),
+            ("library-notes-timeline", { L.window(L.state(destination: .section(.notes))) }),
+            ("library-folder", { L.window(L.state(destination: .folder("folder-work"))) }),
+            ("library-tag", { L.window(L.state(destination: .tag("project/halo"))) }),
+            ("library-trash", { L.window(L.state(destination: .section(.trash))) }),
+            ("library-trash-empty", { L.window(L.emptyTrash) }),
+            ("library-switcher", { L.window(L.overlay(.switcher)) }),
+            ("library-sheet-move-to-folder", { L.moveToFolderSheet }),
+            ("library-sheet-tags", { L.tagsSheet }),
+            ("library-sheet-new-folder-error", { L.newFolderErrorSheet }),
+            ("library-sheet-rename-folder", { L.renameFolderSheet }),
+            ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
+            ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
+            ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -42,6 +77,7 @@
             ("onboarding-try-silence", { F.window(F.trySilence) }),
             ("onboarding-try-error", { F.window(F.tryError) }),
             ("onboarding-try-result", { F.window(F.tryResult) }),
+            ("onboarding-try-it-cleaned", { F.window(F.tryCleaned) }),
             ("onboarding-try-fallback-engine", { F.window(F.tryFallbackEngine) }),
             ("onboarding-ledger-not-downloaded", { F.window(F.ledger(F.notDownloaded)) }),
             ("onboarding-ledger-downloading", { F.window(F.ledger(F.downloading)) }),
@@ -72,33 +108,47 @@
             ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
+            ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
             ("settings-general", { S.generalWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
             ("settings-dictation-lower", { S.window(S.dictationLower, startsAtBottom: true) }),
             ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
+            ("settings-dictation-cleanup", { S.cleanupWindow(S.cleanupDefaults) }),
+            ("settings-dictation-cleanup-off", { S.cleanupWindow(S.cleanupOff) }),
+            ("settings-dictation-cleanup-not-downloaded", { S.cleanupWindow(S.cleanupNotDownloaded) }),
+            ("settings-dictation-cleanup-downloading", { S.cleanupWindow(S.cleanupDownloading) }),
+            ("settings-dictation-cleanup-failed", { S.cleanupWindow(S.cleanupFailed) }),
+            ("settings-dictation-cleanup-language", { S.cleanupWindow(S.cleanupLanguage) }),
+            ("settings-dictation-cleanup-custom-list", { S.cleanupWindow(S.cleanupCustomList, list: true) }),
+            ("settings-dictation-cleanup-low-power", { S.cleanupWindow(S.cleanupLowPower) }),
+            // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
+            ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
+            ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
-            ("settings-models-llm-offer-off", { S.modelsWindow(language: L.offerOff) }),
-            ("settings-models-llm", { S.modelsWindow(language: L.installed) }),
-            ("settings-models-llm-downloading", { S.modelsWindow(language: L.downloading) }),
+            ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
+            ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
+            ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
             // Scrolled to the paused and SHA-256 rows below the first fold.
-            ("settings-models-llm-downloading-lower", { S.modelsWindow(language: L.downloading, scrollTo: 300) }),
-            ("settings-models-llm-checks", { S.modelsWindow(language: L.checks) }),
-            ("settings-models-llm-none", { S.modelsWindow(language: L.none) }),
+            ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
+            ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
+            ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
             // Scrolled to Best for this Mac, below the two installed rows.
-            ("settings-models-llm-16gb", { S.modelsWindow(language: L.sixteen, scrollTo: 440) }),
-            ("settings-models-llm-8gb", { S.modelsWindow(language: L.eightGB) }),
+            ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
+            ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
             // Scrolled past This Mac, so the five stacked rows show.
-            ("settings-models-llm-states-upper", { S.modelsWindow(language: L.states) }),
-            ("settings-models-llm-states", { S.modelsWindow(language: L.states, scrollTo: 300) }),
-            ("settings-models-llm-restarted", { S.modelsWindow(language: L.restarted) }),
-            ("settings-models-switch", { L.switchWindow() }),
-            ("settings-models-catalog", { L.catalogWindow() }),
-            ("settings-models-remove", { L.removeWindow() }),
+            ("settings-models-llm-states-upper", { S.modelsWindow(language: LM.states) }),
+            ("settings-models-llm-states", { S.modelsWindow(language: LM.states, scrollTo: 300) }),
+            ("settings-models-llm-restarted", { S.modelsWindow(language: LM.restarted) }),
+            ("settings-models-switch", { LM.switchWindow() }),
+            ("settings-models-catalog", { LM.catalogWindow() }),
+            ("settings-models-remove", { LM.removeWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
+            ("settings-privacy-history", { S.privacyHistoryWindow() }),
+            ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
             (
                 "legal-privacy",
@@ -113,6 +163,28 @@
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
+            ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
+            ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("dictations-empty", { D.window(.empty) }),
+            ("dictations-history-off", { D.window(.historyOff) }),
+            ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
+            ("dictations-locked", { D.window(.locked) }),
+            ("dictations-loading", { D.window(.loading) }),
+            ("dictations-list", { D.window(.list) }),
+            ("dictations-list-table", { D.window(.list, mode: .list) }),
+            ("dictations-detail", { D.window(.detail) }),
+            ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
+            ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
+            ("dictations-playing", { D.window(.playing) }),
+            ("dictations-recovered", { D.window(.recovered) }),
+            ("dictations-untranscribed", { D.window(.untranscribed) }),
+            ("dictations-audio-expired", { D.window(.audioExpired) }),
+            ("dictations-audio-unreadable", { D.window(.audioUnreadable) }),
+            ("dictations-retrying", { D.window(.retrying) }),
+            ("dictations-retry-failed", { D.window(.retryFailed) }),
+            ("dictations-search-results", { D.window(.searchResults) }),
+            ("dictations-no-matches", { D.window(.noMatches) }),
+            ("main-window-home-dictations", { D.homeWindow() }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -121,7 +193,9 @@
 
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
-        private typealias L = LanguageModelFixtures
+        private typealias L = LibraryFixtures
+        private typealias D = DictationsFixtures
+        private typealias LM = LanguageModelFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -147,9 +221,10 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller.
+            // A stuck capture never hangs the caller. Each window takes about 1.6 s per appearance, so the limit
+            // grows with the registry.
             Task {
-                try? await Task.sleep(for: .seconds(600))
+                try? await Task.sleep(for: .seconds(60 + windows.count * 2 * 4))
                 fail("timeout")
             }
             return true

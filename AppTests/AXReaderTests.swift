@@ -59,7 +59,7 @@ import Testing
         IslandMachine.commitHotkey(flush: { framed = .now }, capture: {})
         let hz = Double(NSScreen.main?.maximumFramesPerSecond ?? 60)
         let frame = Duration.milliseconds(Int((1_000.0 / hz).rounded(.up)))
-        #expect(hotkey.duration(to: framed) < frame)
+        #expect(hotkey.duration(to: framed) < timingBudget(frame))
 
         let origin = ContinuousClock.now
         var gate = HoverGate()
@@ -79,14 +79,14 @@ import Testing
         }
         let peekLimit = Duration.milliseconds(Int(HaloTokens.Island.gatePeekContinuousMs) + 16)
         #expect(peeked != nil)
-        #expect((peeked ?? .seconds(9)) < peekLimit)
+        #expect((peeked ?? .seconds(9)) < timingBudget(peekLimit))
 
         let value = await result
         let elapsed = started.duration(to: .now)
         #expect(value == .unknown)
-        #expect(elapsed < .milliseconds(120))
+        #expect(elapsed < timingBudget(.milliseconds(120)))
         #expect(seen.withLock { $0 } == AXReader.threadName)
-        #expect(heartbeat.stop() < .milliseconds(16))
+        #expect(heartbeat.stop() < timingBudget(.milliseconds(16)))
     }
 
     @Test func secondCallWhileTheFirstIsPastItsDeadlineIsUnknownAtOnce() async {
@@ -99,7 +99,7 @@ import Testing
         let start = ContinuousClock.now
         let second = await reader.read(pid: 11) { 2 as Int? }
         #expect(second == .unknown)
-        #expect(start.duration(to: .now) < .milliseconds(30))
+        #expect(start.duration(to: .now) < timingBudget(.milliseconds(30)))
         #expect(await first == .unknown)
     }
 

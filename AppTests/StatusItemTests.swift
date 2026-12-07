@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloData
 import HaloPlatform
 import HaloUI
 import Testing
@@ -36,9 +37,9 @@ import Testing
         return menu
     }
 
-    /// The visible items' titles, "-" for a separator.
+    /// The visible items' titles without Option held (alternates left out), "-" for a separator.
     static func titles(_ menu: StatusItemController.Menu) -> [String] {
-        menu.menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
+        menu.menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { $0.isSeparatorItem ? "-" : $0.title }
     }
 
     static let tail = ["-", "Open Halo", "Settings…", "Diagnostics…", "-", "Quit Halo"]
@@ -144,6 +145,55 @@ import Testing
         #expect(stored.copyItem.isEnabled)
     }
 
+    /// The "as Spoken" alternates (add-dictation-cleanup D9): each directly after its primary with Option added to
+    /// the primary's chord, enabled exactly when the primary is, and sending the raw-words action.
+    @Test func asSpokenAlternatesFollowTheirPrimaries() {
+        for (dictation, shortcuts) in [
+            (Dictation(transcript: Self.transcript), Self.chords), (Dictation(), Self.chords),
+            (Dictation(transcript: Self.transcript), ShortcutLookup.fixed()),
+            (Dictation(transcript: Self.transcript), SettingsFixtures.customShortcuts),
+        ] {
+            let menu = Self.menu(dictation, shortcuts: shortcuts)
+            let items = menu.menu.items
+            for (primary, alternate, title) in [
+                (menu.pasteItem, menu.pasteSpokenItem, "Paste Last Transcript as Spoken"),
+                (menu.copyItem, menu.copySpokenItem, "Copy Last Transcript as Spoken"),
+            ] {
+                let index = items.firstIndex(of: primary)
+                #expect(index.map { items[$0 + 1] } == alternate)
+                #expect(alternate.title == title)
+                #expect(alternate.isAlternate)
+                #expect(!primary.isAlternate)
+                #expect(!alternate.isHidden)
+                #expect(alternate.keyEquivalent == primary.keyEquivalent)
+                #expect(alternate.keyEquivalentModifierMask != primary.keyEquivalentModifierMask)
+                #expect(alternate.keyEquivalentModifierMask.isSuperset(of: primary.keyEquivalentModifierMask))
+                #expect(alternate.isEnabled == primary.isEnabled)
+                #expect(alternate.isEnabled == (dictation.transcript != nil))
+            }
+        }
+        #expect(Self.menu(Dictation(), shortcuts: .fixed()).pasteSpokenItem.keyEquivalentModifierMask == .option)
+        #expect(Self.menu(Dictation()).pasteSpokenItem.keyEquivalentModifierMask == [.control, .command, .option])
+        // A recorded ⌃⌥V already holds Option: the alternate adds Shift so AppKit still folds it (review finding 10).
+        #expect(
+            Self.menu(Dictation(), shortcuts: SettingsFixtures.customShortcuts).pasteSpokenItem
+                .keyEquivalentModifierMask == [.control, .option, .shift])
+    }
+
+    /// The alternates send the raw-words actions; the primaries keep the cleaned ones.
+    @Test func asSpokenAlternatesPasteAndCopyTheRawWords() {
+        var calls: [String] = []
+        let menu = Self.menu(Dictation(transcript: Self.transcript))
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: { calls.append("paste") },
+            copyLast: { calls.append("copy") }, pasteLastAsSpoken: { calls.append("pasteSpoken") },
+            copyLastAsSpoken: { calls.append("copySpoken") })
+        for item in [menu.pasteItem, menu.pasteSpokenItem, menu.copyItem, menu.copySpokenItem] {
+            menu.menu.performActionForItem(at: menu.menu.index(of: item))
+        }
+        #expect(calls == ["paste", "pasteSpoken", "copy", "copySpoken"])
+    }
+
     @Test func attentionLeadsAndDiagnosticsHides() {
         let titles = Self.titles(Self.menu(Dictation(), attention: true))
         #expect(titles.first == "Halo Needs Attention")
@@ -189,5 +239,92 @@ import Testing
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
             content: Content(), shortcuts: .fixed())
         #expect(Self.titles(menu) == Self.tail)
+    }
+    // MARK: No text field (add-dictation-history D13, task 9.3)
+
+    @Test func noTextFieldSaysWhereTheWordsWentForEachKeepSetting() {
+        let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: nil))
+        for keep in [true, false] {
+            let dictation = Dictation(lastOutcome: outcome, lastOutcomeDate: Self.now, keepsDictations: keep)
+            #expect(
+                Content.make(dictation, now: Self.now).notice
+                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
+            let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
+            #expect(FloatingBarStateMap.inputKind(state, saved: keep) == .failed(.noTextField(saved: keep)))
+        }
+    }
+
+    @Test func openRequestsTheSessionOrTheNewestRecovered() {
+        let session = UUID()
+        #expect(
+            FloatingBarStateMap.openID(for: .noTextField(saved: true), lastSession: session, recoveredID: nil)
+                == session.uuidString.lowercased())
+        #expect(
+            FloatingBarStateMap.openID(for: .noTextField(saved: false), lastSession: session, recoveredID: nil) == nil)
+        #expect(
+            FloatingBarStateMap.openID(for: .recovered(count: 2), lastSession: session, recoveredID: "newest")
+                == "newest")
+        #expect(FloatingBarStateMap.openID(for: .microphoneUnavailable, lastSession: session, recoveredID: "x") == nil)
+    }
+
+    // MARK: Recovered dictations (add-dictation-history D4, task 9.2)
+
+    /// A recovery store that recovered one dictation and cannot transcribe it, so the flag stays set.
+    struct OneRecovered: DictationRecoveryStore {
+        var lastRecoveryCounts: DictationRecoveryCounts { DictationRecoveryCounts(recovered: 1, empty: 0) }
+        func recoveredDictationIDs() async throws -> [String] { ["older", "newest"] }
+        func dictation(id: String) async throws -> DictationRecord? { nil }
+        func readSamples(recordingID: String) async throws -> [Float] { [] }
+        func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+            false
+        }
+    }
+
+    @Test func recoveredDictationsIsHiddenByDefault() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        #expect(menu.recoveredItem.isHidden)
+        #expect(!Self.titles(menu).contains("Recovered Dictations"))
+    }
+
+    @Test func recoveredDictationsOpensTheNewestRecoveredItem() async {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = DictationRecovery(
+            store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
+            history: history, settings: temporaryHistorySettings())
+        await recovery.run()
+        #expect(recovery.hasUnseenRecovered)
+        let menu = Self.menu(
+            Dictation(
+                speech: Self.ultraReady,
+                recoveredID: recovery.hasUnseenRecovered ? recovery.newestRecoveredID : nil))
+        #expect(!menu.recoveredItem.isHidden)
+        #expect(Self.titles(menu).first == "Recovered Dictations")
+        var requested: [String] = []
+        menu.openRecovered = { requested.append($0) }
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.recoveredItem))
+        #expect(requested == ["newest"])
+
+        // The window opens on Dictations with that item open, and showing Dictations clears the flag.
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.host.dictationsShown = { recovery.markSeen() }
+        library.showDictations(selecting: requested[0])
+        #expect(library.state.destination == .section(.dictations))
+        #expect(library.state.path == [.item(.dictation, "newest")])
+        #expect(!recovery.hasUnseenRecovered)
+    }
+
+    @Test func choosingDictationsInTheSidebarClearsTheFlag() async {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = DictationRecovery(
+            store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
+            history: history, settings: temporaryHistorySettings())
+        await recovery.run()
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.host.dictationsShown = { recovery.markSeen() }
+        library.state.select(.section(.home))
+        #expect(recovery.hasUnseenRecovered)
+        // The sidebar's selection binding writes the destination.
+        library.state.select(.section(.dictations))
+        #expect(!recovery.hasUnseenRecovered)
     }
 }

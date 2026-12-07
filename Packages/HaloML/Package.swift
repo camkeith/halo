@@ -22,6 +22,7 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"),
         .package(url: "https://github.com/huggingface/swift-jinja", exact: "3.2.1"),
         .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.18.5", traits: []),
+        .package(path: "Vendor/LlamaCPU"),
     ],
     targets: [
         .target(
@@ -42,6 +43,7 @@ let package = Package(
             dependencies: [
                 .product(name: "HaloCore", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "CLlama", package: "LlamaCPU"),
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
@@ -50,6 +52,7 @@ let package = Package(
             dependencies: [
                 "HaloSpeechEngine",
                 .product(name: "HaloCore", package: "HaloCore"),
+                .product(name: "HaloCleanupEval", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             swiftSettings: [.treatAllWarnings(as: .error)]

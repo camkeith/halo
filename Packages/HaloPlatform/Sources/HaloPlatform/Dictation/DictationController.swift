@@ -108,6 +108,11 @@ public struct InputEnvironment: Sendable, Equatable {
         public var microphoneAccess: @MainActor () -> MicrophoneAccess
         public var inputs: @MainActor () -> InputEnvironment
         public var transcriber: DictationTranscriber
+        /// The speech service's model host (add-dictation-cleanup D9); `.passThrough` where cleanup is not used.
+        public var cleaner: DictationCleaner
+        public var cleanupSettings: CleanupSettings
+        /// Low Power Mode is on (`ProcessInfo.isLowPowerModeEnabled`); cleanup then takes the rules.
+        public var lowPower: @MainActor () -> Bool
         public var inserter: TextInserter
         public var accessibility: any AccessibilityClient
         public var scope: @MainActor () -> ControlScope
@@ -117,11 +122,11 @@ public struct InputEnvironment: Sendable, Equatable {
         public var isActive: @MainActor () -> Bool
         public var voiceOverRunning: @MainActor () -> Bool
         public var announcer: Announcer
+        /// Timers, the outcome display and the cleanup deadline (add-dictation-cleanup D9).
         public var clock: any InsertionClock
         public var timebase: MachTimebase
-        /// How long capture keeps running after a stop, so the audio the tap has not delivered yet (up to one
-        /// 100 ms buffer, task 5.4) reaches the session.
-        public var captureTail: Duration
+        /// The hand-off to dictation history (add-dictation-history D3).
+        public var history: DictationHistorySink
 
         public init(
             source: any KeyEventSource,
@@ -132,6 +137,9 @@ public struct InputEnvironment: Sendable, Equatable {
             microphoneAccess: @escaping @MainActor () -> MicrophoneAccess,
             inputs: @escaping @MainActor () -> InputEnvironment,
             transcriber: DictationTranscriber,
+            cleaner: DictationCleaner,
+            cleanupSettings: CleanupSettings,
+            lowPower: @escaping @MainActor () -> Bool,
             inserter: TextInserter,
             accessibility: any AccessibilityClient,
             scope: @escaping @MainActor () -> ControlScope,
@@ -142,7 +150,7 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer: Announcer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
-            captureTail: Duration = .milliseconds(100)
+            history: DictationHistorySink = .none
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -152,6 +160,9 @@ public struct InputEnvironment: Sendable, Equatable {
             self.microphoneAccess = microphoneAccess
             self.inputs = inputs
             self.transcriber = transcriber
+            self.cleaner = cleaner
+            self.cleanupSettings = cleanupSettings
+            self.lowPower = lowPower
             self.inserter = inserter
             self.accessibility = accessibility
             self.scope = scope
@@ -162,7 +173,7 @@ public struct InputEnvironment: Sendable, Equatable {
             self.announcer = announcer
             self.clock = clock
             self.timebase = timebase
-            self.captureTail = captureTail
+            self.history = history
         }
     }
 
@@ -243,6 +254,10 @@ public struct InputEnvironment: Sendable, Equatable {
         let language: DictationLanguage
         let keyMachTime: UInt64
         var targetRead: Task<InsertionTarget?, Never>?
+        /// The one caret context read (add-dictation-cleanup D5), nil when it was not made. Memory only.
+        var caretRead: Task<CaretContext?, Never>?
+        /// The cleaned transcript, for the done line's cleanup codes.
+        var cleaned: CleanedTranscript?
         var forward: Task<Bool, Never>?
         var beginError: (any Error)?
         var engine: SpeechEngineID?
@@ -255,6 +270,12 @@ public struct InputEnvironment: Sendable, Equatable {
         var pauses = 0
         /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
         var cancelled = false
+        /// Where the session is in its history hand-off (add-dictation-history D3).
+        var journal = JournalPhase.none
+        /// Samples handed to `history.audio` while recording.
+        var journaled = 0
+        /// The capture tee: journals each chunk, then relays it to `forward`.
+        var tee: Task<Void, Never>?
         /// Read from the AX queue and the poster queue. False as soon as Esc cancels, including
         /// while an insert is already awaited, so that call does not write.
         let insertionAllowed = OSAllocatedUnfairLock(initialState: true)
@@ -272,6 +293,11 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
+    /// A session's history events so far: `began`, then `transcribed`, then one terminal (D3).
+    private enum JournalPhase {
+        case none, recording, transcribed, ended
+    }
+
     /// A finished speech session.
     private enum SessionResult {
         case transcript(Transcript)
@@ -285,6 +311,9 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let microphoneAccess: @MainActor () -> MicrophoneAccess
     @ObservationIgnored private let inputs: @MainActor () -> InputEnvironment
     @ObservationIgnored private let transcriber: DictationTranscriber
+    @ObservationIgnored private let cleaner: DictationCleaner
+    @ObservationIgnored private let cleanupSettings: CleanupSettings
+    @ObservationIgnored private let lowPower: @MainActor () -> Bool
     @ObservationIgnored private let inserter: TextInserter
     @ObservationIgnored private let accessibility: any AccessibilityClient
     @ObservationIgnored private let scope: @MainActor () -> ControlScope
@@ -295,7 +324,7 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let announcer: Announcer
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
-    @ObservationIgnored private let captureTail: Duration
+    @ObservationIgnored private let history: DictationHistorySink
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -337,6 +366,9 @@ public struct InputEnvironment: Sendable, Equatable {
         microphoneAccess = dependencies.microphoneAccess
         inputs = dependencies.inputs
         transcriber = dependencies.transcriber
+        cleaner = dependencies.cleaner
+        cleanupSettings = dependencies.cleanupSettings
+        lowPower = dependencies.lowPower
         inserter = dependencies.inserter
         accessibility = dependencies.accessibility
         scope = dependencies.scope
@@ -347,7 +379,7 @@ public struct InputEnvironment: Sendable, Equatable {
         announcer = dependencies.announcer
         clock = dependencies.clock
         timebase = dependencies.timebase
-        captureTail = dependencies.captureTail
+        history = dependencies.history
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -470,9 +502,11 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Inserts the last transcript into the current field through the insertion engine, with no focus-change rule
-    /// (D9). Does nothing when none is stored.
-    public func pasteLast() {
-        guard let text = lastTranscript?.text, let app = frontmost() else { return }
+    /// (D9). Does nothing when none is stored. `asSpoken` inserts the raw words instead of the cleaned text (the
+    /// status menu's Option alternate, add-dictation-cleanup D9).
+    public func pasteLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript, let app = frontmost() else { return }
+        let text = asSpoken ? last.rawText : last.text
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
@@ -484,9 +518,10 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    public func copyLast() {
-        guard let text = lastTranscript?.text else { return }
-        inserter.copy(text)
+    /// `asSpoken` copies the raw words instead of the cleaned text.
+    public func copyLast(asSpoken: Bool = false) {
+        guard let last = lastTranscript else { return }
+        inserter.copy(asSpoken ? last.rawText : last.text)
     }
 
     // MARK: Events
@@ -691,6 +726,7 @@ public struct InputEnvironment: Sendable, Equatable {
     // MARK: Session effects
 
     private func startCapture() {
+        history.willCapture()
         beforeCapturePaint?()
         captureStarted = false
         guard microphoneAccess() == .granted else { return }
@@ -716,9 +752,15 @@ public struct InputEnvironment: Sendable, Equatable {
         HaloLog.app.notice(
             "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
         )
+        let app = pendingFrontmost ?? frontmost()
         if captureStarted {
             capturing = number
-            let chunks = capture.beginRecording()
+            history.began(
+                DictationHistoryStart(
+                    id: session.id, startedAt: Date(), mode: mode, language: session.language, appName: app?.name,
+                    bundleID: app?.bundleID))
+            session.journal = .recording
+            let chunks = tee(session, capture.beginRecording())
             let signposter = HaloLog.signposter
             session.keyToAudio = signposter.beginInterval("keyToAudio", id: signposter.makeSignpostID())
             session.forward = forward(session, chunks: chunks)
@@ -726,13 +768,18 @@ public struct InputEnvironment: Sendable, Equatable {
             session.captureLost = true
             inputQueue.append(.captureLost)
         }
-        let app = pendingFrontmost ?? frontmost()
         session.targetRead = Task { [weak self] in
             guard let app, let self else { return nil }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
             targetRead(target, for: session)
             return target
+        }
+        session.caretRead = Task { [weak self, targetRead = session.targetRead] in
+            guard let target = await targetRead?.value, let self, let element = target.element,
+                readsCaretContext(target)
+            else { return nil }
+            return await accessibility.caretContext(token: element.token)
         }
         if mode == .pushToTalk {
             session.snapshotTimer = Task { [weak self, clock] in
@@ -744,6 +791,23 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             session.snapshot = inserter.beginSnapshot()
         }
+    }
+
+    /// Hands each captured chunk to history as it arrives, whether or not the speech session has begun, then relays
+    /// it to `forward` (D3 "The capture tee"). The relay ends when the capture's stream ends.
+    private func tee(_ session: Session, _ captured: AsyncStream<[Float]>) -> AsyncStream<[Float]> {
+        let (chunks, relay) = AsyncStream.makeStream(of: [Float].self)
+        session.tee = Task { [history] in
+            for await chunk in captured {
+                if session.journal == .recording {
+                    history.audio(session.id, chunk)
+                    session.journaled += chunk.count
+                }
+                relay.yield(chunk)
+            }
+            relay.finish()
+        }
+        return chunks
     }
 
     /// Begins the speech session after the previous one's reply and streams the chunks in order (D7).
@@ -787,14 +851,16 @@ public struct InputEnvironment: Sendable, Equatable {
         if read.isSecure { feed(.secureFieldDetected(session.number)) }
     }
 
-    /// Stops capture for `session`, after the tail when `tail` (a stop that keeps the audio), then prepares it again
-    /// off the hotkey path. A later session that took the capture over is left alone.
+    /// Stops capture for `session`, then prepares it again off the hotkey path. With `tail` (a stop that keeps the
+    /// audio) the recording first ends once it holds the audio up to the key release (add-capture-hub D7). A later
+    /// session that took the capture over is left alone.
     private func stopCapture(_ session: Session, tail: Bool) {
         guard capturing == session.number else { return }
-        guard tail, captureTail > .zero else { return releaseCapture() }
+        guard tail else { return releaseCapture() }
         let number = session.number
-        Task { [weak self, clock, captureTail] in
-            await clock.sleep(for: captureTail)
+        let instant = insertionTiming.keyReleaseHostTime ?? mach_absolute_time()
+        Task { [weak self, capture] in
+            await capture.finishRecording(through: instant)
             guard let self, capturing == number else { return }
             releaseCapture()
         }
@@ -812,6 +878,7 @@ public struct InputEnvironment: Sendable, Equatable {
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()
         stopCapture(session, tail: false)
+        historyEnded(session, keepingAudio: false)
         let forward = session.forward
         forward?.cancel()
         let id = session.id
@@ -834,7 +901,20 @@ public struct InputEnvironment: Sendable, Equatable {
         let completion = transcribe(session)
         serviceTail = Task { _ = await completion.value }
         Task { [weak self] in
-            if case .transcript(let transcript) = await completion.value { self?.keep(transcript, cancelled: true) }
+            let result = await completion.value
+            guard let self else { return }
+            switch result {
+            case .transcript(let transcript):
+                let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
+                let start = await session.targetRead?.value
+                let cleaned = await clean(transcript, session: session, bundleID: start?.app.bundleID, context: nil)
+                historyTranscribed(session, transcript, words: words, cleaned: cleaned)
+                keep(cleaned, language: transcript.language, session: session, cancelled: true)
+                historySettled(session, .cancelled)
+            case .failure:
+                historyEnded(session, keepingAudio: true)
+            }
         }
     }
 
@@ -867,6 +947,8 @@ public struct InputEnvironment: Sendable, Equatable {
         return Task { [transcriber] in
             guard let forward else { return .failure(.microphoneUnavailable) }
             guard await forward.value else {
+                // Every chunk reaches the journal before the failure is reported (D3).
+                await session.tee?.value
                 if case SpeechServiceError.noEngine? = session.beginError { return .failure(.noSpeechEngine) }
                 return .failure(.transcriptionFailed)
             }
@@ -891,45 +973,74 @@ public struct InputEnvironment: Sendable, Equatable {
         var outcome: DictationOutcome
         switch result {
         case .failure(let failure):
+            historyEnded(session, keepingAudio: true)
             outcome = .failed(failure)
         case .transcript(let transcript):
             session.engine = transcript.engine
             let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if words.isEmpty {
+                historyEnded(session, keepingAudio: false)
                 outcome = .failed(.nothingHeard)
-            } else if session.cancelled {
-                keep(transcript, cancelled: true)
-                outcome = .cancelled
             } else {
-                keep(transcript, cancelled: false)
                 let start = await session.targetRead?.value
-                if session.cancelled {
-                    keep(transcript, cancelled: true)
-                    outcome = .cancelled
-                } else if let holding {
-                    outcome = .failed(.notInserted(holding, appName: start?.app.name))
-                } else if let app = frontmost() ?? start?.app {
-                    let now = await InsertionTarget.capture(
+                // The insertion target is read before cleanup, so the caret context is checked against it.
+                var now: InsertionTarget?
+                if !session.cancelled, holding == nil, let app = frontmost() ?? start?.app {
+                    now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-                    if session.cancelled {
-                        keep(transcript, cancelled: true)
-                        outcome = .cancelled
-                    } else if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
-                        outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
-                    } else {
-                        session.appName = now.app.name
-                        insertionTiming.pasteDispatchHostTime = mach_absolute_time()
-                        insertionTiming.insertedText = words
-                        let allowed = session.insertionAllowed
-                        let inserted = await inserter.insert(
-                            words, into: now, snapshot: session.snapshot,
-                            onLanded: { landed(session, outcome: $0) },
-                            proceed: { allowed.withLock { $0 } })
-                        insertion = inserted
-                        outcome = inserted.outcome
+                }
+                let context = await caretContext(of: session, insertingInto: now)
+                var cleaned = await clean(
+                    transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
+                // A model request can take the deadline and its grace, so the target is read again after it. When
+                // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
+                // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
+                // rebuilt in the same window is the same target and is not cleaned twice.
+                if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
+                    let app = frontmost() ?? start?.app
+                {
+                    let fresh = await InsertionTarget.capture(
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                    if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
+                        now = fresh
+                        if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
+                            cleaned = await clean(
+                                transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
+                        }
                     }
+                }
+                // History gets the raw and cleaned words just after cleanup, before insertion and every cancelled,
+                // holding or focus check (add-dictation-cleanup D11).
+                historyTranscribed(session, transcript, words: words, cleaned: cleaned)
+                let text = cleaned.text
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // A filler-only dictation: nothing to insert; history keeps the raw words.
+                    outcome = .failed(.nothingHeard)
+                } else if session.cancelled {
+                    keep(cleaned, language: transcript.language, session: session, cancelled: true)
+                    outcome = .cancelled
                 } else {
-                    outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                    keep(cleaned, language: transcript.language, session: session, cancelled: false)
+                    if let holding {
+                        outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                    } else if let now {
+                        if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                            outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
+                        } else {
+                            session.appName = now.app.name
+                            insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                            insertionTiming.insertedText = text
+                            let allowed = session.insertionAllowed
+                            let inserted = await inserter.insert(
+                                text, into: now, snapshot: session.snapshot,
+                                onLanded: { landed(session, outcome: $0) },
+                                proceed: { allowed.withLock { $0 } })
+                            insertion = inserted
+                            outcome = inserted.outcome
+                        }
+                    } else {
+                        outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                    }
                 }
             }
         }
@@ -945,18 +1056,104 @@ public struct InputEnvironment: Sendable, Equatable {
         if session.cancelled, !insertedWords {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
-                    text: current.text, language: current.language, time: current.time, cancelled: true)
+                    text: current.text, rawText: current.rawText, language: current.language, time: current.time,
+                    cancelled: true, sessionID: current.sessionID)
             }
             outcome = .cancelled
         }
+        historySettled(session, outcome)
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
     }
 
-    private func keep(_ transcript: Transcript, cancelled: Bool) {
-        let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        lastTranscript = LastTranscript(text: words, language: transcript.language, time: Date(), cancelled: cancelled)
+    /// Whether cleanup sent a model request, the only step long enough for the focus to move before insertion.
+    static func askedTheModel(_ cleaned: CleanedTranscript) -> Bool {
+        cleaned.route == .model
+            || [.guardTripped, .deadline, .modelFailed, .serviceUnavailable].contains(cleaned.reason)
+    }
+
+    /// Keeps the cleaned text and the raw words for Paste Last and the "as Spoken" alternates.
+    private func keep(_ cleaned: CleanedTranscript, language: DictationLanguage, session: Session, cancelled: Bool) {
+        let text = cleaned.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        lastTranscript = LastTranscript(
+            text: text, rawText: cleaned.transcript, language: language, time: Date(), cancelled: cancelled,
+            sessionID: session.id)
+    }
+
+    /// Cleans a transcript for the app it goes to (add-dictation-cleanup D9) and keeps the result for the done line.
+    private func clean(
+        _ transcript: Transcript, session: Session, bundleID: String?, context: CaretContext?
+    ) async -> CleanedTranscript {
+        let cleaned = await DictationCleanup.run(
+            text: transcript.text, language: transcript.language, bundleID: bundleID, context: context,
+            settings: cleanupSettings, cleaner: cleaner, lowPower: lowPower(), clock: clock)
+        session.cleaned = cleaned
+        return cleaned
+    }
+
+    /// The D5 conditions for the one caret context read: cleanup and Match the text around the cursor are on,
+    /// typing is allowed for the target, the field is not secure, and the target is neither a terminal nor a
+    /// rules-only app.
+    private func readsCaretContext(_ target: InsertionTarget) -> Bool {
+        guard cleanupSettings.enabled, cleanupSettings.matchContext, typingAllowed(target.app),
+            let element = target.element, !element.isSecure, target.appClass != .terminal
+        else { return false }
+        return !CleanupRouting.isRulesOnly(
+            bundleID: target.app.bundleID, effectiveList: cleanupSettings.effectiveRulesOnly)
+    }
+
+    /// The session's caret context, only when it was read from the element the text goes to.
+    private func caretContext(of session: Session, insertingInto target: InsertionTarget?) async -> CaretContext? {
+        guard let token = target?.element?.token, let context = await session.caretRead?.value,
+            context.elementToken == String(token.rawValue)
+        else { return nil }
+        return context
+    }
+
+    /// Swaps the last transcript's text when it came from session `id`, so Paste Last pastes the text the user chose
+    /// in Dictations (add-dictation-history D7). Language, time and the cancelled flag stay.
+    public func replaceLastTranscript(id: UUID, text: String) {
+        guard lastTranscript?.sessionID == id else { return }
+        lastTranscript?.text = text
+    }
+
+    // MARK: History hand-off (add-dictation-history D3)
+
+    /// The session's non-empty raw words and their cleanup, before insertion (add-dictation-cleanup D11). The raw
+    /// text is the trimmed transcript; the cleaned text is the trimmed text Halo inserts.
+    private func historyTranscribed(
+        _ session: Session, _ transcript: Transcript, words: String, cleaned: CleanedTranscript
+    ) {
+        guard session.journal == .recording else { return }
+        session.journal = .transcribed
+        var kept = transcript
+        kept.text = words
+        let fields = cleaned.historyFields
+        history.transcribed(
+            session.id,
+            DictationHistoryText(
+                transcript: kept, cleanedText: fields.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines),
+                cleanupModel: fields.cleanupModel, cleanupMilliseconds: fields.cleanupMilliseconds))
+    }
+
+    /// How a transcribed session ended.
+    private func historySettled(_ session: Session, _ outcome: DictationOutcome) {
+        guard session.journal == .transcribed else { return }
+        session.journal = .ended
+        history.settled(session.id, outcome)
+    }
+
+    /// A session with no words: its journaled audio is kept to transcribe later when `keepingAudio` (a failure),
+    /// otherwise dropped.
+    private func historyEnded(_ session: Session, keepingAudio: Bool) {
+        guard session.journal == .recording else { return }
+        session.journal = .ended
+        if keepingAudio, session.journaled > 0 {
+            history.untranscribed(session.id)
+        } else {
+            history.discarded(session.id)
+        }
     }
 
     /// The words reached the field (or the clipboard): the state shows it at once, before an unverified restore's
@@ -991,6 +1188,16 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
+    /// Whether the target moved during a model request: another app, or (by D7's rule) another window for web and
+    /// Chromium, whose leaf elements are rebuilt in place, and another element elsewhere.
+    static func targetMoved(from before: InsertionTarget, to fresh: InsertionTarget) -> Bool {
+        guard before.app.pid == fresh.app.pid else { return true }
+        switch before.appClass {
+        case .web, .chromium: return before.element?.window != fresh.element?.window
+        case .native, .terminal, .other: return before.element?.token != fresh.element?.token
+        }
+    }
+
     /// Typing is allowed for this app: every app, or a chosen app on 27.3 (D8).
     private func typingAllowed(_ app: FrontmostApp) -> Bool {
         switch scope() {
@@ -1015,7 +1222,8 @@ public struct InputEnvironment: Sendable, Equatable {
         let endToInsert = endToInsertMilliseconds(session)
         publish(
             .settled(
-                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine))
+                sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
+                cleanupModel: session.cleaned?.modelID))
         lastOutcome = outcome
         lastOutcomeDate = Date()
         switch outcome {
@@ -1063,22 +1271,26 @@ public struct InputEnvironment: Sendable, Equatable {
         let line = Self.doneLine(
             mode: session.mode, outcome: Self.codes(outcome), insertion: insertion, engine: session.engine,
             audioMilliseconds: session.samples / 16, endToInsertMilliseconds: endToInsertMilliseconds(session),
-            pauses: session.pauses)
+            pauses: session.pauses, cleanup: session.cleaned)
         HaloLog.app.notice("\(line, privacy: .public)")
     }
 
     /// The D15 `dictation done` line from codes and numbers only; the Debug insert-after-transcribe run
-    /// (`SpeechDebugTrigger`) logs the same line.
+    /// (`SpeechDebugTrigger`) logs the same line. The cleanup codes are `none` when no transcript was cleaned
+    /// (add-dictation-cleanup D9).
     public static func doneLine(
         mode: DictationMode, outcome: (outcome: String, reason: String), insertion: InsertionResult?,
-        engine: SpeechEngineID?, audioMilliseconds: Int, endToInsertMilliseconds: Int?, pauses: Int
+        engine: SpeechEngineID?, audioMilliseconds: Int, endToInsertMilliseconds: Int?, pauses: Int,
+        cleanup: CleanedTranscript? = nil
     ) -> String {
         "dictation done mode=\(mode.rawValue) outcome=\(outcome.outcome) reason=\(outcome.reason)"
             + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
             + " verify=\(insertion?.verify.rawValue ?? "none") restore=\(insertion?.restore.rawValue ?? "none")"
             + " receipt=\(insertion?.receipt == true ? "yes" : "no") engine=\(engine?.rawValue ?? "none")"
             + " audioMs=\(audioMilliseconds) endToInsertMs=\(endToInsertMilliseconds.map(String.init) ?? "none")"
-            + " pauses=\(pauses)"
+            + " pauses=\(pauses) cleanup=\(cleanup?.route.rawValue ?? "none")"
+            + " cleanupReason=\(cleanup?.reason.rawValue ?? "none") cleanupTrip=\(cleanup?.trip?.rawValue ?? "none")"
+            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none")"
     }
 
     /// The `outcome=` and `reason=` codes.

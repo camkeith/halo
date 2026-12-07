@@ -15,10 +15,13 @@
     enum SettingsFixtures {
         // MARK: Windows
 
+        /// `scrollsTo` names a section id the Dictation pane scrolls to the top of once its rows are measured (the
+        /// Cleanup section, add-dictation-cleanup D10).
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
-            loginItem: GeneralSettingsViewState.LoginItem = .enabled, language: LanguageModelFacts? = nil,
-            scrollTo offset: CGFloat? = nil
+            scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
+            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -26,7 +29,8 @@
                 recorder: { shortcut in
                     let action = ShortcutAction(rawValue: shortcut.rawValue) ?? .toggleDictation
                     return AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(action, lookup: shortcuts)))
-                })
+                },
+                appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
             let alwaysOn = AlwaysOnSettingsView(
@@ -37,8 +41,8 @@
                     chip: LanguageModelFixtures.chip(language?.memoryBytes),
                     memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input)
-            let privacy = PrivacySettingsView(state: privacyState, actions: PrivacySettingsActions())
-            let advanced = AdvancedSettingsView(actions: AdvancedSettingsActions())
+            let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
+            let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
@@ -85,6 +89,11 @@
             return view.subviews.lazy.compactMap { firstScrollView(in: $0) }.first
         }
 
+        /// A Cleanup state scrolled to the Cleanup section, or with `list` to "Keep my wording in" (D10).
+        static func cleanupWindow(_ inputs: SettingsInputs, list: Bool = false) -> NSWindow {
+            window(inputs, scrollsTo: list ? CleanupRowsState.appsSectionID : CleanupRowsState.sectionID)
+        }
+
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
@@ -96,10 +105,27 @@
         static func advancedWindow() -> NSWindow { paneWindow(5) }
         static func aboutWindow() -> NSWindow { paneWindow(6) }
 
+        /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
+        static func privacyHistoryWindow() -> NSWindow {
+            var state = privacyState
+            state.history = PrivacySettingsViewState.History(
+                keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
+                audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
+            return paneWindow(4, privacy: state)
+        }
+
+        /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
+        static func advancedFinenessWindow() -> NSWindow {
+            paneWindow(5, advanced: AdvancedSettingsViewState(showFineness: false))
+        }
+
         private static func paneWindow(
-            _ index: Int, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+            _ index: Int, privacy: PrivacySettingsViewState? = nil,
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(), language: LanguageModelFacts? = nil,
+            scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, language: language, scrollTo: offset)
+            let window = SettingsFixtures.window(
+                dictation, privacy: privacy, advanced: advanced, language: language, scrollTo: offset)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }
@@ -167,9 +193,35 @@
             defaultInput: macBook, devices: [macBook, shure, airPods, krisp], lidClosed: false)
 
         static let readySpeech = SpeechServiceStatus(
-            engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en, .de, .fr, .es, .it, .pt])
+            engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en, .de, .fr, .es, .it, .pt],
+            cleanup: .ready)
+
+        // MARK: Apps
+
+        /// The installed apps the fixtures see: Terminal, two code editors and Notes, at their usual paths, so the
+        /// rows show their real icons on a Mac that has them.
+        static let apps = AppLookup.fixed([
+            InstalledApp(
+                id: "com.apple.Terminal", name: "Terminal", path: "/System/Applications/Utilities/Terminal.app"),
+            InstalledApp(id: "com.apple.dt.Xcode", name: "Xcode", path: "/Applications/Xcode.app"),
+            InstalledApp(id: "com.todesktop.230313mzl4w4u92", name: "Cursor", path: "/Applications/Cursor.app"),
+            InstalledApp(id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app"),
+        ])
+
+        static let s1Ready = ModelReadiness.ready(URL(filePath: "/private/var/empty"))
 
         // MARK: Inputs
+
+        /// Cleanup settings over a throwaway suite, so fixtures never touch the app's defaults.
+        static func cleanup(_ change: (CleanupSettings) -> Void = { _ in }) -> CleanupSettings {
+            let suite = "io.github.camkeith.halo.fixtures.cleanup"
+            let defaults = UserDefaults(suiteName: suite) ?? .standard
+            defaults.removePersistentDomain(forName: suite)
+            let cleanup = CleanupSettings(defaults: defaults)
+            change(cleanup)
+            defaults.removePersistentDomain(forName: suite)
+            return cleanup
+        }
 
         /// A settings store over a throwaway suite, so fixtures never touch the app's defaults.
         static func settings(_ change: (DictationSettings) -> Void = { _ in }) -> DictationSettings {
@@ -186,7 +238,7 @@
         static var dictation: SettingsInputs {
             SettingsInputs(
                 settings: settings(), report: OnboardingFixtures.granted, environment: environment,
-                backgroundDelivery: .seen, speech: readySpeech, level: -24)
+                backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps, cleanupModel: s1Ready)
         }
 
         /// Right Command tapped, Control and Option on, German, the Shure microphone, recorded chords.
@@ -201,7 +253,7 @@
             }
             return SettingsInputs(
                 settings: settings, report: OnboardingFixtures.granted, environment: environment,
-                backgroundDelivery: .seen, speech: readySpeech, level: -18)
+                backgroundDelivery: .seen, speech: readySpeech, level: -18, apps: apps, cleanupModel: s1Ready)
         }
 
         /// Every Status row that can show together: Input Monitoring off on 27.3, Microphone not allowed, chosen apps
@@ -212,8 +264,11 @@
             report.clipboard = .ask
             report.secureInput = true
             report.secureInputApp = "1Password"
+            var speech = readySpeech
+            speech.cleanup = .failed(description: "fixture")
             return SettingsInputs(
-                settings: settings(), report: report, environment: environment, listener: .off, speech: readySpeech)
+                settings: settings(), report: report, environment: environment, listener: .off, speech: speech,
+                apps: apps, cleanupModel: s1Ready, lowPower: true)
         }
 
         /// Scrolled to the end: Polish (beta) and AirPods as the default input, so Automatic uses the built-in mic.
@@ -223,7 +278,7 @@
                 defaultInput: airPods, devices: [macBook, shure, airPods, krisp], lidClosed: false)
             return SettingsInputs(
                 settings: settings, report: OnboardingFixtures.granted, environment: environment,
-                backgroundDelivery: .seen, speech: readySpeech, level: -30)
+                backgroundDelivery: .seen, speech: readySpeech, level: -30, apps: apps, cleanupModel: s1Ready)
         }
 
         /// German with Parakeet Ultra not downloaded and Apple's German model absent: the line with Download Models.
@@ -234,8 +289,44 @@
                 backgroundDelivery: .seen,
                 speech: SpeechServiceStatus(
                     engines: [.ultra: .notInstalled, .parakeetV2: .notInstalled], appleLanguages: [.en]),
-                level: -24)
+                level: -24, apps: apps, cleanupModel: .missing)
         }
+
+        // MARK: Cleanup (add-dictation-cleanup D10)
+
+        /// The Cleanup states, each scrolled to the Cleanup section: English, everything granted, S1-mini ready.
+        static func cleanupInputs(
+            cleanup: CleanupSettings = cleanup(), model: ModelReadiness? = s1Ready,
+            service: SpeechEngineState = .ready, language: DictationLanguage = .en, lowPower: Bool = false
+        ) -> SettingsInputs {
+            var speech = readySpeech
+            speech.cleanup = service
+            return SettingsInputs(
+                settings: settings { $0.language = language }, report: OnboardingFixtures.granted,
+                environment: environment, backgroundDelivery: .seen, speech: speech, level: -24,
+                cleanup: cleanup, apps: apps, cleanupModel: model, lowPower: lowPower)
+        }
+
+        static var cleanupDefaults: SettingsInputs { cleanupInputs() }
+        static var cleanupOff: SettingsInputs { cleanupInputs(cleanup: cleanup { $0.enabled = false }) }
+        static var cleanupNotDownloaded: SettingsInputs { cleanupInputs(model: .missing, service: .notInstalled) }
+        /// 42% of the 484,219,808-byte model.
+        static var cleanupDownloading: SettingsInputs {
+            cleanupInputs(
+                model: .downloading(completedBytes: 203_372_320, totalBytes: 484_219_808), service: .notInstalled)
+        }
+        static var cleanupFailed: SettingsInputs { cleanupInputs(service: .failed(description: "fixture")) }
+        static var cleanupLanguage: SettingsInputs { cleanupInputs(language: .de) }
+        /// Notes added, Xcode removed; Terminal stays a fixed row.
+        static var cleanupCustomList: SettingsInputs {
+            cleanupInputs(
+                cleanup: cleanup {
+                    $0.add("com.apple.Notes")
+                    $0.remove("com.apple.dt.Xcode")
+                    $0.style = .casual
+                })
+        }
+        static var cleanupLowPower: SettingsInputs { cleanupInputs(lowPower: true) }
     }
 
     /// The fixtures' stand-in for the shortcut recorder: the fixed chord in a recorder-shaped field.

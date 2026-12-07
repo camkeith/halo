@@ -41,10 +41,14 @@ public enum FloatingBarKind: Equatable, Sendable {
     case notice(FloatingBarNotice)
 }
 
-/// A dictation failure the bar can show. `nothingHeard` is not a notice.
+/// A notice the bar can show: a dictation failure (`nothingHeard` is not a notice), or the launch's recovered
+/// dictations (add-dictation-history D4, D13).
 public enum FloatingBarNotice: Equatable, Sendable {
     case copiedInstead(appName: String?)
-    case noTextField
+    /// `saved` when the dictation is kept in Dictations (history on and the library open).
+    case noTextField(saved: Bool)
+    /// Launch recovery transcribed `count` dictations.
+    case recovered(count: Int)
     case focusChanged
     case pausedTooLong
     case interrupted
@@ -61,8 +65,10 @@ public enum FloatingBarNotice: Equatable, Sendable {
             } else {
                 "Copied. Press \u{2318}V to paste."
             }
-        case .noTextField:
-            "No text field. Copied instead."
+        case .noTextField(let saved):
+            saved ? "No text field. Saved to Dictations." : "No text field. Copied instead."
+        case .recovered(let count):
+            count == 1 ? "Recovered 1 dictation." : "Recovered \(count) dictations."
         case .focusChanged:
             "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong:
@@ -90,9 +96,18 @@ public enum FloatingBarNotice: Equatable, Sendable {
         }
     }
 
+    /// "Open" when the notice leads to Dictations; nil for the rest.
+    public var actionTitle: String? {
+        switch self {
+        case .noTextField(let saved): saved ? "Open" : nil
+        case .recovered: "Open"
+        default: nil
+        }
+    }
+
     public var status: HealthStatus {
         switch self {
-        case .noTextField, .interrupted: .info
+        case .noTextField, .interrupted, .recovered: .info
         case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed: .problem
         case .copiedInstead, .focusChanged, .pausedTooLong, .secureField: .attention
         }

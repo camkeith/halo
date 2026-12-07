@@ -8,7 +8,7 @@ import Observation
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var mainWindowController: MainWindowController?
+    private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
     private var resourceCoordinator: ResourceCoordinator?
     /// The onboarding model installs; outlives the onboarding window (design.md D8).
@@ -31,7 +31,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
+    /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
+    /// The main window's state. Created on first use, after `localStore` is set for a normal launch.
+    private(set) lazy var libraryModel: LibraryWindowModel = makeLibraryModel()
+    /// The dictation history windows and fineness line (add-dictation-history D5).
+    private let historySettings = DictationHistorySettings(defaults: .standard)
+    /// Settings' history section: holds a shortening change until it is confirmed (D5).
+    private lazy var historySettingsModel = HistorySettingsModel(
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? false })
+    /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
+    /// Created with dictation, so a test host and a snapshot run have none of them.
+    private var history: DictationHistory?
+    private var player: DictationPlayer?
+    private var retry: DictationRetry?
+    private var retention: HistoryRetention?
+    private var recovery: DictationRecovery?
+    private var historyChanges: Task<Void, Never>?
+    /// Lets the launch's recovered notice show once (D4).
+    private var recoveredNotice = OnceGate()
+    /// The Dictations section's model; nil for a test host and a snapshot run.
+    private var dictations: DictationsModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -44,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if WindowSnapshot.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
+            // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
+            if G0Runner.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
@@ -65,6 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
             return
         }
+        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+        localStore = LocalStore(
+            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
         // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
@@ -76,16 +101,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
-        let wiring = DictationWiring(monitor: monitor, speech: speech)
+        // History and replay exist before the controller, so its first session is journaled (D3).
+        let player = DictationPlayer()
+        self.player = player
+        let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+        self.history = history
+        retry = DictationRetry.live(speech)
+        // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
+        let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
         dictation = wiring
+        if let retry {
+            makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
+        }
         attachDictation(wiring)
+        observeLibraryInputs()
         // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
         let signals = wiring.controller.signals()
         Task {
             for await signal in signals {
                 switch signal {
                 case .keyDown(let session, _): coordinator.keyDown(session: session)
-                case .settled(let session, _, _, _): coordinator.settled(session: session, at: .now)
+                case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
                 }
             }
         }
@@ -134,21 +170,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let status = try await speech.prepare()
                 speechStatus = status
+                await retry?.noteStatus(status)
                 updateDictationStatus()
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
                 let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
-                HaloLog.speech.notice(
-                    "speech status \(engines.joined(separator: " "), privacy: .public) apple=\(apple, privacy: .public)"
-                )
+                let line = "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
+                HaloLog.speech.notice("speech status \(line, privacy: .public)")
             } catch {
                 HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
+            observeCleanupModel(coordinator: coordinator, speech: speech)
             #if DEBUG
                 // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
                 Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
-                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: dictation)
+                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
             #endif
         }
 
@@ -158,46 +195,183 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        let store = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
-        localStore = store
+        guard let store = localStore else { return }
         do {
             try await store.open()
-            #if DEBUG
+        } catch {
+            // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
+            // locked state, and the library its unavailable state with Try Again (add-library-views D20).
+            libraryModel.storeOpenFailed()
+            await dictations?.attach(nil)
+            return
+        }
+        #if DEBUG
+            do {
                 try await seedStoreIfRequested(store)
-            #endif
-            await refreshLibrary()
-        } catch {
-            // LocalStore.open logs the case name.
+            } catch {
+                HaloLog.store.notice("store seed failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        #endif
+        // The library first, so Home draws without waiting for the Dictations model's full reload.
+        await libraryModel.storeOpened()
+        await storeDidOpen(store)
+    }
+
+    /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
+    /// section use it (add-dictation-history D3, D10).
+    private func storeDidOpen(_ store: LocalStore) async {
+        startHistory(store)
+        historySettingsModel.store = store
+        await dictations?.attach(store)
+    }
+
+    /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
+    private func makeDictations(
+        wiring: DictationWiring, monitor: HealthMonitor, history: DictationHistory, retry: DictationRetry,
+        player: DictationPlayer
+    ) {
+        let controller = wiring.controller
+        let settings = wiring.settings
+        let model = DictationsModel(
+            retry: retry, player: player, history: history,
+            pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
+            settings: historySettings,
+            environment: DictationsModel.Environment(
+                chord: { [weak monitor] in
+                    DictationsModel.chordName(key: settings.key, globeFree: monitor?.report.globe == .doNothing)
+                },
+                lastTranscriptID: { controller.lastTranscript?.sessionID },
+                replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
+                openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
+                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                isCapturing: {
+                    switch controller.state {
+                    case .listening, .paused, .finalizing: true
+                    case .idle, .inserted, .failed: false
+                    }
+                }),
+            cleanup: wiring.retryCleanup)
+        model.start()
+        dictations = model
+        // Showing Dictations by any path clears the recovered flag (D4).
+        libraryModel.host.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
+        statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
+    }
+
+    /// The one recovered notice of this launch (D4): the island's when it is the surface, otherwise the bar's.
+    private func showRecovered(count: Int, newestID: String) {
+        guard let floatingBar else { return }
+        if floatingBar.showsOnIsland {
+            island?.showRecovered(count: count, newestID: newestID)
+        } else {
+            floatingBar.showRecovered(count: count, newestID: newestID)
         }
     }
 
-    /// Loads the library list when a store is open. A test host and a snapshot run have no store, so the window
-    /// keeps the empty snapshot and the real library is never opened.
-    private func refreshLibrary() async {
-        guard let store = localStore else { return }
-        let snapshot: LibrarySnapshot
-        do {
-            snapshot = LibrarySnapshot(
-                meetings: try await Self.libraryItems(store, .meeting),
-                notes: try await Self.libraryItems(store, .note),
-                dictations: try await Self.libraryItems(store, .dictation)
-            )
-        } catch StoreError.notOpen {
-            return
-        } catch {
-            HaloLog.store.notice("library list failed")
-            return
-        }
-        mainWindowController?.apply(snapshot)
+    /// Opens the main window on Dictations, selecting `id` when given.
+    private func openDictations(selecting id: String?) {
+        showMainWindow()
+        libraryModel.showDictations(selecting: id)
     }
 
-    private static func libraryItems(_ store: LocalStore, _ scope: SearchScope) async throws -> [HaloUI.LibraryItem] {
-        try await store.libraryRows(scope).map { row in
-            HaloUI.LibraryItem(id: row.id, title: row.title, createdAt: row.createdAt)
+    /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
+    /// (add-dictation-history D4, D5). The library list follows the history's changes. Runs once: a second open
+    /// report (Try Again racing the launch open) starts nothing again.
+    private func startHistory(_ store: LocalStore) {
+        guard historyChanges == nil, let history, let retry else { return }
+        historyChanges = Task { [weak self] in
+            await history.attach(store)
+            for await change in await history.changes() {
+                switch change {
+                case .changed, .removed, .reloaded: await self?.libraryModel.reload()
+                case .transcribing: break
+                case .recoveredNotice(let count, let newestID):
+                    guard let self, self.recoveredNotice.take() else { continue }
+                    self.showRecovered(count: count, newestID: newestID)
+                }
+            }
         }
+        let retention = HistoryRetention(settings: historySettings) { windows in
+            do {
+                if let windows {
+                    try await store.applyDictationRetention(
+                        keepSeconds: windows.keepSeconds, audioSeconds: windows.audioSeconds,
+                        untilTranscribed: windows.untilTranscribed, at: Date())
+                } else {
+                    try await store.runRetention(at: Date())
+                }
+                await history.post(.reloaded)
+            } catch {
+                HaloLog.store.notice("retention failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+        self.retention = retention
+        retention.start()
+        let recovery = DictationRecovery(
+            store: store, retry: retry, history: history, settings: historySettings, cleanup: dictation?.retryCleanup)
+        self.recovery = recovery
+        Task { await recovery.run() }
+    }
+
+    private func makeLibraryModel() -> LibraryWindowModel {
+        let model = LibraryWindowModel(store: localStore)
+        model.host = LibraryWindowModel.Host(
+            openSettings: { [weak self] tab in
+                if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
+            },
+            showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+            copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            storeReopened: { [weak self] in
+                guard let self, let store = self.localStore else { return }
+                Task { await self.storeDidOpen(store) }
+            })
+        return model
+    }
+
+    /// Keeps the library's footer and dictation lines current: the installed speech model, the dictation key,
+    /// whether a last transcript exists (D2, D10, D20), and what the Dictations list shows, so Home draws the same rows
+    /// and the toolbar counts the rows shown.
+    private func observeLibraryInputs() {
+        withObservationTracking {
+            _ = libraryInputs()
+            _ = dictations?.libraryInputs
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeLibraryInputs() }
+        }
+        applyLibraryInputs()
+    }
+
+    /// Applies the inputs again; the shortcut recorder calls it, because recorded chords are not observable.
+    private func applyLibraryInputs() {
+        let inputs = libraryInputs()
+        libraryModel.setInputs(
+            modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
+            copyLastTranscriptHint: inputs.copyHint)
+        if let rows = dictations?.libraryInputs {
+            libraryModel.setDictationRows(
+                fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
+        }
+    }
+
+    private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {
+        let modelName = LibraryWindowModel.speechModelName(readiness: resourceCoordinator?.readiness ?? [:])
+        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
+        let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
+        return (
+            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
+        )
+    }
+
+    /// A recorded shortcut as menus draw it ("⌃⌘C").
+    private static func chordDisplay(_ key: MenuKeyEquivalent) -> String {
+        var modifiers: KeyChord.Modifiers = []
+        if key.modifierMask.contains(.control) { modifiers.insert(.control) }
+        if key.modifierMask.contains(.option) { modifiers.insert(.option) }
+        if key.modifierMask.contains(.shift) { modifiers.insert(.shift) }
+        if key.modifierMask.contains(.command) { modifiers.insert(.command) }
+        return KeyChord(key.keyEquivalent, modifiers).display
     }
 
     #if DEBUG
@@ -232,10 +406,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor: HealthMonitor, installs: OnboardingInstalls, speech: SpeechServiceClient, dictation: DictationWiring
     ) -> OnboardingWindowController {
         let guide = SettingsGuidePanel(anchorWindow: nil)
+        let hub = dictation.hub
         let model = OnboardingModel(
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
-            makeCapture: { MicrophoneCapture() }, installs: installs,
+            makeCapture: { hub.client() }, installs: installs,
             prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
@@ -292,13 +467,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor: HealthMonitor, dictation: DictationWiring, speech: SpeechServiceClient
     ) -> SettingsWindowController {
         let controller = dictation.controller
+        let hub = dictation.hub
         let coordinator = resourceCoordinator
         let ultra = ModelRegistry.parakeetUltra.id
         let alwaysOn = AlwaysOnSettings(defaults: .standard)
+        let history = historySettingsModel
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                cleanup: dictation.cleanupSettings,
                 alwaysOn: alwaysOn,
+                history: historySettingsModel,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -318,11 +497,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     default: false
                     }
                 },
-                makeCapture: { MicrophoneCapture() },
+                makeCapture: { hub.client() },
                 loginItem: .live,
                 recorder: { shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
-                    return AnyView(ShortcutRecorder(action) { [weak self] in self?.updateDictationStatus() })
+                    return AnyView(
+                        InAppShortcuts.recorder(action) { [weak self] in
+                            self?.updateDictationStatus()
+                            self?.applyLibraryInputs()
+                        })
                 },
                 openPane: { $0.open() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
@@ -340,17 +523,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     progress.downloadConsent = true
                     onboardingInstalls?.download(ids)
                 },
+                downloadModel: { [weak self] id in
+                    guard let self else { return }
+                    // A copy that failed its check is replaced through staging; otherwise the download starts or
+                    // resumes the way Download Models does.
+                    if case .failed = coordinator?.readiness[id] {
+                        _ = coordinator?.redownload(id)
+                        return
+                    }
+                    progress.downloadConsent = true
+                    onboardingInstalls?.download([id])
+                },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
-                resetSettings: {
-                    dictation.settings.resetDictation()
-                    alwaysOn.reset()
+                resetSettings: { [weak self] in
+                    Task {
+                        await Self.resetSettings(
+                            dictation: dictation.settings, cleanup: dictation.cleanupSettings, alwaysOn: alwaysOn,
+                            history: history)
+                        // A reset that would delete dictations waits for its question, which Privacy shows.
+                        if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
+                    }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
-                openBrowser: { NSWorkspace.shared.open($0) }))
+                openBrowser: { NSWorkspace.shared.open($0) },
+                apps: .live,
+                lowPower: LowPowerState()))
+    }
+
+    /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), Always-on and dictation history
+    /// defaults. History goes through its Settings model, so a reset that would delete dictations states how many and
+    /// asks first (add-dictation-history D5).
+    static func resetSettings(
+        dictation: DictationSettings, cleanup: CleanupSettings, alwaysOn: AlwaysOnSettings,
+        history: HistorySettingsModel
+    ) async {
+        dictation.resetDictation()
+        cleanup.resetCleanup()
+        alwaysOn.reset()
+        await history.reset()
     }
 
     private func diagnosticsController() -> DiagnosticsWindowController? {
@@ -430,15 +644,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
                 copyLast: { controller.copyLast() },
+                pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
+                copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
                 recordMeeting: {},
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
                 insertNow: { controller.stop() },
                 cancelDictation: { controller.cancelFromMenu() }),
             shortcuts: DictationShortcuts.live.lookup)
-        let bar = FloatingBarController(dictation: controller)
+        let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
+        let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
+        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
         floatingBar = bar
-        let island = IslandHost(dictation: controller, settings: settings, bar: bar)
+        let island = IslandHost(
+            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
         self.island = island
         bar.start()
         island.start()
@@ -461,7 +680,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dictation: StatusItemController.Dictation(
                 state: controller.state, lastOutcome: controller.lastOutcome,
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
-                speech: speechStatus, language: dictation.settings.language))
+                speech: speechStatus, language: dictation.settings.language,
+                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
+                keepsDictations: history?.isKeeping ?? false))
+    }
+
+    /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
+    /// cleanup starts without a relaunch (add-dictation-cleanup task 8.1). A launch's own `prepare` covers a copy that
+    /// was already installed, so only a change to ready after it counts.
+    private func observeCleanupModel(
+        coordinator: ResourceCoordinator, speech: SpeechServiceClient, wasReady: Bool? = nil
+    ) {
+        let id = ModelRegistry.s1MiniQ4KM.id
+        let ready = Self.isReady(coordinator.readiness[id])
+        withObservationTracking {
+            _ = coordinator.readiness[id]
+        } onChange: { [weak self, weak coordinator] in
+            Task { @MainActor in
+                guard let self, let coordinator else { return }
+                self.observeCleanupModel(coordinator: coordinator, speech: speech, wasReady: ready)
+            }
+        }
+        guard Self.cleanupModelBecameReady(wasReady: wasReady, isReady: ready) else { return }
+        Task {
+            guard let status = try? await speech.prepare() else { return }
+            speechStatus = status
+            updateDictationStatus()
+        }
+    }
+
+    static func isReady(_ readiness: ModelReadiness?) -> Bool {
+        if case .ready = readiness { true } else { false }
+    }
+
+    /// Only a change to ready after the first observation asks the service to prepare; a model already ready at
+    /// launch (`wasReady` nil) and a ready that stays ready do not.
+    static func cleanupModelBecameReady(wasReady: Bool?, isReady: Bool) -> Bool {
+        isReady && wasReady == false
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service
@@ -473,16 +728,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             guard let status = try? await speechClient.prepare() else { return }
             self.speechStatus = status
+            await retry?.noteStatus(status)
             updateDictationStatus()
         }
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
-        let controller = mainWindowController ?? MainWindowController()
+        let controller =
+            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
         mainWindowController = controller
         controller.show()
         NSApp.activate()
-        Task { await refreshLibrary() }
+        Task { await libraryModel.reload() }
+    }
+
+    // MARK: Library menu commands (add-library-views D14)
+
+    /// Opens the main window when needed and forwards the command to it.
+    private func performLibrary(_ command: LibraryMenuCommand) {
+        showMainWindow()
+        mainWindowController?.perform(command)
+    }
+
+    @objc func showLibrarySection(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
+        performLibrary(.section(section))
+    }
+
+    @objc func showLibraryMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
+        performLibrary(.mode(mode))
+    }
+
+    @objc func libraryBack(_ sender: Any?) {
+        performLibrary(.back)
+    }
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        performLibrary(.palette)
+    }
+
+    @objc func searchLibrary(_ sender: Any?) {
+        performLibrary(.search)
+    }
+
+    @objc func openQuickly(_ sender: Any?) {
+        performLibrary(.openQuickly)
+    }
+
+    @objc func newLibraryFolder(_ sender: Any?) {
+        performLibrary(.newFolder)
+    }
+
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
+        performLibrary(.moveToTrash)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// The library's items while the main window is not in the responder chain (it is closed, or another app window
+    /// is key and main); otherwise `MainWindowController` answers them first (D14).
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }

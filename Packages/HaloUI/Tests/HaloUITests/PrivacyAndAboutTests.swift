@@ -25,6 +25,9 @@ import Testing
         let names = Set(AboutSettingsViewState.software.map(\.name))
         #expect(
             names.isSuperset(of: ["mlx-swift-lm", "swift-transformers", "swift-jinja", "swift-collections", "yyjson"]))
+        // llama.cpp is statically linked into HaloSpeech.xpc, which carries its MIT notice (smoke check 17).
+        #expect(
+            AboutSettingsViewState.software.contains { $0.name.hasPrefix("llama.cpp") && $0.detail.hasPrefix("MIT") })
         let state = AboutSettingsViewState(
             version: "0.1.0", build: "1",
             models: [

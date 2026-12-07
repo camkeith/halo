@@ -18,6 +18,8 @@ import Testing
     let runner = FakeRunner(text: SpeechServiceResponderTests.fakeText)
     let loader: FakeLoader
     let apple = FakeAppleBackend(languages: [.ja])
+    let cleanupModel = FakeCleanupModel(
+        reply: CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
     let responder: SpeechServiceResponder
     let delegate: ServiceListenerDelegate
     let listener: NSXPCListener
@@ -30,7 +32,7 @@ import Testing
         let engine = SpeechEngine(
             loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {})
         responder = SpeechServiceResponder(
-            ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine)
+            ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine, cleanup: cleanupModel)
         delegate = ServiceListenerDelegate(
             responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
         listener = NSXPCListener.anonymous()
@@ -162,6 +164,49 @@ import Testing
         #expect(after.max == 1)
     }
 
+    /// Opens `first`, then `second`, sends each one chunk, and finishes both: a new session of one kind never
+    /// cancels the open session of the other.
+    private func bothFinish(first: SpeechSessionKind, second: SpeechSessionKind) async throws {
+        let firstID = UUID()
+        let secondID = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: firstID, language: .en, kind: first))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: secondID, language: .en, kind: second))
+        let chunk = [Float](repeating: 0.5, count: 1_600)
+        await client.appendAudio(sessionID: firstID, samples: chunk)
+        await client.appendAudio(sessionID: secondID, samples: chunk)
+        let firstText = try await client.finishSession(sessionID: firstID, kind: first)
+        let secondText = try await client.finishSession(sessionID: secondID, kind: second)
+        #expect(firstText.text == Self.fakeText(chunk))
+        #expect(secondText.text == Self.fakeText(chunk))
+        #expect(firstText.engine == .ultra)
+        #expect(secondText.engine == .ultra)
+    }
+
+    @Test func dictationBeginLeavesTheHistorySessionOpen() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .history, second: .dictation)
+    }
+
+    @Test func historyBeginLeavesTheDictationSessionOpen() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await bothFinish(first: .dictation, second: .history)
+    }
+
+    @Test func secondHistoryBeginCancelsTheFirstHistorySession() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let first = UUID()
+        let second = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: first, language: .en, kind: .history))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: second, language: .en, kind: .history))
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.finishSession(sessionID: first, kind: .history)
+        }
+        await client.cancelSession(sessionID: second)
+    }
+
     @Test func emptyAppleSessionReturnsEmptyTextWithoutFinishing() async throws {
         defer { tearDown() }
         let (id, engine) = try await begin(.ja)
@@ -173,5 +218,43 @@ import Testing
         let session = try #require(apple.sessions.withLock { $0.first })
         await eventually("apple session cancelled") { session.calls.withLock { $0.cancelled } }
         #expect(session.calls.withLock { $0.finished } == false)
+    }
+
+    // MARK: Cleanup (add-dictation-cleanup D7)
+
+    @Test func cleanupRequestGetsTheModelsReply() async throws {
+        defer { tearDown() }
+        let request = CleanupModelRequest(
+            text: "send it thursday", control: CleanupControl(style: .casual, lists: false, email: true),
+            deadlineMilliseconds: 250)
+        let reply = try await client.cleanup(request)
+        #expect(reply == CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
+        #expect(cleanupModel.requests.withLock { $0 } == [request])
+    }
+
+    @Test func malformedCleanupRequestIsModelFailed() async throws {
+        defer { tearDown() }
+        let data = await withCheckedContinuation { continuation in
+            responder.cleanup(Data("not json".utf8)) { continuation.resume(returning: $0) }
+        }
+        let reply = try CleanupModelReply(jsonData: data)
+        #expect(reply.failure == .modelFailed)
+        #expect(reply.text == nil)
+        #expect(cleanupModel.requests.withLock { $0.isEmpty })
+    }
+
+    @Test func cleanupLineHasCodesAndMillisecondsOnly() {
+        let deadline = CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil)
+        #expect(
+            SpeechServiceResponder.cleanupLine(reply: deadline, threads: 8)
+                == "cleanup model result=deadline modelMs=none threads=8")
+        let text = "Send the quarterly numbers to Priya"
+        let ok = CleanupModelReply(text: text, failure: nil, modelMilliseconds: 42)
+        let line = SpeechServiceResponder.cleanupLine(reply: ok, threads: 8)
+        #expect(line == "cleanup model result=ok modelMs=42 threads=8")
+        for word in text.split(separator: " ") where word.count > 2 {
+            #expect(!line.contains(word))
+        }
+        #expect(!line.contains(String(text.count)))
     }
 }

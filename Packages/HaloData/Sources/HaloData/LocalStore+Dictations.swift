@@ -1,0 +1,774 @@
+import CryptoKit
+import Darwin
+import Foundation
+import GRDB
+import HaloCore
+
+/// One dictation journal while it records: the open staging file, its unwrapped key and the samples not yet
+/// sealed into a full frame. Lives only inside `LocalStore`.
+struct OpenJournal {
+    let recordingID: String
+    let recordingUUID: UUID
+    let relativePath: String
+    let handle: FileHandle
+    var fileKey: Data
+    let noncePrefix: Data
+    var frameIndex: UInt32 = 0
+    var pending: [Float] = []
+    var journaledSamples = 0
+    var bytes: Int
+    var failed = false
+}
+
+/// How a journal ended: a finished file in `Audio/`, or no audio to keep.
+private enum JournalEnd {
+    case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
+    case noAudio(recordingID: String, relativePath: String)
+}
+
+/// A recording-state dictation found at open.
+private struct InterruptedJournal: Sendable {
+    let dictationID: String
+    let recordingID: String?
+    let relativePath: String?
+    let wrappedKey: Data?
+}
+
+private struct RecordingInfo: Sendable {
+    let id: String
+    let audioExpiresAt: String?
+    let frameCount: Int
+}
+
+extension LocalStore {
+    // MARK: Journal
+
+    /// Inserts the dictation (`recording`) and its recording row in one durable commit and opens the staging file.
+    /// A nil `expiresAt` keeps the dictation forever. A nil `audioExpiresAt` keeps the audio with the dictation.
+    public func beginDictationJournal(
+        id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
+        expiresAt: Date?, audioExpiresAt: Date?
+    ) async throws {
+        try await exclusive {
+            try await self.beginJournalNow(
+                id: Self.key(id), createdAt: createdAt, language: language, mode: mode, appName: appName,
+                bundleID: bundleID, expiresAt: expiresAt, audioExpiresAt: audioExpiresAt)
+        }
+    }
+
+    /// Buffers samples and seals one synced frame each time a second of audio is complete. After a failed write the
+    /// journal stops taking audio; the failure is thrown once.
+    public func appendJournal(id: UUID, samples: [Float]) async throws {
+        try await exclusive {
+            try self.appendJournalNow(id: Self.key(id), samples: samples)
+        }
+    }
+
+    /// Seals the last frame, moves the file to `Audio/` and stores the text with state `done`, in one durable
+    /// commit. A journal with no audio (none captured, or a failed write) keeps the text without audio.
+    public func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
+        try await exclusive {
+            try await self.finishJournalNow(id: Self.key(id), text: text)
+        }
+    }
+
+    /// Finishes the file like `finishDictationJournal` and keeps the dictation `untranscribed` for a later
+    /// transcription. With no audio to keep, the dictation is deleted.
+    public func markUntranscribed(id: UUID) async throws {
+        try await exclusive {
+            try await self.markUntranscribedNow(id: Self.key(id))
+        }
+    }
+
+    /// Closes the journal if open and deletes the dictation, its recording row and its file.
+    public func discardDictation(id: UUID) async throws {
+        try await exclusive {
+            try await self.deleteDictationNow(id: Self.key(id))
+        }
+    }
+
+    /// Stores how the session settled.
+    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+        let key = Self.key(id)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET outcome = ? WHERE id = ?", arguments: [outcome.rawValue, key])
+            }
+        }
+    }
+
+    // MARK: Reads
+
+    /// Dictations newest first, `limit` at a time, starting after `before`. A live `recording` row is not listed.
+    public func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
+        let cursor = before.map { (StoreTime.string(from: $0.createdAt), $0.id) }
+        return try await exclusive {
+            try await self.read { db in
+                try Self.summaries(db, cursor: cursor, id: nil, limit: limit)
+            }
+        }
+    }
+
+    /// One dictation's list row, or nil when it does not exist or is still recording.
+    public func dictationSummary(id: String) async throws -> DictationSummary? {
+        try await exclusive {
+            try await self.read { db in
+                try Self.summaries(db, cursor: nil, id: id, limit: 1).first
+            }
+        }
+    }
+
+    private static func summaries(
+        _ db: Database, cursor: (String, String)?, id: String?, limit: Int
+    ) throws -> [DictationSummary] {
+        var sql = """
+            SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
+              ai_edit_undone,
+              (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
+              substr(
+                CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END,
+                1, 200) AS preview,
+              (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw,
+              EXISTS (
+                SELECT 1 FROM recording
+                WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
+              ) AS has_audio
+            FROM dictation
+            WHERE state != 'recording'
+            """
+        var arguments: StatementArguments = []
+        if let cursor {
+            sql += " AND (created_at, id) < (?, ?)"
+            arguments += [cursor.0, cursor.1]
+        }
+        if let id {
+            sql += " AND id = ?"
+            arguments += [id]
+        }
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        arguments += [limit]
+        return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
+            let stamp: String = row["created_at"]
+            guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+            let state: String = row["state"]
+            let outcome: String? = row["outcome"]
+            let recovered: Int = row["recovered"]
+            let equal: Int = row["shown_equals_raw"]
+            let audio: Int = row["has_audio"]
+            let differs: Int = row["cleaned_differs"]
+            let undone: Int = row["ai_edit_undone"]
+            return DictationSummary(
+                id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
+                audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
+                outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
+                shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
+                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
+        }
+    }
+
+    /// One dictation with every field, or nil when it does not exist.
+    public func dictation(id: String) async throws -> DictationRecord? {
+        try await exclusive {
+            try await self.read { db in
+                guard let row = try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
+                else { return nil }
+                let recording = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT id, audio_expires_at, frame_count FROM recording
+                        WHERE subject_kind = 'dictation' AND subject_id = ?
+                        ORDER BY created_at DESC, id DESC LIMIT 1
+                        """,
+                    arguments: [id]
+                ).map {
+                    RecordingInfo(id: $0["id"], audioExpiresAt: $0["audio_expires_at"], frameCount: $0["frame_count"])
+                }
+                return try Self.record(row, recording: recording)
+            }
+        }
+    }
+
+    /// Recovered dictations still waiting for text whose audio can be read, oldest first.
+    public func recoveredDictationIDs() async throws -> [String] {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT d.id FROM dictation d
+                        WHERE d.recovered = 1 AND d.state = 'untranscribed'
+                          AND EXISTS (
+                            SELECT 1 FROM recording r
+                            WHERE r.subject_kind = 'dictation' AND r.subject_id = d.id AND r.frame_count > 0)
+                        ORDER BY d.created_at, d.id
+                        """)
+            }
+        }
+    }
+
+    /// Dictations, not recording, created at or before `date`: what a retention window ending there deletes.
+    public func dictationCount(createdBefore date: Date) async throws -> Int {
+        let stamp = StoreTime.string(from: date)
+        return try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM dictation WHERE state != 'recording' AND created_at <= ?",
+                    arguments: [stamp]) ?? 0
+            }
+        }
+    }
+
+    /// Transcribed dictations created at or before `date` that still have audio: what an audio window ending there
+    /// deletes. Untranscribed audio stays with its dictation.
+    public func dictationAudioCount(createdBefore date: Date) async throws -> Int {
+        let stamp = StoreTime.string(from: date)
+        return try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT COUNT(DISTINCT d.id) FROM dictation d
+                        JOIN recording r ON r.subject_kind = 'dictation' AND r.subject_id = d.id
+                        WHERE d.state = 'done' AND d.created_at <= ?
+                        """,
+                    arguments: [stamp]) ?? 0
+            }
+        }
+    }
+
+    // MARK: Retention
+
+    /// Recomputes every settled dictation's windows from its `created_at`, then runs the sweep. Only rows whose window
+    /// changes are written, so an unchanged setting does not re-index every dictation's text. A nil `keepSeconds`
+    /// keeps dictations forever. `audioSeconds` is the audio window of transcribed dictations (nil keeps audio with
+    /// the dictation); with `untilTranscribed` their audio is deleted now instead. Untranscribed audio always stays
+    /// with its dictation so it can still be transcribed. A `recording` dictation is never touched.
+    public func applyDictationRetention(
+        keepSeconds: TimeInterval?, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
+    ) async throws {
+        let keep = keepSeconds.map { "+\(Int($0.rounded())) seconds" }
+        let audio = untilTranscribed ? nil : audioSeconds.map { "+\(Int($0.rounded())) seconds" }
+        let stamp = StoreTime.string(from: instant)
+        try await exclusive {
+            try await self.write { db in
+                let keepWindow = """
+                    CASE WHEN ? IS NULL THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END
+                    """
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET expires_at = \(keepWindow)
+                        WHERE state != 'recording' AND expires_at IS NOT (\(keepWindow))
+                        """,
+                    arguments: [keep, StoreTime.forever, keep, keep, StoreTime.forever, keep])
+                let audioWindow = """
+                    (SELECT CASE
+                      WHEN d.state != 'done' THEN NULL
+                      WHEN ? THEN ?
+                      WHEN ? IS NULL THEN NULL
+                      ELSE strftime('%Y-%m-%dT%H:%M:%SZ', d.created_at, ?) END
+                    FROM dictation d WHERE d.id = recording.subject_id)
+                    """
+                try db.execute(
+                    sql: """
+                        UPDATE recording SET audio_expires_at = \(audioWindow)
+                        WHERE subject_kind = 'dictation'
+                          AND subject_id IN (SELECT id FROM dictation WHERE state != 'recording')
+                          AND audio_expires_at IS NOT \(audioWindow)
+                        """,
+                    arguments: [untilTranscribed, stamp, audio, audio, untilTranscribed, stamp, audio, audio])
+            }
+            try await self.retainNow(at: instant)
+        }
+    }
+
+    // MARK: Updates
+
+    /// Stores the first transcription of an `untranscribed` dictation (recovered or not) and marks it `done`; a
+    /// recovered one settles as `recovered`. False, with nothing written, when the dictation is no longer
+    /// untranscribed (another pass stored its text first). The audio window starts now that the dictation has text:
+    /// `audioExpiresAt` (nil keeps the audio with the dictation), and audio already past it is shredded at once, so
+    /// "Until transcribed" audio does not outlive the transcription.
+    @discardableResult
+    public func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+        let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
+        return try await exclusive {
+            let stored = try await self.write { db -> Bool in
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?, state = 'done',
+                          outcome = CASE WHEN recovered = 1 THEN 'recovered' ELSE outcome END
+                        WHERE id = ? AND state = 'untranscribed'
+                        """,
+                    arguments: Self.textArguments(fields) + [id])
+                guard db.changesCount > 0 else { return false }
+                try db.execute(
+                    sql:
+                        "UPDATE recording SET audio_expires_at = ? WHERE subject_kind = 'dictation' AND subject_id = ?",
+                    arguments: [audioExpires, id])
+                return true
+            }
+            let now = Date()
+            if stored, let audioExpiresAt, audioExpiresAt <= now { try await self.retainNow(at: now) }
+            return stored
+        }
+    }
+
+    /// Replaces the text with a retry's, keeping the current raw text, engine and decode time as the previous
+    /// transcript so the retry never destroys words.
+    public func retryDictation(id: String, fields: DictationTextFields) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          previous_text = raw_text, previous_engine = engine, previous_decode_ms = decode_ms,
+                          raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                          engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
+                          decode_ms = ?
+                        WHERE id = ? AND state = 'done'
+                        """,
+                    arguments: Self.textArguments(fields) + [id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+            }
+        }
+    }
+
+    /// Swaps the current and previous transcripts. False when there is no previous transcript.
+    @discardableResult
+    public func restorePreviousTranscript(id: String) async throws -> Bool {
+        try await exclusive {
+            try await self.write { db in
+                // Every right-hand side reads the row as it was, so one statement swaps.
+                try db.execute(
+                    sql: """
+                        UPDATE dictation SET
+                          raw_text = previous_text, previous_text = raw_text, cleaned_text = previous_text,
+                          engine = previous_engine, previous_engine = engine,
+                          decode_ms = previous_decode_ms, previous_decode_ms = decode_ms,
+                          cleanup_model = NULL, cleanup_ms = NULL, ai_edit_undone = 0
+                        WHERE id = ? AND previous_text IS NOT NULL
+                        """,
+                    arguments: [id])
+                return db.changesCount > 0
+            }
+        }
+    }
+
+    public func setAIEditUndone(id: String, _ undone: Bool) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET ai_edit_undone = ? WHERE id = ?", arguments: [undone ? 1 : 0, id])
+            }
+        }
+    }
+
+    /// Deletes every dictation and its audio except a live `recording` journal.
+    public func deleteAllDictations() async throws {
+        try await exclusive {
+            try await self.shred(
+                pathsSQL: """
+                    SELECT relative_path FROM recording
+                    WHERE subject_kind = 'dictation'
+                      AND subject_id NOT IN (SELECT id FROM dictation WHERE state = 'recording')
+                    """,
+                arguments: []
+            ) { db in
+                try db.execute(
+                    sql: """
+                        DELETE FROM recording
+                        WHERE subject_kind = 'dictation'
+                          AND subject_id NOT IN (SELECT id FROM dictation WHERE state = 'recording')
+                        """)
+                try db.execute(sql: "DELETE FROM dictation WHERE state != 'recording'")
+            }
+        }
+    }
+
+    // MARK: Journal internals
+
+    private func beginJournalNow(
+        id: String, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
+        expiresAt: Date?, audioExpiresAt: Date?
+    ) async throws {
+        guard let audioKey else { throw StoreError.notOpen }
+        guard openJournals[id] == nil else { throw StoreError.invalidJournal }
+        let recordingID = Self.newID()
+        guard let recordingUUID = UUID(uuidString: recordingID) else { throw StoreError.fileSystem }
+        var fileKey = try randomBytes(32)
+        var opened = false
+        defer { if !opened { fileKey.resetBytes(in: 0..<fileKey.count) } }
+        let prefix = try randomBytes(4)
+        let relative = "Staging/\(recordingID).haloaudio"
+        let staging = try fileURL(relative)
+        let header = AudioFile.header(recordingID: recordingUUID, noncePrefix: prefix)
+        do {
+            try header.write(to: staging, options: [.atomic])
+        } catch {
+            HaloLog.store.notice("history journal failed reason=fileSystem")
+            throw StoreError.fileSystem
+        }
+        try setMode(0o600, at: staging)
+        let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
+        let stamp = StoreTime.string(from: createdAt)
+        let expires = expiresAt.map { StoreTime.string(from: $0) } ?? StoreTime.forever
+        let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
+        let headerBytes = header.count
+        do {
+            try await durableWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (
+                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name
+                        ) VALUES (?, ?, ?, ?, '', NULL, 'recording', ?, ?, ?)
+                        """,
+                    arguments: [id, stamp, expires, bundleID, language, mode, appName])
+                try db.execute(
+                    sql: """
+                        INSERT INTO recording (
+                          id, subject_kind, subject_id, created_at, audio_expires_at,
+                          sample_rate, channel_count, frame_count, byte_count, relative_path, wrapped_file_key
+                        ) VALUES (?, 'dictation', ?, ?, ?, ?, 1, 0, ?, ?, ?)
+                        """,
+                    arguments: [
+                        recordingID, id, stamp, audioExpires, SpeechAudioFormat.sampleRate, headerBytes, relative,
+                        wrapped,
+                    ])
+            }
+        } catch {
+            try? removeRelative(relative)
+            HaloLog.store.notice("history journal failed reason=database")
+            throw error
+        }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forWritingTo: staging)
+            try handle.seekToEnd()
+        } catch {
+            HaloLog.store.notice("history journal failed reason=fileSystem")
+            try await deleteDictationNow(id: id)
+            throw StoreError.fileSystem
+        }
+        openJournals[id] = OpenJournal(
+            recordingID: recordingID, recordingUUID: recordingUUID, relativePath: relative, handle: handle,
+            fileKey: fileKey, noncePrefix: prefix, bytes: headerBytes)
+        opened = true
+        HaloLog.store.notice("history journal open")
+    }
+
+    private func appendJournalNow(id: String, samples: [Float]) throws {
+        guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
+        defer { openJournals[id] = journal }
+        if journal.failed { return }
+        journal.pending.append(contentsOf: samples)
+        journal.journaledSamples += samples.count
+        do {
+            while journal.pending.count >= AudioFile.samplesPerFrame {
+                try Self.writeFrame(&journal, samples: Array(journal.pending.prefix(AudioFile.samplesPerFrame)))
+                journal.pending.removeFirst(AudioFile.samplesPerFrame)
+            }
+        } catch {
+            journal.failed = true
+            try? journal.handle.close()
+            HaloLog.store.notice("history journal failed reason=fileSystem")
+            throw StoreError.fileSystem
+        }
+    }
+
+    private func finishJournalNow(id: String, text: DictationTextFields) async throws {
+        let end = try endJournal(id)
+        var fields = text
+        if case .audio(_, _, _, _, let samples) = end, fields.audioMilliseconds == nil {
+            fields.audioMilliseconds = Self.milliseconds(samples)
+        }
+        let arguments = Self.textArguments(fields) + [id]
+        try await durableWrite { db in
+            try Self.storeEnd(db, end)
+            try db.execute(
+                sql: """
+                    UPDATE dictation SET
+                      raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
+                      engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms), decode_ms = ?,
+                      state = 'done'
+                    WHERE id = ?
+                    """,
+                arguments: arguments)
+        }
+        try await settleNoAudio(end)
+        if case .audio(_, let frames, _, _, _) = end {
+            HaloLog.store.notice("history journal finish frames=\(frames, privacy: .public)")
+        }
+    }
+
+    private func markUntranscribedNow(id: String) async throws {
+        let end = try endJournal(id)
+        guard case .audio(_, let frames, _, _, let samples) = end else {
+            try await deleteDictationNow(id: id)
+            return
+        }
+        let milliseconds = Self.milliseconds(samples)
+        try await durableWrite { db in
+            try Self.storeEnd(db, end)
+            try db.execute(
+                sql: "UPDATE dictation SET state = 'untranscribed', audio_ms = ? WHERE id = ?",
+                arguments: [milliseconds, id])
+        }
+        HaloLog.store.notice("history journal finish frames=\(frames, privacy: .public)")
+    }
+
+    /// Ends the open journal: seals the pending samples, closes the file, moves it to `Audio/` and wipes the key.
+    private func endJournal(_ id: String) throws -> JournalEnd {
+        guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
+        defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
+        let noAudio = JournalEnd.noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
+        if journal.failed || journal.journaledSamples == 0 {
+            try? journal.handle.close()
+            return noAudio
+        }
+        do {
+            if !journal.pending.isEmpty {
+                try Self.writeFrame(&journal, samples: journal.pending)
+                journal.pending = []
+            }
+            try journal.handle.close()
+            let staged = try fileURL(journal.relativePath)
+            // Protect before the move, so nothing can fail after the file reaches `Audio/`.
+            try protect(staged, complete: Self.canApplyClassA, excludeBackup: false)
+            try setMode(0o600, at: staged)
+            let finished = "Audio/\(journal.recordingID).haloaudio"
+            try fileManager.moveItem(at: staged, to: try fileURL(finished))
+            return .audio(
+                recordingID: journal.recordingID, frames: Int(journal.frameIndex), bytes: journal.bytes,
+                relativePath: finished, samples: journal.journaledSamples)
+        } catch {
+            try? journal.handle.close()
+            HaloLog.store.notice("history journal failed reason=fileSystem")
+            return noAudio
+        }
+    }
+
+    /// Closes an open journal without finishing it and wipes its key. The rows stay for recovery or a delete.
+    func closeJournal(_ id: String) {
+        guard var journal = openJournals.removeValue(forKey: id) else { return }
+        try? journal.handle.close()
+        journal.fileKey.resetBytes(in: 0..<journal.fileKey.count)
+    }
+
+    /// After a journal with no audio committed: truncate the WAL, then unlink its file.
+    private func settleNoAudio(_ end: JournalEnd) async throws {
+        guard case .noAudio(_, let relativePath) = end else { return }
+        try await requireFullTruncate()
+        try removeRelative(relativePath)
+    }
+
+    private static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
+        switch end {
+        case .audio(let recordingID, let frames, let bytes, let relativePath, _):
+            try db.execute(
+                sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
+                arguments: [frames, bytes, relativePath, recordingID])
+        case .noAudio(let recordingID, _):
+            try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
+        }
+    }
+
+    private static func writeFrame(_ journal: inout OpenJournal, samples: [Float]) throws {
+        let frame = try AudioFile.frame(
+            index: journal.frameIndex, samples: samples, recordingID: journal.recordingUUID,
+            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey))
+        try journal.handle.write(contentsOf: frame)
+        journal.bytes += frame.count
+        journal.frameIndex += 1
+        try AudioFile.synchronize(journal.handle, frameNumber: Int(journal.frameIndex))
+    }
+
+    /// Commits with `synchronous = FULL`, so the commit is flushed with `F_FULLFSYNC`, then restores `NORMAL`.
+    /// `synchronous` cannot change inside a transaction, so the transaction is opened here.
+    func durableWrite<T: Sendable>(_ updates: @Sendable (Database) throws -> T) async throws -> T {
+        guard let pool else { throw StoreError.notOpen }
+        let record = recordsSynchronous
+        let result = try await pool.writeWithoutTransaction { db -> (value: T, levels: [Int]) in
+            var levels: [Int] = []
+            var value: T?
+            try db.execute(sql: "PRAGMA synchronous = FULL")
+            do {
+                try db.inTransaction {
+                    value = try updates(db)
+                    if record { levels.append(try Int.fetchOne(db, sql: "PRAGMA synchronous") ?? -1) }
+                    return .commit
+                }
+            } catch {
+                try? db.execute(sql: "PRAGMA synchronous = NORMAL")
+                throw error
+            }
+            try db.execute(sql: "PRAGMA synchronous = NORMAL")
+            if record { levels.append(try Int.fetchOne(db, sql: "PRAGMA synchronous") ?? -1) }
+            guard let value else { throw StoreError.fileSystem }
+            return (value, levels)
+        }
+        synchronousLevels += result.levels
+        return result.value
+    }
+
+    // MARK: Recovery
+
+    /// Turns every `recording` dictation into a recovered, untranscribed one. Keeps every complete frame, cuts a
+    /// torn tail, and moves the file to `Audio/`. A corrupt file is kept as it is with no frame count (its record
+    /// reports `audioUnreadable`). A journal with no complete frame is deleted.
+    func recoverDictationsNow() async throws -> DictationRecoveryCounts {
+        guard let audioKey else { throw StoreError.notOpen }
+        let interrupted = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT d.id AS dictation_id, r.id AS recording_id, r.relative_path, r.wrapped_file_key
+                    FROM dictation d
+                    LEFT JOIN recording r ON r.subject_kind = 'dictation' AND r.subject_id = d.id
+                    WHERE d.state = 'recording'
+                    ORDER BY d.created_at, d.id
+                    """
+            ).map { row in
+                InterruptedJournal(
+                    dictationID: row["dictation_id"], recordingID: row["recording_id"],
+                    relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
+            }
+        }
+        var recovered = 0
+        var empty = 0
+        for item in interrupted {
+            // One journal's file error leaves it for the next launch; it never stops the library from opening.
+            do {
+                if try await recoverJournal(item, audioKey: audioKey) { recovered += 1 } else { empty += 1 }
+            } catch {
+                let reason = (error as? StoreError).map { String(describing: $0) } ?? "other"
+                HaloLog.store.notice("history recovery failed reason=\(reason, privacy: .public)")
+            }
+        }
+        return DictationRecoveryCounts(recovered: recovered, empty: empty)
+    }
+
+    /// Recovers one interrupted journal: true when it was kept as a recovered dictation, false when it was deleted.
+    private func recoverJournal(_ item: InterruptedJournal, audioKey: Data) async throws -> Bool {
+        guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
+            let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
+        else {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
+        do {
+            var fileKey = try unwrap(wrapped, audioKey: audioKey)
+            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+        } catch {
+            frames = nil
+        }
+        guard let frames, !frames.corrupt else {
+            try await write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1 WHERE id = ?",
+                    arguments: [item.dictationID])
+            }
+            return true
+        }
+        if frames.samples.isEmpty {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        try truncate(url, to: frames.validLength)
+        // Protect before the move, so the move is the last file step before the commit.
+        try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
+        try setMode(0o600, at: url)
+        let finished = "Audio/\(recordingID).haloaudio"
+        // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
+        if path != finished {
+            do {
+                try fileManager.moveItem(at: url, to: try fileURL(finished))
+            } catch {
+                throw StoreError.fileSystem
+            }
+        }
+        let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
+        let milliseconds = Self.milliseconds(frames.samples.count)
+        let bytes = frames.validLength
+        let dictationID = item.dictationID
+        try await durableWrite { db in
+            try db.execute(
+                sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
+                arguments: [frameCount, bytes, finished, recordingID])
+            try db.execute(
+                sql: "UPDATE dictation SET state = 'untranscribed', recovered = 1, audio_ms = ? WHERE id = ?",
+                arguments: [milliseconds, dictationID])
+        }
+        return true
+    }
+
+    private func truncate(_ url: URL, to length: Int) throws {
+        do {
+            let size = try fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber
+            guard size?.intValue != length else { return }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: UInt64(length))
+            try handle.synchronize()
+            _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
+        } catch {
+            throw StoreError.fileSystem
+        }
+    }
+
+    // MARK: Helpers
+
+    static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    private static func milliseconds(_ samples: Int) -> Int {
+        samples * 1000 / SpeechAudioFormat.sampleRate
+    }
+
+    /// raw, cleaned, cleanup model, cleanup ms, engine, language, audio ms, decode ms.
+    private static func textArguments(_ fields: DictationTextFields) -> StatementArguments {
+        [
+            fields.rawText, fields.cleanedText ?? fields.rawText, fields.cleanupModel, fields.cleanupMilliseconds,
+            fields.engine, fields.language, fields.audioMilliseconds, fields.decodeMilliseconds,
+        ]
+    }
+
+    private static func record(_ row: Row, recording: RecordingInfo?) throws -> DictationRecord {
+        let created: String = row["created_at"]
+        let expires: String = row["expires_at"]
+        guard let createdAt = StoreTime.date(from: created), let expiresAt = StoreTime.date(from: expires) else {
+            throw StoreError.fileSystem
+        }
+        let raw: String = row["raw_text"]
+        let cleaned: String? = row["cleaned_text"]
+        let stateText: String = row["state"]
+        let state = DictationState(rawValue: stateText) ?? .done
+        let outcome: String? = row["outcome"]
+        let undone: Int = row["ai_edit_undone"]
+        let recovered: Int = row["recovered"]
+        let audioExpires = recording?.audioExpiresAt.flatMap { StoreTime.date(from: $0) }
+        let frames = recording?.frameCount ?? 0
+        return DictationRecord(
+            id: row["id"], createdAt: createdAt, expiresAt: expiresAt, bundleID: row["bundle_id"], rawText: raw,
+            cleanedText: cleaned ?? raw, state: state, language: row["language"], mode: row["mode"],
+            appName: row["app_name"], engine: row["engine"], audioMilliseconds: row["audio_ms"],
+            decodeMilliseconds: row["decode_ms"], outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)),
+            cleanupModel: row["cleanup_model"], cleanupMilliseconds: row["cleanup_ms"], aiEditUndone: undone == 1,
+            recovered: recovered == 1, previousText: row["previous_text"], previousEngine: row["previous_engine"],
+            previousDecodeMilliseconds: row["previous_decode_ms"], recordingID: recording?.id,
+            audioExpiresAt: audioExpires, hasAudio: frames > 0,
+            audioUnreadable: recording != nil && frames == 0 && state != .recording)
+    }
+}
+
+extension LocalStore {
+    /// Tests only: start recording `PRAGMA synchronous` inside and after each durable write.
+    func recordSynchronousLevels() {
+        recordsSynchronous = true
+        synchronousLevels = []
+    }
+}

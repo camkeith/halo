@@ -134,7 +134,9 @@ enum ModelsPaneBuilder {
 }
 
 enum PrivacyPaneBuilder {
-    static func state(_ report: HealthReport) -> PrivacySettingsViewState {
+    static func state(
+        _ report: HealthReport, history: PrivacySettingsViewState.History = .defaults
+    ) -> PrivacySettingsViewState {
         PrivacySettingsViewState.make(
             PrivacySettingsInput(
                 microphoneWords: microphoneWords(report.microphone),
@@ -146,7 +148,7 @@ enum PrivacyPaneBuilder {
                 inputMonitoringStatus: report.inputMonitoring ? .ready : .attention,
                 hotkeyLine: !report.inputMonitoring && report.hotkeyReady
                     ? "Halo can still notice the Fn key through typing permission." : nil
-            ))
+            ), history: history)
     }
 
     private static func microphoneWords(_ access: MicrophoneAccess) -> String {

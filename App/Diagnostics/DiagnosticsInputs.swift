@@ -183,8 +183,21 @@ struct DiagnosticsInputs: Equatable {
         let id = "model.\(spec.id)"
         switch readiness[spec.id] ?? .missing {
         case .ready:
-            return Row(
-                id: id, name: spec.displayName, status: .ready, words: "Ready", hallmark: LedgerRow.hallmark(for: spec))
+            let hallmark = LedgerRow.hallmark(for: spec)
+            // A verified S1-mini the speech service could not load (add-dictation-cleanup D10) is not ready to use.
+            if spec.id == ModelRegistry.s1MiniQ4KM.id, let cleanup = speech?.cleanup {
+                switch cleanup {
+                case .loading:
+                    return Row(id: id, name: spec.displayName, status: .pending, words: "Starting", hallmark: hallmark)
+                case .failed:
+                    return Row(
+                        id: id, name: spec.displayName, status: .problem, words: "Couldn't start", hallmark: hallmark,
+                        consequence: "Dictation uses rules.")
+                case .ready, .notInstalled:
+                    break
+                }
+            }
+            return Row(id: id, name: spec.displayName, status: .ready, words: "Ready", hallmark: hallmark)
         case .downloading(let completed, let total):
             return Row(
                 id: id, name: spec.displayName, status: .pending,
@@ -295,6 +308,8 @@ struct DiagnosticsInputs: Equatable {
         }
         if let speech = inputs.speech {
             lines.append("appleLanguages=\(speech.appleLanguages.map(\.rawValue).joined(separator: ","))")
+            // S1-mini's load in the service (add-dictation-cleanup D10): `cleanup=failed` when it could not start.
+            lines.append("cleanup=\(engineCode(speech.cleanup))")
         }
         return lines.joined(separator: "\n") + "\n"
     }

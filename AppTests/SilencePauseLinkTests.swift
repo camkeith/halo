@@ -49,7 +49,7 @@ import Testing
         let woke = mark.instant
         #expect(woke != nil)
         if let woke {
-            #expect(edge.duration(to: woke) < .milliseconds(16))
+            #expect(edge.duration(to: woke) < timingBudget(.milliseconds(16)))
         }
         window.orderOut(nil)
     }

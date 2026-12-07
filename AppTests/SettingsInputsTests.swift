@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloData
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
@@ -26,7 +28,7 @@ import Testing
     ) -> SettingsInputs {
         SettingsInputs(
             settings: SettingsFixtures.settings(change), report: report, environment: environment,
-            backgroundDelivery: .seen, speech: speech)
+            backgroundDelivery: .seen, speech: speech, apps: SettingsFixtures.apps)
     }
 
     private static func state(_ inputs: SettingsInputs) -> DictationSettingsViewState {
@@ -253,6 +255,375 @@ import Testing
         #expect(SettingsInputs.shortcutText(.toggleDictation, lookup: lookup) == nil)
         #expect(
             SettingsInputs.shortcutText(.toggleDictation, lookup: SettingsFixtures.customShortcuts) == "⌃⌥D")
+    }
+
+    // MARK: Cleanup (add-dictation-cleanup D10)
+
+    private static let notes = InstalledApp(
+        id: "com.apple.Notes", name: "Notes", path: "/System/Applications/Notes.app")
+    private static let terminal = InstalledApp(
+        id: "com.apple.Terminal", name: "Terminal", path: "/System/Applications/Utilities/Terminal.app")
+
+    private static func cleanupState(
+        apps: [InstalledApp], _ change: (CleanupSettings) -> Void = { _ in }
+    ) -> CleanupRowsState {
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings(), report: OnboardingFixtures.granted,
+            environment: SettingsFixtures.environment, speech: SettingsFixtures.readySpeech,
+            cleanup: SettingsFixtures.cleanup(change), apps: .fixed(apps), cleanupModel: SettingsFixtures.s1Ready)
+        return Self.state(inputs).cleanup
+    }
+
+    @Test func addedAppIsARowOnlyWhenInstalled() {
+        let installed = Self.cleanupState(apps: [Self.terminal, Self.notes]) { $0.add("com.apple.Notes") }
+        #expect(installed.apps.map(\.name) == ["Terminal", "Notes"])
+        #expect(installed.apps.last?.removeLabel == "Remove Notes")
+        #expect(installed.apps.last?.isFixed == false)
+        #expect(installed.apps.last?.iconKey == "/System/Applications/Notes.app")
+        let missing = Self.cleanupState(apps: [Self.terminal]) { $0.add("com.apple.Notes") }
+        #expect(missing.apps.map(\.name) == ["Terminal"])
+        // A default app the user removed is not listed.
+        let xcode = InstalledApp(id: "com.apple.dt.Xcode", name: "Xcode", path: "/Applications/Xcode.app")
+        #expect(Self.cleanupState(apps: [xcode]).apps.map(\.name) == ["Xcode"])
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.apps.isEmpty)
+        // Restore Defaults has an effect only on a changed list (review finding 13).
+        #expect(!Self.cleanupState(apps: [xcode]).isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.add("com.apple.Notes") }.isCustomized)
+        #expect(!Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.Terminal") }.isCustomized)
+    }
+
+    @Test func installedTerminalIsAFixedRowFirst() {
+        let cursor = InstalledApp(
+            id: "com.todesktop.230313mzl4w4u92", name: "Cursor", path: "/Applications/Cursor.app")
+        let state = Self.cleanupState(apps: [cursor, Self.terminal])
+        #expect(state.apps.map(\.name) == ["Terminal", "Cursor"])
+        #expect(state.apps.map(\.isFixed) == [true, false])
+        // Removing a terminal changes nothing.
+        #expect(Self.cleanupState(apps: [Self.terminal]) { $0.remove("com.apple.Terminal") }.apps.count == 1)
+    }
+
+    @Test func storedValuesAndReadinessReachTheState() {
+        let state = Self.cleanupState(apps: []) {
+            $0.enabled = false
+            $0.style = .veryCasual
+            $0.lists = false
+            $0.matchContext = false
+        }
+        #expect(!state.enabled && !state.lists && !state.matchContext)
+        #expect(state.style == .veryCasual)
+        #expect(state.model == .ready && state.service == .ready)
+        var inputs = Self.inputs()
+        inputs.cleanupModel = .downloading(completedBytes: 42, totalBytes: 100)
+        #expect(Self.state(inputs).cleanup.profileLine == "Downloading, 42%. Cleanup uses rules until it is ready.")
+        inputs.cleanupModel = .failed(.download(description: "offline"))
+        #expect(Self.state(inputs).cleanup.offersDownload)
+        inputs.language = .de
+        #expect(Self.state(inputs).cleanup.languageName == "German")
+    }
+
+    @Test func downloadS1MiniRequestsExactlyThatModel() {
+        let world = SettingsWindowTests.FakeWorld()
+        let controller = SettingsWindowController(sources: SettingsWindowTests.sources(world))
+        controller.dictationActions.downloadCleanupModel()
+        #expect(world.downloads == [ModelRegistry.s1MiniQ4KM.id])
+    }
+
+    @Test func powerStateNotificationAddsAndRemovesTheLowPowerRow() {
+        final class Power { var on = false }
+        let center = NotificationCenter()
+        let power = Power()
+        let lowPower = LowPowerState(center: center, read: { power.on })
+        func rows() -> [String] {
+            var inputs = Self.inputs()
+            inputs.lowPower = lowPower.isOn
+            return Self.state(inputs).statusRows.map(\.id)
+        }
+        #expect(rows().isEmpty)
+        power.on = true
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows() == ["cleanupLowPower"])
+        power.on = false
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        #expect(rows().isEmpty)
+    }
+
+    @Test func failedServiceGivesTheStatusRow() {
+        var inputs = Self.inputs(
+            speech: {
+                var speech = SettingsFixtures.readySpeech
+                speech.cleanup = .failed(description: "load")
+                return speech
+            }())
+        inputs.cleanupModel = SettingsFixtures.s1Ready
+        let rows = Self.state(inputs).statusRows
+        #expect(rows.map(\.text) == ["AI cleanup could not start. Dictation uses rules."])
+        #expect(rows.first?.action == .showDiagnostics)
+        #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Dictation uses rules.")
+    }
+
+    // MARK: Reset Settings
+
+    /// Reset Settings puts every cleanup key back (add-dictation-cleanup D10, task 8.1), with dictation's.
+    @Test func resetSettingsRestoresEveryCleanupKey() async throws {
+        let suite = "SettingsInputsTests.reset.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cleanup = CleanupSettings(defaults: defaults)
+        cleanup.enabled = false
+        cleanup.style = .veryCasual
+        cleanup.lists = false
+        cleanup.matchContext = false
+        cleanup.add("com.apple.Notes")
+        cleanup.remove("com.apple.dt.Xcode")
+        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        settings.language = .de
+        let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
+        history.store = FakeHistoryCounts()
+        await AppDelegate.resetSettings(
+            dictation: settings, cleanup: cleanup, alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
+
+        // A fresh read of the stored values, so the test sees what the next launch would.
+        let stored = CleanupSettings(defaults: defaults)
+        for read in [cleanup, stored] {
+            #expect(read.enabled)
+            #expect(read.style == .standard)
+            #expect(read.lists)
+            #expect(read.matchContext)
+            #expect(read.rulesOnlyAdded.isEmpty)
+            #expect(read.rulesOnlyRemoved.isEmpty)
+            #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
+        }
+        #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+    }
+
+    @Test func resetSettingsRestoresTheHistoryDefaults() async {
+        let name = "halo.settings.reset.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = UserDefaults(suiteName: name)!
+        let dictation = DictationSettings(defaults: defaults, globe: { .doNothing })
+        let alwaysOn = AlwaysOnSettings(defaults: defaults)
+        let history = DictationHistorySettings(defaults: defaults)
+        history.keep = .forever
+        history.audio = .sevenDays
+        history.showFineness = false
+        alwaysOn.audioRetention = .sevenDays
+        // No dictation is older than 30 days, so nothing is asked.
+        let counts = FakeHistoryCounts()
+        let model = HistorySettingsModel(settings: history)
+        model.store = counts
+        await AppDelegate.resetSettings(
+            dictation: dictation, cleanup: CleanupSettings(defaults: defaults), alwaysOn: alwaysOn, history: model)
+        #expect(model.state.confirmation == nil)
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sameAsDictations)
+        #expect(history.showFineness)
+        #expect(alwaysOn.audioRetention == .oneDay)
+        let stored = DictationHistorySettings(defaults: defaults)
+        #expect(stored.keep == .thirtyDays)
+        #expect(stored.audio == .sameAsDictations)
+        #expect(stored.showFineness)
+    }
+
+    /// D5: a reset from Forever that would delete older dictations states how many and asks; Cancel keeps Forever.
+    @Test func resetFromForeverAsksBeforeDeleting() async {
+        let history = temporaryHistorySettings()
+        history.keep = .forever
+        history.audio = .sevenDays
+        history.showFineness = false
+        let counts = FakeHistoryCounts(dictations: 4)
+        let model = HistorySettingsModel(settings: history)
+        model.store = counts
+        await model.reset()
+        #expect(model.state.confirmation == PrivacySettingsViewState.shortenDictations(count: 4, window: "30 days"))
+        #expect(history.keep == .forever)
+        #expect(history.showFineness)
+        model.cancel()
+        #expect(history.keep == .forever)
+        #expect(history.audio == .sevenDays)
+        await model.reset()
+        model.confirm()
+        #expect(history.keep == .thirtyDays)
+        #expect(history.audio == .sameAsDictations)
+    }
+
+    /// From Don't keep, a reset turns history back on at once; nothing existing is deleted.
+    @Test func resetFromDontKeepTurnsHistoryOn() async {
+        let history = temporaryHistorySettings()
+        history.keep = .off
+        let model = HistorySettingsModel(settings: history)
+        model.store = FakeHistoryCounts()
+        await model.reset()
+        #expect(model.state.confirmation == nil)
+        #expect(history.keep == .thirtyDays)
+    }
+
+    // MARK: Dictation history (add-dictation-history D5, D6)
+
+    /// Fixed counts by the cutoff each query asks for, so a test checks the window as well as the copy.
+    actor FakeHistoryCounts: HistorySettingsStore {
+        var dictations = 0
+        var audio = 0
+        private(set) var dictationCutoffs: [Date] = []
+        private(set) var audioCutoffs: [Date] = []
+
+        init(dictations: Int = 0, audio: Int = 0) {
+            self.dictations = dictations
+            self.audio = audio
+        }
+
+        func dictationCount(createdBefore date: Date) async throws -> Int {
+            dictationCutoffs.append(date)
+            return dictations
+        }
+
+        func dictationAudioCount(createdBefore date: Date) async throws -> Int {
+            audioCutoffs.append(date)
+            return audio
+        }
+    }
+
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private static func historyModel(
+        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> Bool = { true }
+    ) -> (HistorySettingsModel, DictationHistorySettings) {
+        let settings = temporaryHistorySettings()
+        let model = HistorySettingsModel(settings: settings, now: { Self.now }, deleteAll: deleteAll)
+        model.store = store
+        return (model, settings)
+    }
+
+    @Test func shorteningTheDictationWindowAsksWithTheCountAndCancelRestoresIt() async {
+        let counts = FakeHistoryCounts(dictations: 12)
+        let (model, settings) = Self.historyModel(counts)
+        await model.setKeep(.sevenDays)
+        #expect(model.state.confirmation == "Delete 12 dictations older than 7 days now?")
+        #expect(model.state.keep == "sevenDays")
+        #expect(settings.keep == .thirtyDays)
+        #expect(await counts.dictationCutoffs == [Self.now.addingTimeInterval(-7 * 86_400)])
+        model.cancel()
+        #expect(model.state.confirmation == nil)
+        #expect(model.state.keep == "thirtyDays")
+        #expect(settings.keep == .thirtyDays)
+    }
+
+    @Test func confirmingTheShorterDictationWindowWritesIt() async {
+        let (model, settings) = Self.historyModel(FakeHistoryCounts(dictations: 3))
+        await model.setKeep(.off)
+        #expect(model.state.confirmation == "Delete 3 dictations older than 24 hours now?")
+        model.confirm()
+        // A Cancel after the answer (the dialog's dismissal) changes nothing.
+        model.cancel()
+        #expect(settings.keep == .off)
+        #expect(model.state.confirmation == nil)
+        #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
+    }
+
+    @Test func aLongerWindowOrNothingToDeleteAppliesWithoutAsking() async {
+        let counts = FakeHistoryCounts(dictations: 0)
+        let (model, settings) = Self.historyModel(counts)
+        await model.setKeep(.forever)
+        #expect(settings.keep == .forever)
+        #expect(await counts.dictationCutoffs.isEmpty)
+        await model.setKeep(.sevenDays)
+        #expect(settings.keep == .sevenDays)
+        #expect(model.state.confirmation == nil)
+        let (locked, lockedSettings) = Self.historyModel(nil)
+        await locked.setKeep(.oneDay)
+        #expect(lockedSettings.keep == .oneDay)
+        #expect(!locked.state.canDeleteAll)
+    }
+
+    @Test func shorteningTheAudioWindowAsksWithTheCountAndCancelRestoresIt() async {
+        let counts = FakeHistoryCounts(audio: 12)
+        let (model, settings) = Self.historyModel(counts)
+        await model.setAudio(.oneDay)
+        #expect(
+            model.state.confirmation == "Delete the audio of 12 dictations older than 24 hours now? The text stays.")
+        #expect(model.state.audio == "oneDay")
+        #expect(settings.audio == .sameAsDictations)
+        #expect(await counts.audioCutoffs == [Self.now.addingTimeInterval(-86_400)])
+        model.cancel()
+        #expect(model.state.audio == "sameAsDictations")
+        #expect(settings.audio == .sameAsDictations)
+        await model.setAudio(.untilTranscribed)
+        #expect(
+            model.state.confirmation == "Delete the audio of 12 transcribed dictations now? The text stays.")
+        #expect(await counts.audioCutoffs.last == Self.now)
+        model.confirm()
+        #expect(settings.audio == .untilTranscribed)
+    }
+
+    @Test func theAudioPickerOffersOnlyChoicesShorterThanTheDictationWindow() async {
+        let (model, _) = Self.historyModel(nil)
+        #expect(model.state.audioChoices == ["untilTranscribed", "oneDay", "sevenDays", "sameAsDictations"])
+        await model.setKeep(.oneDay)
+        #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
+        // The pane's option ids and titles are the stored settings' raw values and titles, in the same order.
+        #expect(PrivacySettingsViewState.keepOptions.map(\.id) == DictationKeep.allCases.map(\.rawValue))
+        #expect(PrivacySettingsViewState.keepOptions.map(\.title) == DictationKeep.allCases.map(\.title))
+        #expect(PrivacySettingsViewState.audioOptions.map(\.id) == DictationAudioKeep.allCases.map(\.rawValue))
+        #expect(PrivacySettingsViewState.audioOptions.map(\.title) == DictationAudioKeep.allCases.map(\.title))
+    }
+
+    @Test func deleteAllRunsOnlyWithAnOpenLibrary() async {
+        final class Calls { var deleteAll = 0 }
+        let calls = Calls()
+        let (model, _) = Self.historyModel(FakeHistoryCounts()) {
+            calls.deleteAll += 1
+            return true
+        }
+        #expect(model.state.canDeleteAll)
+        await model.deleteAll()
+        #expect(calls.deleteAll == 1)
+        #expect(!model.state.deleteAllFailed)
+        model.store = nil
+        await model.deleteAll()
+        #expect(calls.deleteAll == 1)
+    }
+
+    @Test func aFailedDeleteAllSaysSo() async {
+        let (model, _) = Self.historyModel(FakeHistoryCounts()) { false }
+        await model.deleteAll()
+        #expect(model.state.deleteAllFailed)
+    }
+
+    @Test func deleteAllEmptiesTheLibraryAndTheDictationsList() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let dictations = DictationsModelTests()
+        let list = await dictations.makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        try await dictations.dictate(fixture.store, "the first note", minutesAgo: 5)
+        try await dictations.dictate(fixture.store, "the second note", minutesAgo: 2)
+        await list.reload()
+        #expect(list.summaries.count == 2)
+        let model = HistorySettingsModel(settings: temporaryHistorySettings(), deleteAll: { await list.deleteAll() })
+        model.store = fixture.store
+        await model.deleteAll()
+        #expect(list.summaries.isEmpty)
+        #expect(try await fixture.store.dictationCount(createdBefore: .distantFuture) == 0)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    @Test func turningTheFinenessLineOffHidesItInDictations() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let settings = temporaryHistorySettings()
+        let list = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            pasteboard: PasteboardWriter(
+                pasteboard: NSPasteboard(name: NSPasteboard.Name("halo-settings-tests-\(UUID().uuidString)")),
+                sourceBundleID: "io.github.camkeith.halo.dev"),
+            settings: settings)
+        await list.attach(fixture.store)
+        let model = HistorySettingsModel(settings: settings)
+        #expect(model.showFineness)
+        #expect(list.state.showFineness)
+        model.setShowFineness(false)
+        #expect(!model.showFineness)
+        #expect(!list.state.showFineness)
     }
 
     // MARK: Inactive time
