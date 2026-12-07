@@ -148,6 +148,8 @@
             HaloLog.llm.notice(
                 "llm demo preemption interactive=\(foreground?.finish.rawValue ?? "error", privacy: .public) background=\(back?.finish.rawValue ?? "error", privacy: .public) preemptions=\(back?.stats.preemptions ?? 0)"
             )
+            // Quitting at once would end the service before its drain; give it time to exit by itself.
+            if pressure == .critical { try? await Task.sleep(for: .seconds(2)) }
         }
 
         /// The G0 load conditions (D20); each loops until the app quits.
