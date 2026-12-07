@@ -112,11 +112,11 @@ These drive the owner's screen and microphone. They are non-blocking for review.
 
 ## 14. Final checks
 
-- [ ] 14.1 Verify: `make lint` exits 0.
-- [ ] 14.2 Verify: `make build` exits 0.
-- [ ] 14.3 Verify: `make smoke` exits 0 (run on the plain build, before tests).
-- [ ] 14.4 Verify: `make test` exits 0 and `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c 'DictationHistoryTests\|DictationsModelTests\|DictationRetryTests\|DictationRecoveryTests\|DictationPlayerTests'` is at least 5.
-- [ ] 14.5 Verify: `swift test --package-path Packages/HaloData`, `swift test --package-path Packages/HaloCore`, `swift test --package-path Packages/HaloPlatform` and `swift test --package-path Packages/HaloUI` each exit 0.
-- [ ] 14.6 Verify: `make docs-check` exits 0.
-- [ ] 14.7 Verify: `openspec validate add-dictation-history --strict` prints that the change is valid.
-- [ ] 14.8 Verify: `rg -n 'privacy: \.public' App/Dictations Packages/HaloData/Sources Packages/HaloPlatform/Sources/HaloPlatform/History` shows only code and count interpolations (review each hit; none interpolates text, preview, app name or bundle id); the automated log test in 7.1 passed.
+- [x] 14.1 Verify: `make lint` exits 0.
+- [x] 14.2 Verify: `make build` exits 0.
+- [x] 14.3 Verify: `make smoke` exits 0 (run on the plain build, before tests).
+- [x] 14.4 Verify: `make test` exits 0 and `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c 'DictationHistoryTests\|DictationsModelTests\|DictationRetryTests\|DictationRecoveryTests\|DictationPlayerTests'` is at least 5.
+- [x] 14.5 Verify: `swift test --package-path Packages/HaloData`, `swift test --package-path Packages/HaloCore`, `swift test --package-path Packages/HaloPlatform` and `swift test --package-path Packages/HaloUI` each exit 0.
+- [x] 14.6 Verify: `make docs-check` exits 0.
+- [x] 14.7 Verify: `openspec validate add-dictation-history --strict` prints that the change is valid.
+- [x] 14.8 Verify: `rg -n 'privacy: \.public' App/Dictations Packages/HaloData/Sources Packages/HaloPlatform/Sources/HaloPlatform/History` shows only code and count interpolations (review each hit; none interpolates text, preview, app name or bundle id); the automated log test in 7.1 passed.
