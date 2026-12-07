@@ -50,10 +50,104 @@ public enum CleanupGuard {
         }
         let license = License(inputWords: inputWords, input: input)
         for token in tokens(output) where !license.allows(token) { return .novelWord }
-        let inputCount = count(CleanupRules.apply(input, language: .en, terminal: false))
+        let prepassed = CleanupRules.apply(input, language: .en, terminal: false)
+        let prepassedWords = words(prepassed)
+        let inputCount = count(prepassed) - (cue ? restated(prepassedWords) : 0)
         let ratio = inputCount == 0 ? .infinity : Double(count(output)) / Double(inputCount)
         if ratio < (cue ? 0.45 : 0.7) || ratio > 1.35 { return .lengthRatio }
+        let vocabulary = Vocabulary(outputWords: outputWords, output: output)
+        if !cue, prepassedWords.contains(where: { !isRemovable($0) && !vocabulary.has($0) }) { return .lostWord }
+        if cue, cueSpans(outputWords).count < cueSpans(prepassedWords).count,
+            prepassedWords.allSatisfy({ cueWords.contains($0) || isFiller($0) || vocabulary.has($0) })
+        {
+            return .unappliedCorrection
+        }
         return nil
+    }
+
+    static let cuePhrases = correctionCues.map { $0.split(separator: " ").map(String.init) }
+    static let cueWords = Set(cuePhrases.joined())
+
+    /// Words a faithful cleanup may drop without a correction cue: the joins and units a written number replaces.
+    /// Fillers, spelled numbers and single letters (a spelled name or "p m") are removable too.
+    static let numberFormWords: Set<String> = ["and", "dollar", "dollars", "cent", "cents", "percent", "point"]
+
+    static func isFiller(_ word: String) -> Bool { CleanupLanguageRules.english.isFiller(word) }
+
+    static func isRemovable(_ word: String) -> Bool {
+        isFiller(word) || SpokenNumbers.isNumberWord(word) || numberFormWords.contains(word)
+            || (word.count == 1 && word.allSatisfy(\.isLetter))
+    }
+
+    /// The positions of the correction cues in `words`, left to right, without overlaps.
+    static func cueSpans(_ words: [String]) -> [Range<Int>] {
+        var spans: [Range<Int>] = []
+        var index = 0
+        while index < words.count {
+            if let phrase = cuePhrases.first(where: { words[index...].starts(with: $0) }) {
+                spans.append(index..<index + phrase.count)
+                index += phrase.count
+            } else {
+                index += 1
+            }
+        }
+        return spans
+    }
+
+    /// Words before a cue that the speaker says again after it ("send it to mark I mean send it to priya" restates
+    /// "send it to"): a correct correction drops one copy, so the length ratio does not count them. Spelled numbers
+    /// and single letters are left out, because `count` already merges their runs.
+    static func restated(_ words: [String]) -> Int {
+        let spans = cueSpans(words)
+        var total = 0
+        for (index, span) in spans.enumerated() {
+            let start = index == 0 ? 0 : spans[index - 1].upperBound
+            let end = index + 1 < spans.count ? spans[index + 1].lowerBound : words.count
+            var after = words[span.upperBound..<end].filter(countsAlone)
+            for word in words[start..<span.lowerBound] where countsAlone(word) {
+                if let match = after.firstIndex(of: word) {
+                    after.remove(at: match)
+                    total += 1
+                }
+            }
+        }
+        return total
+    }
+
+    static func countsAlone(_ word: String) -> Bool {
+        !SpokenNumbers.isNumberWord(word)
+            && !(word.count == 1 && word.allSatisfy(\.isLetter) && word != "a" && word != "i")
+    }
+
+    /// What the output still says, for the lost-word and unapplied-correction checks.
+    struct Vocabulary {
+        var words: Set<String>
+        var stems: Set<String>
+        var numbers: Set<Int>
+
+        init(outputWords: [String], output: String) {
+            var words = Set(outputWords)
+            for word in outputWords {
+                words.formUnion(word.split { "@._-/:".contains($0) }.map(String.init))
+                words.formUnion(CleanupGuard.expansions[word] ?? [])
+            }
+            self.words = words
+            stems = Set(words.flatMap(CleanupGuard.stems))
+            numbers = SpokenNumbers.values(in: output)
+        }
+
+        /// Whether the output keeps an input word: the word, its parts, its expansion, a shared stem, or for a
+        /// spelled number its value.
+        func has(_ word: String) -> Bool {
+            if words.contains(word) { return true }
+            let parts = word.split { "@._-/".contains($0) }
+            if parts.count > 1 { return parts.allSatisfy { has(String($0)) } }
+            if SpokenNumbers.isNumberWord(word), !SpokenNumbers.values(in: word).isDisjoint(with: numbers) {
+                return true
+            }
+            if let expansion = CleanupGuard.expansions[word], expansion.allSatisfy(words.contains) { return true }
+            return !Set(CleanupGuard.stems(word)).isDisjoint(with: stems)
+        }
     }
 
     /// Whitespace-separated tokens without the list markers that start a line (`-`, `*`, `1.`).

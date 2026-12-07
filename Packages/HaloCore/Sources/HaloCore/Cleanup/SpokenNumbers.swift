@@ -95,6 +95,43 @@ public enum SpokenNumbers {
                 if let year = yearPair(Array(words[start...end])) { result.insert(year) }
             }
         }
+        result.formUnion(digitJoins(words))
+        return result
+    }
+
+    /// The digits of consecutive spelled groups written as one figure: "four fifteen" is 415, "eight oh two" is 802,
+    /// "five five five one two" is 55512. A group is a unit, a teen, a ten or a ten with its unit; any other word
+    /// (a scale or an ordinal) ends the sequence.
+    private static func digitJoins(_ words: [String]) -> Set<Int> {
+        var sequences: [[Int]] = [[]]
+        var index = 0
+        while index < words.count {
+            let word = words[index]
+            if let ten = tens[word] {
+                if index + 1 < words.count, let unit = units[words[index + 1]], unit > 0 {
+                    sequences[sequences.count - 1].append(ten + unit)
+                    index += 2
+                    continue
+                }
+                sequences[sequences.count - 1].append(ten)
+            } else if let value = units[word] ?? teens[word] {
+                sequences[sequences.count - 1].append(value)
+            } else {
+                sequences.append([])
+            }
+            index += 1
+        }
+        var result = Set<Int>()
+        for groups in sequences {
+            for start in groups.indices {
+                var digits = String(groups[start])
+                for next in groups.indices where next > start {
+                    digits += String(groups[next])
+                    guard digits.count <= 15, let value = Int(digits) else { break }
+                    result.insert(value)
+                }
+            }
+        }
         return result
     }
 

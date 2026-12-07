@@ -119,11 +119,23 @@ The service SHALL give the model the model card's exact system prompt, the contr
 - **THEN** ggml reports exactly one backend device, of type CPU, and no Metal device was created
 
 ### Requirement: Output guard
-Every model output SHALL pass the app's dash pass and guard before Halo uses it. The guard SHALL compare against the raw transcript and SHALL trip on an empty output for an input with words other than fillers, a markdown escape the input did not have, a lost identifier when the input has no correction cue, an output word the input does not license, or an output-to-input word ratio below 0.7 (0.45 with a correction cue) or above 1.35.
+Every model output SHALL pass the app's dash pass and guard before Halo uses it. The guard SHALL compare against the raw transcript and SHALL trip on an empty output for an input with words other than fillers, a markdown escape the input did not have, a lost identifier when the input has no correction cue, an output word the input does not license, an output-to-input word ratio below 0.7 (0.45 with a correction cue, not counting the words restated after the cue) or above 1.35, a content word dropped when the input has no correction cue, or a correction cue dropped while every other word of the input is kept.
 
 #### Scenario: Lost identifier
 - **WHEN** the input contains `getUserById` and no correction cue, and the model output does not
 - **THEN** the guard trips with `lostIdentifier`
+
+#### Scenario: Lost word
+- **WHEN** the input is "my three priorities are hiring fundraising and shipping the beta" and the model returns a list whose last item is "Shipping"
+- **THEN** the guard trips with `lostWord`
+
+#### Scenario: Correction cue dropped without the correction
+- **WHEN** the input is "the file is on the desktop I mean in downloads" and the model returns "the file is on the desktop in downloads"
+- **THEN** the guard trips with `unappliedCorrection`
+
+#### Scenario: A restated correction is not too short
+- **WHEN** the input is "send it to mark I mean send it to priya" and the model returns "Send it to Priya."
+- **THEN** the guard does not trip
 
 ### Requirement: No automatic em dashes
 The dash pass SHALL replace an em dash, or a spaced en dash, that the transcript did not contain with a comma before the guard runs.
@@ -141,6 +153,10 @@ On a guard trip, a missed deadline, an input too long for the model's context, a
 
 #### Scenario: Numbers the speaker said are allowed
 - **WHEN** the input is "the invoice came to twenty three thousand four hundred and fifty dollars" and the model returns "The invoice came to $23,450."
+- **THEN** the guard does not trip
+
+#### Scenario: Spelled digits written as one figure are allowed
+- **WHEN** the input is "the meeting is in room four fifteen" and the model returns "The meeting is in room 415."
 - **THEN** the guard does not trip
 
 #### Scenario: Deadline

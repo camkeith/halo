@@ -28,7 +28,9 @@ import Testing
             .modelFailed, .serviceUnavailable,
         ]
         for reason in reasons { try Self.roundTrip(reason) }
-        let trips: [CleanupGuardTrip] = [.novelWord, .lostIdentifier, .markdownEscape, .lengthRatio, .emptyOutput]
+        let trips: [CleanupGuardTrip] = [
+            .novelWord, .lostIdentifier, .markdownEscape, .lengthRatio, .emptyOutput, .lostWord, .unappliedCorrection,
+        ]
         for trip in trips { try Self.roundTrip(trip) }
         try Self.roundTrip(
             CleanupOutcome(text: "x", route: .rules, reason: .guardTripped, trip: .novelWord, modelMilliseconds: 90))
