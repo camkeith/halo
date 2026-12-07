@@ -103,6 +103,8 @@ public actor LocalStore {
     private var operationInFlight = false
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var openedLog: String?
+    /// Search statements run since open, for tests of cancellation.
+    private(set) var searchStatementCount = 0
 
     public init(root: URL, keys: any KeyStore) {
         self.root = root
@@ -298,6 +300,35 @@ public actor LocalStore {
     public func search(_ scope: SearchScope, query: String) async throws -> [String] {
         try await exclusive {
             try await self.searchNow(scope, query: query)
+        }
+    }
+
+    /// Library search (D8, D9) over `kinds`, one statement per kind, hits grouped notes, meetings, dictations.
+    /// `range` is the Lens range, half-open. `calendar` and its time zone turn `after:` and `before:` into local day
+    /// starts. Returns `SearchResults.cancelled`, with no statement run, when the task is cancelled while it waits for
+    /// the store. Storage errors are thrown. Only an FTS5 query-syntax error becomes the unreadable problem.
+    public func searchLibrary(
+        _ query: SearchQuery, kinds: Set<SearchScope>, range: DateInterval? = nil, calendar: Calendar,
+        limit: Int = 200
+    ) async throws -> SearchResults {
+        try await exclusive {
+            try await self.searchLibraryNow(query, kinds: kinds, range: range, calendar: calendar, limit: limit)
+        }
+    }
+
+    /// The first line of each dictation's cleaned text, else its raw text, trimmed and cut to 120 characters in SQL.
+    public func dictationPreviews(ids: [String]) async throws -> [String: String] {
+        try await exclusive {
+            try await self.dictationColumn(LibrarySearch.previewSQL("dictation"), ids: ids)
+        }
+    }
+
+    /// Each dictation's cleaned text, else its raw text.
+    public func dictationTexts(ids: [String]) async throws -> [String: String] {
+        try await exclusive {
+            try await self.dictationColumn(
+                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
+                ids: ids)
         }
     }
 
@@ -745,6 +776,59 @@ public actor LocalStore {
         } catch let error as DatabaseError where error.resultCode == .SQLITE_ERROR {
             throw StoreError.invalidQuery
         }
+    }
+
+    private func searchLibraryNow(
+        _ query: SearchQuery, kinds: Set<SearchScope>, range: DateInterval?, calendar: Calendar, limit: Int
+    ) async throws -> SearchResults {
+        if Task.isCancelled { return .cancelled }
+        guard pool != nil else { throw StoreError.notOpen }
+        guard !query.isEmpty else { return SearchResults(groups: [], problems: query.problems) }
+        let started = ContinuousClock.now
+        var groups: [SearchGroup] = []
+        for kind in SearchQuery.orderedKinds(kinds) {
+            if Task.isCancelled { return .cancelled }
+            guard let plan = query.plan(for: kind) else { continue }
+            let (hitsStatement, countStatement) = LibrarySearch.statements(
+                kind: kind, plan: plan, range: range, calendar: calendar, limit: limit)
+            searchStatementCount += 1
+            do {
+                let hits = try await read { db in try LibrarySearch.hits(db, hitsStatement, kind: kind) }
+                var total = hits.count
+                if hits.count >= limit {
+                    searchStatementCount += 1
+                    total = try await read { db in
+                        try Int.fetchOne(db, sql: countStatement.sql, arguments: countStatement.arguments) ?? 0
+                    }
+                }
+                if !hits.isEmpty { groups.append(SearchGroup(kind: kind, hits: hits, total: total)) }
+            } catch  where LibrarySearch.isQuerySyntaxError(error) {
+                return SearchResults(groups: [], problems: query.problems + [SearchResults.unreadableProblem])
+            }
+        }
+        let elapsed = ContinuousClock.now - started
+        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        let hitCount = groups.reduce(0) { $0 + $1.hits.count }
+        HaloLog.store.info("\(SearchLogLine(ms: ms, kinds: kinds.count, hits: hitCount).text, privacy: .public)")
+        return SearchResults(groups: groups, problems: query.problems)
+    }
+
+    private func dictationColumn(_ expression: String, ids: [String]) async throws -> [String: String] {
+        var values: [String: String] = [:]
+        var start = 0
+        while start < ids.count {
+            let chunk = Array(ids[start..<min(start + 500, ids.count)])
+            start += chunk.count
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+            let sql = "SELECT id, \(expression) AS value FROM dictation WHERE id IN (\(marks))"
+            let pairs = try await read { db in
+                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, String) in
+                    (row["id"], row["value"])
+                }
+            }
+            for (id, value) in pairs { values[id] = value }
+        }
+        return values
     }
 
     private func libraryRowsNow(_ scope: SearchScope) async throws -> [LibraryRow] {

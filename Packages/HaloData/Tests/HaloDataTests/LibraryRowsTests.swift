@@ -76,4 +76,48 @@ import Testing
         #expect(!rows[0].title.contains(secret))
         #expect(!rows[0].title.contains(cleaned))
     }
+
+    @Test func dictationPreviewsAreFirstLines() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        let send = try await store.insertDictation(
+            rawText: "send it", cleanedText: "Send the pricing deck", bundleID: nil, createdAt: when)
+        let call = try await store.insertDictation(
+            rawText: "call", cleanedText: "Call Ana about the launch", bundleID: nil, createdAt: when)
+        let rawOnly = try await store.insertDictation(
+            rawText: "  only the raw words  ", cleanedText: nil, bundleID: nil, createdAt: when)
+        let long = try await store.insertDictation(
+            rawText: "raw", cleanedText: String(repeating: "a", count: 300) + "\nsecond", bundleID: nil,
+            createdAt: when)
+        let lines = try await store.insertDictation(
+            rawText: "raw", cleanedText: "\n  First line here \r\nSecond line\nThird", bundleID: nil, createdAt: when)
+
+        let previews = try await store.dictationPreviews(ids: [send, call, rawOnly, long, lines, "missing"])
+        #expect(previews[send] == "Send the pricing deck")
+        #expect(previews[call] == "Call Ana about the launch")
+        #expect(previews[send] != previews[call])
+        #expect(previews[rawOnly] == "only the raw words")
+        #expect(previews[long] == String(repeating: "a", count: 120))
+        #expect(previews[lines] == "First line here")
+        #expect(previews["missing"] == nil)
+        #expect(try await store.dictationPreviews(ids: []).isEmpty)
+
+        let texts = try await store.dictationTexts(ids: [send, rawOnly])
+        #expect(texts[send] == "Send the pricing deck")
+        #expect(texts[rawOnly] == "  only the raw words  ")
+    }
+
+    @Test func libraryRowsSelectsNoTranscriptColumn() throws {
+        let source = try String(
+            contentsOf: repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/LocalStore.swift"),
+            encoding: .utf8)
+        let start = try #require(source.range(of: "private func libraryRowsNow"))
+        let end = try #require(source.range(of: "private func ", range: start.upperBound..<source.endIndex))
+        let body = source[start.upperBound..<end.lowerBound]
+        #expect(!body.contains("raw_text"))
+        #expect(!body.contains("cleaned_text"))
+    }
 }
