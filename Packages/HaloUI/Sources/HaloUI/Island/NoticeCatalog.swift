@@ -1,0 +1,296 @@
+import Foundation
+
+/// Every notice Halo shows, one factory per row of report 17 §5.2 plus D16's additions (D13, T1, C2).
+///
+/// Names and sentences arrive as plain `String`s (D25): the App passes app and device names, the model or
+/// engine display name and `ModelStoreFailure.sentence`, so HaloUI imports nothing new. Lives follow D16's
+/// rule: P0 8 s, a P1 with an action 6 s and without one 4 s, P2 6 s, P3 4 s, C2 1.5 s.
+public enum NoticeCatalog {
+    private typealias Action = HaloNotice.Action
+
+    // MARK: Actions
+
+    private static let openPrivacy = Action(
+        symbol: "arrow.up.forward.app", verb: "Open Privacy & Security", effect: .openPrivacy,
+        activates: .systemSettings)
+    private static let openModels = Action(
+        symbol: "arrow.down.circle", verb: "Open Models in Settings", effect: .openModels, activates: .halo)
+    private static let chooseMicrophone = Action(
+        symbol: "mic.and.signal.meter", verb: "Choose a microphone", effect: .chooseMicrophone, activates: .none)
+    private static let openInDictations = Action(
+        symbol: "tray.full", verb: "Open in Dictations", effect: .openLastDictation, activates: .halo)
+    private static let pasteIntoCurrentApp = Action(
+        symbol: "text.insert", verb: "Paste into the current app", effect: .pasteLast, activates: .none)
+
+    private static func pasteInto(_ app: String) -> Action {
+        Action(symbol: "text.insert", verb: "Paste into \(app)", effect: .pasteLast, activates: .none)
+    }
+
+    // MARK: P0, blockers at the hotkey
+
+    /// B1: the hotkey with Microphone not granted.
+    public static func b1() -> HaloNotice {
+        make(
+            .b1, key: "blocker", .p0, .error, .symbol("mic.slash"), "Halo can't hear you yet.",
+            "Allow the microphone.", openPrivacy, home: .attention)
+    }
+
+    /// B2: the capture device failed or vanished.
+    public static func b2(device: String) -> HaloNotice {
+        make(
+            .b2, key: "blocker", .p0, .error, .symbol("mic.slash"), "Microphone unavailable.", "\(device) stopped.",
+            chooseMicrophone, home: .menuLine)
+    }
+
+    /// B4: no usable engine. `percent` is the download's progress, nil when nothing is downloading.
+    public static func b4(modelName: String, percent: Int?) -> HaloNotice {
+        let trailing: HaloNotice.Trailing = percent.map { .figure("\($0)%") } ?? .symbol("arrow.down.circle")
+        let detail = percent.map { "\(modelName) \($0)% downloaded." } ?? "Not downloaded."
+        return make(
+            .b4, key: "blocker", .p0, .warning, trailing, "The speech model isn't ready.", detail, openModels,
+            home: .models)
+    }
+
+    /// B5: the speech service crashed or could not start.
+    public static func b5() -> HaloNotice {
+        make(
+            .b5, key: "blocker", .p0, .error, .symbol("arrow.clockwise"), "Speech couldn't start.",
+            "Halo is restarting it.",
+            Action(symbol: "arrow.clockwise", verb: "Try again", effect: .restartSpeech, activates: .none),
+            home: .diagnostics)
+    }
+
+    // MARK: P1, dictation outcomes
+
+    /// D1: `copiedInstead(.couldNotType, app)`.
+    public static func d1(app: String) -> HaloNotice {
+        make(
+            .d1, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Couldn't type into \(app).",
+            "Copied. Press \u{2318}V to paste.", pasteInto(app), home: .menuLine)
+    }
+
+    /// D2: no text field, and the dictation is kept in Dictations.
+    public static func d2() -> HaloNotice {
+        make(
+            .d2, key: "outcome", .p1, .info, .symbol("tray.and.arrow.down"), "No text field.",
+            "Saved to Dictations.", openInDictations, home: .dictations)
+    }
+
+    /// D3: no text field, and the dictation is not kept (history off, the library closed, the journal failed).
+    public static func d3() -> HaloNotice {
+        make(
+            .d3, key: "outcome", .p1, .info, .symbol("doc.on.clipboard"), "No text field.",
+            "Copied. Press \u{2318}V to paste.", nil, home: .menuLine)
+    }
+
+    /// D4: `copiedInstead(.typingOff)`.
+    public static func d4() -> HaloNotice {
+        make(
+            .d4, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type yet.",
+            "Copied. Turn on typing to insert.", openPrivacy, home: .attention)
+    }
+
+    /// D5: `copiedInstead(.appNotAllowed, app)`.
+    public static func d5(app: String) -> HaloNotice {
+        make(
+            .d5, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type into \(app).",
+            "Copied. Allow it in System Settings.", openPrivacy, home: .diagnostics)
+    }
+
+    /// D6: `notInserted(.focusChanged)`.
+    public static func d6() -> HaloNotice {
+        make(
+            .d6, key: "outcome", .p1, .warning, nil, "Not inserted.", "You switched apps.", pasteIntoCurrentApp,
+            home: .menuLine)
+    }
+
+    /// D7: `notInserted(.pausedTooLong)`.
+    public static func d7() -> HaloNotice {
+        make(
+            .d7, key: "outcome", .p1, .warning, nil, "Not inserted.", "Paused too long.", pasteIntoCurrentApp,
+            home: .menuLine)
+    }
+
+    /// D8: `notInserted(.interrupted)`; `NoticeQueue` keeps it through the lock and shows it once after unlock.
+    public static func d8() -> HaloNotice {
+        make(
+            .d8, key: "outcome", .p1, .info, nil, "Not inserted.", "Interrupted by sleep.", pasteIntoCurrentApp,
+            home: .menuLine)
+    }
+
+    /// D9: `notInserted(.secureField)`. Never offers Paste: the planner refuses secure fields.
+    public static func d9() -> HaloNotice {
+        make(.d9, key: "outcome", .p1, .info, nil, "Not typed into a password field.", nil, nil, home: .menuLine)
+    }
+
+    /// D10: transcription failed with the audio kept. Retry runs in place; after a failed retry (`retried`)
+    /// the action opens the dictation in Dictations instead.
+    public static func d10(retried: Bool = false) -> HaloNotice {
+        let action =
+            retried
+            ? openInDictations
+            : Action(symbol: "arrow.clockwise", verb: "Retry", effect: .retryTranscription, activates: .none)
+        return make(
+            .d10, key: "outcome", .p1, .error, nil, "Couldn't transcribe.", "Audio kept.", action,
+            home: .dictations)
+    }
+
+    /// D11: transcription failed with no audio kept.
+    public static func d11() -> HaloNotice {
+        make(.d11, key: "outcome", .p1, .error, nil, "Couldn't transcribe that.", nil, nil, home: .menuLine)
+    }
+
+    /// D12: nothing heard. Its home is the notice line with Choose a microphone and the status figure.
+    public static func d12() -> HaloNotice {
+        make(
+            .d12, key: "outcome", .p1, .info, .symbol("mic.slash"), "Halo heard nothing.", "Check the microphone.",
+            chooseMicrophone, home: .menuLine)
+    }
+
+    /// D13: an in-place retry succeeded.
+    public static func d13(app: String) -> HaloNotice {
+        make(.d13, key: "outcome", .p1, .info, .symbol("checkmark"), "Transcribed.", nil, pasteInto(app), home: .menuLine)
+    }
+
+    /// C1: Hide for 1 hour, or until Halo relaunches. Never posted for Hide While Presenting.
+    public static func c1(untilRelaunch: Bool) -> HaloNotice {
+        make(
+            .c1, key: "hidden", .p1, .info, .symbol("eye.slash"),
+            untilRelaunch ? "Halo is hidden until Halo relaunches." : "Halo is hidden for 1 hour.", nil,
+            Action(symbol: "eye", verb: "Show Halo", effect: .showHalo, activates: .none), home: .statusMenu)
+    }
+
+    /// T1: the one-time discovery tip. `chord` is the bound Show Halo Controls shortcut.
+    public static func t1(chord: String) -> HaloNotice {
+        make(
+            .t1, key: "tip", .p1, .info, .symbol("hand.point.up.left"), "Point here for Paste, Copy and more.",
+            "Or press \(chord).", nil, home: .none)
+    }
+
+    // MARK: P2, needs attention
+
+    /// H1: Microphone no longer granted.
+    public static func h1() -> HaloNotice {
+        make(
+            .h1, key: "health.microphone", .p2, .error, .symbol("mic.slash"), "Halo lost microphone access.",
+            "Dictation can't start.", openPrivacy, home: .attention)
+    }
+
+    /// H2: the Fn listener is off where the flow needs it.
+    public static func h2() -> HaloNotice {
+        make(
+            .h2, key: "health.fn", .p2, .warning, .symbol("fn"), "Halo can't hear the Fn key.",
+            "Dictation won't start.", openPrivacy, home: .attention)
+    }
+
+    /// H3: the typing scope dropped.
+    public static func h3() -> HaloNotice {
+        make(
+            .h3, key: "health.typing", .p2, .warning, .symbol("character.cursor.ibeam"), "Halo can't type into apps.",
+            "Dictations will be copied.", openPrivacy, home: .attention)
+    }
+
+    /// H4: a stale grant needs Quit and Reopen.
+    public static func h4() -> HaloNotice {
+        make(
+            .h4, key: "health.reopen", .p2, .warning, .symbol("arrow.triangle.2.circlepath"),
+            "Reopen Halo to finish.", nil,
+            Action(
+                symbol: "arrow.triangle.2.circlepath", verb: "Quit and reopen Halo", effect: .quitAndReopen,
+                activates: .none),
+            home: .attention)
+    }
+
+    /// H5: the library could not open.
+    public static func h5() -> HaloNotice {
+        make(
+            .h5, key: "library", .p2, .warning, .symbol("exclamationmark.lock"), "Couldn't open your library.",
+            "Dictations aren't being kept.",
+            Action(symbol: "tray.full", verb: "Open Dictations", effect: .openDictations, activates: .halo),
+            home: .dictations)
+    }
+
+    /// L1: launch recovery finished; coalesces under the key `recovered`.
+    public static func l1(count: Int) -> HaloNotice {
+        make(
+            .l1, key: "recovered", .p2, .info, .symbol("tray.and.arrow.down"),
+            count == 1 ? "Recovered 1 dictation." : "Recovered \(count) dictations.", nil,
+            Action(symbol: "tray.full", verb: "Open in Dictations", effect: .openRecovered, activates: .halo),
+            home: .dictations)
+    }
+
+    /// M3: a download failed. `failureSentence` is `ModelStoreFailure.sentence`.
+    public static func m3(modelID: String, modelName: String, failureSentence: String) -> HaloNotice {
+        make(
+            .m3, key: modelKey(modelID), .p2, .warning, .symbol("arrow.down.circle"),
+            "Couldn't download \(modelName).", failureSentence,
+            Action(symbol: "arrow.clockwise", verb: "Try again", effect: .downloadModel, activates: .none),
+            home: .models)
+    }
+
+    /// M4: not enough space. Sizes are in GB.
+    public static func m4(modelID: String, modelName: String, neededGB: Double, freeGB: Double) -> HaloNotice {
+        make(
+            .m4, key: modelKey(modelID), .p2, .warning, .symbol("arrow.down.circle"),
+            "Not enough space for \(modelName).", "Needs \(gigabytes(neededGB)) GB free. \(gigabytes(freeGB)) GB is free.",
+            openModels, home: .models)
+    }
+
+    /// M5: a download failed its integrity check.
+    public static func m5(modelID: String, modelName: String) -> HaloNotice {
+        make(
+            .m5, key: modelKey(modelID), .p2, .error, .symbol("arrow.down.circle"), "\(modelName) failed its check.",
+            "Halo discarded it.",
+            Action(symbol: "arrow.clockwise", verb: "Download again", effect: .downloadModel, activates: .none),
+            home: .models)
+    }
+
+    // MARK: P3, background
+
+    /// M2: a user-started download became ready. Shares the model's key, so it replaces a queued M3.
+    public static func m2(modelID: String, modelName: String) -> HaloNotice {
+        make(
+            .m2, key: modelKey(modelID), .p3, .info, .symbol("checkmark"), "\(modelName) is ready.",
+            "Dictation runs on this Mac.", nil, home: .models)
+    }
+
+    /// M6: several models became ready together.
+    public static func m6(count: Int) -> HaloNotice {
+        make(.m6, key: "models", .p3, .info, .symbol("checkmark"), "\(count) models are ready.", nil, nil, home: .models)
+    }
+
+    /// C2: Hide While Presenting turned off. Compact only, exempt from the P3 rate limit.
+    public static func c2() -> HaloNotice {
+        make(.c2, key: "hidden", .p3, .info, .symbol("eye"), "Halo is showing again.", nil, nil, home: .none)
+    }
+
+    // MARK: Rules
+
+    /// The Standard life for a row (D16): lives follow the action, not the role.
+    public static func life(row: HaloNotice.Row, tier: HaloNotice.Tier, hasAction: Bool) -> TimeInterval {
+        if row == .c2 { return 1.5 }
+        switch tier {
+        case .p0: return 8
+        case .p1: return hasAction ? 6 : 4
+        case .p2: return 6
+        case .p3: return 4
+        }
+    }
+
+    public static func modelKey(_ modelID: String) -> String { "model.\(modelID)" }
+
+    private static func gigabytes(_ value: Double) -> String { String(format: "%.1f", value) }
+
+    private static func make(
+        _ row: HaloNotice.Row, key: String, _ tier: HaloNotice.Tier, _ role: HaloNotice.Role,
+        _ trailing: HaloNotice.Trailing?, _ title: String, _ detail: String?, _ action: Action?,
+        home: HaloNotice.Home
+    ) -> HaloNotice {
+        let spoken = [title, detail].compactMap { $0 }.joined(separator: " ")
+        let urgent = tier == .p0 || (tier == .p1 && role != .info)
+        return HaloNotice(
+            row: row, key: key, tier: tier, role: role, trailing: trailing, title: title, detail: detail,
+            action: action, life: life(row: row, tier: tier, hasAction: action != nil), home: home,
+            announce: .init(text: spoken, priority: urgent ? .high : .medium))
+    }
+}
