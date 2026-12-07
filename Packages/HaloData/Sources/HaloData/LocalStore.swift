@@ -1186,14 +1186,21 @@ public actor LocalStore {
         }
     }
 
+    /// Unlinks files no recording names. A file named after a known recording is kept wherever it lies, so a
+    /// recovery that moved a file but failed to commit its new path keeps it for the next launch's repair.
     private func deleteUnreferenced(directory: URL, prefix: String) async throws {
-        let known = try await read { db in
-            try String.fetchSet(db, sql: "SELECT relative_path FROM recording")
+        let (paths, ids) = try await read { db in
+            (
+                try String.fetchSet(db, sql: "SELECT relative_path FROM recording"),
+                try String.fetchSet(db, sql: "SELECT id FROM recording")
+            )
         }
         let children = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         for child in children {
             let relative = "\(prefix)/\(child.lastPathComponent)"
-            if !known.contains(relative) {
+            let name = child.lastPathComponent
+            let recordingID = name.hasSuffix(".haloaudio") ? String(name.dropLast(".haloaudio".count)) : nil
+            if !paths.contains(relative), !(recordingID.map(ids.contains) ?? false) {
                 try fileManager.removeItem(at: child)
             }
         }

@@ -35,7 +35,7 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 
 ## How Halo processes your data
 
-Speech recognition for dictation, for a recovered dictation and for a retry runs on your Mac. Cleanup, summaries, search, a knowledge graph, an agent and an external engine are not in this build.
+Speech recognition for dictation, for a recovered dictation and for a retry runs on your Mac, and so does the keyword search over your dictations. Cleanup, summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
 
 For some languages, or while Halo's own speech model is not available, Halo can use Apple's on-device speech recognizer, which is part of macOS. Halo uses it only for languages whose speech assets are already installed on your Mac, and never asks macOS to fetch them.
 

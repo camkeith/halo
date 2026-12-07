@@ -26,8 +26,14 @@ import Testing
         var on = true
     }
 
+    /// What the model announced to VoiceOver, in order.
+    final class Spoken {
+        var lines: [String] = []
+    }
+
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-dictations-tests-\(UUID().uuidString)"))
     let last = LastTranscriptLink()
+    let spoken = Spoken()
 
     func makeModel(
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
@@ -35,6 +41,7 @@ import Testing
         isCapturing: @escaping @MainActor () -> Bool = { false }
     ) async -> DictationsModel {
         let last = last
+        let spoken = spoken
         let model = DictationsModel(
             retry: DictationRetry(speech: speech, status: { Self.status }),
             player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
@@ -43,7 +50,7 @@ import Testing
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }))
+                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) }))
         await model.attach(store)
         return model
     }
@@ -111,6 +118,9 @@ import Testing
         let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
         await model.copy(id: id)
         #expect(pasteboard.string(forType: .string) == "send the report today")
+        #expect(model.state.detail?.copyTitle == "Copied")
+        #expect(spoken.lines == ["Copied"])
+        #expect(await eventually { model.state.detail?.copyTitle == "Copy" })
         let types = pasteboard.pasteboardItems?.first?.types ?? []
         #expect(!types.contains(PasteboardWriter.concealedType))
         #expect(!types.contains(PasteboardWriter.transientType))
@@ -185,6 +195,7 @@ import Testing
         await model.retry(id: id, engine: "appleSpeech")
         #expect(model.state.detail?.shownText == "zebra quartz")
         #expect(model.state.detail?.failureLine == "Couldn't transcribe with Apple Speech. The text is unchanged.")
+        #expect(spoken.lines.last == "Couldn't transcribe with Apple Speech. The text is unchanged.")
         #expect(try await fixture.store.dictation(id: id)?.previousText == nil)
     }
 
@@ -204,13 +215,17 @@ import Testing
         let run = Task { await model.retry(id: id, engine: "appleSpeech") }
         #expect(await eventually { model.state.detail?.progress != nil })
         #expect(model.state.detail?.progress == "Transcribing")
-        #expect(model.state.detail?.retry == nil)
-        #expect(model.state.detail?.delete == false)
+        // Retry and Delete stay in place, dimmed, so focus does not leave the footer.
+        #expect(model.state.detail?.retry == [DictationEngineOption(id: "appleSpeech", name: "Apple Speech")])
+        #expect(model.state.detail?.actionsEnabled == false)
         #expect(model.state.sections.first?.rows.first?.menu.contains(.delete) == false)
+        #expect(spoken.lines == ["Transcribing"])
         await gate.open()
         await run.value
         #expect(model.state.detail?.progress == nil)
+        #expect(model.state.detail?.actionsEnabled == true)
         #expect(model.state.detail?.shownText == "violet harbor")
+        #expect(spoken.lines == ["Transcribing", "Transcribed"])
     }
 
     /// D9: Undo puts the retry's inverse on the redo stack, so Redo works and a second Undo is not a toggle.
@@ -254,8 +269,8 @@ import Testing
             shown = model.state.detail?.progress != nil
         }
         #expect(model.state.detail?.progress == "Transcribing")
-        #expect(model.state.detail?.transcribe == nil)
-        #expect(model.state.detail?.delete == false)
+        #expect(model.state.detail?.transcribe == "Transcribe")
+        #expect(model.state.detail?.actionsEnabled == false)
         #expect(model.state.sections.first?.rows.first?.transcribing == true)
         // The user's Transcribe is refused while recovery works on the item.
         await model.transcribe(id: id)
@@ -311,6 +326,37 @@ import Testing
 
         await model.play(id: older)
         #expect(player.loadedID == older)
+    }
+
+    /// A search that hides the selected dictation moves the selection to the newest match, so the detail never shows
+    /// a dictation the list no longer lists.
+    @Test func searchMovesTheSelectionToAMatch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let report = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 9))
+        let newest = DictationHistory.key(try await dictate(fixture.store, "thanks for the walk", minutesAgo: 2))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(model.state.selection == newest)
+        await model.search("report")
+        #expect(model.state.orderedIDs == [report])
+        #expect(model.state.selection == report)
+        #expect(model.state.detail?.id == report)
+    }
+
+    @Test func aFailedDeleteOrSearchSaysSo() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 5))
+        let model = await makeModel(FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber)
+        await model.delete(id: id)
+        #expect(model.state.detail?.failureLine == DictationsCopy.deleteFailed)
+        #expect(spoken.lines == [DictationsCopy.deleteFailed])
+        #expect(try await fixture.store.dictation(id: id) != nil)
+        #expect(await model.deleteAll() == false)
+        await model.search("report")
+        #expect(model.state.emptyKind == .searchFailed)
+        await model.search("")
+        #expect(model.state.emptyKind == .none)
     }
 
     @Test func chordFollowsTheGlobeKey() {
@@ -370,6 +416,38 @@ final class GatedReads: DictationsStore {
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
     func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
     func deleteAllDictations() async throws { try await store.deleteAllDictations() }
+}
+
+/// The library, except that deletes and searches fail.
+struct FailingStore: DictationsStore {
+    struct Failure: Error {}
+    let store: LocalStore
+
+    init(_ store: LocalStore) {
+        self.store = store
+    }
+
+    func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
+        try await store.dictationSummaries(before: before, limit: limit)
+    }
+    func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
+    func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
+    func searchDictations(query: String) async throws -> [String] { throw Failure() }
+    func readSamples(recordingID: String) async throws -> [Float] {
+        try await store.readSamples(recordingID: recordingID)
+    }
+    func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+        try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
+    }
+    func retryDictation(id: String, fields: DictationTextFields) async throws {
+        try await store.retryDictation(id: id, fields: fields)
+    }
+    func restorePreviousTranscript(id: String) async throws -> Bool {
+        try await store.restorePreviousTranscript(id: id)
+    }
+    func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
+    func deleteDictation(id: String) async throws { throw Failure() }
+    func deleteAllDictations() async throws { throw Failure() }
 }
 
 /// Holds callers until opened.

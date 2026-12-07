@@ -11,6 +11,7 @@
         enum Sample {
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
             case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, noMatches
+            case searchFailed
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -25,6 +26,16 @@
                     state.emptyKind.fillsSection
                         ? AnyView(DictationsEmptyStateView(kind: state.emptyKind, actions: DictationsActions())) : nil
                 })
+        }
+
+        /// Home with the same sample dictations, as the live window lists them: each preview, or "Audio only".
+        static func homeWindow() -> NSWindow {
+            let dictations = items.map { item in
+                LibraryItem(
+                    id: item.id, title: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
+                    createdAt: item.createdAt)
+            }
+            return MainWindowController.makeWindow(snapshot: LibrarySnapshot(dictations: dictations))
         }
 
         /// The fineness popover's content on its own, since a popover is a separate window that opens on a click.
@@ -77,6 +88,10 @@
                 DictationsViewState.build(
                     rows: items.map(row), selection: notes.id, detail: notes, query: "planning review agenda",
                     searchResults: [], chord: "Fn", keepWindow: "30 days", clock: clock)
+            case .searchFailed:
+                DictationsViewState.build(
+                    rows: items.map(row), selection: notes.id, detail: notes, query: "garden",
+                    searchResults: [], searchFailed: true, chord: "Fn", keepWindow: "30 days", clock: clock)
             }
         }
 

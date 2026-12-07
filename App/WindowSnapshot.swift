@@ -117,6 +117,8 @@
             ("dictations-retrying", { D.window(.retrying) }),
             ("dictations-retry-failed", { D.window(.retryFailed) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
+            ("dictations-search-failed", { D.window(.searchFailed) }),
+            ("main-window-home-dictations", { D.homeWindow() }),
         ]
 
         private static func legal(_ name: String) -> String {

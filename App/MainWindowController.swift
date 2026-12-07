@@ -50,6 +50,13 @@ final class MainWindowController {
         makeWindow(navigation: MainWindowNavigation(section: section), dictations: dictations)
     }
 
+    /// The main window on Home with a fixed library snapshot, for the Home snapshot entry.
+    static func makeWindow(snapshot: LibrarySnapshot) -> NSWindow {
+        let live = LibraryLive()
+        live.snapshot = snapshot
+        return makeHosting(MainWindowHost(live: live, navigation: MainWindowNavigation(), dictations: nil))
+    }
+
     /// The main window on `navigation`, so a test can switch sections in an open window.
     static func makeWindow(navigation: MainWindowNavigation, dictations: DictationsColumns?) -> NSWindow {
         makeHosting(MainWindowHost(live: LibraryLive(), navigation: navigation, dictations: dictations))
@@ -114,7 +121,9 @@ private struct MainWindowHost: View {
     var dictations: DictationsColumns?
 
     var body: some View {
-        MainWindowView(snapshot: live.snapshot, section: $navigation.section, dictations: dictations)
+        MainWindowView(
+            snapshot: live.snapshot, section: $navigation.section, dictations: dictations,
+            openDictation: { [navigation] id in navigation.showDictations(selecting: id) })
     }
 }
 

@@ -542,11 +542,12 @@ extension LocalStore {
                 journal.pending = []
             }
             try journal.handle.close()
+            let staged = try fileURL(journal.relativePath)
+            // Protect before the move, so nothing can fail after the file reaches `Audio/`.
+            try protect(staged, complete: Self.canApplyClassA, excludeBackup: false)
+            try setMode(0o600, at: staged)
             let finished = "Audio/\(journal.recordingID).haloaudio"
-            let destination = try fileURL(finished)
-            try fileManager.moveItem(at: try fileURL(journal.relativePath), to: destination)
-            try protect(destination, complete: Self.canApplyClassA, excludeBackup: false)
-            try setMode(0o600, at: destination)
+            try fileManager.moveItem(at: staged, to: try fileURL(finished))
             return .audio(
                 recordingID: journal.recordingID, frames: Int(journal.frameIndex), bytes: journal.bytes,
                 relativePath: finished, samples: journal.journaledSamples)
@@ -686,18 +687,18 @@ extension LocalStore {
             return false
         }
         try truncate(url, to: frames.validLength)
+        // Protect before the move, so the move is the last file step before the commit.
+        try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
+        try setMode(0o600, at: url)
         let finished = "Audio/\(recordingID).haloaudio"
-        let destination = try fileURL(finished)
         // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
         if path != finished {
             do {
-                try fileManager.moveItem(at: url, to: destination)
+                try fileManager.moveItem(at: url, to: try fileURL(finished))
             } catch {
                 throw StoreError.fileSystem
             }
         }
-        try protect(destination, complete: Self.canApplyClassA, excludeBackup: false)
-        try setMode(0o600, at: destination)
         let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
         let milliseconds = Self.milliseconds(frames.samples.count)
         let bytes = frames.validLength

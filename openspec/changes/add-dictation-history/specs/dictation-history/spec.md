@@ -98,6 +98,10 @@ On launch, Halo SHALL treat every dictation still marked `recording` as interrup
 - **WHEN** one interrupted journal's file cannot be moved or truncated at launch
 - **THEN** the library still opens, the other journals are recovered, and that one is tried again at the next launch
 
+#### Scenario: A file moved but not committed is kept
+- **WHEN** recovery moved a journal's file to `Audio/` and its commit then failed in the same launch
+- **THEN** the launch's sweep of unreferenced files keeps that file, because it is named for a recording the library still holds, and the next launch points the row at it and recovers it
+
 #### Scenario: Corruption before the last frame
 - **WHEN** a frame fails authentication and a later frame authenticates
 - **THEN** the dictation is kept as untranscribed and its detail says "Audio can't be read." with no Play, no Retry and no Transcribe
@@ -108,7 +112,7 @@ On launch, Halo SHALL treat every dictation still marked `recording` as interrup
 
 #### Scenario: Recovery and the user do not overwrite each other
 - **WHEN** recovery is transcribing a dictation
-- **THEN** its row and detail show the Writing motion with no Transcribe, Retry or Delete, and when the user's own transcription stored text first, recovery's late result is dropped
+- **THEN** its row and detail show the Writing motion, the detail's Transcribe, Retry and Delete stay in place dimmed and the row menu omits them, and when the user's own transcription stored text first, recovery's late result is dropped
 
 #### Scenario: No engine is coming
 - **WHEN** a recovered dictation's language has no ready engine and none is loading
@@ -129,6 +133,10 @@ The Dictations section SHALL list dictations newest first, grouped under day hea
 - **WHEN** a dictation was copied because there was no text field
 - **THEN** its row shows "Copied" without opening the detail
 
+#### Scenario: Home lists dictations by their words
+- **WHEN** Home lists the library and it holds dictations
+- **THEN** each dictation row shows the start of its shown text ("Audio only" before it is transcribed) with its timestamp, a dictation still recording is not listed, and clicking a row opens that dictation in Dictations
+
 ### Requirement: Row context menu
 Each Dictations row SHALL have a context menu with Copy, Play, Retry, Undo AI Edit when it applies, and Delete, offering only actions that can act on that row.
 
@@ -142,6 +150,14 @@ A search field SHALL filter the Dictations list through the library's full-text 
 #### Scenario: Search
 - **WHEN** the user presses ⌘F and types a word from one dictation
 - **THEN** only the dictations containing that word are listed, and a word in none shows the headline "No matches", the sentence "No matches for 'word' in dictations." and Clear Search
+
+#### Scenario: Search hides the selected dictation
+- **WHEN** a dictation is selected and the user types a word it does not contain
+- **THEN** the newest match is selected and shown, so the detail never shows a dictation the list does not list
+
+#### Scenario: Search fails
+- **WHEN** the full-text search itself fails
+- **THEN** the list shows the headline "Search failed", the sentence "Halo couldn't search your dictations. Your dictations are unchanged." and Clear Search, not "No matches"
 
 ### Requirement: Localized dates and times
 Day headers, row times, the hallmark and the detail title SHALL follow the user's locale and 12 or 24 hour setting.
@@ -200,14 +216,14 @@ The Dictations list and detail SHALL be the content and detail columns of the ma
 - **THEN** its column contains exactly one scroll view, and the reading text is inside it
 
 ### Requirement: Dictation detail
-The detail SHALL show the localized date and time as the title, the app, duration and language as the subtitle, the outcome when it was not a clean insertion, the shown text in a selectable TextKit 2 view within a 680 pt reading measure leading-aligned to the title, the hallmark "on this Mac · <engine> · <decode seconds> s · <time>", and the fineness line unless it is turned off.
+The detail SHALL show the localized date as the title on one line, the localized time in Martian Mono followed by the app, duration and language as the subtitle, the outcome when it was not a clean insertion, the shown text in a selectable TextKit 2 view within a 680 pt reading measure leading-aligned to the title, the hallmark "on this Mac · <engine> · <decode seconds> s · <time>", and the fineness line unless it is turned off.
 
 #### Scenario: Gold only in the hallmark
 - **WHEN** any dictation detail is rendered with no transcription running
 - **THEN** the only gold element is the hallmark
 
 ### Requirement: Detail controls
-The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it applies, and Restore Previous Transcript only after a retry. A control that cannot act SHALL be absent, not disabled.
+The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it applies, and Restore Previous Transcript only after a retry. A control that cannot act SHALL be absent, not disabled; only while a transcription runs do Transcribe, Retry, Restore Previous Transcript and Delete stay in place, dimmed, so keyboard and VoiceOver focus does not jump.
 
 #### Scenario: No dead control
 - **WHEN** a dictation has no audio
@@ -230,7 +246,7 @@ The detail SHALL offer Play, Retry, Copy and Delete, Undo AI Edit only when it a
 - **THEN** Play and Retry are absent and a line states when and why the audio was deleted, and the text stays
 
 ### Requirement: Dictations accessibility
-Every Dictations row, control and reading SHALL have an accessibility label or value computed from state: each row reads its time, app, duration, marker and preview; the fineness line is focusable and its value includes the per-mille reading; Play and Pause are labelled as verbs; the playback position value changes at most twice a second; a running transcription is announced as "Transcribing".
+Every Dictations row, control and reading SHALL have an accessibility label or value computed from state: each row reads its time, app, duration, marker and preview; the fineness line is focusable and its value includes the per-mille reading; Play and Pause are labelled as verbs; the playback position value is read in whole seconds, so it changes at most once a second during playback; a running transcription is announced as "Transcribing".
 
 #### Scenario: Fineness without hover
 - **WHEN** a VoiceOver or keyboard user focuses the fineness line of a dictation with fineness 962
@@ -294,11 +310,11 @@ When a dictation's cleaned text differs from its raw text, the detail SHALL offe
 - **THEN** "um, ship it" is pasted
 
 ### Requirement: Copy from Dictations
-Copy from Dictations (the button, ⌘C, Return and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses.
+Copy from Dictations (the button, ⌘C, Return and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses, and SHALL confirm it.
 
 #### Scenario: Deliberate copy
 - **WHEN** the user copies a dictation
-- **THEN** the pasteboard holds its shown text and no concealed or transient type
+- **THEN** the pasteboard holds its shown text and no concealed or transient type, the Copy button reads "Copied" for about a second, and VoiceOver hears "Copied"
 
 ### Requirement: Replay
 Halo SHALL play a dictation's audio from decrypted samples held in memory, through `AVAudioEngine`, without writing audio to any file. Playback SHALL stop when the selection changes, the window closes or a new dictation is about to start. The position SHALL be shown in Martian Mono and updated only while playing.
@@ -346,7 +362,7 @@ A retry SHALL replace the text, engine and decode time and SHALL keep the previo
 - **THEN** Restore Previous Transcript still brings back the earlier text
 
 ### Requirement: Retry progress and failure
-While a retry or a recovery transcription runs, the item SHALL show the Writing motion and keep its text; a failure SHALL leave the text unchanged and say so.
+While a retry or a recovery transcription runs, the item SHALL show the Writing motion and keep its text; a failure SHALL leave the text unchanged and say so. A retry or transcription the user starts SHALL be announced to VoiceOver when it starts ("Transcribing") and when it ends ("Transcribed" or the failure line).
 
 #### Scenario: Retry fails
 - **WHEN** a retry with Parakeet TDT v2 fails
@@ -384,6 +400,10 @@ Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its r
 #### Scenario: Delete all
 - **WHEN** the user chooses Delete All Dictations and confirms
 - **THEN** the library holds no dictation and no dictation audio, and meetings and notes are unchanged
+
+#### Scenario: A delete fails
+- **WHEN** a delete of one dictation, or Delete All Dictations, fails in the library
+- **THEN** the detail (or Settings › Privacy under Delete All Dictations) says the dictations are still on this Mac, and VoiceOver hears the same line for a single delete
 
 ### Requirement: Retention choices
 Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, Forever, Don't keep; default 30 days) and "Keep dictation audio" (Until transcribed, 24 hours, 7 days, 30 days, Same as dictations; default Same as dictations), each ordered shortest to longest, where the audio picker shows only the choices shorter than the dictation window plus Until transcribed and Same as dictations. Audio SHALL never be kept longer than its dictation. Reset Settings SHALL restore the defaults.

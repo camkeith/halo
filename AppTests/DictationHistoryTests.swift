@@ -356,7 +356,7 @@ import Testing
             #"^history recovery failed reason=\w+$"#,
             #"^history (list|search|delete|edit|restore|retry) failed reason=\w+$"#,
             #"^history retry engine=\w+ ok=(1|0 reason=\w+)$"#,
-            #"^historyPass ms=\d+ engine=\w+$"#,
+            #"^historyPass ms=\d+\.\d engine=\w+$"#,
             #"^history playback (start|stop|failed reason=\w+)$"#,
             #"^retention dictations=\d+ audio=\d+$"#,
             #"^retention failed reason=\w+$"#,

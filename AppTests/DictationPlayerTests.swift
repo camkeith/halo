@@ -52,31 +52,8 @@ import Testing
         await tick(player, to: 0.2)
         player.stop()
         #expect(player.position == 0)
-        #expect(player.spokenPosition == 0)
         #expect(player.loadedID == nil && !player.isPlaying)
         #expect(output.calls.last == "stop")
-    }
-
-    @Test func accessibilityValueChangesAtMostTwiceASecond() async {
-        let player = makePlayer()
-        player.play(id: "a", samples: [Float](repeating: 0, count: 20 * 16_000))
-        var spokenChanges = 0
-        var positionChanges = 0
-        var spoken = player.spokenPosition
-        // Worst case: the output jumps a whole second every tick, so an unthrottled value would change every tick.
-        for second in 1...10 {
-            let before = player.position
-            await tick(player, to: Double(second))
-            if player.position != before { positionChanges += 1 }
-            if player.spokenPosition != spoken {
-                spokenChanges += 1
-                spoken = player.spokenPosition
-            }
-        }
-        #expect(positionChanges == 10)
-        #expect(spokenChanges <= 2)
-        #expect(spokenChanges >= 1)
-        player.stop()
     }
 
     @Test func theOutputSeamRecordsPlayPauseResumeAndStop() async {

@@ -15,30 +15,25 @@ import Observation
 
 /// Replays a stored dictation (add-dictation-history D8). The decrypted samples stay in one in-memory
 /// `AVAudioPCMBuffer` at 16 kHz mono Float32; there is no audio file and no temporary file. `position` is redrawn
-/// at 10 Hz only while playing; `spokenPosition` (whole seconds, for the accessibility value) changes at most twice
-/// a second. Callers stop it on selection change, window close and the history sink's `willCapture`.
+/// at 10 Hz only while playing; the accessibility value reads it in whole seconds (`DictationsViewState`), so it
+/// changes once a second. Callers stop it on selection change, window close and the history sink's `willCapture`.
 @MainActor @Observable final class DictationPlayer {
     /// The dictation whose audio is loaded, playing or paused.
     private(set) var loadedID: String?
     private(set) var isPlaying = false
     /// Seconds played, for the Martian Mono position.
     private(set) var position = 0.0
-    /// Whole seconds played, for VoiceOver.
-    private(set) var spokenPosition = 0
     /// The loaded audio's length in seconds.
     private(set) var duration = 0.0
 
     @ObservationIgnored private let output: any DictationAudioOutput
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var ticker: Task<Void, Never>?
-    /// Seconds since the last `spokenPosition` change, counted in ticks.
-    @ObservationIgnored private var sinceSpoken = Duration.zero
     /// Bumped on every load and stop, so a late completion of an earlier buffer does nothing, and a play still
     /// reading its audio can tell that the player stopped meanwhile.
     @ObservationIgnored private(set) var generation = 0
 
     static let tick = Duration.milliseconds(100)
-    static let spokenInterval = Duration.milliseconds(500)
 
     init(output: any DictationAudioOutput = EngineAudioOutput(), clock: any Clock<Duration> = ContinuousClock()) {
         self.output = output
@@ -110,9 +105,7 @@ import Observation
         loadedID = nil
         isPlaying = false
         position = 0
-        spokenPosition = 0
         duration = 0
-        sinceSpoken = .zero
     }
 
     private func fail() {
@@ -138,12 +131,6 @@ import Observation
     private func advance() {
         guard isPlaying, let played = output.playedSeconds else { return }
         position = min(played, duration)
-        sinceSpoken += Self.tick
-        let whole = Int(position)
-        if whole != spokenPosition, sinceSpoken >= Self.spokenInterval {
-            spokenPosition = whole
-            sinceSpoken = .zero
-        }
     }
 }
 

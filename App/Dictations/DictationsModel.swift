@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloData
@@ -40,7 +41,12 @@ extension LocalStore: DictationsStore {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
+        /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
+        var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
     }
+
+    /// How long Copy reads "Copied".
+    static let copiedSeconds = Duration.seconds(1)
 
     static let pageSize = 200
 
@@ -49,6 +55,12 @@ extension LocalStore: DictationsStore {}
     private(set) var record: DictationRecord?
     private(set) var query = ""
     private(set) var searchResults: Set<String>?
+    /// True when the last search failed, so the list does not claim "No matches".
+    private(set) var searchFailed = false
+    /// The dictation whose Copy reads "Copied" for a moment.
+    private(set) var copiedID: String?
+    /// The dictation whose last delete failed.
+    private(set) var deleteFailedID: String?
     /// Retries and transcriptions running or failed, by dictation id.
     private(set) var transcriptions: [String: DictationTranscription] = [:]
     /// Dictations launch recovery is transcribing now (D4).
@@ -240,7 +252,8 @@ extension LocalStore: DictationsStore {}
         let rows = summaries.map(rowInput)
         return DictationsViewState.build(
             rows: rows, selection: selection, detail: record.map(detailInput), query: query,
-            searchResults: searchResults, availability: availability, chord: environment.chord(),
+            searchResults: searchResults, searchFailed: searchFailed, availability: availability,
+            chord: environment.chord(),
             keepWindow: settings.keep.seconds == nil ? nil : settings.keep.title,
             showFineness: settings.showFineness, clock: clock)
     }
@@ -291,7 +304,8 @@ extension LocalStore: DictationsStore {}
             retryEngines: done && record.hasAudio ? engines(language: record.language, engine: record.engine) : [],
             isLastTranscript: environment.lastTranscriptID().map(DictationHistory.key) == record.id,
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
-            transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle)
+            transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
+            copied: copiedID == record.id, deleteFailed: deleteFailedID == record.id)
     }
 
     private func engines(language: String?, engine: String?) -> [DictationEngineOption] {
@@ -346,10 +360,6 @@ extension LocalStore: DictationsStore {}
         }
     }
 
-    func pause() {
-        player.pause()
-    }
-
     /// The window closed or a dictation is about to start (D8).
     func stopPlayback() {
         player.stop()
@@ -375,6 +385,12 @@ extension LocalStore: DictationsStore {}
         }
         guard let text, !text.isEmpty else { return }
         _ = pasteboard.writePlain(text, markers: false)
+        copiedID = id
+        environment.announce(DictationsCopy.copied)
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.copiedSeconds)
+            if self?.copiedID == id { self?.copiedID = nil }
+        }
     }
 
     func delete(id: String) async {
@@ -384,8 +400,11 @@ extension LocalStore: DictationsStore {}
             try await store.deleteDictation(id: id)
         } catch {
             HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            deleteFailedID = id
+            environment.announce(DictationsCopy.deleteFailed)
             return
         }
+        if deleteFailedID == id { deleteFailedID = nil }
         transcriptions[id] = nil
         if selection == id {
             selection = nil
@@ -395,21 +414,23 @@ extension LocalStore: DictationsStore {}
         await refresh(id: id)
     }
 
-    /// Settings › Privacy › Delete All Dictations.
-    func deleteAll() async {
-        guard let store else { return }
+    /// Settings › Privacy › Delete All Dictations. False when the store failed, so Settings can say so.
+    @discardableResult func deleteAll() async -> Bool {
+        guard let store else { return false }
         player.stop()
         do {
             try await store.deleteAllDictations()
         } catch {
             HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return false
         }
+        deleteFailedID = nil
         transcriptions = [:]
         selection = nil
         record = nil
         await history?.post(.reloaded)
         await reload()
+        return true
     }
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.
@@ -442,6 +463,7 @@ extension LocalStore: DictationsStore {}
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             searchResults = nil
+            searchFailed = false
             return
         }
         await runSearch(trimmed)
@@ -485,10 +507,17 @@ extension LocalStore: DictationsStore {}
         do {
             let ids = try await store.searchDictations(query: Self.ftsQuery(text))
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-            searchResults = Set(ids)
+            let matches = Set(ids)
+            searchResults = matches
+            searchFailed = false
+            // The detail follows the filter: a selection the search hides gives way to the newest match.
+            if let selection, !matches.contains(selection) {
+                await select(id: summaries.first { matches.contains($0.id) }?.id)
+            }
         } catch {
             HaloLog.app.notice("history search failed reason=\(DictationHistory.reason(error), privacy: .public)")
             searchResults = []
+            searchFailed = true
         }
     }
 
@@ -504,6 +533,7 @@ extension LocalStore: DictationsStore {}
             return
         }
         let failedName = engine?.displayName ?? found.engine.flatMap(SpeechEngineID.init)?.displayName ?? "Halo"
+        environment.announce(DictationsCopy.transcribing)
         let result: Result<Transcript, DictationRetry.Failure>
         do {
             let samples = try await store.readSamples(recordingID: recordingID)
@@ -515,6 +545,7 @@ extension LocalStore: DictationsStore {}
             !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             transcriptions[id] = .failed(engine: failedName)
+            environment.announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
             return
         }
@@ -534,10 +565,12 @@ extension LocalStore: DictationsStore {}
         } catch {
             HaloLog.app.notice("history retry failed reason=\(DictationHistory.reason(error), privacy: .public)")
             transcriptions[id] = .failed(engine: failedName)
+            environment.announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
             return
         }
         transcriptions[id] = nil
+        environment.announce(DictationsCopy.transcribed)
         await history?.post(.changed(id: id))
         await refresh(id: id)
     }
@@ -571,6 +604,13 @@ extension LocalStore: DictationsStore {}
     }
 
     // MARK: Pure helpers
+
+    /// Posts `text` to VoiceOver as an announcement, as the floating bar's notices do.
+    static func postAnnouncement(_ text: String) {
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
 
     /// Fineness of the shown text against the raw text, measured off the main actor (D6).
     nonisolated static func measure(raw: String, shown: String) async -> DictationFineness? {

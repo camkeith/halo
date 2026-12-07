@@ -99,11 +99,13 @@ import Testing
 
         let gb = detailState(detail())
         #expect(gb.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.21 s \u{00B7} 14:02")
-        #expect(gb.title == "Thursday 3 December, 14:02")
+        #expect(gb.title == "Thursday 3 December")
+        #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
         #expect(us.hallmark?.replacingOccurrences(of: "\u{202F}", with: " ").hasSuffix("2:02 PM") == true)
-        #expect(us.title.replacingOccurrences(of: "\u{202F}", with: " ") == "Thursday, December 3, 2:02 PM")
+        #expect(us.title == "Thursday, December 3")
+        #expect(us.time.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
     }
 
     @Test func styledDayTitleMarksTheDateFields() {
@@ -131,7 +133,7 @@ import Testing
         let state = detailState(detail(audio: .deletedAfter("7 days"), retry: [Self.v2]))
         #expect(state.play == nil)
         #expect(state.retry == nil)
-        #expect(state.copy && state.delete)
+        #expect(state.copy && state.actionsEnabled)
         #expect(state.notices == ["Audio deleted after 7 days. The text stays."])
         let menu = rowState(row("a", Self.at1402, canPlay: false, retry: [Self.v2])).menu
         #expect(menu == [.copy, .delete])
@@ -223,12 +225,13 @@ import Testing
         #expect(detailState(detail(retry: [])).retryTitle == nil)
     }
 
-    @Test func runningRetryShowsProgressWithoutRetryOrDelete() {
+    /// The controls stay where they were, dimmed, so the focused Retry does not leave the hierarchy.
+    @Test func runningRetryShowsProgressWithItsControlsDimmed() {
         let state = detailState(detail(retry: [Self.v2], previous: "Parakeet Ultra", transcription: .running))
         #expect(state.progress == "Transcribing")
-        #expect(state.retry == nil)
-        #expect(!state.delete)
-        #expect(state.restorePrevious == nil)
+        #expect(state.retry == [Self.v2])
+        #expect(!state.actionsEnabled)
+        #expect(state.restorePrevious != nil)
         let busyRow = DictationRowInput(
             id: "a", createdAt: Self.at1402, preview: "x", retryEngines: [Self.v2], transcribing: true)
         #expect(!rowState(busyRow).menu.contains(.delete))
@@ -319,6 +322,40 @@ import Testing
         }
     }
 
+    @Test func copyReadsCopiedAndAFailedDeleteSaysSo() {
+        #expect(detailState(detail()).copyTitle == "Copy")
+        var copied = detail()
+        copied.copied = true
+        #expect(detailState(copied).copyTitle == "Copied")
+        var failed = detail()
+        failed.deleteFailed = true
+        #expect(detailState(failed).failureLine == DictationsCopy.deleteFailed)
+    }
+
+    @Test func aFailedSearchIsNotNoMatches() {
+        let state = DictationsViewState.build(
+            rows: [row("a", Self.at1402)], selection: "a", detail: nil, query: "q", searchResults: [],
+            searchFailed: true, clock: Self.clockGB)
+        #expect(state.emptyKind == .searchFailed)
+        #expect(state.emptyKind.title == "Search failed")
+        #expect(state.emptyKind.actionTitle == "Clear Search")
+        #expect(state.emptyKind.showsSearch)
+        #expect(!state.emptyKind.fillsSection)
+    }
+
+    /// A selection the search filtered out shows no detail, so Copy and Delete never act on a hidden row.
+    @Test func aSelectionTheSearchHidesShowsNoDetail() {
+        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
+        let state = DictationsViewState.build(
+            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["b"], clock: Self.clockGB)
+        #expect(state.orderedIDs == ["b"])
+        #expect(state.selection == nil)
+        #expect(state.detail == nil)
+        let shown = DictationsViewState.build(
+            rows: rows, selection: "a", detail: detail(), query: "report", searchResults: ["a"], clock: Self.clockGB)
+        #expect(shown.detail?.id == "a")
+    }
+
     @Test func searchFiltersToMatchingIDs() {
         let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-10))]
         let state = DictationsViewState.build(
@@ -387,7 +424,7 @@ import Testing
         ]
         for input in inputs {
             let s = detailState(input)
-            strings += [s.title, s.subtitle, s.shownText] + s.notices
+            strings += [s.title, s.time, s.subtitle, s.shownText, s.copyTitle] + s.notices
             strings += [
                 s.outcomeLine, s.hallmark, s.finenessLine, s.transcribe, s.undoAIEdit, s.progress, s.failureLine,
             ]
@@ -398,12 +435,13 @@ import Testing
         }
         let kinds: [DictationsEmptyKind] = [
             .empty(chord: "Fn", windowWords: "30 days"), .empty(chord: "Fn", windowWords: nil), .historyOff,
-            .historyOffWithRecovered, .libraryLocked, .noMatches("q"),
+            .historyOffWithRecovered, .libraryLocked, .noMatches("q"), .searchFailed,
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [
             DictationsCopy.deleteTitle, DictationsCopy.deleteMessage, DictationsCopy.deleteButton,
-            DictationsCopy.searchPrompt, DictationsCopy.audioOnly,
+            DictationsCopy.searchPrompt, DictationsCopy.audioOnly, DictationsCopy.copied, DictationsCopy.deleteFailed,
+            DictationsCopy.transcribed,
         ]
         for text in strings {
             #expect(!text.contains("TODO"), "\(text)")

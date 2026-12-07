@@ -154,6 +154,8 @@ public struct FloatingBarView: View {
                     .accessibilityHint("Opens Dictations")
             }
         }
+        // Clear of the bar's rounded ends, so the Open bezel never meets the edge.
+        .padding(.horizontal, HaloTokens.Spacing.md)
         .accessibilityElement(children: notice.actionTitle == nil ? .combine : .contain)
         .accessibilityLabel(notice.message)
     }

@@ -179,4 +179,49 @@ import Testing
         #expect(try await store.readSamples(recordingID: recordingID) == input)
         #expect(try await store.recoveredDictationIDs() == [LocalStore.key(id)])
     }
+
+    /// One journal whose file cannot be finalized stays for the next launch; the others recover and open succeeds.
+    @Test func aJournalThatCannotBeFinalizedIsTriedAgainAtTheNextLaunch() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let blocked = UUID()
+        let other = UUID()
+        let input = sineSamples(118_400)
+        let first = fixture.store()
+        try await first.open()
+        try await beginJournal(first, id: blocked)
+        try await appendInChunks(first, id: blocked, samples: input)
+        try await beginJournal(first, id: other)
+        try await appendInChunks(first, id: other, samples: sineSamples(32_000))
+        let recordingID = try #require(try await first.dictation(id: LocalStore.key(blocked))?.recordingID)
+        await first.close()
+        let staging = fixture.root.appending(path: "Staging/\(recordingID).haloaudio")
+        // A torn tail needs a truncate, and a read-only file refuses it.
+        try truncateFile(staging, to: AudioFile.headerLength + 6 * fullFrame + 300)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: staging.path)
+        let before = try Data(contentsOf: staging)
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(await store.lastRecoveryCounts == DictationRecoveryCounts(recovered: 1, empty: 0))
+        #expect(try await store.recoveredDictationIDs() == [LocalStore.key(other)])
+        let pending = try await store.withDatabase { db in
+            try String.fetchOne(
+                db, sql: "SELECT state FROM dictation WHERE id = ?", arguments: [LocalStore.key(blocked)])
+        }
+        #expect(pending == "recording")
+        #expect(try Data(contentsOf: staging) == before)
+        await store.close()
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
+        let again = fixture.store()
+        try await again.open()
+        #expect(await again.lastRecoveryCounts == DictationRecoveryCounts(recovered: 1, empty: 0))
+        let record = try #require(try await again.dictation(id: LocalStore.key(blocked)))
+        #expect(record.state == .untranscribed)
+        #expect(record.recovered)
+        #expect(record.audioMilliseconds == 6_000)
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        #expect(try await again.readSamples(recordingID: recordingID) == Array(input.prefix(96_000)))
+    }
 }

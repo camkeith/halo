@@ -28,6 +28,7 @@ public struct MainWindowView: View {
     private let snapshot: LibrarySnapshot
     private let externalSection: Binding<LibrarySection?>?
     private let dictations: DictationsColumns?
+    private let openDictation: (@MainActor (String) -> Void)?
     @State private var localSection: LibrarySection? = .home
 
     /// The window with its own section state, starting on Home.
@@ -35,15 +36,19 @@ public struct MainWindowView: View {
         self.snapshot = snapshot
         self.externalSection = nil
         self.dictations = nil
+        self.openDictation = nil
     }
 
-    /// The window on a section the App owns, so other surfaces can open it on Dictations.
+    /// The window on a section the App owns, so other surfaces can open it on Dictations. `openDictation` opens a
+    /// dictation row of Home or the library list in the Dictations section.
     public init(
-        snapshot: LibrarySnapshot = .empty, section: Binding<LibrarySection?>, dictations: DictationsColumns? = nil
+        snapshot: LibrarySnapshot = .empty, section: Binding<LibrarySection?>, dictations: DictationsColumns? = nil,
+        openDictation: (@MainActor (String) -> Void)? = nil
     ) {
         self.snapshot = snapshot
         self.externalSection = section
         self.dictations = dictations
+        self.openDictation = openDictation
     }
 
     private var section: Binding<LibrarySection?> { externalSection ?? $localSection }
@@ -106,7 +111,7 @@ public struct MainWindowView: View {
         if state.isEmpty {
             EmptyStateView(title: state.emptyTitle, sentence: state.emptySentence)
         } else {
-            LibraryListView(rows: state.rows)
+            LibraryListView(rows: state.rows, openDictation: openDictation)
         }
     }
 }
@@ -208,21 +213,23 @@ private final class SeparatorVendor: NSObject, NSToolbarDelegate {
 /// A non-empty section: title and timestamp, top-leading, in one scroll view. No cards, no illustrations, no gold.
 private struct LibraryListView: View {
     let rows: [LibraryListRow]
+    let openDictation: (@MainActor (String) -> Void)?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
                 ForEach(rows) { row in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                        Text(row.title)
-                            .haloTextStyle(HaloTokens.Typography.headline)
-                            .foregroundStyle(HaloTokens.Color.ink.color)
-                        Text(row.timestamp)
-                            .haloTextStyle(HaloTokens.Typography.monoMeta)
-                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                    if let id = row.dictationID, let openDictation {
+                        Button {
+                            openDictation(id)
+                        } label: {
+                            label(row)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens it in Dictations")
+                    } else {
+                        label(row)
                     }
-                    .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.listRow, alignment: .topLeading)
-                    .accessibilityElement(children: .combine)
                 }
             }
             .padding(HaloTokens.Layout.contentInset)
@@ -230,6 +237,21 @@ private struct LibraryListView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+
+    private func label(_ row: LibraryListRow) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            Text(row.title)
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(2)
+            Text(row.timestamp)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+        }
+        .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.listRow, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

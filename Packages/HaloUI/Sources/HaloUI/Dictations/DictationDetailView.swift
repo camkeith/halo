@@ -209,11 +209,17 @@ private struct DictationDetailHeader: View {
                 .haloTextStyle(HaloTokens.Typography.titleMeeting)
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityAddTraits(.isHeader)
-            if !state.subtitle.isEmpty {
-                Text(state.subtitle)
-                    .haloTextStyle(HaloTokens.Typography.caption)
+            HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
+                Text(state.time)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
+                if !state.subtitle.isEmpty {
+                    Text("\u{00B7} \(state.subtitle)")
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
             }
+            .accessibilityElement(children: .combine)
             if let outcome = state.outcomeLine {
                 Text(outcome)
                     .haloTextStyle(HaloTokens.Typography.callout)
@@ -319,11 +325,13 @@ private struct DictationDetailFooter: View {
             if let title = state.transcribe {
                 Button(title) { actions.transcribe(id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .disabled(!state.actionsEnabled)
             }
             if let engines = state.retry, let title = state.retryTitle {
                 if engines.count == 1 {
                     Button(title) { actions.retry(id, engines[0].id) }
                         .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        .disabled(!state.actionsEnabled)
                 } else {
                     // The same secondary button as its neighbors, opening the engine menu.
                     Menu {
@@ -342,10 +350,11 @@ private struct DictationDetailFooter: View {
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                     .menuIndicator(.visible)
                     .fixedSize()
+                    .disabled(!state.actionsEnabled)
                 }
             }
             if state.copy {
-                Button("Copy") { actions.copy(id) }
+                Button(state.copyTitle) { actions.copy(id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
             if let undo = state.undoAIEdit {
@@ -357,11 +366,14 @@ private struct DictationDetailFooter: View {
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                     .help(restore.help)
                     .accessibilityHint(restore.help)
+                    .disabled(!state.actionsEnabled)
             }
-            if state.delete {
-                Button(DictationMenuItem.delete.title) { confirmingDelete = true }
-                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
-            }
+            // The plain style has no bezel, so its label would sit one small padding inside the measure's leading
+            // edge when it starts a row; pulling it back aligns the word with the title and the text.
+            Button(DictationMenuItem.delete.title) { confirmingDelete = true }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .padding(.leading, -HaloTokens.Spacing.sm)
+                .disabled(!state.actionsEnabled)
         }
     }
 }

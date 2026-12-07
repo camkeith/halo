@@ -30,15 +30,19 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         public var confirmation: String?
         /// The library is open, so Delete All Dictations can act; the button is absent otherwise.
         public var canDeleteAll: Bool
+        /// True after Delete All Dictations failed; the pane says so under the button.
+        public var deleteAllFailed: Bool
 
         public init(
-            keep: String, audio: String, audioChoices: [String], confirmation: String? = nil, canDeleteAll: Bool = true
+            keep: String, audio: String, audioChoices: [String], confirmation: String? = nil, canDeleteAll: Bool = true,
+            deleteAllFailed: Bool = false
         ) {
             self.keep = keep
             self.audio = audio
             self.audioChoices = audioChoices
             self.confirmation = confirmation
             self.canDeleteAll = canDeleteAll
+            self.deleteAllFailed = deleteAllFailed
         }
 
         /// 30 days (synthesis section 11), audio with the dictation, every audio choice offered.
@@ -83,6 +87,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteAllConfirm =
         "Delete every dictation and its audio from this Mac? Meetings and notes stay. This can't be undone."
     public static let shortenConfirmTitle = "Delete Now"
+    public static let deleteAllFailed = "Couldn't delete your dictations. They are still on this Mac."
 
     /// The dictation windows, shortest to longest, then Don't keep. Ids are `DictationKeep`'s raw values.
     public static let keepOptions: [Option] = [
@@ -312,6 +317,13 @@ public struct PrivacySettingsView: View {
             }
             if state.history.canDeleteAll {
                 Button(S.deleteAllTitle, role: .destructive) { confirmDeleteAll = true }
+                if state.history.deleteAllFailed {
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        StatusGlyph(.attention)
+                        SettingsLine(text: S.deleteAllFailed)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
             }
         } header: {
             Text(S.historyTitle)

@@ -132,6 +132,10 @@ public struct DictationDetailInput: Equatable, Sendable {
     /// Seconds played so far.
     public var playbackPosition: Double
     public var transcription: DictationTranscription
+    /// True for about a second after Copy put this text on the clipboard.
+    public var copied: Bool
+    /// True after a delete of this dictation failed.
+    public var deleteFailed: Bool
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -140,7 +144,8 @@ public struct DictationDetailInput: Equatable, Sendable {
         decodeMilliseconds: Int? = nil, fineness: DictationFineness? = nil, cleanupRan: Bool = false,
         previousEngine: String? = nil, audio: DictationAudio = .available,
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
-        playbackPosition: Double = 0, transcription: DictationTranscription = .idle
+        playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
+        deleteFailed: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -164,6 +169,8 @@ public struct DictationDetailInput: Equatable, Sendable {
         self.isPlaying = isPlaying
         self.playbackPosition = playbackPosition
         self.transcription = transcription
+        self.copied = copied
+        self.deleteFailed = deleteFailed
     }
 
     /// The text the user sees: the cleaned text unless the AI edit was undone (D7).
@@ -295,8 +302,10 @@ public struct DictationRestoreState: Equatable, Sendable {
 
 public struct DictationDetailState: Equatable, Sendable {
     public let id: String
-    /// "Thursday 3 December, 14:02".
+    /// The day alone, on one line: "Thursday 3 December".
     public let title: String
+    /// The time, in Martian Mono before the subtitle: "14:02".
+    public let time: String
     /// "Notes · 0:12 · English".
     public let subtitle: String
     /// "Copied to the clipboard", "Recovered after Halo quit unexpectedly", or nil for a clean insertion.
@@ -314,13 +323,17 @@ public struct DictationDetailState: Equatable, Sendable {
     /// "Transcribe" for an untranscribed item with readable audio.
     public let transcribe: String?
     public let copy: Bool
-    public let delete: Bool
+    /// "Copy", or "Copied" for about a second after a copy.
+    public let copyTitle: String
+    /// False while a transcription runs: Retry, Transcribe, Restore and Delete stay in place, dimmed, so focus
+    /// does not jump.
+    public let actionsEnabled: Bool
     /// "Undo AI Edit" or "Redo AI Edit"; nil when cleaned equals raw (D7).
     public let undoAIEdit: String?
     public let restorePrevious: DictationRestoreState?
     /// "Transcribing" while a retry or recovery pass runs.
     public let progress: String?
-    /// "Couldn't transcribe with Parakeet TDT v2. The text is unchanged."
+    /// "Couldn't transcribe with Parakeet TDT v2. The text is unchanged.", or a failed delete.
     public let failureLine: String?
     public let notices: [String]
 
@@ -341,6 +354,8 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     case historyOffWithRecovered
     case libraryLocked
     case noMatches(String)
+    /// The search itself failed; the list is not "no matches".
+    case searchFailed
     case loading
 
     public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics, clearSearch }
@@ -351,6 +366,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .historyOff: "History is off"
         case .libraryLocked: "The library is locked."
         case .noMatches: "No matches"
+        case .searchFailed: "Search failed"
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -367,6 +383,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
             return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
         case .noMatches(let query): return "No matches for '\(query)' in dictations."
+        case .searchFailed: return "Halo couldn't search your dictations. Your dictations are unchanged."
         case .none, .loading: return nil
         }
     }
@@ -375,7 +392,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch self {
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
         case .libraryLocked: .openDiagnostics
-        case .noMatches: .clearSearch
+        case .noMatches, .searchFailed: .clearSearch
         case .none, .loading: nil
         }
     }
@@ -400,7 +417,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// True when the search field can act: over rows, or while a query matches none of them.
     public var showsSearch: Bool {
         switch self {
-        case .none, .historyOffWithRecovered, .noMatches: true
+        case .none, .historyOffWithRecovered, .noMatches, .searchFailed: true
         default: false
         }
     }
@@ -432,6 +449,10 @@ public enum DictationsCopy {
     public static let playLabel = "Play dictation"
     public static let pauseLabel = "Pause dictation"
     public static let textLabel = "Dictation text"
+    public static let copy = "Copy"
+    public static let copied = "Copied"
+    public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
+    public static let transcribed = "Transcribed"
 
     public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }
 
@@ -486,8 +507,8 @@ public struct DictationsViewState: Equatable, Sendable {
     /// `query`; nil while no search runs. `chord` and `keepWindow` word the empty state.
     public static func build(
         rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?, query: String = "",
-        searchResults: Set<String>? = nil, availability: DictationsAvailability = .ready, chord: String = "Fn",
-        keepWindow: String? = "30 days", showFineness: Bool = true, clock: DictationsClock
+        searchResults: Set<String>? = nil, searchFailed: Bool = false, availability: DictationsAvailability = .ready,
+        chord: String = "Fn", keepWindow: String? = "30 days", showFineness: Bool = true, clock: DictationsClock
     ) -> DictationsViewState {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let searching = !trimmed.isEmpty && searchResults != nil
@@ -498,15 +519,19 @@ public struct DictationsViewState: Equatable, Sendable {
         case .loading: emptyKind = .loading
         case .historyOff where rows.isEmpty: emptyKind = .historyOff
         case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
+        case _ where searchFailed && !trimmed.isEmpty: emptyKind = .searchFailed
         case _ where searching && visible.isEmpty: emptyKind = .noMatches(trimmed)
         case .historyOff: emptyKind = .historyOffWithRecovered
         case .ready: emptyKind = .none
         }
         let sections = emptyKind.showsList ? group(visible, showFineness: showFineness, clock: clock) : []
+        // A selection the search filtered out is not shown, so no control acts on a row the list does not list.
+        let shown = selection.flatMap { id in visible.contains { $0.id == id } ? id : nil }
         let detailState =
-            emptyKind.showsList ? detail.map { Self.detail($0, showFineness: showFineness, clock: clock) } : nil
+            emptyKind.showsList
+            ? detail.flatMap { $0.id == shown ? Self.detail($0, showFineness: showFineness, clock: clock) : nil } : nil
         return DictationsViewState(
-            sections: sections, selection: selection, query: query, detail: detailState, emptyKind: emptyKind,
+            sections: sections, selection: shown, query: query, detail: detailState, emptyKind: emptyKind,
             showFineness: showFineness)
     }
 
@@ -603,7 +628,7 @@ public struct DictationsViewState: Equatable, Sendable {
         -> DictationDetailState
     {
         let time = Self.time(input.createdAt, clock: clock)
-        let title = "\(dayTitle(input.createdAt, clock: clock, relative: false).0), \(time)"
+        let title = dayTitle(input.createdAt, clock: clock, relative: false).0
         var subtitle: [String] = []
         if let app = input.appName, !app.isEmpty { subtitle.append(app) }
         if let ms = input.audioMilliseconds { subtitle.append(Self.duration(ms)) }
@@ -619,19 +644,19 @@ public struct DictationsViewState: Equatable, Sendable {
         let fineness = done && showFineness ? input.fineness : nil
         let popover = fineness.map { [$0.popover] + (input.cleanupRan ? [] : [DictationsCopy.noCleanup]) }
         let play: DictationPlayState? = readable ? Self.play(input) : nil
-        let retry: [DictationEngineOption]? =
-            done && readable && !running && !input.retryEngines.isEmpty ? input.retryEngines : nil
-        let transcribe: String? = !done && readable && !running ? "Transcribe" : nil
+        let retry: [DictationEngineOption]? = done && readable && !input.retryEngines.isEmpty ? input.retryEngines : nil
+        let transcribe: String? = !done && readable ? "Transcribe" : nil
         let differs = input.cleanedText != input.rawText
         let undo: String? = done && differs ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
         let restore: DictationRestoreState? =
-            done && !running
+            done
             ? input.previousEngine.map {
                 DictationRestoreState(
                     title: DictationsCopy.restorePrevious, help: "Brings back the \($0) transcript.")
             } : nil
         var failure: String?
         if case .failed(let engine) = input.transcription { failure = DictationsCopy.retryFailed(engine: engine) }
+        if input.deleteFailed { failure = DictationsCopy.deleteFailed }
         var notices: [String] = []
         if input.audio == .unreadable {
             notices.append(DictationsCopy.audioUnreadable)
@@ -641,12 +666,14 @@ public struct DictationsViewState: Equatable, Sendable {
         }
         if done, differs, input.aiEditUndone, input.isLastTranscript { notices.append(DictationsCopy.pasteLastFollows) }
         return DictationDetailState(
-            id: input.id, title: title, subtitle: subtitle.joined(separator: " \u{00B7} "),
+            id: input.id, title: title, time: time, subtitle: subtitle.joined(separator: " \u{00B7} "),
             outcomeLine: DictationsCopy.outcomeLine(input.outcome, recovered: input.recovered),
             shownText: done ? input.shownText : "", hallmark: hallmark, finenessLine: fineness?.line,
             finenessPopover: popover,
             finenessAccessibilityValue: fineness.map(\.popover), play: play, retry: retry,
-            transcribe: transcribe, copy: done && !input.shownText.isEmpty, delete: !running, undoAIEdit: undo,
+            transcribe: transcribe, copy: done && !input.shownText.isEmpty,
+            copyTitle: input.copied ? DictationsCopy.copied : DictationsCopy.copy,
+            actionsEnabled: !running, undoAIEdit: undo,
             restorePrevious: restore, progress: running ? DictationsCopy.transcribing : nil, failureLine: failure,
             notices: notices)
     }

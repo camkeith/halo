@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
@@ -284,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snapshot = LibrarySnapshot(
                 meetings: try await Self.libraryItems(store, .meeting),
                 notes: try await Self.libraryItems(store, .note),
-                dictations: try await Self.libraryItems(store, .dictation)
+                dictations: try await Self.dictationItems(store)
             )
         } catch StoreError.notOpen {
             return
@@ -293,6 +293,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         mainWindowController?.apply(snapshot)
+    }
+
+    /// Home's dictation rows: each one's preview (or "Audio only" before it is transcribed), so a row says what was
+    /// said and opens that dictation. A dictation still recording has no summary yet and is not listed.
+    private static func dictationItems(_ store: LocalStore) async throws -> [HaloUI.LibraryItem] {
+        var items: [HaloUI.LibraryItem] = []
+        var cursor: DictationSummary?
+        while true {
+            let page = try await store.dictationSummaries(before: cursor, limit: DictationsModel.pageSize)
+            items += page.map { summary in
+                let words = summary.preview.split(whereSeparator: \.isNewline).joined(separator: " ")
+                let title = summary.state == .done && !words.isEmpty ? words : DictationsCopy.audioOnly
+                return HaloUI.LibraryItem(id: summary.id, title: title, createdAt: summary.createdAt)
+            }
+            guard page.count == DictationsModel.pageSize, let last = page.last else { return items }
+            cursor = last
+        }
     }
 
     private static func libraryItems(_ store: LocalStore, _ scope: SearchScope) async throws -> [HaloUI.LibraryItem] {
