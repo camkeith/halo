@@ -8,6 +8,7 @@ import os
 private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
     struct Record {
         var prepares = 0
+        var statuses = 0
         var prewarms: [String] = []
         var chunkFirstSamples: [Float] = []
         var cancelled: [String] = []
@@ -26,6 +27,11 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
 
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
         record.withLock { $0.prepares += 1 }
+        reply((try? Self.status.jsonData()) ?? Data())
+    }
+
+    func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.statuses += 1 }
         reply((try? Self.status.jsonData()) ?? Data())
     }
 
@@ -140,6 +146,39 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en))
         _ = try await client.finishSession(sessionID: dictation)
         #expect(intervals.withLock { $0 } == ["endOfSpeechToText"])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test("a selfTest finish records no endOfSpeechToText interval")
+    func selfTestFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                { intervals.withLock { $0.append("\(name)") } }
+            })
+
+        let session = UUID()
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: session, language: .en, kind: .selfTest, preferredEngine: .ultra))
+        let transcript = try await client.finishSession(sessionID: session, kind: .selfTest)
+        #expect(transcript == RecordingSpeechResponder.transcript)
+        #expect(intervals.withLock { $0 }.isEmpty)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test("status reads the service without a prepare") func statusSendsNoPrepare() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        #expect(try await client.status() == RecordingSpeechResponder.status)
+        let record = responder.record.withLock { $0 }
+        #expect(record.statuses == 1)
+        #expect(record.prepares == 0)
         withExtendedLifetime(delegate) {}
     }
 

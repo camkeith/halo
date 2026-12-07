@@ -42,6 +42,12 @@ public actor SpeechServiceClient {
         try await request { service, reply in service.prepare(withReply: reply) }
     }
 
+    /// The service's status as it stands. Unlike `prepare`, it starts no load and never restarts a failed one
+    /// (add-model-self-test D2 step 2).
+    public func status() async throws -> SpeechServiceStatus {
+        try await request { service, reply in service.status(withReply: reply) }
+    }
+
     /// One way: warms the engine that would serve `language` (key-down), honoring `preferred` when it can serve.
     public func prewarm(_ language: DictationLanguage, preferred: SpeechEngineID? = nil) {
         proxy()?.prewarm(language: language.rawValue, preferredEngine: preferred?.rawValue ?? "")
@@ -66,9 +72,9 @@ public actor SpeechServiceClient {
 
     /// Ends the session's audio and returns its transcript. A `.history` pass (a retry or recovery) skips the
     /// `endOfSpeechToText` signpost and logs `historyPass` instead, so it never mixes into dictation latency
-    /// (add-dictation-history D9).
+    /// (add-dictation-history D9); a `.selfTest` pass skips it too and logs `selfTest` (add-model-self-test D5).
     public func finishSession(sessionID: UUID, kind: SpeechSessionKind = .dictation) async throws -> Transcript {
-        let endInterval = kind == .history ? nil : latencyInterval("endOfSpeechToText")
+        let endInterval = kind == .history || kind == .selfTest ? nil : latencyInterval("endOfSpeechToText")
         defer { endInterval?() }
         let clock = ContinuousClock()
         let start = clock.now
@@ -81,6 +87,12 @@ public actor SpeechServiceClient {
             if kind == .history {
                 HaloLog.speech.notice(
                     "historyPass ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public)"
+                )
+                return transcript
+            }
+            if kind == .selfTest {
+                HaloLog.speech.notice(
+                    "selfTest ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public)"
                 )
                 return transcript
             }
