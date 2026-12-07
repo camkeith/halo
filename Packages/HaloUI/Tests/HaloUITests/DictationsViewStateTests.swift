@@ -95,7 +95,7 @@ import Testing
         #expect(DictationsViewState.dayTitle(old, clock: usClock) == "Sunday, November 29")
         #expect(DictationsViewState.time(Self.at1402, clock: gbClock) == "14:02")
         let usTime = DictationsViewState.time(Self.at1402, clock: usClock)
-        #expect(usTime.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
+        #expect(usTime == "02:02 PM")
 
         let gb = detailState(detail())
         #expect(gb.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.21 s \u{00B7} 14:02")
@@ -103,9 +103,9 @@ import Testing
         #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
-        #expect(us.hallmark?.replacingOccurrences(of: "\u{202F}", with: " ").hasSuffix("2:02 PM") == true)
+        #expect(us.hallmark?.hasSuffix("02:02 PM") == true)
         #expect(us.title == "Thursday, December 3")
-        #expect(us.time.replacingOccurrences(of: "\u{202F}", with: " ") == "2:02 PM")
+        #expect(us.time == "02:02 PM")
     }
 
     @Test func dayHeadersUseTheLibraryLedgerWords() {
@@ -113,7 +113,23 @@ import Testing
             [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-86_400 * 4))], showFineness: false,
             clock: Self.clockUS)
         #expect(sections.map(\.header) == ["Today", "Sunday"])
-        #expect(sections.last?.date == "11/29/2026")
+        #expect(sections.last?.date == "Sun, Nov 29")
+    }
+
+    /// The window's Lens range narrows the list: a day with no row left drops out, and a selection outside the
+    /// range clears with its detail.
+    @Test func lensRangeNarrowsTheRows() {
+        let older = Self.at1402.addingTimeInterval(-86_400 * 4)
+        let state = DictationsViewState.build(
+            rows: [row("a", Self.at1402), row("b", older)], selection: "b", detail: nil, clock: Self.clockUS)
+        #expect(state.rowCount == 2)
+        #expect(state.within(nil) == state)
+        let today = DateInterval(start: Self.at1402.addingTimeInterval(-60), duration: 3_600)
+        let narrowed = state.within(today)
+        #expect(narrowed.orderedIDs == ["a"])
+        #expect(narrowed.sections.map(\.header) == ["Today"])
+        #expect(narrowed.selection == nil)
+        #expect(narrowed.rowCount == 1)
     }
 
     // MARK: AI edit, audio, recovery

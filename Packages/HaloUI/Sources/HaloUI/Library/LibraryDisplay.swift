@@ -1,17 +1,19 @@
 import Foundation
 
 /// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
-/// the store's (trashed plus 30 days); this only words it.
+/// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
+/// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
     public let id: String
     public let title: String
-    public let trashedText: String
+    /// The trash date alone ("12/03/2026").
+    public let trashedDate: String
     public let erasedText: String
 
     public init(id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar) {
         self.id = id
         self.title = title
-        trashedText = "Trashed " + LibraryFormat.numericDate(trashedAt, calendar: calendar)
+        trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
         if remaining < 24 * 3600 {
             erasedText = "Erased today"
@@ -20,6 +22,9 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
             erasedText = "Erased in \(days) days"
         }
     }
+
+    /// "Trashed 12/03/2026".
+    public var trashedText: String { "Trashed " + trashedDate }
 
     public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
 }
@@ -100,8 +105,11 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
     public let accessibilityLabel: String
 }
 
-/// The results of one kind, with "Showing 200 of 1,204" when the total is over the limit.
+/// The results of one kind, best match first, with "showing 200 of 1,204" when the total is over the limit.
 public struct SearchResultGroup: Equatable, Sendable, Identifiable {
+    /// The grouped results' order, named on the group's header.
+    public static let orderTitle = "Best matches"
+
     public let kind: ItemKind
     public let title: String
     public let rows: [SearchResultRow]
@@ -159,7 +167,7 @@ public struct SearchResultsState: Equatable, Sendable {
                 }
                 let capped =
                     group.total > group.hits.count
-                    ? "Showing \(group.hits.count.formatted(.number.locale(locale))) of "
+                    ? "showing \(group.hits.count.formatted(.number.locale(locale))) of "
                         + group.total.formatted(.number.locale(locale))
                     : nil
                 return SearchResultGroup(
@@ -197,7 +205,7 @@ public struct SearchResultsState: Equatable, Sendable {
                 days.append(
                     SearchResultDay(
                         id: day, header: LibraryFormat.dayHeader(day, calendar: calendar, now: now),
-                        date: LibraryFormat.numericDate(day, calendar: calendar), rows: [row]))
+                        date: LibraryFormat.headerDate(day, calendar: calendar, now: now), rows: [row]))
             }
         }
         return days
@@ -253,9 +261,7 @@ public struct EmptyStateCopy: Equatable, Sendable {
         let dictationAction: Action? = registry.visibleKinds.contains(.dictation) ? .dictationSettings : nil
         switch section {
         case .dictations:
-            return EmptyStateCopy(
-                title: "No dictations yet", sentence: "Hold \(keyName) in another app. The dictation appears here.",
-                action: .dictationSettings)
+            return dictations(keyName: keyName)
         case .meetings:
             return EmptyStateCopy(
                 title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.", action: nil)
@@ -267,6 +273,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 title: "Trash is empty", sentence: "Notes you delete stay here for 30 days, then Halo erases them.",
                 action: nil)
         default:
+            // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.
+            if registry.visibleKinds == [.dictation] { return dictations(keyName: keyName) }
             let kinds = registry.visibleKinds.sorted()
             let verb = kinds == [.meeting] ? "record" : kinds.contains(.meeting) ? "make or record" : "make"
             let names = list(kinds.map(\.plural))
@@ -275,6 +283,12 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 sentence: names.prefix(1).uppercased() + names.dropFirst() + " you \(verb) on this Mac appear here.",
                 action: dictationAction)
         }
+    }
+
+    /// No dictations: how to make one, with the key that starts it.
+    static func dictations(keyName: String) -> EmptyStateCopy {
+        EmptyStateCopy(
+            title: "No dictations yet", sentence: "Hold \(keyName) in any app and speak.", action: .dictationSettings)
     }
 
     /// A folder with no notes.

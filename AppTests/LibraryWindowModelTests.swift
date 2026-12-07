@@ -73,15 +73,52 @@ import Testing
         #expect(controller.validateMenuItem(modeItem(.calendar)))
     }
 
-    /// With Dictations owned, its root offers no mode in the View menu (D3, D18).
-    @Test func ownedDictationsOffersNoMode() {
+    /// With Dictations owned, the View menu offers its modes, Timeline (the owner's list) and List (DESIGN.md), and
+    /// not Calendar (D3, D18).
+    @Test func ownedDictationsOffersItsModes() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state.ownedSections = LibraryOwnerViews.sections
         let controller = MainWindowController(model: model)
         defer { controller.window.close() }
         model.perform(.section(.dictations))
-        #expect(!controller.validateMenuItem(modeItem(.timeline)))
-        #expect(!controller.validateMenuItem(modeItem(.list)))
+        #expect(controller.validateMenuItem(modeItem(.timeline)))
+        #expect(controller.validateMenuItem(modeItem(.list)))
+        #expect(!controller.validateMenuItem(modeItem(.calendar)))
+    }
+
+    /// The toolbar's count is the number of rows each Dictations sample shows, never the library's when they differ
+    /// (history off with one recovered dictation).
+    @Test func subtitleCountsTheRowsShown() {
+        let samples: [DictationsFixtures.Sample] = [
+            .empty, .historyOff, .historyOffRecovered, .locked, .loading, .list, .detail, .detailCleaned, .playing,
+            .recovered, .untranscribed, .audioExpired, .audioUnreadable, .retrying, .retryFailed,
+        ]
+        for sample in samples {
+            let rows = DictationsFixtures.state(sample).rowCount
+            let expected = rows == 0 ? "" : ItemKind.dictation.count(rows)
+            #expect(DictationsFixtures.windowState(sample).subtitle == expected, "\(sample)")
+        }
+        #expect(DictationsFixtures.windowState(.historyOffRecovered).subtitle == "1 dictation")
+    }
+
+    /// The Dictations list reports its rows and fineness: Home draws the fineness, and the toolbar counts the rows
+    /// the list shows.
+    @Test func dictationRowsReachTheLibrary() {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)
+        let id = model.state.snapshot.dictations[0].id
+        let fineness = DictationFineness(
+            perMille: 900, line: "90% your words, 10% cleaned up", compactLine: "90% your words",
+            popover: "fineness 900")
+        model.setDictationRows(fineness: [id: fineness], showFineness: true, rowDates: [LibraryFixtures.now])
+        #expect(model.state.snapshot.dictations[0].fineness == fineness)
+        #expect(model.state.snapshot.dictations.dropFirst().allSatisfy { $0.fineness == nil })
+        model.state.select(.section(.dictations))
+        #expect(model.state.subtitle == "1 dictation")
+        model.setDictationRows(fineness: [:], showFineness: false, rowDates: nil)
+        #expect(!model.state.showFineness)
+        #expect(model.state.snapshot.dictations[0].fineness == nil)
+        #expect(model.state.ownerRowDates.isEmpty)
     }
 
     /// Opening a dictation from Home goes to Dictations, which clears the recovered flag (add-dictation-history
@@ -137,7 +174,7 @@ import Testing
         actions.openModelSettings()
 
         model.setInputs(modelName: nil, dictationKeyName: "Fn", hasLastTranscript: false, copyLastTranscriptHint: nil)
-        #expect(model.state.footer.title == "Download a speech model")
+        #expect(model.state.footer.title == "Get a speech model")
         #expect(model.state.footer.subtitle == nil)
         actions.openModelSettings()
 

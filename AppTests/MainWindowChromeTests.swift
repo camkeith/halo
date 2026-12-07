@@ -127,10 +127,14 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
 
         // The column runs clear of the trailing toolbar items (the search field, its glass and any buttons before
         // it), 2 insets before them.
-        let trailingItems = toolbarItemFrames(in: window).map(\.minX).filter { $0 > width / 2 }
+        let items = toolbarItemFrames(in: window)
+        let trailingItems = items.map(\.minX).filter { $0 > width / 2 }
         #expect(!trailingItems.isEmpty, "no trailing toolbar item found")
         let trailingX = min(width, trailingItems.min() ?? width) - 2 * inset
-        let columnPoint = sidebarMaxX + 2 + (trailingX - sidebarMaxX - 2) * chrome.columnFraction
+        // A middle column also runs clear of the leading items (the mode picker and the title).
+        let leadingX = max(sidebarMaxX + 2, items.map(\.maxX).filter { $0 <= width / 2 }.max() ?? 0)
+        let columnStart = chrome.columnFraction < 1 ? leadingX : sidebarMaxX + 2
+        let columnPoint = columnStart + (trailingX - columnStart) * chrome.columnFraction
         let columnX = px(columnPoint)
         let rowEndX = px(trailingX)
         var samples: [(check: String, x: Int, y: Int)] = []

@@ -238,6 +238,14 @@ extension LocalStore: DictationsStore {}
 
     // MARK: State
 
+    /// What the library window draws from this model (add-library-views): each row's fineness and whether fineness
+    /// shows, so Home words a dictation as this list does, and the creation instants of the rows this list shows
+    /// (nil before the first load), so the toolbar counts them.
+    var libraryInputs: (fineness: [String: DictationFineness], showFineness: Bool, rowDates: [Date]?) {
+        let rowDates: [Date]? = !loaded ? nil : store == nil ? [] : summaries.map(\.createdAt)
+        return (rowFineness, settings.showFineness, rowDates)
+    }
+
     /// The section, ready to draw.
     var state: DictationsViewState {
         let clock = environment.clock()

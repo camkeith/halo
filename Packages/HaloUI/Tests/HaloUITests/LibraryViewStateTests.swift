@@ -74,10 +74,10 @@ import Testing
     @Test func shippingSidebarIsHomeAndDictations() {
         #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
-            (.home, "Nothing here yet", "Dictations you make on this Mac appear here."),
+            (.home, "No dictations yet", "Hold Fn in any app and speak."),
             (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
             (.notes, "No notes yet", "Notes you keep on this Mac appear here."),
-            (.dictations, "No dictations yet", "Hold Fn in another app. The dictation appears here."),
+            (.dictations, "No dictations yet", "Hold Fn in any app and speak."),
         ]
         for (section, title, sentence) in copies {
             let registry = section == .home ? LibrarySectionRegistry.shipping : allKinds
@@ -100,6 +100,7 @@ import Testing
             now: LibraryTestSupport.instant("2026-12-04T12:00:00Z"), calendar: enUS)
         #expect(row.erasedText == "Erased in 16 days")
         #expect(row.trashedText == "Trashed 11/20/2026")
+        #expect(row.trashedDate == "11/20/2026")
         #expect(row.accessibilityLabel == "Q1 planning, Trashed 11/20/2026, Erased in 16 days")
         let almost = TrashRowState(
             id: "n", title: "Q1 planning", trashedAt: trashedAt,
@@ -122,7 +123,9 @@ import Testing
             let text = (copy.title + " " + copy.sentence).lowercased()
             #expect(!text.contains("meeting") && !text.contains("note"), "\(copy)")
         }
-        #expect(copies[0].sentence == "Dictations you make on this Mac appear here.")
+        // With only dictations, Home says how to dictate, as Dictations does.
+        #expect(copies[0] == copies[1])
+        #expect(copies[0].sentence == "Hold Fn in any app and speak.")
         #expect(copies[0].action == .dictationSettings)
         #expect(copies[1].action?.title == "Dictation Settings…")
         #expect(copies[2].title == "Couldn't open your library")
@@ -137,7 +140,7 @@ import Testing
 
     @Test func dictationsSentenceNamesTheKey() {
         let copy = EmptyStateCopy.section(.dictations, registry: .shipping, keyName: "Right Option")
-        #expect(copy.sentence == "Hold Right Option in another app. The dictation appears here.")
+        #expect(copy.sentence == "Hold Right Option in any app and speak.")
         #expect(!copy.sentence.contains("Fn"))
     }
 
@@ -205,7 +208,8 @@ import Testing
             section: .home, registry: .shipping, kinds: [.dictation], range: nil, calendar: enUS, now: now)
         #expect(results.noResult == nil)
         #expect(results.groups.map(\.title) == ["Dictations"])
-        #expect(results.groups[0].cappedText == "Showing 2 of 1,204")
+        #expect(results.groups[0].cappedText == "showing 2 of 1,204")
+        #expect(SearchResultGroup.orderTitle == "Best matches")
         let row = results.groups[0].rows[0]
         #expect(
             row.excerpt == [
@@ -218,9 +222,10 @@ import Testing
         let matched = attributed.runs.filter { $0.accessibilityTextCustom == ["match"] }
         #expect(matched.map { String(attributed[$0.range].characters) } == ["pricing"])
         #expect(results.groups[0].rows[1].excerpt == nil)
-        #expect(row.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
+        #expect(row.accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
         let days = results.days(calendar: enUS, now: now)
         #expect(days.map(\.header) == ["Today"])
+        #expect(days.map(\.date) == ["Fri, Dec 4"])
         #expect(days[0].rows.count == 2)
     }
 
@@ -233,9 +238,9 @@ import Testing
         ])
         let state = LibraryViewState(section: .home, snapshot: snapshot)
         let days = state.timeline(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
-        #expect(days[0].rows[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
+        #expect(days[0].rows[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
         let list = state.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: enUS)
-        #expect(list[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
+        #expect(list[0].accessibilityLabel == "03:42 PM, Send the pricing deck, dictation")
         let grid = CalendarGrid.month(containing: created, calendar: enUS, items: state.items)
         let cell = grid.days.first { $0.date == enUS.startOfDay(for: created) }!
         #expect(cell.accessibilityLabel(calendar: enUS) == "Friday, December 4, 3 dictations")

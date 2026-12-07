@@ -62,6 +62,8 @@ final class LibraryWindowModel {
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    /// Each dictation's fineness as the Dictations model measured it, applied to every load.
+    @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
 
     /// `store` is nil for a test host, which keeps the empty snapshot and never opens the real library. With a store
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
@@ -136,7 +138,10 @@ final class LibraryWindowModel {
             }
             var dictations = try await rows(.dictation)
             let previews = try await store.dictationPreviews(ids: dictations.map(\.id))
-            for index in dictations.indices { dictations[index].preview = previews[dictations[index].id] }
+            for index in dictations.indices {
+                dictations[index].preview = previews[dictations[index].id]
+                dictations[index].fineness = dictationFineness[dictations[index].id]
+            }
             let notes = try await rows(.note)
             let meetings = try await rows(.meeting)
             var folders: [LibraryFolder] = []
@@ -206,6 +211,19 @@ final class LibraryWindowModel {
         if state.copyLastTranscriptHint != copyLastTranscriptHint {
             state.copyLastTranscriptHint = copyLastTranscriptHint
         }
+    }
+
+    /// What the Dictations list shows (add-dictation-history D10): each row's fineness and whether it shows, so Home
+    /// draws a dictation as that list does, and the creation instants of its rows (nil before its first load), so
+    /// the toolbar counts the rows the list shows.
+    func setDictationRows(fineness: [String: DictationFineness], showFineness: Bool, rowDates: [Date]?) {
+        dictationFineness = fineness
+        if state.showFineness != showFineness { state.showFineness = showFineness }
+        let dates = rowDates.map { [LibrarySection.dictations: $0] } ?? [:]
+        if state.ownerRowDates != dates { state.ownerRowDates = dates }
+        var dictations = state.snapshot.dictations
+        for index in dictations.indices { dictations[index].fineness = fineness[dictations[index].id] }
+        if dictations != state.snapshot.dictations { state.snapshot.dictations = dictations }
     }
 
     /// The installed dictation model the footer names: Parakeet Ultra, else Parakeet v2, else none.

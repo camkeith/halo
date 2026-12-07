@@ -17,8 +17,11 @@
             case noMatches
         }
 
-        static func window(_ sample: Sample) -> NSWindow {
-            LibraryFixtures.window(windowState(sample), ownerView: LibraryOwnerViews.fixed(state(sample)))
+        /// The window around `sample`; List draws the library's table of the same dictations.
+        static func window(_ sample: Sample, mode: LibraryViewMode = .timeline) -> NSWindow {
+            var window = windowState(sample)
+            window.modes[.dictations] = mode
+            return LibraryFixtures.window(window, ownerView: LibraryOwnerViews.fixed(state(sample)))
         }
 
         /// The library window around a sample: on Dictations, its detail pushed when the sample is about one
@@ -32,8 +35,9 @@
             let state = state(sample)
             var window = LibraryFixtures.shipped(.section(.dictations))
             window.ownedSections = LibraryOwnerViews.sections
-            let hasRows = ![.empty, .historyOff, .locked, .loading].contains(sample)
-            window.snapshot = LibrarySnapshot(dictations: hasRows ? libraryItems : [])
+            // The library holds what the list shows, and the list reports its rows, as the live window does.
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(listed(sample)))
+            window.ownerRowDates = [.dictations: state.sections.flatMap { $0.rows.map(\.createdAt) }]
             window.fixedNow = clock.now
             window.calendar.timeZone = timeZone
             switch sample {
@@ -57,20 +61,31 @@
         /// Home with the same sample dictations, as the live window lists them.
         static func homeWindow() -> NSWindow {
             var window = LibraryFixtures.shipped()
-            window.snapshot = LibrarySnapshot(dictations: libraryItems)
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(items))
             window.fixedNow = clock.now
             window.calendar.timeZone = timeZone
             return LibraryFixtures.window(window)
         }
 
-        /// The samples as library rows: each preview, or "Audio only" before it is transcribed.
-        private static var libraryItems: [HaloUI.LibraryItem] {
+        /// The dictations a sample's list shows: none in the empty, history-off, locked and loading states, only the
+        /// recovered one while history is off.
+        static func listed(_ sample: Sample) -> [DictationDetailInput] {
+            switch sample {
+            case .empty, .historyOff, .locked, .loading: []
+            case .historyOffRecovered: [recoveredItem]
+            default: items
+            }
+        }
+
+        /// Dictations as library rows: each preview, or "Audio only" before it is transcribed, with the fineness the
+        /// list shows.
+        private static func libraryItems(_ items: [DictationDetailInput]) -> [HaloUI.LibraryItem] {
             items.map { item in
                 HaloUI.LibraryItem(
                     id: item.id, title: "Dictation", createdAt: item.createdAt, kind: .dictation,
                     preview: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
                     appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
-                    outcome: item.outcome, recovered: item.recovered)
+                    outcome: item.outcome, recovered: item.recovered, fineness: item.fineness)
             }
         }
 

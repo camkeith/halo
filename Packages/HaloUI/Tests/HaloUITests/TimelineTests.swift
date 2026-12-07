@@ -15,12 +15,12 @@ import Testing
         ])
         let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
         #expect(days.map(\.header) == ["Today", "Yesterday", "Tuesday"])
-        #expect(days.map(\.date) == ["12/04/2026", "12/03/2026", "12/01/2026"])
+        #expect(days.map(\.date) == ["Fri, Dec 4", "Thu, Dec 3", "Tue, Dec 1"])
         #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
-        #expect(days[0].rows[0].time == "6:30 AM")
+        #expect(days[0].rows[0].time == "06:30 AM")
         // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
         #expect(days[0].rows[0].detail == "")
-        #expect(days[0].rows[0].accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
+        #expect(days[0].rows[0].accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
     }
 
     /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
@@ -35,15 +35,44 @@ import Testing
         ])
         let alone = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
         #expect(alone[0].rows.map(\.detail) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
-        // The marker is drawn with its status glyph, as the Dictations list draws it.
-        #expect(alone[0].rows.map(\.facts) == ["Mail · 0:12", "0:03"])
-        #expect(alone[0].rows.map(\.marker) == [.recovered, .notTranscribed])
+        // The app is the caption; the length and the marker (drawn with its status glyph) are the right-hand column,
+        // as the Dictations list draws them.
+        #expect(alone[0].rows.map(\.caption) == ["Mail", ""])
+        #expect(alone[0].rows.map(\.ledger.length) == ["0:12", "0:03"])
+        #expect(alone[0].rows.map(\.ledger.marker) == [.recovered, .notTranscribed])
         let mixed = fixture(.home, snapshot).timeline(
             lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
         #expect(mixed[0].rows.first?.detail == "Dictation · Mail · 0:12 · Recovered")
         let list = state(.home, snapshot).list(
             lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(list.map(\.details) == ["Mail · 0:12 · Recovered", "0:03 · Not transcribed"])
+    }
+
+    /// Home words a dictation's fineness exactly as the Dictations list does: only below 1000, only without a
+    /// marker, and only while fineness is shown.
+    @Test func dictationRowsCarryTheListsFineness() {
+        let fineness = DictationFineness(
+            perMille: 962, line: "96% your words, 4% cleaned up", compactLine: "96% your words",
+            popover: "fineness 962")
+        let at = local(2026, 12, 4, 6, 30)
+        let item = LibraryItem(
+            id: "a", title: "Dictation", createdAt: at, kind: .dictation, preview: "Send the pricing deck",
+            appName: "TextEdit", audioMilliseconds: 9_000, outcome: .inserted, fineness: fineness)
+        let snapshot = LibrarySnapshot(dictations: [item])
+        let home = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(home[0].rows[0].detail == "TextEdit · 0:09 · 96% your words")
+        let clock = DictationsClock(now: now, locale: Locale(identifier: "en_US"), timeZone: losAngeles.timeZone)
+        let listed = DictationsViewState.build(
+            rows: [
+                DictationRowInput(
+                    id: "a", createdAt: at, preview: "Send the pricing deck", appName: "TextEdit",
+                    audioMilliseconds: 9_000, fineness: fineness)
+            ], selection: nil, detail: nil, clock: clock)
+        #expect(listed.sections[0].rows[0].ledger == home[0].rows[0].ledger)
+        var hidden = state(.home, snapshot)
+        hidden.showFineness = false
+        let quiet = hidden.timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(quiet[0].rows[0].detail == "TextEdit · 0:09")
     }
 
     @Test func daylightSavingDayIsOneDay() {
@@ -99,7 +128,7 @@ import Testing
         #expect(today.showsClear)
         let rows = state(.home, snapshot).list(lens: today, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(rows.map(\.title) == ["Today one"])
-        #expect(rows[0].created == "12/04/2026 6:30 AM")
+        #expect(rows[0].created == "12/04/2026 06:30 AM")
         #expect(rows[0].kindTitle == "Dictation")
     }
 
@@ -192,11 +221,19 @@ import Testing
         let us = LibraryTestSupport.calendar("Europe/London", locale: "en_US")
         let gb = LibraryTestSupport.calendar("Europe/London", locale: "en_GB")
         let instant = LibraryTestSupport.local(us, 2026, 12, 4, 15, 42)
-        #expect(LibraryFormat.time(instant, calendar: us) == "3:42 PM")
+        let morning = LibraryTestSupport.local(us, 2026, 12, 4, 6, 41)
+        let lastYear = LibraryTestSupport.local(us, 2025, 11, 27, 9, 0)
+        #expect(LibraryFormat.time(instant, calendar: us) == "03:42 PM")
+        #expect(LibraryFormat.time(morning, calendar: us) == "06:41 AM")
         #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
+        #expect(LibraryFormat.time(morning, calendar: gb) == "06:41")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
-        #expect(LibraryFormat.shortDay(instant, calendar: us) == "Dec 4")
-        #expect(LibraryFormat.shortDay(instant, calendar: gb) == "4 Dec")
+        #expect(LibraryFormat.rowDate(instant, calendar: us, now: instant) == "Dec 4")
+        #expect(LibraryFormat.rowDate(instant, calendar: gb, now: instant) == "4 Dec")
+        #expect(LibraryFormat.rowDate(lastYear, calendar: us, now: instant) == "Nov 27, 2025")
+        #expect(LibraryFormat.headerDate(instant, calendar: us, now: instant) == "Fri, Dec 4")
+        #expect(LibraryFormat.headerDate(instant, calendar: gb, now: instant) == "Fri 4 Dec")
+        #expect(LibraryFormat.headerDate(lastYear, calendar: us, now: instant) == "Thu, Nov 27, 2025")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {

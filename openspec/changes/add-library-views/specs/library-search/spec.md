@@ -108,7 +108,7 @@ Every term and phrase SHALL reach FTS5 as a quoted string with inner double quot
 
 ### Requirement: Results
 
-Search SHALL return hits grouped by kind (notes, meetings, dictations; only visible kinds), each with title (a dictation's preview), creation time and, when the query has positive text, an excerpt whose matched words are marked. Hits SHALL be ordered by relevance, then newest first. Each kind SHALL return at most 200 hits, with the total shown when it is larger. Trashed notes SHALL NOT be returned. Results SHALL honor the Lens range.
+Search SHALL return hits grouped by kind (notes, meetings, dictations; only visible kinds), each with title (a dictation's preview), creation time and, when the query has positive text, an excerpt whose matched words are marked. Hits SHALL be ordered by relevance, then newest first. Each kind SHALL return at most 200 hits, with the total shown when it is larger. Results grouped by kind SHALL be headed "Best matches" (with "showing 200 of 1,204" when capped), and each of their rows SHALL show its date, never a time alone, so the relevance order reads as intended. Trashed notes SHALL NOT be returned. Results SHALL honor the Lens range.
 
 #### Scenario: Excerpt marking in ink
 - **WHEN** a note body contains "the pricing tiers changed" and the query is `pricing`

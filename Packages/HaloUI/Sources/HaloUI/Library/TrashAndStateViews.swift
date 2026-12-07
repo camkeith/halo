@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Trash (design.md D13): newest trash first, the title over "Trashed <date>" and when Halo erases the note.
-/// Restore, Delete Now… and Empty Trash… from the context menu, the toolbar and multi-select. Empty: "Trash is
+/// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
+/// Now… also on the Delete key. Empty: "Trash is
 /// empty" with no button, because there is nothing to act on.
 struct TrashView: View {
     @Binding var state: LibraryWindowState
@@ -15,8 +16,10 @@ struct TrashView: View {
         } else {
             List(selection: $state.selection) {
                 ForEach(rows) { row in
+                    let id = LibraryWindowState.rowID(.note, row.id)
                     TrashRow(row: row)
-                        .tag(LibraryWindowState.rowID(.note, row.id))
+                        .ledgerRow(selected: state.selection.contains(id))
+                        .tag(id)
                 }
             }
             .libraryListChrome()
@@ -29,6 +32,10 @@ struct TrashView: View {
                 Divider()
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
+            .onDeleteCommand {
+                let notes = NoteDrag.noteIDs(Array(state.selection))
+                if notes.count == 1, let id = notes.first { state.alert = .deleteNow(id: id) }
+            }
         }
     }
 
@@ -39,7 +46,8 @@ struct TrashView: View {
     }
 }
 
-/// Trash's toolbar actions: Restore and Delete Now… act on the selection; Empty Trash… on everything.
+/// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
+/// so it never sits as a second trash glyph beside another. Delete Now… is in the row menu and on the Delete key.
 struct TrashToolbar: ToolbarContent {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
@@ -56,18 +64,12 @@ struct TrashToolbar: ToolbarContent {
             .help("Restore")
             .disabled(notes.isEmpty)
             Button {
-                if let id = notes.first { state.alert = .deleteNow(id: id) }
-            } label: {
-                Label("Delete Now…", systemImage: "trash.slash")
-            }
-            .help("Delete Now")
-            .disabled(notes.count != 1)
-            Button {
                 state.alert = .emptyTrash
             } label: {
                 Label("Empty Trash…", systemImage: "trash")
+                    .labelStyle(.titleOnly)
             }
-            .help("Empty Trash")
+            .help("Erase every note in the Trash")
             .disabled(state.trash.isEmpty)
         }
     }
@@ -80,15 +82,20 @@ private struct TrashRow: View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
             Text(row.title)
                 .haloTextStyle(HaloTokens.Typography.headline)
-                .foregroundStyle(HaloTokens.Color.ink.color)
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                 .lineLimit(1)
-            HStack(spacing: HaloTokens.Spacing.md) {
-                Text(row.trashedText)
+            HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
+                    Text("Trashed")
+                    Text(row.trashedDate)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .monospacedDigit()
+                }
                 Text(row.erasedText)
             }
-            .haloTextStyle(HaloTokens.Typography.monoMeta)
-            .monospacedDigit()
-            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .haloTextStyle(HaloTokens.Typography.caption)
+            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+            .lineLimit(1)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)

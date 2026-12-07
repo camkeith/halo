@@ -310,11 +310,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return model
     }
 
-    /// Keeps the library's footer and dictation lines current: the installed speech model, the dictation key and
-    /// whether a last transcript exists (D2, D10, D20).
+    /// Keeps the library's footer and dictation lines current: the installed speech model, the dictation key,
+    /// whether a last transcript exists (D2, D10, D20), and what the Dictations list shows, so Home draws the same rows
+    /// and the toolbar counts the rows shown.
     private func observeLibraryInputs() {
         withObservationTracking {
             _ = libraryInputs()
+            _ = dictations?.libraryInputs
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeLibraryInputs() }
         }
@@ -327,6 +329,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryModel.setInputs(
             modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
             copyLastTranscriptHint: inputs.copyHint)
+        if let rows = dictations?.libraryInputs {
+            libraryModel.setDictationRows(
+                fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
+        }
     }
 
     private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {

@@ -1,8 +1,9 @@
 import Foundation
 
-/// One Timeline row (design.md D5): the start time for the gutter, the title (a dictation's preview), and the
-/// second line: the kind when the section shows more than one, then the item's facts (a dictation's app, length and
-/// marker as the Dictations list shows them, a note's folder). Empty when there is nothing to say.
+/// One Timeline row (design.md D5): the start time for the gutter, the title (a dictation's preview), the second
+/// line (the kind when the section shows more than one, a note's folder, a dictation's app), and on the right the
+/// length over the state (a dictation's marker, or its fineness when no marker applies), built by the same rules as
+/// the Dictations list's rows (`DictationLedger`).
 public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let itemID: String
@@ -10,20 +11,21 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let time: String
     public let title: String
-    /// The second line before any marker: the kind, a note's folder, a dictation's app and length.
-    public let facts: String
-    /// A dictation's marker, drawn with its status glyph as the Dictations list draws it.
-    public let marker: DictationMarker?
-    /// "3:42 PM, Send the pricing deck, dictation" (D21).
+    /// The second line: the kind, a note's folder, a dictation's app. Empty when there is nothing to say.
+    public let caption: String
+    /// The trailing column: a dictation's length ("0:12") over its marker or fineness.
+    public let ledger: DictationLedger
+    /// "03:42 PM, Send the pricing deck, dictation" (D21).
     public let accessibilityLabel: String
 
-    /// The whole second line in words ("Mail · 0:12 · Recovered"); empty when there is nothing to say.
+    /// Every fact in words ("Mail · 0:12 · Recovered"); empty when there is nothing to say.
     public var detail: String {
-        ([facts] + [marker?.title].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
+        ([caption] + ledger.words).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
-/// One day of the Timeline: "Today", "Yesterday" or the weekday, and the numeric date in Martian Mono.
+/// One day of the Timeline: "Today", "Yesterday" or the weekday on the leading edge, and the short date ("Fri, Dec
+/// 4") in Martian Mono on the trailing edge.
 public struct TimelineDay: Equatable, Sendable, Identifiable {
     /// The local start of the day.
     public let id: Date
@@ -43,7 +45,7 @@ public struct ListRow: Equatable, Sendable, Identifiable {
     public let created: String
     public let folder: String
     public let tags: String
-    /// A dictation's app, length and marker ("Mail · 0:12 · Recovered"); empty for other kinds.
+    /// A dictation's app, length and marker or fineness ("Mail · 0:12 · Recovered"); empty for other kinds.
     public let details: String
     public let accessibilityLabel: String
 }
@@ -111,7 +113,7 @@ extension LibraryViewState {
             days.append(
                 TimelineDay(
                     id: open.day, header: LibraryFormat.dayHeader(open.day, calendar: calendar, now: now),
-                    date: LibraryFormat.numericDate(open.day, calendar: calendar), rows: open.rows))
+                    date: LibraryFormat.headerDate(open.day, calendar: calendar, now: now), rows: open.rows))
         }
         for item in items {
             let day = calendar.startOfDay(for: item.createdAt)
@@ -149,7 +151,7 @@ extension LibraryViewState {
                 created: LibraryFormat.numericDate(item.createdAt, calendar: calendar) + " " + time,
                 folder: item.folderID.flatMap { folders[$0] } ?? "",
                 tags: item.tagIDs.compactMap { paths[$0] }.sorted().map { "#" + $0 }.joined(separator: " "),
-                details: Self.dictationFacts(item).joined(separator: " · "),
+                details: Self.dictationFacts(item, showFineness: showFineness).joined(separator: " · "),
                 accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
         }
     }
@@ -178,7 +180,7 @@ extension LibraryViewState {
                 title: "Nothing of this kind", sentence: "There are no \(names) yet.", action: .showAllKinds))
     }
 
-    /// "3:42 PM, Send the pricing deck, dictation" (D21).
+    /// "03:42 PM, Send the pricing deck, dictation" (D21).
     public static func rowLabel(time: String, title: String, kind: ItemKind) -> String {
         "\(time), \(title), \(kind.singular)"
     }
@@ -187,27 +189,28 @@ extension LibraryViewState {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
         var parts = showsKind ? [item.kind.title] : []
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }
-        parts += Self.dictationFacts(item, withMarker: false)
+        if item.kind == .dictation, let app = item.appName, !app.isEmpty { parts.append(app) }
         return TimelineRow(
             id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, createdAt: item.createdAt,
-            time: time, title: item.displayTitle, facts: parts.joined(separator: " · "),
-            marker: Self.dictationMarker(item),
+            time: time, title: item.displayTitle, caption: parts.joined(separator: " · "),
+            ledger: Self.dictationLedger(item, showFineness: showFineness),
             accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
     }
 
-    /// A dictation's app, length and marker, worded as the Dictations list words them (add-dictation-history D10).
-    static func dictationFacts(_ item: LibraryItem, withMarker: Bool = true) -> [String] {
+    /// A dictation's app, then its length and its marker or fineness, worded as the Dictations list words them
+    /// (add-dictation-history D10).
+    static func dictationFacts(_ item: LibraryItem, showFineness: Bool) -> [String] {
         guard item.kind == .dictation else { return [] }
-        var facts: [String] = []
-        if let app = item.appName, !app.isEmpty { facts.append(app) }
-        if let milliseconds = item.audioMilliseconds { facts.append(DictationsViewState.duration(milliseconds)) }
-        if withMarker, let marker = dictationMarker(item) { facts.append(marker.title) }
-        return facts
+        let app = item.appName.flatMap { $0.isEmpty ? nil : $0 }
+        return [app].compactMap { $0 } + dictationLedger(item, showFineness: showFineness).words
     }
 
-    static func dictationMarker(_ item: LibraryItem) -> DictationMarker? {
-        guard item.kind == .dictation else { return nil }
-        return DictationsViewState.marker(status: item.status, outcome: item.outcome, recovered: item.recovered)
+    /// A dictation's trailing column; empty for other kinds.
+    static func dictationLedger(_ item: LibraryItem, showFineness: Bool) -> DictationLedger {
+        guard item.kind == .dictation else { return DictationLedger() }
+        return DictationLedger(
+            milliseconds: item.audioMilliseconds, status: item.status, outcome: item.outcome,
+            recovered: item.recovered, fineness: item.fineness, showFineness: showFineness)
     }
 
     private var tagPaths: [String: String] {

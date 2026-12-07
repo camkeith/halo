@@ -60,7 +60,7 @@ Command-1 to Command-9 SHALL select the visible primary sections by their positi
 
 ### Requirement: Sidebar footer
 
-The sidebar SHALL end with a footer row showing the installed dictation model's display name in Martian Mono and the line "On this Mac". Activating the footer SHALL open Settings on the Models pane. With no speech model installed, the footer SHALL be a visible button reading "Download a speech model" that opens the same pane.
+The sidebar SHALL end with a footer row showing the installed dictation model's display name in Martian Mono and the line "On this Mac". Activating the footer SHALL open Settings on the Models pane. With no speech model installed, the footer SHALL be a visible button reading "Get a speech model" that opens the same pane.
 
 #### Scenario: Model installed
 - **WHEN** Parakeet Ultra is installed
@@ -68,7 +68,7 @@ The sidebar SHALL end with a footer row showing the installed dictation model's 
 
 #### Scenario: No model
 - **WHEN** no speech model is installed
-- **THEN** the footer is a button reading "Download a speech model" and activating it opens Settings on Models
+- **THEN** the footer is a button reading "Get a speech model" and activating it opens Settings on Models
 
 ### Requirement: Library load states
 
@@ -96,11 +96,19 @@ A section whose root the App supplies (an owned section, such as Dictations with
 
 ### Requirement: Empty states
 
-Empty-state copy SHALL name only visible kinds. Home SHALL offer one action, "Dictation Settings…", which opens Settings on the Dictation tab. Owned sections follow "Owned section states".
+Empty-state copy SHALL name only visible kinds. When dictations are the only visible kind, Home SHALL say how to dictate, as Dictations does, naming the configured dictation key. Home SHALL offer one action, "Dictation Settings…", which opens Settings on the Dictation tab. The toolbar subtitle SHALL be empty over an empty collection. Owned sections follow "Owned section states".
 
 #### Scenario: Shipping Home empty
-- **WHEN** Home is empty with the shipping registry
-- **THEN** the sentence reads "Dictations you make on this Mac appear here." and mentions neither meetings nor notes
+- **WHEN** Home is empty with the shipping registry and the dictation key is Fn
+- **THEN** the title reads "No dictations yet", the sentence reads "Hold Fn in any app and speak.", it mentions neither meetings nor notes, and the subtitle is empty
+
+### Requirement: Home header
+
+Home's Timeline SHALL begin, when it lists dictations and the Lens sets no range or tag, with a header that shows the dictation key as a keycap with "Hold to dictate in any app", and on the right this calendar week's dictation count and total length spoken in Martian Mono over "This week".
+
+#### Scenario: Header this week
+- **WHEN** Home shows two dictations from this week, of 12 and 50 seconds, and one from two weeks ago, with the key Fn
+- **THEN** the header shows the Fn keycap and "2 dictations · 1:02" over "This week"
 
 ### Requirement: Detail navigation stack
 
@@ -116,7 +124,7 @@ The detail column SHALL be a navigation stack whose root is the selected section
 
 ### Requirement: Owner views
 
-The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection, with no view-mode picker or Lens bar. The toolbar search field SHALL stay, and while a query is active the library's search results SHALL replace the root, as in every section.
+The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL be the section's Timeline, under the window's view-mode picker and Lens bar; List SHALL draw the library's table of the section's items. The toolbar search field SHALL stay, and while a query is active the library's search results SHALL replace the root, as in every section.
 
 #### Scenario: Owner item view wins
 - **WHEN** the App returns its own view for a dictation item
@@ -124,11 +132,11 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 #### Scenario: Owner section root
 - **WHEN** the App returns a view for the Dictations section root
-- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field shows the library's results for Dictations in place of that root
+- **THEN** it is the Timeline under the picker (Timeline, List) and the Lens bar, choosing List shows the library's table of dictations, and typing in the toolbar search field shows the library's results for Dictations in place of that root
 
 ### Requirement: Owned sections
 
-On a section whose root the App supplies, the View menu and the palette SHALL offer no view mode, and the section's count SHALL ignore the Lens range. An item of that section opened from anywhere else (Home, search results, the palette or the switcher) SHALL open in its section, over the owner's root, so Back returns there.
+On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. An item of that section opened from anywhere else (Home, search results, the palette or the switcher) SHALL open in its section, over the owner's root, so Back returns there.
 
 #### Scenario: Owned item opened from Home
 - **WHEN** the App owns the Dictations section root and a dictation row on Home is opened
@@ -136,7 +144,7 @@ On a section whose root the App supplies, the View menu and the palette SHALL of
 
 #### Scenario: Range set on Home
 - **WHEN** the Lens range is today on Home and the user selects the owned Dictations section
-- **THEN** the subtitle counts every dictation, and View › as Timeline and as List are disabled
+- **THEN** the Dictations list shows only today's dictations under the Lens bar, the subtitle counts those rows, and View › as Timeline and as List are enabled
 
 ### Requirement: Read-only dictation view
 
@@ -182,9 +190,9 @@ Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. T
 - **WHEN** Notes is selected in a fixture registry
 - **THEN** the picker shows Timeline and List, and the View menu item "as Calendar" is disabled
 
-#### Scenario: Owned section has no mode
+#### Scenario: Owned section has its modes
 - **WHEN** the owned Dictations section is selected
-- **THEN** no view-mode picker is shown and View › as Timeline, as List and as Calendar are disabled
+- **THEN** the picker shows Timeline and List by name, and View › as Calendar is disabled
 
 #### Scenario: Single mode
 - **WHEN** Trash is selected in a fixture registry
@@ -192,7 +200,7 @@ Option-Command-1 to Option-Command-3 SHALL select Timeline, List and Calendar. T
 
 ### Requirement: Timeline day ledger
 
-Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the date in Martian Mono. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle, the title, and a second line of facts. While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
+Timeline SHALL group items by local calendar day, newest first. Day headers SHALL read "Today", "Yesterday" or the weekday, with the short date in Martian Mono on the trailing edge. Rows SHALL show the start time in Martian Mono in a leading gutter, in the user's hour cycle with a two-digit hour, the title, a caption line, and the right-hand column of "One ledger for dictations". While a query is active the second line SHALL be the search excerpt. Rows SHALL be separated by rules and SHALL NOT be drawn as cards. Timeline SHALL contain no gold.
 
 #### Scenario: Daylight-saving day
 - **WHEN** items are created at 00:30 and 23:30 local time on 2026-11-01 in America/New_York
@@ -204,19 +212,23 @@ Timeline SHALL group items by local calendar day, newest first. Day headers SHAL
 
 ### Requirement: Timeline row facts
 
-A row's second line SHALL hold the kind only when the section shows more than one kind, a note's folder, and a dictation's app, length and marker, the marker with its status glyph, and SHALL be absent when there is nothing to say. A dictation's title is its first line, so a dictation search hit SHALL show its marked excerpt as its only line. On the focused graphite selection, row text SHALL turn `onGraphite`.
+A row's caption SHALL hold the kind only when the section shows more than one kind, a note's folder, and a dictation's app, and SHALL be absent when there is nothing to say; a dictation's length and marker or fineness SHALL be the right-hand column. A dictation's title is its first line, so a dictation search hit SHALL show its marked excerpt as its only line. On the focused graphite selection, row text SHALL turn `onGraphite`.
 
 #### Scenario: One kind shows no kind line
 - **WHEN** Home shows only dictations
-- **THEN** no row's second line reads "Dictation"; a dictation spoken into Mail for 12 seconds reads "Mail · 0:12"
+- **THEN** no row's caption reads "Dictation"; a dictation spoken into Mail for 12 seconds reads "Mail" with "0:12" on the right
 
 ### Requirement: One ledger for dictations
 
-Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time in a Martian Mono gutter, the title on one line, the facts line with a dictation's marker and its status glyph, and day headers of "Today", "Yesterday" or the weekday followed by the numeric date in Martian Mono.
+Home, folders, tags, the search results and the owned Dictations list SHALL draw rows and day headers with one grammar: the time with a two-digit hour in a Martian Mono gutter, the title on one line over the caption (the kind when kinds are mixed, a note's folder, a dictation's app), and a right-aligned column with a dictation's length in Martian Mono over its marker with the status glyph, or its fineness when no marker applies and fineness is shown; day headers read "Today", "Yesterday" or the weekday on the leading edge and the short date ("Fri, Dec 4", with the year only when it is not this year) in Martian Mono on the trailing edge. A dictation's facts SHALL be built by one rule for every list, so the same dictation reads the same in each.
 
 #### Scenario: Same row in Home and Dictations
 - **WHEN** a recovered dictation spoken into Safari for 7 seconds is shown in Home Timeline and in the Dictations list
-- **THEN** both rows show its time in the gutter and "Safari · 0:07 ·" with the info glyph and "Recovered"
+- **THEN** both rows show its time in the gutter, "Safari" under the title, and "0:07" over the info glyph and "Recovered" on the right
+
+#### Scenario: Fineness on Home
+- **WHEN** a dictation the cleanup changed (96% your words) is shown in Home Timeline and in the Dictations list with fineness shown
+- **THEN** both rows show "96% your words" under its length on the right
 
 ### Requirement: Row Copy and Command-F
 
@@ -324,7 +336,7 @@ Each Timeline and List row SHALL be one accessibility element labeled with its t
 
 #### Scenario: Row label
 - **WHEN** VoiceOver reads a dictation row made at 15:42 with the preview "Send the pricing deck"
-- **THEN** it reads one element "3:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale
+- **THEN** it reads one element "03:42 PM, Send the pricing deck, dictation" in an en_US 12-hour locale
 
 #### Scenario: Day cell label
 - **WHEN** VoiceOver reads the cell for Friday, December 4 holding three dictations, under en_US

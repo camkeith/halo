@@ -5,9 +5,10 @@ import Foundation
 /// puts them ("Friday, December 4" in en_US, "Friday 4 December" in en_GB). The calendar carries the time zone and
 /// locale, so tests pin both.
 public enum LibraryFormat {
-    /// The start time in the user's hour cycle: "3:42 PM" in en_US, "15:42" in en_GB.
+    /// The start time in the user's hour cycle with a two-digit hour, so a column of times lines up: "03:42 PM" in
+    /// en_US, "15:42" in en_GB.
     public static func time(_ date: Date, calendar: Calendar) -> String {
-        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        var style = Date.FormatStyle().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits)
         style.locale = calendar.locale ?? .current
         style.calendar = calendar
         style.timeZone = calendar.timeZone
@@ -24,9 +25,18 @@ public enum LibraryFormat {
         return date.formatted(style)
     }
 
-    /// A short English day for a time gutter that spans days: "Dec 3" in en_US, "3 Dec" in en_GB.
-    public static func shortDay(_ date: Date, calendar: Calendar) -> String {
-        words(date, "dMMM", calendar: calendar)
+    /// A day header's date, short and worded: "Fri, Dec 4" in en_US, "Fri 4 Dec" in en_GB, with the year when it is
+    /// not `now`'s year ("Fri, Dec 4, 2025").
+    public static func headerDate(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        return words(day, sameYear ? "EEEdMMM" : "EEEdMMMy", calendar: calendar)
+    }
+
+    /// A row's day in a list ordered by something other than time: "Dec 3" in en_US, "3 Dec" in en_GB, with the year
+    /// when it is not `now`'s year ("Nov 27, 2025").
+    public static func rowDate(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        return words(day, sameYear ? "dMMM" : "dMMMy", calendar: calendar)
     }
 
     /// English words in the field order the calendar's locale gives `template` (a `DateFormatter` template such as

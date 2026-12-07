@@ -37,14 +37,41 @@ public struct LibraryFooter: Equatable, Sendable {
         self.modelName = modelName
     }
 
-    public var title: String { modelName ?? "Download a speech model" }
+    public var title: String { modelName ?? "Get a speech model" }
 
     /// "On this Mac" under an installed model; nothing under the download line.
     public var subtitle: String? { modelName == nil ? nil : "On this Mac" }
 
     public var accessibilityLabel: String {
         modelName.map { "\($0), on this Mac. Opens Models settings." }
-            ?? "Download a speech model. Opens Models settings."
+            ?? "Get a speech model. Opens Models settings."
+    }
+}
+
+/// Home's header above its Timeline: the dictation key and this week's dictations and time spoken.
+public struct HomeHeader: Equatable, Sendable {
+    public static let instruction = "Hold to dictate in any app"
+    public static let weekTitle = "This week"
+
+    /// The configured dictation key ("Fn").
+    public let keyName: String
+    /// "7 dictations · 1:51", the count and the total length spoken this week.
+    public let week: String
+    public let accessibilityLabel: String
+
+    /// This calendar week's dictations among `dictations`, counted against `now`.
+    public init(keyName: String, dictations: [LibraryItem], calendar: Calendar, now: Date) {
+        self.keyName = keyName
+        let week = calendar.dateInterval(of: .weekOfYear, for: now)
+        let thisWeek = dictations.filter { item in
+            week.map { $0.start <= item.createdAt && item.createdAt < $0.end } ?? false
+        }
+        let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
+        let count = ItemKind.dictation.count(thisWeek.count)
+        self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        accessibilityLabel =
+            "Hold \(keyName) to dictate in any app. This week: \(count), "
+            + DictationsViewState.spokenDuration(milliseconds) + " spoken."
     }
 }
 
@@ -157,9 +184,15 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var fixedNow: Date?
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
-    /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): no view modes there,
-    /// their items open in them, and the root lists every item whatever the Lens range.
+    /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
+    /// them, and the owner's root is the Timeline, inside the Lens range; List draws the library's table.
     public var ownedSections: Set<LibrarySection>
+    /// The creation instants of the rows each owner's root lists, as the owner reports them, so the toolbar count
+    /// is the count of rows shown (an owner can list fewer items than the library, for example while history is
+    /// off).
+    public var ownerRowDates: [LibrarySection: [Date]]
+    /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
+    public var showFineness: Bool
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
@@ -172,7 +205,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
-        skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = []
+        skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],
+        ownerRowDates: [LibrarySection: [Date]] = [:], showFineness: Bool = true
     ) {
         self.registry = registry
         self.snapshot = snapshot
@@ -202,6 +236,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.fixedNow = fixedNow
         self.skeletonDelay = skeletonDelay
         self.ownedSections = ownedSections
+        self.ownerRowDates = ownerRowDates
+        self.showFineness = showFineness
     }
 
     public var now: Date { fixedNow ?? Date() }
@@ -210,10 +246,10 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     // MARK: Modes
 
-    /// The modes the current destination offers. A section whose owner supplies the root draws its own view, so no
-    /// mode applies there (D3, D18).
+    /// The modes the current destination offers (DESIGN.md: Dictations has Timeline and List, as Notes does). An
+    /// owned section's Timeline is the owner's root (D3, D18).
     public var availableModes: [LibraryViewMode] {
-        ownedSections.contains(section) ? [] : LibraryViewMode.modes(for: section)
+        LibraryViewMode.modes(for: section)
     }
 
     public func mode(for section: LibrarySection) -> LibraryViewMode {
@@ -273,7 +309,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         if case .folder(let id) = destination {
             scoped.notes = snapshot.notes.filter { $0.folderID == id }
         }
-        return LibraryViewState(section: section, snapshot: scoped, registry: registry)
+        return LibraryViewState(section: section, snapshot: scoped, registry: registry, showFineness: showFineness)
     }
 
     /// The window's Lens plus the destination's own tag.
@@ -341,9 +377,20 @@ public struct LibraryWindowState: Equatable, Sendable {
             }
     }
 
+    /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
+    /// narrows the rows, so the week's figures never sit over a list they do not describe.
+    public var homeHeader: HomeHeader? {
+        guard section == .home, mode == .timeline, currentKinds.contains(.dictation), !lens.showsClear else {
+            return nil
+        }
+        return HomeHeader(
+            keyName: dictationKeyName, dictations: snapshot.items(of: [.dictation]), calendar: calendar, now: now)
+    }
+
     /// The toolbar subtitle: how many items the collection shows ("12 dictations", "30 items"), or while a query is
     /// active how many matches it found ("2 results"). Nothing while the library loads, cannot be read, or the query
-    /// waits for its first answer, when there is no count to give.
+    /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
+    /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
         guard load == .ready else { return "" }
         if isSearching {
@@ -351,12 +398,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             let count = search.total.formatted(.number.locale(calendar.locale ?? .current))
             return search.total == 1 ? "1 result" : "\(count) results"
         }
-        if case .section(.trash) = destination { return ItemKind.note.count(trash.count) }
-        var lens = effectiveLens
-        // An owner's section root lists every item, so a range set elsewhere does not narrow its count.
-        if ownedSections.contains(section) { lens.range = nil }
-        let count = viewState.filtered(lens: lens, kinds: currentKinds).count
         let kinds = currentKinds
+        let count: Int
+        if case .section(.trash) = destination {
+            count = trash.count
+        } else if ownedSections.contains(section), mode == .timeline, let dates = ownerRowDates[section] {
+            count =
+                lens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count } ?? dates.count
+        } else {
+            count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
+        }
+        guard count > 0 else { return "" }
+        if case .section(.trash) = destination { return ItemKind.note.count(count) }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }

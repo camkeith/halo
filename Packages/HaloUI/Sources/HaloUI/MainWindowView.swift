@@ -196,7 +196,7 @@ private struct LibraryDetailRoot: View {
                 }
             }
             .toolbar {
-                if owned == nil && !state.isSearching && state.availableModes.count > 1 && hasCollection {
+                if !state.isSearching && state.availableModes.count > 1 && hasCollection {
                     ToolbarItem(placement: .navigation) {
                         ViewModePicker(state: $state)
                     }
@@ -253,12 +253,26 @@ private struct LibraryDetailRoot: View {
         } else if state.isSearching {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
-        } else if let owned {
-            owned
+        } else if let owned, state.mode == .timeline || !hasCollection {
+            ownedTimeline(owned)
         } else if state.destination == .section(.trash) {
             TrashView(state: $state, actions: actions)
         } else {
             collection
+        }
+    }
+
+    /// An owner's root as the section's Timeline: the Lens bar above its rows, which it narrows to the Lens range
+    /// (`libraryLens`), or the library's filtered-empty state when the range holds none. The owner's own empty,
+    /// locked and history-off states draw without the Lens.
+    @ViewBuilder private func ownedTimeline(_ owned: AnyView) -> some View {
+        if case .filteredEmpty = state.body(elapsed: .infinity) {
+            collection
+        } else {
+            owned
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if state.body(elapsed: .infinity) == .items { LensBar(state: $state) }
+                }
         }
     }
 
@@ -309,20 +323,22 @@ private struct LibraryDetailRoot: View {
     }
 }
 
-/// The leading toolbar picker: the section's modes as symbols, each with its name for VoiceOver (D4).
+/// The leading toolbar picker: the section's modes by name, as a segmented control, each with its Option-Command
+/// chord in the help tag (D4).
 private struct ViewModePicker: View {
     @Binding var state: LibraryWindowState
 
     var body: some View {
         Picker("View", selection: Binding(get: { state.mode }, set: { state.setMode($0) })) {
             ForEach(state.availableModes, id: \.self) { mode in
-                Label(mode.title, systemImage: mode.systemImage)
-                    .help("View as \(mode.title)")
+                Text(mode.title)
+                    .help("View as \(mode.title) (\(LibraryShortcuts.viewMode(mode).display))")
                     .tag(mode)
             }
         }
         .pickerStyle(.segmented)
-        .labelStyle(.iconOnly)
+        .labelsHidden()
+        .fixedSize()
     }
 }
 

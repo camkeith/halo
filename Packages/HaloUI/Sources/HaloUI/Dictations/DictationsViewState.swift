@@ -234,6 +234,40 @@ public enum DictationMarker: Equatable, Sendable {
     }
 }
 
+/// A ledger row's trailing column (DESIGN.md: the duration and the summary state on the right): a dictation's
+/// length over its marker, or its fineness when no marker applies. One builder for the Dictations list, Home,
+/// folders, tags and search, so the same dictation reads the same everywhere.
+public struct DictationLedger: Equatable, Sendable {
+    /// "0:12".
+    public let length: String?
+    public let marker: DictationMarker?
+    /// "96% your words": only below 1000, only when no marker applies and fineness is shown.
+    public let fineness: String?
+
+    /// An empty column, for items that are not dictations.
+    public init() {
+        length = nil
+        marker = nil
+        fineness = nil
+    }
+
+    public init(
+        milliseconds: Int?, status: DictationItemStatus, outcome: DictationItemOutcome?, recovered: Bool,
+        fineness: DictationFineness?, showFineness: Bool
+    ) {
+        length = milliseconds.map(DictationsViewState.duration)
+        let marker = DictationsViewState.marker(status: status, outcome: outcome, recovered: recovered)
+        self.marker = marker
+        self.fineness =
+            if marker == nil, showFineness, let fineness, fineness.perMille < 1000 { fineness.compactLine } else { nil }
+    }
+
+    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil }
+
+    /// The column in words, for one-line forms and VoiceOver: the length, then the marker or the fineness.
+    public var words: [String] { [length, marker?.title, fineness].compactMap { $0 } }
+}
+
 /// One row menu entry, built from the same rules as the detail controls.
 public enum DictationMenuItem: Equatable, Sendable {
     case copy
@@ -258,19 +292,23 @@ public enum DictationMenuItem: Equatable, Sendable {
 
 public struct DictationRowState: Equatable, Sendable, Identifiable {
     public let id: String
+    public let createdAt: Date
     /// One line; newlines folded to spaces. "Audio only" when there is no text yet.
     public let preview: String
     public let hasText: Bool
     public let time: String
     public let app: String?
-    /// "0:12".
-    public let duration: String?
-    public let marker: DictationMarker?
-    /// "96% your words", only below 1000, only when no marker applies and fineness is shown.
-    public let compactFineness: String?
+    /// The trailing column: the length over the marker or the fineness.
+    public let ledger: DictationLedger
     public let transcribing: Bool
     public let accessibilityLabel: String
     public let menu: [DictationMenuItem]
+
+    /// "0:12".
+    public var duration: String? { ledger.length }
+    public var marker: DictationMarker? { ledger.marker }
+    /// "96% your words", only below 1000, only when no marker applies and fineness is shown.
+    public var compactFineness: String? { ledger.fineness }
 }
 
 public struct DictationDaySection: Equatable, Sendable, Identifiable {
@@ -279,7 +317,7 @@ public struct DictationDaySection: Equatable, Sendable, Identifiable {
     public let title: String
     /// The library ledger's day header (add-library-views D5): "Today", "Yesterday" or the weekday.
     public let header: String
-    /// The numeric date beside it, set in Martian Mono ("12/03/2026").
+    /// The short date on the header's trailing edge, set in Martian Mono ("Thu, Dec 3").
     public let date: String
     public let rows: [DictationRowState]
 }
@@ -474,6 +512,26 @@ public struct DictationsViewState: Equatable, Sendable {
     /// Row ids in display order, for the keyboard.
     public var orderedIDs: [String] { sections.flatMap { $0.rows.map(\.id) } }
 
+    /// How many rows the list shows.
+    public var rowCount: Int { sections.reduce(0) { $0 + $1.rows.count } }
+
+    /// The rows inside `range`, the window's Lens range (add-library-views D5): a day left with no row drops out,
+    /// and a selection outside the range clears with its detail. Nil keeps every row.
+    public func within(_ range: DateInterval?) -> DictationsViewState {
+        guard let range else { return self }
+        var result = self
+        result.sections = sections.compactMap { section in
+            let rows = section.rows.filter { range.start <= $0.createdAt && $0.createdAt < range.end }
+            guard !rows.isEmpty else { return nil }
+            return DictationDaySection(title: section.title, header: section.header, date: section.date, rows: rows)
+        }
+        if let selection, !result.orderedIDs.contains(selection) {
+            result.selection = nil
+            result.detail = nil
+        }
+        return result
+    }
+
     public init(
         sections: [DictationDaySection] = [], selection: String? = nil,
         detail: DictationDetailState? = nil, emptyKind: DictationsEmptyKind = .none, showFineness: Bool = true
@@ -535,7 +593,7 @@ public struct DictationsViewState: Equatable, Sendable {
                 DictationDaySection(
                     title: dayTitle(day, clock: clock),
                     header: LibraryFormat.dayHeader(day, calendar: clock.calendar, now: clock.now),
-                    date: LibraryFormat.numericDate(day, calendar: clock.calendar), rows: bucket))
+                    date: LibraryFormat.headerDate(day, calendar: clock.calendar, now: clock.now), rows: bucket))
             bucket = []
         }
         for row in sorted {
@@ -551,17 +609,14 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     static func row(_ input: DictationRowInput, showFineness: Bool, clock: DictationsClock) -> DictationRowState {
-        let marker = Self.marker(status: input.status, outcome: input.outcome, recovered: input.recovered)
-        let compact: String? =
-            if marker == nil, showFineness, let fineness = input.fineness, fineness.perMille < 1000 {
-                fineness.compactLine
-            } else {
-                nil
-            }
+        let ledger = DictationLedger(
+            milliseconds: input.audioMilliseconds, status: input.status, outcome: input.outcome,
+            recovered: input.recovered, fineness: input.fineness, showFineness: showFineness)
+        let marker = ledger.marker
+        let compact = ledger.fineness
         let hasText = !input.preview.isEmpty
         let preview = hasText ? oneLine(input.preview) : DictationsCopy.audioOnly
         let time = Self.time(input.createdAt, clock: clock)
-        let duration = input.audioMilliseconds.map(Self.duration)
         var spoken = [time]
         if let app = input.appName, !app.isEmpty { spoken.append(app) }
         if let ms = input.audioMilliseconds { spoken.append(Self.spokenDuration(ms)) }
@@ -582,9 +637,8 @@ public struct DictationsViewState: Equatable, Sendable {
         if let undone = input.aiEditUndone, input.status == .done { menu.append(.toggleAIEdit(undone: undone)) }
         if !input.transcribing { menu.append(.delete) }
         return DictationRowState(
-            id: input.id, preview: preview, hasText: hasText, time: time,
-            app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, duration: duration, marker: marker,
-            compactFineness: compact, transcribing: input.transcribing,
+            id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
+            app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
             accessibilityLabel: spoken.joined(separator: ", "),
             menu: menu)
     }
@@ -685,15 +739,10 @@ public struct DictationsViewState: Equatable, Sendable {
         return date.formatted(style)
     }
 
-    /// The localized short time, honoring the locale's 12 or 24 hour form ("14:02", "2:02 PM").
+    /// The library's time ("14:02", "02:02 PM"), so the Dictations list, Home and the detail agree
+    /// (`LibraryFormat.time`).
     static func time(_ date: Date, clock: DictationsClock) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = clock.locale
-        formatter.calendar = clock.calendar
-        formatter.timeZone = clock.timeZone
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        LibraryFormat.time(date, calendar: clock.calendar)
     }
 
     /// "0:12", "12:04".

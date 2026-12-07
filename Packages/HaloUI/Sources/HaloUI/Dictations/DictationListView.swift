@@ -4,18 +4,22 @@ import SwiftUI
 /// and rows in a `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the
 /// keyboard map from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
 /// states replace the rows; loading shows skeleton rows only after 300 ms. Gold appears only in a transcribing row's
-/// Writing motion. Search is the library's: the window's toolbar field supplies the query and ⌘F calls
-/// `focusSearch`.
+/// Writing motion. Search and the Lens are the library's: the window's toolbar field supplies the query, ⌘F calls
+/// `focusSearch`, and the rows are narrowed to the window's Lens range (`libraryLens`).
 public struct DictationListView: View {
-    private let state: DictationsViewState
+    private let allRows: DictationsViewState
     private let actions: DictationsActions
     private let focusSearch: @MainActor () -> Void
 
+    @Environment(\.libraryLens) private var lens
     @State private var pendingDelete: String?
     @State private var showSkeleton = false
 
+    /// The rows inside the Lens range.
+    private var state: DictationsViewState { allRows.within(lens.range) }
+
     public init(state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void) {
-        self.state = state
+        allRows = state
         self.actions = actions
         self.focusSearch = focusSearch
     }
@@ -49,7 +53,8 @@ public struct DictationListView: View {
     /// The library's ledger (add-library-views D5): day headers as plain rows and `TimelineRowView` rows, so
     /// Dictations, Home and the search results read as one list.
     private var list: some View {
-        List(selection: Binding(get: { state.selection }, set: { actions.select($0) })) {
+        let state = self.state
+        return List(selection: Binding(get: { state.selection }, set: { actions.select($0) })) {
             if state.emptyKind == .historyOffWithRecovered {
                 banner
                     .listRowInsets(LedgerInsets.row)
@@ -59,12 +64,13 @@ public struct DictationListView: View {
                 DayHeaderRow(header: section.header, date: section.date)
                 ForEach(section.rows) { row in
                     TimelineRowView(
-                        time: row.time, title: AttributedString(row.preview), detail: Self.detail(row),
-                        copied: false, label: row.accessibilityLabel,
+                        time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
+                        ledger: row.ledger, copied: false, label: row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,
                         copy: copyAction(row)
                     )
+                    .ledgerRow(selected: state.selection == row.id)
                     .tag(row.id)
                 }
             }
@@ -92,15 +98,6 @@ public struct DictationListView: View {
         let copy = actions.copy
         let id = row.id
         return { copy(id) }
-    }
-
-    /// The row's facts ("Notes · 0:12"), then its marker with the status glyph, or the fineness when no marker
-    /// applies.
-    static func detail(_ row: DictationRowState) -> TimelineRowView.Detail? {
-        var facts = [row.app, row.duration].compactMap { $0 }
-        if row.marker == nil, let fineness = row.compactFineness { facts.append(fineness) }
-        guard !facts.isEmpty || row.marker != nil else { return nil }
-        return .facts(facts.joined(separator: " \u{00B7} "), row.marker)
     }
 
     private var banner: some View {
@@ -236,12 +233,13 @@ public struct DictationsEmptyStateView: View {
     }
 }
 
-/// A row's ink, resolved where it is drawn: `onGraphite` over the focused graphite selection, the token otherwise.
-/// The library's rows use it too, so every list reads the same on the selection.
+/// A row's ink, resolved where it is drawn: `onGraphite` over the focused graphite selection (`ledgerRow`), the token
+/// otherwise, including on the unfocused selection token. The library's rows use it too, so every list reads the same
+/// on the selection.
 struct RowInk: ShapeStyle {
     let token: ColorToken
 
     func resolve(in environment: EnvironmentValues) -> Color {
-        (environment.backgroundProminence == .increased ? HaloTokens.Color.onGraphite : token).color
+        (environment.ledgerOnGraphite ? HaloTokens.Color.onGraphite : token).color
     }
 }

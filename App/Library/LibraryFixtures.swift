@@ -52,12 +52,18 @@
                 LibraryItem(
                     id: seed.id, title: "Dictation", createdAt: seed.at, kind: .dictation,
                     preview: preview(seed), appName: fixtureApps[index % fixtureApps.count],
-                    audioMilliseconds: 2_000 + seed.text.count * 70, recovered: index == 4)
+                    audioMilliseconds: 2_000 + seed.text.count * 70, recovered: index == 4,
+                    fineness: index % 3 == 1 ? cleanedUp : nil)
             },
             folders: folders, tags: tags)
 
         /// The apps the sample dictations were spoken into.
         private static let fixtureApps = ["Mail", "Notes", "Slack", "Messages", "Safari"]
+
+        /// A dictation cleanup touched, worded as `HaloCore.Fineness` words 962 per mille.
+        private static let cleanedUp = DictationFineness(
+            perMille: 962, line: "96% your words, 4% cleaned up", compactLine: "96% your words",
+            popover: "fineness 962")
 
         static let trash: [LibraryTrashItem] = [
             trashed("trash-1", "Old roadmap", day: -3, hour: 16, minute: 20),

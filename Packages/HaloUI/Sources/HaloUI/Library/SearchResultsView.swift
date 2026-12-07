@@ -20,6 +20,7 @@ struct SearchResultsView: View {
                 }
             }
         } else {
+            let width = gutterWidth
             List(selection: $state.selection) {
                 ForEach(results.problems, id: \.self) { problem in
                     ProblemLine(problem: problem)
@@ -27,12 +28,12 @@ struct SearchResultsView: View {
                 if asTimeline {
                     ForEach(results.days(calendar: state.calendar, now: state.now)) { day in
                         DayHeaderRow(header: day.header, date: day.date)
-                        rows(day.rows)
+                        rows(day.rows, gutter: width)
                     }
                 } else {
                     ForEach(results.groups) { group in
                         GroupHeaderRow(title: group.title, capped: group.cappedText)
-                        rows(group.rows)
+                        rows(group.rows, gutter: width)
                     }
                 }
             }
@@ -47,28 +48,48 @@ struct SearchResultsView: View {
     }
 
     /// A dictation's title is its first line, so its excerpt would repeat it: the marked excerpt is the row's one
-    /// line instead. Kinds with real titles keep the title and the excerpt under it.
-    private func rows(_ rows: [SearchResultRow]) -> some View {
+    /// line instead. Kinds with real titles keep the title and the excerpt under it. A dictation keeps its length and
+    /// state on the right, as in every other ledger.
+    private func rows(_ rows: [SearchResultRow], gutter width: CGFloat) -> some View {
         ForEach(rows) { row in
             let excerptIsTitle = row.kind == .dictation && row.excerpt != nil
+            let item = state.item(row.kind, row.itemID)
             TimelineRowView(
                 time: gutter(row),
                 title: excerptIsTitle
                     ? Self.styled(row.excerpt ?? [], style: HaloTokens.Typography.body) : AttributedString(row.title),
-                detail: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
+                caption: excerptIsTitle ? nil : row.excerpt.map { .excerpt(Self.styled($0)) },
+                ledger: item.map { LibraryViewState.dictationLedger($0, showFineness: state.showFineness) }
+                    ?? DictationLedger(),
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
+                gutter: width,
                 copy: copyAction(row.kind, row.itemID, actions: actions)
             )
+            .ledgerRow(selected: state.selection.contains(row.id))
             .tag(row.id)
             .draggable(row.id)
         }
     }
 
-    /// Timeline's day headers carry the day, so its rows show the time. Grouped results are ordered by relevance
-    /// across days, so a row from another day shows its day ("3 Dec") instead, as Mail's list does.
+    /// Wide enough for a date with its year ("Nov 27, 2025") in Martian Mono 11.
+    static let dateGutter: CGFloat = 96
+
+    /// The standard gutter, widened for every row when a grouped row shows a year, so the titles stay in one column.
+    private var gutterWidth: CGFloat {
+        let year = state.calendar.component(.year, from: state.now)
+        let showsYear =
+            !asTimeline
+            && results.groups.contains { group in
+                group.rows.contains { state.calendar.component(.year, from: $0.createdAt) != year }
+            }
+        return showsYear ? Self.dateGutter : HaloTokens.Layout.transcriptTimestampGutter
+    }
+
+    /// Timeline's day headers carry the day, so its rows show the time. Grouped results are the best matches across
+    /// days, so every row shows its date ("Dec 3", "Nov 27, 2025"), never a time alone, and the order reads as
+    /// relevance rather than a broken sort.
     private func gutter(_ row: SearchResultRow) -> String {
-        asTimeline || state.calendar.isDate(row.createdAt, inSameDayAs: state.now)
-            ? row.time : LibraryFormat.shortDay(row.createdAt, calendar: state.calendar)
+        asTimeline ? row.time : LibraryFormat.rowDate(row.createdAt, calendar: state.calendar, now: state.now)
     }
 
     /// The excerpt with its matched runs in semibold ink at `style`'s size and the accessibility attribute "match"
@@ -90,22 +111,24 @@ struct SearchResultsView: View {
     }
 }
 
-/// A kind's heading in the grouped results, with "Showing 200 of 1,204" when capped.
+/// A kind's heading in the grouped results: the kind, then on the trailing edge "Best matches", which says the rows
+/// are ordered by relevance, with "showing 200 of 1,204" when capped.
 private struct GroupHeaderRow: View {
     let title: String
     let capped: String?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(title)
                 .haloTextStyle(HaloTokens.Typography.headline)
                 .foregroundStyle(HaloTokens.Color.ink.color)
-            if let capped {
-                Text(capped)
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
-            }
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            Text(SearchResultGroup.orderTitle + (capped.map { " \u{00B7} " + $0 } ?? ""))
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .monospacedDigit()
+                .foregroundStyle(HaloTokens.Color.ink3.color)
+                .lineLimit(1)
+                .padding(.trailing, TimelineRowView.trailingInset)
         }
         .padding(.top, HaloTokens.Spacing.lg)
         .padding(.bottom, HaloTokens.Spacing.xs)

@@ -103,18 +103,21 @@ private struct HaloField: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.plain)
-            .haloTextStyle(HaloTokens.Typography.body)
-            .foregroundStyle(HaloTokens.Color.ink.color)
-            .padding(.horizontal, HaloTokens.Spacing.sm)
-            .frame(height: 28)
-            .background(HaloTokens.Color.surface.color, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    hasError ? HaloTokens.Color.error.color : HaloTokens.Color.border.color, lineWidth: 1)
-            }
-            .onSubmit { onSubmit() }
+        // The prompt in ink-3 (DESIGN.md Inputs): the system placeholder grey measures 3.87:1 on surface.
+        TextField(text: $text, prompt: Text(placeholder).foregroundStyle(HaloTokens.Color.ink3.color)) {
+            Text(placeholder)
+        }
+        .textFieldStyle(.plain)
+        .haloTextStyle(HaloTokens.Typography.body)
+        .foregroundStyle(HaloTokens.Color.ink.color)
+        .padding(.horizontal, HaloTokens.Spacing.sm)
+        .frame(height: 28)
+        .background(HaloTokens.Color.surface.color, in: shape)
+        .overlay {
+            shape.strokeBorder(
+                hasError ? HaloTokens.Color.error.color : HaloTokens.Color.border.color, lineWidth: 1)
+        }
+        .onSubmit { onSubmit() }
     }
 }
 
@@ -224,18 +227,29 @@ public struct MoveToFolderSheet: View {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 HaloField(placeholder: "Search folders", text: $filter, hasError: false)
                     .accessibilityLabel("Search folders")
+                let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
                 List(selection: $selected) {
                     if filter.isEmpty {
                         Label("Top level", systemImage: "tray.full")
+                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+                            .ledgerRow(selected: selected == Self.topLevel)
                             .tag(Self.topLevel)
                     }
                     ForEach(rows, id: \.folder.id) { row in
                         Label(row.folder.name, systemImage: "folder")
+                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                             .padding(.leading, CGFloat(row.depth) * HaloTokens.Spacing.lg)
+                            .ledgerRow(selected: selected == row.folder.id)
                             .tag(row.folder.id)
                     }
                 }
-                .listStyle(.bordered)
+                // Touchstone's field form, not the system's bordered list well (off the stone neutrals, a 1.85:1 edge).
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .ledgerSelection()
+                .background(HaloTokens.Color.surface.color, in: shape)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1) }
                 .frame(height: 220)
             }
         }
@@ -340,8 +354,10 @@ public struct TagsSheet: View {
                             if let id = token.id { removed.insert(id) } else { added.removeAll { $0 == token.path } }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .frame(width: 16, height: 16)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove #\(token.path)")

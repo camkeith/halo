@@ -139,7 +139,7 @@ import Testing
 
     @Test func footer() {
         #expect(LibraryFooter(modelName: "Parakeet Ultra").subtitle == "On this Mac")
-        #expect(LibraryFooter().title == "Download a speech model")
+        #expect(LibraryFooter().title == "Get a speech model")
         #expect(LibraryFooter().subtitle == nil)
     }
 
@@ -236,21 +236,61 @@ import Testing
         #expect(state.path == [.item(.dictation, "d1"), .item(.dictation, "d2")])
     }
 
-    /// An owner's section root draws its own view: no mode applies there, from the menu or the palette, and a range
-    /// set on Home does not narrow its count (D3).
-    @Test func anOwnedSectionRootHasNoModesAndNoRange() {
+    /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root
+    /// being its Timeline, and its count is the rows the owner reports inside the Lens range (D3, D18).
+    @Test func anOwnedSectionRootHasItsModesAndTheLens() {
         var state = state(.shipping)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.subtitle == "1 dictation")
         state.select(.section(.dictations))
-        #expect(state.availableModes.isEmpty)
-        state.setMode(.list)
-        #expect(state.modes[.dictations] == nil)
+        #expect(state.availableModes == [.timeline, .list])
         #expect(
-            !PaletteCommand.available(in: state.paletteContext).contains {
-                if case .viewAs = $0 { true } else { false }
+            PaletteCommand.available(in: state.paletteContext).contains {
+                if case .viewAs(.list) = $0 { true } else { false }
             })
+        // The owner lists one row in the range; the library holds two dictations in all.
+        state.ownerRowDates = [.dictations: [now.addingTimeInterval(-30), now.addingTimeInterval(-3_600)]]
+        #expect(state.subtitle == "1 dictation")
+        state.lens.range = nil
         #expect(state.subtitle == "2 dictations")
+        state.ownerRowDates = [.dictations: []]
+        #expect(state.subtitle == "")
+        // List draws the library's table, so it counts the library.
+        state.setMode(.list)
+        #expect(state.modes[.dictations] == .list)
+        #expect(state.subtitle == "2 dictations")
+    }
+
+    /// Home's header names the key and this calendar week's dictations and time spoken.
+    @Test func homeHeaderCountsThisWeek() {
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(
+                id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-60), kind: .dictation,
+                audioMilliseconds: 12_000),
+            LibraryItem(
+                id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-3_600), kind: .dictation,
+                audioMilliseconds: 50_000),
+            // Two weeks earlier: not this week.
+            LibraryItem(
+                id: "d3", title: "Dictation", createdAt: now.addingTimeInterval(-14 * 24 * 3_600), kind: .dictation,
+                audioMilliseconds: 9_000),
+        ])
+        var state = state(.shipping, snapshot: snapshot)
+        state.dictationKeyName = "Right Option"
+        let header = state.homeHeader
+        #expect(header?.keyName == "Right Option")
+        #expect(header?.week == "2 dictations \u{00B7} 1:02")
+        #expect(
+            header?.accessibilityLabel
+                == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
+        #expect(state.homeHeader == nil)
+        state.lens.range = nil
+        state.setMode(.list)
+        #expect(state.homeHeader == nil)
+        state.setMode(.timeline)
+        state.select(.section(.dictations))
+        #expect(state.homeHeader == nil)
     }
 }

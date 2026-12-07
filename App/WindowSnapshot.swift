@@ -154,6 +154,7 @@
             ("dictations-locked", { D.window(.locked) }),
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-list", { D.window(.list) }),
+            ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-detail", { D.window(.detail) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
             ("dictations-fineness-popover", { D.finenessPopoverWindow() }),

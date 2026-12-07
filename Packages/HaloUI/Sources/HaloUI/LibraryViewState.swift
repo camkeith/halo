@@ -2,8 +2,8 @@ import Foundation
 
 /// One stored row, as the window lists it. The title is already display text. A dictation's `preview` (the first
 /// line of its text, D3) is its title wherever rows are drawn. `folderID` and `tagIDs` are filled for notes only.
-/// A dictation also carries its app, length, status, outcome and recovered flag, so its row shows the same facts as
-/// the Dictations list.
+/// A dictation also carries its app, length, status, outcome, recovered flag and fineness, so its row shows the same
+/// facts as the Dictations list.
 public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -17,11 +17,14 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var status: DictationItemStatus
     public var outcome: DictationItemOutcome?
     public var recovered: Bool
+    /// A dictation's fineness, as the Dictations list measured it; nil when unknown or the text is all its own.
+    public var fineness: DictationFineness?
 
     public init(
         id: String, title: String, createdAt: Date, kind: ItemKind = .note, folderID: String? = nil,
         tagIDs: [String] = [], preview: String? = nil, appName: String? = nil, audioMilliseconds: Int? = nil,
-        status: DictationItemStatus = .done, outcome: DictationItemOutcome? = nil, recovered: Bool = false
+        status: DictationItemStatus = .done, outcome: DictationItemOutcome? = nil, recovered: Bool = false,
+        fineness: DictationFineness? = nil
     ) {
         self.id = id
         self.title = title
@@ -35,6 +38,7 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
         self.status = status
         self.outcome = outcome
         self.recovered = recovered
+        self.fineness = fineness
     }
 
     /// The title rows show: a dictation's preview when it has one, otherwise the stored title.
@@ -120,11 +124,17 @@ public struct LibraryViewState: Equatable, Sendable {
     public var section: LibrarySection
     public var snapshot: LibrarySnapshot
     public var registry: LibrarySectionRegistry
+    /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
+    public var showFineness: Bool
 
-    public init(section: LibrarySection, snapshot: LibrarySnapshot, registry: LibrarySectionRegistry = .shipping) {
+    public init(
+        section: LibrarySection, snapshot: LibrarySnapshot, registry: LibrarySectionRegistry = .shipping,
+        showFineness: Bool = true
+    ) {
         self.section = section
         self.snapshot = snapshot
         self.registry = registry
+        self.showFineness = showFineness
     }
 
     /// The section's visible items, in no particular order.
