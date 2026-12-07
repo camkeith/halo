@@ -5,16 +5,25 @@ import HaloPlatform
 import HaloUI
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Always-on, Models, Privacy, Advanced, About), opening on Dictation. Titled,
-/// closable, not resizable, full-size content, 600 by 620. Each pane is a grouped form that owns its scroll view and
-/// paints `ground` under the toolbar. Changes write settings at once. The Microphone meter runs its own capture only
-/// while the window is key, Microphone is allowed and no dictation runs.
+/// data today (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About), opening on
+/// Dictation. Titled, closable, not resizable, full-size content, at the token size (wide enough for nine tabs,
+/// add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
+/// and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet edits are journaled
+/// and undone through the window's undo manager. The Microphone meter runs its own capture only while the window is
+/// key, Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
         var settings: DictationSettings
+        /// The learning switches (add-personalization D16).
+        var personalization: PersonalizationSettings
+        /// The dictionary and snippets once the library is open; nil before, or while it is locked.
+        var personalStore: @MainActor () -> PersonalizationStore?
+        /// The common-word answers for the Dictionary pane's sounds-like note (D5).
+        var commonWords: SpellCheckerCommonWords
         var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
@@ -58,7 +67,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// A window over the panes; the live window, the snapshot fixtures and tests use it. `selectedIndex` 1 is Dictation.
-    static func makeWindow(tabs panes: [Tab], selectedIndex: Int = 1) -> NSWindow {
+    /// The delegate is set before the panes load, so the window's undo manager is the delegate's from the start.
+    static func makeWindow(
+        tabs panes: [Tab], selectedIndex: Int = 1, delegate: (any NSWindowDelegate)? = nil
+    ) -> NSWindow {
         let size = contentSize
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
@@ -72,6 +84,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        window.delegate = delegate
         window.toolbarStyle = .preference
         // Without it macOS 26 draws the preference toolbar over an opaque band with a hairline, whatever scrolls
         // below; with it the pane's ground runs under the toolbar and the tabs sit on glass (measured 2026-12-04).
@@ -96,6 +109,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private let sources: Sources
     private let live = SettingsLive()
+    /// The window's undo manager, which the Dictionary and Snippets panes register their change sets with.
+    let undoManager = UndoManager()
+    private(set) var dictionary: DictionaryPaneModel!
+    private(set) var snippets: SnippetsPaneModel!
     private(set) var window: NSWindow?
     private var isKey = false
     private var capture: (any MicrophoneCapturing)?
@@ -111,6 +128,30 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     init(sources: Sources) {
         self.sources = sources
         super.init()
+        let coordinator = sources.coordinator
+        let live = live
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        dictionary = DictionaryPaneModel(
+            environment: DictionaryPaneModel.Environment(
+                store: sources.personalStore, commonWords: sources.commonWords,
+                language: { sources.settings.language },
+                boosting: {
+                    DictionaryPaneModel.boosting(
+                        readiness: coordinator?.readiness[boosting], service: live.speech?.boosting)
+                },
+                downloadBoosting: {
+                    switch coordinator?.readiness[boosting] {
+                    case .failed, .ready: _ = coordinator?.redownload(boosting)
+                    case .missing, .downloading, .verifying, .none: _ = coordinator?.install(boosting)
+                    }
+                },
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) }))
+        snippets = SnippetsPaneModel(
+            environment: SnippetsPaneModel.Environment(
+                store: sources.personalStore,
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) }))
+        dictionary.undoManager = undoManager
+        snippets.undoManager = undoManager
     }
 
     isolated deinit {
@@ -137,8 +178,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
     }
 
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        undoManager
+    }
+
+    /// Reads the dictionary and snippets again: the library opened, or something changed them while the window was
+    /// in the background.
+    func reloadLibrary() {
+        let dictionary = dictionary
+        let snippets = snippets
+        Task {
+            await dictionary?.reload()
+            await snippets?.reload()
+        }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         isKey = true
+        reloadLibrary()
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
@@ -166,14 +223,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
+            Tab(
+                label: "Dictionary", symbol: "character.book.closed",
+                view: AnyView(DictionaryHost(model: dictionary))),
+            Tab(label: "Snippets", symbol: "text.badge.plus", view: AnyView(SnippetsHost(model: snippets))),
             Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
         ]
-        let window = Self.makeWindow(tabs: panes)
-        window.delegate = self
+        let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window
         live.environment = sources.environment()
@@ -212,7 +272,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             downloadModels: { [weak self] in self?.sources.downloadModels() },
             setShowHaloIn: { settings.showHaloIn = $0.rawValue },
             setShowLatency: { settings.showLatency = $0 },
-            setShowLastDictation: { settings.showLastDictation = $0 })
+            setShowLastDictation: { settings.showLastDictation = $0 },
+            setLearn: { [weak self] in self?.sources.personalization.learn = $0 },
+            setScreenNames: { [weak self] in self?.sources.personalization.screenNames = $0 })
+    }
+
+    /// The import file panel, as a sheet on the Settings window (D15): plain text, CSV or TSV, and for snippets the
+    /// Text Replacements property list.
+    private func chooseImportFile(snippets: Bool) async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var types: [UTType] = [.plainText, .commaSeparatedText, .tabSeparatedText]
+        if snippets { types.append(.propertyList) }
+        panel.allowedContentTypes = types
+        panel.prompt = "Import"
+        let response: NSApplication.ModalResponse
+        if let window {
+            response = await panel.beginSheetModal(for: window)
+        } else {
+            response = panel.runModal()
+        }
+        return response == .OK ? panel.url : nil
     }
 
     private func choose(microphone uid: String?) {
@@ -245,26 +326,39 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if environment != live.environment { live.environment = environment }
     }
 
-    /// Asks the speech service now, then once a second while Parakeet Ultra loads.
+    /// Asks the speech service now, then once a second while Parakeet Ultra loads, or for up to 30 s while the
+    /// boosting model starts.
     private func refreshSpeech() {
         guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
+            var boostingPolls = 0
             while !Task.isCancelled {
                 guard let fetch = self?.sources.fetchSpeech else { return }
                 let status = await fetch()
                 guard let self, !Task.isCancelled else { return }
                 if let status { live.speech = status }
-                guard status?.engines[.ultra] == .loading else { break }
+                let boosting = boostingStarting(status) && boostingPolls < 30
+                if boosting { boostingPolls += 1 }
+                guard status?.engines[.ultra] == .loading || boosting else { break }
                 try? await Task.sleep(for: .seconds(1))
             }
             self?.speechTask = nil
         }
     }
 
+    /// The boosting model is on disk and the dictionary has a word, but the service has not loaded it yet (D16).
+    private func boostingStarting(_ status: SpeechServiceStatus?) -> Bool {
+        guard let status, case .ready = sources.coordinator?.readiness[ModelRegistry.parakeetCtc110m.id],
+            !(dictionary?.records.entries.isEmpty ?? true)
+        else { return false }
+        return status.boosting == .loading || status.boosting == .notInstalled
+    }
+
     /// A finished download changes what the speech service can load, so it is asked again.
     private func observeDownloads() {
         withObservationTracking {
             _ = sources.ultraDownloading()
+            _ = sources.coordinator?.readiness[ModelRegistry.parakeetCtc110m.id]
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -375,12 +469,29 @@ private struct DictationHost: View {
 
     var body: some View {
         let inputs = SettingsInputs(
-            settings: sources.settings, report: sources.report(), environment: live.environment,
+            settings: sources.settings, personalization: sources.personalization, report: sources.report(),
+            environment: live.environment,
             listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
             inactiveSeconds: sources.inactiveSeconds(), speech: live.speech,
             ultraDownloading: sources.ultraDownloading(),
             level: live.level)
         DictationSettingsView(state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder)
+    }
+}
+
+private struct DictionaryHost: View {
+    let model: DictionaryPaneModel
+
+    var body: some View {
+        DictionarySettingsView(state: model.state, actions: model.actions)
+    }
+}
+
+private struct SnippetsHost: View {
+    let model: SnippetsPaneModel
+
+    var body: some View {
+        SnippetsSettingsView(state: model.state, actions: model.actions)
     }
 }
 

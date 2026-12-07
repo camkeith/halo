@@ -1,0 +1,160 @@
+import Foundation
+import HaloUI
+import Testing
+
+/// The Dictionary pane's states and strings, word for word from add-personalization design.md D15 and D16. The
+/// search keys are supplied here, as the App supplies `TermFold.key` values.
+@Suite struct DictionarySettingsViewStateTests {
+    private typealias S = DictionarySettingsViewState
+
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }()
+    private static let now = Date(timeIntervalSince1970: 1_796_040_000)
+    private static func daysAgo(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
+
+    private static let rows: [S.Row] = [
+        S.Row(id: "1", word: "Siobhan", aliases: ["Shivon"], uses: 4, searchKeys: ["siobhan", "shivon"]),
+        S.Row(id: "2", word: "pgvector", uses: 9, searchKeys: ["pgvector"]),
+        S.Row(
+            id: "3", word: "Shevaun", aliases: ["Siobhan"], source: .imported, uses: 4,
+            searchKeys: ["shevaun", "siobhan"]),
+        S.Row(
+            id: "4", word: "Joaquín", source: .learned, learned: S.Learned(date: daysAgo(1), path: .field),
+            uses: 0, searchKeys: ["joaquin"]),
+        S.Row(
+            id: "5", word: "Eoin", aliases: ["Owen"],
+            learned: S.Learned(date: now.addingTimeInterval(-60), path: .teach),
+            uses: 1, searchKeys: ["eoin", "owen"]),
+        S.Row(
+            id: "6", word: "Mairéad", aliases: ["Marid"], source: .learned,
+            learned: S.Learned(date: now.addingTimeInterval(-3_600), path: .correction), uses: 2,
+            searchKeys: ["mairead", "marid"]),
+    ]
+
+    private func state(_ change: (inout S) -> Void = { _ in }) -> S {
+        var state = S(rows: Self.rows, boosting: .ready, now: Self.now, calendar: Self.calendar)
+        change(&state)
+        return state
+    }
+
+    @Test func headerAndTableStrings() {
+        #expect(S.headerLine == "Halo spells these words your way, on this Mac.")
+        #expect(S.starHint == "Starred words are listened for first.")
+        #expect(S.clearLearnedTitle == "Clear Learned Words…")
+        #expect(S.deleteAllTitle == "Delete All Words…")
+        #expect(S.importTitle == "Import…")
+        #expect(S.Filter.allCases.map(\.title) == ["All", "Learned"])
+        #expect(
+            [S.wordTitle, S.soundsLikeTitle, S.addedTitle, S.usedTitle] == ["Word", "Sounds like", "Added", "Used"])
+    }
+
+    @Test func allSortsByUseThenWord() {
+        let state = state()
+        #expect(state.visibleRows.map(\.word) == ["pgvector", "Shevaun", "Siobhan", "Mairéad", "Eoin", "Joaquín"])
+        #expect(state.visibleSuggestions.isEmpty)
+        #expect(state.addedText(Self.rows[0]) == "Added by you")
+        #expect(state.addedText(Self.rows[2]) == "Imported")
+        #expect(state.addedText(Self.rows[3]) == "Learned")
+        #expect(Self.rows[0].soundsLike == "Shivon")
+    }
+
+    @Test func searchMatchesTheWordAndTheAliasesByKey() {
+        let found = state {
+            $0.search = "Sio"
+            $0.searchKey = "sio"
+        }.visibleRows
+        #expect(Set(found.map(\.word)) == ["Siobhan", "Shevaun"])
+        let none = state { $0.searchKey = "zzz" }.visibleRows
+        #expect(none.isEmpty)
+    }
+
+    @Test func learnedShowsSuggestionsFirstThenLearnedRowsNewestFirst() {
+        let state = state {
+            $0.filter = .learned
+            $0.suggestions = [
+                S.Suggestion(id: "c1", wrong: "Shivon", right: "Siobhan", searchKeys: ["shivon", "siobhan"]),
+                S.Suggestion(id: "c2", wrong: "Nieve", right: "Niamh", count: 2, searchKeys: ["nieve", "niamh"]),
+            ]
+        }
+        #expect(
+            state.visibleSuggestions.map(\.title) == ["Shivon → Siobhan, seen once", "Nieve → Niamh, seen 2 times"])
+        #expect(state.visibleRows.map(\.word) == ["Eoin", "Mairéad", "Joaquín"])
+        #expect(state.addedText(Self.rows[5]) == "Today, from a correction")
+        #expect(state.addedText(Self.rows[3]) == "Yesterday, from the same field")
+        #expect(state.addedText(Self.rows[4]) == "From Teach Halo")
+        var older = Self.rows[5]
+        older.learned = S.Learned(date: Self.daysAgo(10), path: .correction)
+        #expect(state.addedText(older) == "Nov 20, 2026, from a correction")
+    }
+
+    @Test func duplicateAndCommonAliasLines() {
+        let duplicate = state { $0.duplicate = Self.rows[1] }
+        #expect(duplicate.duplicateMessage == "Already in your dictionary as “pgvector”.")
+        #expect(state().duplicateMessage == nil)
+        let sql = S.Row(
+            id: "7", word: "SQL", aliases: ["sequel"], searchKeys: ["sql", "sequel"], commonAlias: "sequel")
+        #expect(sql.commonAliasNote == "Halo will write “SQL” every time you say “sequel”.")
+        #expect(Self.rows[0].commonAliasNote == nil)
+    }
+
+    @Test func boostingFooterForEveryState() {
+        let lines: [(S.Boosting, String, S.BoostingAction?)] = [
+            (
+                .missing,
+                "Halo can also listen for these words while it transcribes, with a 103 MB model from Hugging Face. "
+                    + "Downloading leaves this Mac.", .download
+            ),
+            (.downloading(percent: 42), "Downloading, 42%.", nil),
+            (.checking, "Checking the download.", nil),
+            (.downloadFailed, "The download did not pass its check.", .downloadAgain),
+            (.starting, "Starting on this Mac.", nil),
+            (.ready, "Listens for up to 50 of these words in English dictation.", nil),
+            (.serviceFailed, "Word boosting could not start. Spelling still applies.", nil),
+        ]
+        for (boosting, line, action) in lines {
+            let state = state { $0.boosting = boosting }
+            #expect(state.showsFooter)
+            #expect(state.boostingLine == line)
+            #expect(state.boostingAction == action)
+        }
+        #expect(S.BoostingAction.download.title == "Download")
+        #expect(S.BoostingAction.downloadAgain.title == "Download again")
+    }
+
+    @Test func emptyDictionaryHidesTheFooterAndShowsTheEmptyState() {
+        let empty = S(rows: [], boosting: .missing)
+        #expect(empty.isEmpty)
+        #expect(!empty.showsFooter)
+        #expect(S.emptyTitle == "Teach Halo your words.")
+        #expect(S.emptySentence == "Halo spells the names and terms you add here, in every app.")
+        #expect(S.addTitle == "Add Word")
+        #expect(
+            S.emptyFootnote == "You can also select a word in any app and choose Services › Add to Halo Dictionary.")
+        // A suggestion alone is not empty: Learned lists it.
+        #expect(!S(suggestions: [S.Suggestion(id: "c", wrong: "a", right: "b")]).isEmpty)
+    }
+
+    @Test func importSummaries() {
+        let words = ImportSummary(kind: .words, adding: 212, duplicates: 3, tooLong: 1)
+        #expect(words.title == "Import 212 words.")
+        #expect(words.message == "3 are already in your dictionary; 1 is longer than 60 characters.")
+        let over = ImportSummary(kind: .words, adding: 1_000, overLimit: 500)
+        #expect(over.title == "Import 1,000 words.")
+        #expect(over.message == "Halo imports up to 1,000 at a time. 500 rows were left out.")
+        let nothing = ImportSummary(kind: .snippets, adding: 0, duplicates: 1)
+        #expect(nothing.title == "Nothing new to import.")
+        #expect(nothing.message == "1 is already in your snippets.")
+        #expect(!nothing.canImport)
+        #expect(ImportSummary(kind: .snippets, adding: 1).title == "Import 1 snippet.")
+    }
+
+    @Test func voiceOverLabel() {
+        var row = Self.rows[0]
+        row.starred = true
+        #expect(state().accessibilityLabel(row) == "Siobhan, starred, sounds like Shivon, Added by you, used 4 times")
+    }
+}

@@ -25,6 +25,10 @@ import Testing
     private static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
+            personalization: PersonalizationSettings(
+                defaults: UserDefaults(suiteName: "halo.settings.personal.\(UUID().uuidString)")!),
+            personalStore: { nil },
+            commonWords: rareWords(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
@@ -79,7 +83,11 @@ import Testing
         try await show(window)
 
         let content = try #require(window.contentView)
-        #expect(content.bounds.size == NSSize(width: 600, height: 620))
+        #expect(
+            content.bounds.size
+                == NSSize(
+                    width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
+        #expect(content.bounds.size == NSSize(width: 720, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -88,8 +96,53 @@ import Testing
         #expect(tabs.tabStyle == .toolbar)
         #expect(
             tabs.tabViewItems.map(\.label)
-                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
+                == [
+                    "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Models", "Privacy", "Advanced",
+                    "About",
+                ])
         #expect(tabs.selectedTabViewItemIndex == 1)
+    }
+
+    /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
+    @Test func everyTabIsVisibleInTheToolbar() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        try await show(window)
+        let toolbar = try #require(window.toolbar)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let labels = tabs.tabViewItems.map(\.label)
+        let visible = (toolbar.visibleItems ?? []).map(\.label).filter(labels.contains)
+        #expect(visible == labels, "visible \(visible)")
+        // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
+        // too: nine, inside the window, clear of the zoom button. AppKit centers them; at 720 pt the leftmost
+        // starts 88 pt in (measured 2026-12-07; nine labels span 543 pt).
+        let frame = try #require(window.contentView?.superview)
+        let zoom = try #require(window.standardWindowButton(.zoomButton))
+        let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX
+        func viewers(_ view: NSView) -> [NSView] {
+            let mine = String(describing: type(of: view)).hasSuffix("ToolbarItemViewer") ? [view] : []
+            return mine + view.subviews.flatMap(viewers)
+        }
+        let drawn = viewers(frame).map { $0.convert($0.bounds, to: nil) }
+        #expect(drawn.count == labels.count)
+        for item in drawn {
+            #expect(item.minX > zoomEdge && item.maxX <= window.frame.width, "item \(NSStringFromRect(item))")
+        }
+    }
+
+    /// The live window lists the same nine tabs in the same order as the fixtures.
+    @Test func theLiveWindowHasTheNineTabs() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.show()
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(
+            tabs.tabViewItems.map(\.label) == [
+                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Models", "Privacy", "Advanced",
+                "About",
+            ])
+        #expect(window.undoManager === controller.undoManager)
     }
 
     @Test func oneWindowAfterTwoOpens() throws {

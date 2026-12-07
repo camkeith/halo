@@ -34,6 +34,42 @@ import Testing
         SettingsInputs.makeState(inputs, locale: locale)
     }
 
+    // MARK: Personalization (add-personalization D16)
+
+    @Test func learningSwitchesReachTheState() {
+        let defaults = UserDefaults(suiteName: "halo.settings.learning.\(UUID().uuidString)")!
+        let personalization = PersonalizationSettings(defaults: defaults)
+        #expect(Self.state(Self.inputs()).learn)
+        personalization.learn = false
+        personalization.screenNames = false
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings(), personalization: personalization,
+            report: OnboardingFixtures.granted, environment: SettingsFixtures.environment)
+        let state = Self.state(inputs)
+        #expect(!state.learn)
+        #expect(!state.screenNames)
+        #expect(state.languages.isEmpty == false)
+    }
+
+    @Test func modelsAndAboutListTheBoostingModel() {
+        let choice = DownloadChoice(
+            progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.boost.\(UUID())")!),
+            memoryBytes: 48 * HardwareModelTiers.gibibyte)
+        let models = ModelsPaneBuilder.state(
+            settings: SettingsFixtures.settings(), speech: nil, coordinator: nil, chip: "Apple M4 Max",
+            memoryBytes: 48 * HardwareModelTiers.gibibyte, freeBytes: 100_000_000_000, choice: choice)
+        let row = models.speechRows.first { $0.id == ModelRegistry.parakeetCtc110m.id }
+        #expect(row?.name == "Word boosting (Parakeet CTC 110M)")
+        #expect(row?.showsCheckbox == true)
+        #expect(row?.checked == false)
+        #expect(models.recommendationLine == "Recommended for this Mac.")
+
+        let about = AboutPaneBuilder.state(version: "0.1.0", build: "1")
+        let credit = about.models.first { $0.id == ModelRegistry.parakeetCtc110m.id }
+        #expect(credit?.name == "Parakeet CTC 110M")
+        #expect(credit?.detail.hasPrefix("CC-BY-4.0. Parakeet CTC 110M by NVIDIA") == true)
+    }
+
     // MARK: Status copy
 
     @Test func nothingToReport() {

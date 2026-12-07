@@ -31,10 +31,15 @@ struct SettingsInputs: Equatable {
     var showHaloIn = "automatic"
     var showLatency = true
     var showLastDictation = true
+    /// The learning switches (add-personalization D16).
+    var learn = true
+    var screenNames = true
 
-    /// Reads the stored settings; the rest stays as given.
+    /// Reads the stored settings; the rest stays as given. Without `personalization` both learning switches read on,
+    /// their defaults.
     init(
-        settings: DictationSettings, report: HealthReport, environment: InputEnvironment,
+        settings: DictationSettings, personalization: PersonalizationSettings? = nil, report: HealthReport,
+        environment: InputEnvironment,
         listener: ListenerState = .listening, backgroundDelivery: BackgroundDelivery = .unknown,
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
         level: Double = MicrophoneCapture.floor
@@ -57,6 +62,8 @@ struct SettingsInputs: Equatable {
         language = settings.language
         microphone = settings.microphone
         microphoneName = settings.microphoneName
+        learn = personalization?.learn ?? true
+        screenNames = personalization?.screenNames ?? true
     }
 
     // MARK: View state
@@ -102,7 +109,9 @@ struct SettingsInputs: Equatable {
             level: inputs.level,
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
-            showLastDictation: inputs.showLastDictation
+            showLastDictation: inputs.showLastDictation,
+            learn: inputs.learn,
+            screenNames: inputs.screenNames
         )
     }
 

@@ -67,6 +67,10 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let leavesDetail =
         "Model downloads. Halo downloads speech and cleanup models from huggingface.co when you choose Download or Re-download."
     public static let dataTitle = "On this Mac"
+    /// What personalization keeps and what it reads (add-personalization D16, D18).
+    public static let personalizationLine =
+        "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on "
+        + "screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text."
     public static let deleteModelsTitle = "Delete Downloaded Models"
     public static let deleteModelsConfirm =
         "Delete every model Halo has downloaded? Dictation needs Parakeet Ultra, and you can download the models again later."
@@ -270,6 +274,7 @@ public struct PrivacySettingsView: View {
                 Text(S.leavesTitle)
             }
             Section {
+                SettingsLine(text: S.personalizationLine)
                 Button(S.policyTitle) { actions.openPolicy() }
                 Button(S.termsTitle) { actions.openTerms() }
                 Button(S.deleteModelsTitle, role: .destructive) { confirmDelete = true }

@@ -103,10 +103,13 @@ enum ModelsPaneBuilder {
             switch spec.id {
             case ModelRegistry.parakeetV2.id: "English fallback"
             case ModelRegistry.s1MiniQ4KM.id: "Cleanup"
+            case ModelRegistry.parakeetCtc110m.id: ModelsSettingsViewState.boostingRole
             default: "Dictation"
             }
+        let name =
+            spec.id == ModelRegistry.parakeetCtc110m.id ? ModelsSettingsViewState.boostingName : spec.displayName
         return ModelsSettingsInput.Model(
-            id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
+            id: spec.id, name: name, kind: kind, role: role, bytes: spec.totalBytes,
             revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
             inUse: engine != nil && engine == routed, phase: phase, recommended: choice.recommended.contains(spec.id),
             checked: choice.contains(spec.id))

@@ -254,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         personalizationStore = personal
         vocabulary.store = personal
         teachHalo?.store = personal
+        settingsWindowController?.reloadLibrary()
         Task {
             await personal.rebuild()
             observeBoostingModel()
@@ -479,6 +480,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return SettingsWindowController(
             sources: SettingsWindowController.Sources(
                 settings: dictation.settings,
+                personalization: dictation.personalization,
+                personalStore: { [weak self] in self?.personalizationStore },
+                commonWords: dictation.commonWords,
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,
                 report: { monitor.report },

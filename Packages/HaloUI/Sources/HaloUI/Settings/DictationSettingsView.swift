@@ -31,7 +31,21 @@ public struct DictationSettingsView: View {
             shortcuts
             language
             microphone
+            learning
             notch
+        }
+    }
+
+    private var learning: some View {
+        Section(S.learningTitle) {
+            Toggle(isOn: binding(state.learn, actions.setLearn)) {
+                Text(S.learnTitle)
+                Text(S.learnFootnote)
+            }
+            Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
+                Text(S.screenNamesTitle)
+                Text(S.screenNamesFootnote)
+            }
         }
     }
 

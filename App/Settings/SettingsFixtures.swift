@@ -17,7 +17,9 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             loginItem: GeneralSettingsViewState.LoginItem = .enabled, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            dictionary: DictionarySettingsViewState = dictionaryState,
+            snippets: SnippetsSettingsViewState = snippetsState
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -28,6 +30,8 @@
                 })
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+            let dictionaryView = DictionarySettingsView(state: dictionary, actions: DictionarySettingsActions())
+            let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions())
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
@@ -38,6 +42,8 @@
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
+                .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
+                .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
                 .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
@@ -71,11 +77,13 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
-        static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
-        static func modelsWindow() -> NSWindow { paneWindow(3) }
-        static func privacyWindow() -> NSWindow { paneWindow(4) }
-        static func advancedWindow() -> NSWindow { paneWindow(5) }
-        static func aboutWindow() -> NSWindow { paneWindow(6) }
+        static func dictionaryWindow() -> NSWindow { paneWindow(2) }
+        static func snippetsWindow() -> NSWindow { paneWindow(3) }
+        static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
+        static func modelsWindow() -> NSWindow { paneWindow(5) }
+        static func privacyWindow() -> NSWindow { paneWindow(6) }
+        static func advancedWindow() -> NSWindow { paneWindow(7) }
+        static func aboutWindow() -> NSWindow { paneWindow(8) }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -83,12 +91,12 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(4, privacy: state)
+            return paneWindow(6, privacy: state)
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(5, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(7, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
@@ -125,7 +133,68 @@
                         model(
                             ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
                             required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                        boostingModel(phase: .missing),
                     ]))
+        }
+
+        /// The word-boosting model's row as Settings › Models builds it (add-personalization D16).
+        static func boostingModel(phase: ModelsSettingsInput.Phase) -> ModelsSettingsInput.Model {
+            let spec = ModelRegistry.parakeetCtc110m
+            return ModelsSettingsInput.Model(
+                id: spec.id, name: ModelsSettingsViewState.boostingName, kind: .speech,
+                role: ModelsSettingsViewState.boostingRole, bytes: spec.totalBytes, revision: spec.revision,
+                hallmark: LedgerRow.hallmark(for: spec), requiredReason: nil, inUse: false, phase: phase,
+                checked: false)
+        }
+
+        // MARK: Dictionary and snippets
+
+        /// A fixed day, so the Learned filter's dates never move.
+        static let personalNow = Date(timeIntervalSince1970: 1_796_040_000)
+
+        private static func dictionaryRow(
+            _ id: String, _ word: String, aliases: [String] = [], starred: Bool = false,
+            source: DictionarySettingsViewState.Source = .manual, learned: DictionarySettingsViewState.Learned? = nil,
+            uses: Int, commonAlias: String? = nil
+        ) -> DictionarySettingsViewState.Row {
+            DictionarySettingsViewState.Row(
+                id: id, word: word, aliases: aliases, starred: starred, source: source, learned: learned, uses: uses,
+                addedAt: personalNow.addingTimeInterval(-Double(uses) * 86_400),
+                searchKeys: ([word] + aliases).map { TermFold.key($0) }, commonAlias: commonAlias)
+        }
+
+        /// A dictionary with every source, a starred row and boosting ready.
+        static var dictionaryState: DictionarySettingsViewState {
+            DictionarySettingsViewState(
+                rows: [
+                    dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
+                    dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
+                    dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
+                    dictionaryRow(
+                        "4", "Joaquín", source: .learned,
+                        learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
+                    dictionaryRow("5", "Calendly", source: .imported, uses: 5),
+                    dictionaryRow(
+                        "6", "Mairéad", aliases: ["Marid"], source: .learned,
+                        learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
+                    dictionaryRow("7", "Okonkwo", uses: 2),
+                    dictionaryRow("8", "Tailscale", uses: 0),
+                ],
+                boosting: .ready, now: personalNow)
+        }
+
+        static var snippetsState: SnippetsSettingsViewState {
+            func row(_ id: String, _ trigger: String, _ expansion: String, uses: Int) -> SnippetsSettingsViewState.Row {
+                SnippetsSettingsViewState.Row(
+                    id: id, trigger: trigger, expansion: expansion, uses: uses,
+                    searchKeys: [SnippetFold.key(trigger), SnippetFold.key(expansion)])
+            }
+            return SnippetsSettingsViewState(rows: [
+                row("1", "calendar link", "https://calendly.com/halo-demo/30-minutes", uses: 42),
+                row("2", "my address", "1 Harbour Street\nApartment 4\nDublin D02 X285", uses: 17),
+                row("3", "sign off", "Thanks,\nAlex", uses: 9),
+                row("4", "booked", "Booked for {date} at {time}.", uses: 3),
+            ])
         }
 
         static var privacyState: PrivacySettingsViewState {

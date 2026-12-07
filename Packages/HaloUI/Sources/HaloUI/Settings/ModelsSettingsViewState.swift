@@ -58,6 +58,11 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public var macLine: String
     public var speechChoice: SpeechChoice
+
+    /// The word-boosting model's row (add-personalization D16). It is never part of "Recommended for this Mac.", so
+    /// its checkbox row starts unchecked; the Dictionary pane's Download is its main path.
+    public static let boostingName = "Word boosting (Parakeet CTC 110M)"
+    public static let boostingRole = "Dictionary words"
     public var speechLine: String
     public var appleLine: String
     public var speechRows: [Row]

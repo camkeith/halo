@@ -170,6 +170,29 @@ actor PersonalizationStore {
         }
     }
 
+    /// What the Dictionary pane lists (D16): every entry, alias and candidate.
+    struct DictionaryRows: Sendable {
+        var entries: [DictionaryEntryRecord]
+        var aliases: [DictionaryAliasRecord]
+        var candidates: [LearnCandidateRecord]
+    }
+
+    func dictionaryRows() async throws -> DictionaryRows {
+        DictionaryRows(
+            entries: try await backend.dictionaryEntries(), aliases: try await backend.aliases(entryID: nil),
+            candidates: try await backend.learnCandidates())
+    }
+
+    /// What the Snippets pane lists (D16).
+    func snippetRows() async throws -> [SnippetRecord] {
+        try await backend.snippets()
+    }
+
+    /// Logs one import's counts (D18).
+    func logImport(added: Int, skipped: Int) {
+        hooks.log(PersonalizationLogLine.imported(added: added, skipped: skipped))
+    }
+
     /// The journal's Undo of one change set, then a rebuild.
     @discardableResult func undo(_ changeSetID: String) async -> Bool {
         do {
