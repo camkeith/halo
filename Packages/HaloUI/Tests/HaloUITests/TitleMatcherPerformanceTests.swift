@@ -30,6 +30,7 @@ struct TitleMatcherPerformanceTests {
         }
         samples.sort()
         let p95 = samples[Int(Double(samples.count - 1) * 0.95)]
+        print("matcher p95 \(p95) ms")
         #expect(p95 < 16, "p95 \(p95) ms")
     }
 }

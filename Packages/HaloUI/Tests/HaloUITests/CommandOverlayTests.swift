@@ -29,6 +29,20 @@ import Testing
         #expect(matcher.rank("alp").map(\.id) == ["c", "a", "b", "d"])
     }
 
+    @Test func limitKeepsTheSameOrderAsTheFullRanking() {
+        let words = ["plan", "pricing", "review", "notes", "draft", "Café", "retro"]
+        let candidates = (0..<300).map { index in
+            TitleCandidate(
+                id: "\(index)", title: "\(words[index % 7]) \(words[(index / 7) % 7]) \(index % 11)",
+                createdAt: base.addingTimeInterval(Double(index % 13)))
+        }
+        let matcher = TitleMatcher(candidates)
+        for query in ["", "p", "pr re", "cafe", "notes 1", "zzz"] {
+            let full = matcher.rank(query)
+            #expect(matcher.rank(query, limit: 10) == Array(full.prefix(10)), "query \(query)")
+        }
+    }
+
     @Test func diacriticsFold() {
         let snapshot = LibrarySnapshot(notes: [LibraryItem(id: "n", title: "Café notes", createdAt: base)])
         var state = palette(LibraryTestSupport.fixtureRegistry, snapshot: snapshot)

@@ -16,83 +16,127 @@ public struct TitleCandidate: Equatable, Sendable, Identifiable {
 /// Case- and diacritic-insensitive subsequence matching over titles (design.md D10). Score: +3 for each matched
 /// character at a word start, +2 for each matched character right after the previous one, +5 when the whole query
 /// is a prefix of the title; the best alignment counts. Ties go to the shorter title, then the newer, then the id.
-/// Titles are folded once when the matcher is built, so a keystroke only scores.
+/// Titles are folded once into one flat buffer when the matcher is built, so a keystroke only scores, and only the
+/// best `limit` matches are kept in order (no sort of every match), which holds the budget in Debug builds too.
 public struct TitleMatcher: Sendable {
-    private struct Entry: Sendable {
-        let candidate: TitleCandidate
-        let scalars: [UInt32]
-        let wordStart: [Bool]
+    /// The ordering of one match, in plain values so comparing two never copies a title.
+    private struct Key {
+        let score: Int
         let length: Int
+        let createdAt: Double
+        let index: Int
     }
 
-    private let entries: [Entry]
+    private let candidates: [TitleCandidate]
+    private let lengths: [Int]
+    private let created: [Double]
+    /// Every folded title back to back; title `i` is `scalars[starts[i]..<starts[i + 1]]`.
+    private let scalars: [UInt32]
+    private let wordStart: [Bool]
+    private let starts: [Int]
+    private let longest: Int
 
     public init(_ candidates: [TitleCandidate]) {
-        entries = candidates.map { candidate in
-            let scalars = Self.fold(candidate.title)
-            var wordStart: [Bool] = []
-            wordStart.reserveCapacity(scalars.count)
+        var scalars: [UInt32] = []
+        var wordStart: [Bool] = []
+        var starts: [Int] = [0]
+        starts.reserveCapacity(candidates.count + 1)
+        var longest = 0
+        for candidate in candidates {
+            let folded = Self.fold(candidate.title)
             var previousIsWord = false
-            for scalar in scalars {
+            for scalar in folded {
                 let isWord = Unicode.Scalar(scalar).map { CharacterSet.alphanumerics.contains($0) } ?? false
                 wordStart.append(isWord && !previousIsWord)
                 previousIsWord = isWord
             }
-            return Entry(candidate: candidate, scalars: scalars, wordStart: wordStart, length: candidate.title.count)
+            scalars += folded
+            starts.append(scalars.count)
+            longest = max(longest, folded.count)
         }
+        scalars.append(0)  // sentinels, outside every title's range
+        wordStart.append(false)
+        self.candidates = candidates
+        lengths = candidates.map(\.title.count)
+        created = candidates.map(\.createdAt.timeIntervalSinceReferenceDate)
+        self.scalars = scalars
+        self.wordStart = wordStart
+        self.starts = starts
+        self.longest = longest
     }
 
     /// The matching candidates, best first. An empty query matches every candidate, newest first.
     public func rank(_ query: String, limit: Int = .max) -> [TitleCandidate] {
         let needle = Self.fold(query.trimmingCharacters(in: .whitespaces))
-        let entries = entries
-        let longest = entries.lazy.map(\.scalars.count).max() ?? 0
+        let byRecency = needle.isEmpty
+        let candidates = candidates
+        func precedes(_ lhs: Key, _ rhs: Key) -> Bool {
+            if !byRecency {
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.length != rhs.length { return lhs.length < rhs.length }
+            }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return candidates[lhs.index].id < candidates[rhs.index].id
+        }
+        guard limit > 0 else { return [] }
         // Two DP rows, reused for every title, so a keystroke allocates once.
-        let rows = UnsafeMutableBufferPointer<Int>.allocate(capacity: max(2 * longest, 1))
+        let rows = UnsafeMutablePointer<Int>.allocate(capacity: 2 * longest + 1)
         defer { rows.deallocate() }
-        var scored: [(score: Int, index: Int)] = []
-        needle.withUnsafeBufferPointer { needle in
-            for (index, entry) in entries.enumerated() {
-                let score = entry.scalars.withUnsafeBufferPointer { title in
-                    entry.wordStart.withUnsafeBufferPointer { wordStart in
-                        Self.score(needle, title, wordStart, rows)
+        // With a limit below the candidate count, `top` holds the best `limit` so far, in order; otherwise every
+        // match is collected and sorted once.
+        let bounded = limit < candidates.count
+        var top: [Key] = []
+        // The buffers end in a sentinel, so their base addresses exist even when every title is empty.
+        let query = needle + [0]
+        query.withUnsafeBufferPointer { query in
+            scalars.withUnsafeBufferPointer { scalars in
+                wordStart.withUnsafeBufferPointer { wordStart in
+                    for index in 0..<candidates.count {
+                        let start = starts[index]
+                        guard
+                            let score = Self.score(
+                                query.baseAddress!, needle.count, scalars.baseAddress! + start,
+                                wordStart.baseAddress! + start, starts[index + 1] - start, rows)
+                        else { continue }
+                        let key = Key(score: score, length: lengths[index], createdAt: created[index], index: index)
+                        guard bounded else {
+                            top.append(key)
+                            continue
+                        }
+                        if top.count == limit, let last = top.last, !precedes(key, last) { continue }
+                        var low = 0
+                        var high = top.count
+                        while low < high {
+                            let middle = (low + high) / 2
+                            if precedes(top[middle], key) { low = middle + 1 } else { high = middle }
+                        }
+                        top.insert(key, at: low)
+                        if top.count > limit { top.removeLast() }
                     }
                 }
-                if let score { scored.append((score, index)) }
             }
         }
-        scored.sort { lhs, rhs in
-            let left = entries[lhs.index]
-            let right = entries[rhs.index]
-            if needle.isEmpty {
-                if left.candidate.createdAt != right.candidate.createdAt {
-                    return left.candidate.createdAt > right.candidate.createdAt
-                }
-                return left.candidate.id < right.candidate.id
-            }
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            if left.length != right.length { return left.length < right.length }
-            if left.candidate.createdAt != right.candidate.createdAt {
-                return left.candidate.createdAt > right.candidate.createdAt
-            }
-            return left.candidate.id < right.candidate.id
-        }
-        return scored.prefix(limit).map { entries[$0.index].candidate }
+        if !bounded { top.sort(by: precedes) }
+        return top.map { candidates[$0.index] }
     }
 
     /// The score of `query` in `title`, or nil when it is not a subsequence.
     public static func score(_ query: String, in title: String) -> Int? {
         let matcher = TitleMatcher([TitleCandidate(id: "", title: title, createdAt: .distantPast)])
-        return matcher.rank(query).isEmpty ? nil : matcher.scoreOfFirst(query)
+        return matcher.scoreOfFirst(query)
     }
 
     private func scoreOfFirst(_ query: String) -> Int? {
-        guard let entry = entries.first else { return nil }
-        let rows = UnsafeMutableBufferPointer<Int>.allocate(capacity: max(2 * entry.scalars.count, 1))
+        let needle = Self.fold(query.trimmingCharacters(in: .whitespaces)) + [0]
+        let rows = UnsafeMutablePointer<Int>.allocate(capacity: 2 * longest + 1)
         defer { rows.deallocate() }
-        return Self.fold(query).withUnsafeBufferPointer { needle in
-            entry.scalars.withUnsafeBufferPointer { title in
-                entry.wordStart.withUnsafeBufferPointer { Self.score(needle, title, $0, rows) }
+        return needle.withUnsafeBufferPointer { needle in
+            scalars.withUnsafeBufferPointer { title in
+                wordStart.withUnsafeBufferPointer { wordStart in
+                    Self.score(
+                        needle.baseAddress!, needle.count - 1, title.baseAddress!, wordStart.baseAddress!, starts[1],
+                        rows)
+                }
             }
         }
     }
@@ -103,13 +147,12 @@ public struct TitleMatcher: Sendable {
 
     /// Dynamic programming over (query index, title index): the best score with query character i matched at
     /// title position j, keeping the best of the earlier positions as a running maximum. `rows` holds at least
-    /// twice the title's length.
+    /// twice the title's length. Raw pointers, `while` loops and no generic `max` keep a keystroke inside the budget
+    /// in unoptimized (Debug) builds as well, where buffer subscripts and range iterators are not inlined.
     private static func score(
-        _ query: UnsafeBufferPointer<UInt32>, _ title: UnsafeBufferPointer<UInt32>,
-        _ wordStart: UnsafeBufferPointer<Bool>, _ rows: UnsafeMutableBufferPointer<Int>
+        _ query: UnsafePointer<UInt32>, _ m: Int, _ title: UnsafePointer<UInt32>, _ wordStart: UnsafePointer<Bool>,
+        _ n: Int, _ rows: UnsafeMutablePointer<Int>
     ) -> Int? {
-        let m = query.count
-        let n = title.count
         if m == 0 { return 0 }
         guard m <= n else { return nil }
         // A cheap subsequence check first rejects most titles.
@@ -122,36 +165,48 @@ public struct TitleMatcher: Sendable {
         guard next == m else { return nil }
 
         let impossible = Int.min / 2
-        var previous = 0  // offset of the previous row in `rows`
-        var current = n
-        for i in 0..<m {
+        var previous = rows  // the previous row
+        var current = rows + n
+        var i = 0
+        while i < m {
             let wanted = query[i]
             var bestBefore = impossible  // best of the previous row at k < j - 1
-            for j in 0..<n {
-                if i > 0 && j >= 2 { bestBefore = max(bestBefore, rows[previous + j - 2]) }
-                guard title[j] == wanted else {
-                    rows[current + j] = impossible
-                    continue
-                }
-                let bonus = wordStart[j] ? 3 : 0
-                if i == 0 {
-                    rows[current + j] = bonus
+            j = 0
+            while j < n {
+                if i > 0 && j >= 2 && previous[j - 2] > bestBefore { bestBefore = previous[j - 2] }
+                if title[j] != wanted {
+                    current[j] = impossible
                 } else {
-                    let left = j >= 1 ? rows[previous + j - 1] : impossible
-                    let adjacent = left > impossible ? left + 2 : impossible
-                    let best = max(adjacent, bestBefore)
-                    rows[current + j] = best > impossible ? best + bonus : impossible
+                    let bonus = wordStart[j] ? 3 : 0
+                    if i == 0 {
+                        current[j] = bonus
+                    } else {
+                        let left = j >= 1 ? previous[j - 1] : impossible
+                        let adjacent = left > impossible ? left + 2 : impossible
+                        let best = adjacent > bestBefore ? adjacent : bestBefore
+                        current[j] = best > impossible ? best + bonus : impossible
+                    }
                 }
+                j += 1
             }
             swap(&previous, &current)
+            i += 1
         }
         var best = impossible
-        for j in 0..<n { best = max(best, rows[previous + j]) }
+        j = 0
+        while j < n {
+            if previous[j] > best { best = previous[j] }
+            j += 1
+        }
         guard best > impossible else { return nil }
         var isPrefix = true
-        for i in 0..<m where title[i] != query[i] {
-            isPrefix = false
-            break
+        i = 0
+        while i < m {
+            if title[i] != query[i] {
+                isPrefix = false
+                break
+            }
+            i += 1
         }
         return best + (isPrefix ? 5 : 0)
     }
