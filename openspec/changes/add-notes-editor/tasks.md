@@ -102,7 +102,7 @@ Sections 5 and 6 run before task 7.1 and therefore must not read or write librar
 
 ## 8. Tokens (D20)
 
-- [ ] 8.1 Add neutral color tokens `highlight`, `diffAdded` and `diffRemoved` (light, dark and High Contrast; OKLCH chroma at most 0.010; `ink` on each at least 7:1) to `Design/System/tokens.json` and regenerate. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-notes-editor && make design && /usr/bin/python3 -I Scripts/gen-design.py --check && grep -q 'highlight' Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift && grep -q 'diffAdded' website/src/styles/tokens.css && echo ok` prints `ok`.
+- [x] 8.1 Add neutral color tokens `highlight`, `diffAdded` and `diffRemoved` (light, dark and High Contrast; OKLCH chroma at most 0.010; `ink` on each at least 7:1) to `Design/System/tokens.json` and regenerate. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-notes-editor && make design && /usr/bin/python3 -I Scripts/gen-design.py --check && grep -q 'highlight' Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift && grep -q 'diffAdded' website/src/styles/tokens.css && echo ok` prints `ok`.
 
 ## 9. HaloUI editor core (D5, D8, D19, K1)
 
