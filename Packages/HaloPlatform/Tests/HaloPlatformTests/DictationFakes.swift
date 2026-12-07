@@ -476,9 +476,10 @@ final class DictationRig {
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
+        // Weak captures: a controller task can run after its test returned and freed the rig.
         let inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
+            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .full },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
         controller = DictationController(
@@ -491,18 +492,21 @@ final class DictationRig {
                 shortcuts: .fixed(chords: [.pauseDictation: Self.pauseChord]),
                 settings: settings,
                 capture: microphone,
-                microphoneAccess: { [unowned self] in microphoneAccess },
-                inputs: { [unowned self] in inputs },
+                microphoneAccess: { [weak self] in self?.microphoneAccess ?? .granted },
+                inputs: { [weak self] in
+                    self?.inputs ?? InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
+                },
                 transcriber: speech.transcriber,
                 cleaner: cleanup.cleaner,
                 cleanupSettings: cleanupSettings,
-                lowPower: { [unowned self] in lowPower },
+                lowPower: { [weak self] in self?.lowPower ?? false },
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [unowned self] in scope },
+                scope: { [weak self] in self?.scope ?? .full },
                 trusted: { _ in true },
-                frontmost: { [unowned self] in frontmost },
-                isActive: { [unowned self] in
+                frontmost: { [weak self] in self?.frontmost },
+                isActive: { [weak self] in
+                    guard let self else { return false }
                     handledEvents += 1
                     return active
                 },

@@ -101,7 +101,7 @@ import Testing
         let recording = Recording(client.beginRecording())
         let started = ContinuousClock.now
         await client.finishRecording(through: mach_absolute_time())
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(ContinuousClock.now - started < timingBudget(.seconds(1)))
         _ = await recording.all()
         #expect(recording.ended)
     }
