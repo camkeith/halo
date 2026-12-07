@@ -51,4 +51,42 @@ import Testing
         let plain = SpeechAudioFormat.data(from: samples)
         #expect(try Data(contentsOf: copy).range(of: plain) == nil)
     }
+
+    @Test func deletingADictationShredsItsJournalAudio() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let kept = UUID()
+        try await beginJournal(store, id: kept)
+        try await appendInChunks(store, id: kept, samples: sineSamples(20_000))
+        try await store.finishDictationJournal(id: kept, text: textFields("kept words"))
+        let gone = UUID()
+        try await beginJournal(store, id: gone)
+        try await appendInChunks(store, id: gone, samples: sineSamples(24_000))
+        try await store.finishDictationJournal(id: gone, text: textFields("marmalade sunrise"))
+        let goneID = LocalStore.key(gone)
+        let recordingID = try #require(try await store.dictation(id: goneID)?.recordingID)
+        let source = fixture.root.appending(path: "Audio/\(recordingID).haloaudio")
+        let copy = fixture.support.appending(path: "journal-copy.haloaudio")
+        try FileManager.default.copyItem(at: source, to: copy)
+
+        try await store.deleteDictation(id: goneID)
+        let counts = try await store.walTruncateCounts()
+        #expect(counts.walFrameCount == 0)
+        #expect(counts.checkpointedFrameCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        #expect(try await store.search(.dictation, query: "marmalade").isEmpty)
+        let audioKey = try #require(await fixture.keys.audioKey())
+        let wrappedKeys = try await store.withDatabase { db in
+            try Data.fetchAll(db, sql: "SELECT wrapped_file_key FROM recording")
+        }
+        #expect(wrappedKeys.count == 1)
+        for wrapped in wrappedKeys {
+            let key = try unwrapFileKey(wrapped, audioKey: audioKey)
+            #expect(throws: (any Error).self) {
+                try AudioFile.readSamples(from: copy, fileKey: key)
+            }
+        }
+    }
 }

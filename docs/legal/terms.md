@@ -1,7 +1,7 @@
 # Terms of Service
-Effective date: 2026-12-04
+Effective date: 2026-12-07
 
-These terms cover this build of Halo and this website. This build stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch.
+These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch.
 
 ## Agreement and scope
 
@@ -11,7 +11,7 @@ How Halo handles your data is described in the [Privacy Policy](privacy.md), whi
 
 ## What Halo is
 
-This build of Halo is a Mac app for system-wide dictation. It runs on your Mac. It stores dictation settings in UserDefaults and keeps the last transcript in memory. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
+This build of Halo is a Mac app for system-wide dictation. It runs on your Mac. It keeps your dictation history, your dictations and their audio, in an encrypted library on your Mac for as long as you choose, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory. There is no recovery-key screen and no Offline switch. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
 
 ## Eligibility
 
@@ -37,11 +37,11 @@ Halo also includes software components from other projects, each under its own l
 
 ## AI output can be wrong
 
-A transcript can be wrong or incomplete. Cleanup, summaries, citations and answers from Ask are not in this build. Check a transcript before you rely on it.
+A transcript can be wrong or incomplete, and cleanup can remove or change words you meant to keep. Halo keeps the words as you spoke them, so you can paste them instead. Summaries, citations and answers from Ask are not in this build. Check the text before you rely on it.
 
 ## Recording and consent
 
-This build uses the microphone for dictation and does not record the audio of a call. It does not keep the dictation audio. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
+This build uses the microphone for dictation and does not record the audio of a call. It keeps the audio of your dictations in the encrypted library for as long as your audio setting allows, so that you can replay or retry them. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
 
 ## Agent actions
 
@@ -58,7 +58,7 @@ You agree not to use Halo:
 
 ## Your content
 
-What you record, dictate and write in Halo stays yours. We claim no rights in it, and we do not receive it.
+What you record, dictate and write in Halo stays yours. We claim no rights in it, and we do not receive it. You can delete your dictations at any time, as described in [Keeping and deleting data](privacy.md#keeping-and-deleting-data) in the Privacy Policy.
 
 ## Updates and changes to the app
 
@@ -66,7 +66,7 @@ We may update Halo to fix problems, improve it, or add, change or remove feature
 
 ## No warranty
 
-To the extent the law allows, Halo and this website are provided "as is" and "as available", without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep copies of anything you cannot lose. This build writes a recovery file beside the encrypted library, and it has no recovery-key screen.
+To the extent the law allows, Halo and this website are provided "as is" and "as available", without warranties of any kind, express or implied, including warranties of merchantability, fitness for a particular purpose and non-infringement. We do not promise that Halo will be accurate, uninterrupted or free of errors, or that it will never lose data. Keep copies of anything you cannot lose. Halo is designed to recover a dictation that a crash cut off, but it cannot promise to. This build writes a recovery file beside the encrypted library, and it has no recovery-key screen.
 
 ## Limitation of liability
 

@@ -223,6 +223,17 @@
                     hallmark: TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: latency),
                     caption: nil))
         }
+        /// A result S1-mini cleaned (add-dictation-cleanup D15): the spoken correction applied, the words as spoken
+        /// under it, the hallmark naming both models and the time for transcription and cleanup.
+        static var tryCleaned: OnboardingInputs {
+            tryIt(
+                .result(
+                    text: "I need to send the report by Thursday.",
+                    hallmark: TryPhase.hallmark(
+                        engine: SpeechEngineID.ultra.displayName, cleanup: ModelRegistry.s1MiniQ4KM.displayName,
+                        seconds: 0.18),
+                    caption: nil, spoken: "um so I need to send the report by Wednesday actually Thursday"))
+        }
         static var tryFallbackEngine: OnboardingInputs {
             let engine = SpeechEngineID.appleSpeech.displayName
             return tryIt(
@@ -239,8 +250,12 @@
 
         /// The fixture end of speech to insertion time in seconds.
         static let anywhereLatency = 0.28
+        /// S1-mini cleaned the words, as it does once installed (add-dictation-cleanup D15), so the longest hallmark
+        /// is the one reviewed in the step and in the guide panel's narrow column.
         static var anywhereHallmark: String {
-            TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: anywhereLatency)
+            TryPhase.hallmark(
+                engine: SpeechEngineID.ultra.displayName, cleanup: ModelRegistry.s1MiniQ4KM.displayName,
+                seconds: anywhereLatency)
         }
 
         static func anywhere(
@@ -351,6 +366,14 @@
                 speech: SpeechServiceStatus(
                     engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [.en, .de]),
                 speechAnswered: true, checkedAt: checkedAt)
+        }
+
+        /// Everything ready except S1-mini, which is verified on disk but the speech service could not load
+        /// (add-dictation-cleanup D10): the state Settings' "AI cleanup could not start" row sends the user to.
+        static var diagnosticsCleanupFailed: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.speech?.cleanup = .failed(description: "load")
+            return inputs
         }
 
         /// Microphone denied, typing off, Fn off, the Globe key on its default, S1-mini failed and Ultra loading.

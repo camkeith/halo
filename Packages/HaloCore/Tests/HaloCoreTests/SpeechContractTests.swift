@@ -41,7 +41,16 @@ import Testing
         try Self.roundTrip(
             SpeechServiceStatus(
                 engines: [.ultra: .ready, .parakeetV2: .notInstalled, .appleSpeech: .failed(description: "y")],
-                appleLanguages: [.en, .ja]))
+                appleLanguages: [.en, .ja], cleanup: .failed(description: "z")))
+    }
+
+    @Test func historyKindRoundTripsAndAMissingKindIsDictation() throws {
+        let request = SpeechSessionRequest(
+            sessionID: UUID(), language: .en, kind: .history, preferredEngine: .parakeetV2)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()).kind == .history)
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000002","language":"de"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
     }
 
     @Test func jsonHelpersRoundTrip() throws {

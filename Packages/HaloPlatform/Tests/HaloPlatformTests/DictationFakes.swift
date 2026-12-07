@@ -125,8 +125,9 @@ final class FakeHotkeys: HotkeyRegistering {
     }
 }
 
-/// A capture whose recording yields `chunks` chunks of silence at once and stays open until it ends. It counts every
-/// method so a test can check that none ran.
+/// A capture whose recording yields `chunks` chunks at once and stays open until it ends. Every sample of the n-th
+/// chunk yielded (from 0) is `n`, so a test can check the order. It counts every method so a test can check that none
+/// ran.
 @MainActor
 final class FakeMicrophone: MicrophoneCapturing {
     var level = -30.0
@@ -143,6 +144,8 @@ final class FakeMicrophone: MicrophoneCapturing {
     private(set) var stops = 0
     private(set) var pauses = 0
     private(set) var recordings = 0
+    /// Chunks yielded so far.
+    private(set) var yielded = 0
     private(set) var running = false
     private var recording: AsyncStream<[Float]>.Continuation?
 
@@ -189,18 +192,42 @@ final class FakeMicrophone: MicrophoneCapturing {
         recording = nil
     }
 
+    /// The host time of each `finishRecording(through:)` call, in order.
+    private(set) var finishedThrough: [UInt64] = []
+    /// When set, `finishRecording(through:)` waits for `releaseFinish()` before it ends the stream.
+    var holdFinish = false
+    private var heldFinishes: [CheckedContinuation<Void, Never>] = []
+
+    /// Records the instant and ends the stream, at once unless `holdFinish` is set.
+    func finishRecording(through hostTime: UInt64) async {
+        finishedThrough.append(hostTime)
+        if holdFinish { await withCheckedContinuation { heldFinishes.append($0) } }
+        endRecording()
+    }
+
+    /// Lets every held finish end its stream.
+    func releaseFinish() {
+        holdFinish = false
+        for continuation in heldFinishes { continuation.resume() }
+        heldFinishes = []
+    }
+
     func emit(_ event: MicrophoneCaptureEvent) {
         running = false
         eventContinuation.yield(event)
     }
 
     private func yieldChunks() {
-        for _ in 0..<chunks { recording?.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
+        guard let recording else { return }
+        for _ in 0..<chunks {
+            recording.yield([Float](repeating: Float(yielded), count: MicrophoneCapture.chunkSize))
+            yielded += 1
+        }
     }
 }
 
 /// The speech service: records calls in order, answers `text(for:)` per session (in begin order, from 1), and can
-/// hold every `finish` until `releaseFinish()`.
+/// hold every `begin` until `releaseBegin(throwing:)` and every `finish` until `releaseFinish()`.
 final class FakeSpeech: Sendable {
     private struct State {
         var log: [String] = []
@@ -210,6 +237,8 @@ final class FakeSpeech: Sendable {
         var beginError: SpeechServiceError?
         var holdFinish = false
         var waiting: [CheckedContinuation<Void, Never>] = []
+        var holdBegin = false
+        var beginWaiting: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state = Mutex(State())
@@ -221,6 +250,19 @@ final class FakeSpeech: Sendable {
     func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
     func failBegin(_ error: SpeechServiceError?) { state.withLock { $0.beginError = error } }
     func holdFinish() { state.withLock { $0.holdFinish = true } }
+    func holdBegin() { state.withLock { $0.holdBegin = true } }
+    var beginsWaiting: Int { state.withLock { $0.beginWaiting.count } }
+
+    /// Lets every held `begin` continue; with `error`, they and later ones throw it.
+    func releaseBegin(throwing error: SpeechServiceError? = nil) {
+        let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.holdBegin = false
+            if let error { state.beginError = error }
+            defer { state.beginWaiting = [] }
+            return state.beginWaiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
 
     func releaseFinish() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -237,6 +279,14 @@ final class FakeSpeech: Sendable {
         DictationTranscriber(
             prewarm: { language, _ in self.record("prewarm \(language.rawValue)") },
             begin: { request in
+                await withCheckedContinuation { continuation in
+                    let held = self.state.withLock { state -> Bool in
+                        guard state.holdBegin else { return false }
+                        state.beginWaiting.append(continuation)
+                        return true
+                    }
+                    if !held { continuation.resume() }
+                }
                 try self.state.withLock { state in
                     if let error = state.beginError { throw error }
                     state.requests.append(request)
@@ -282,6 +332,8 @@ final class FakeTargetAX: AccessibilityClient {
         var held = false
         var waiting: [CheckedContinuation<Void, Never>] = []
         var targetReads = 0
+        var caretContext: CaretContext?
+        var caretReads = 0
     }
 
     let world: World
@@ -292,6 +344,10 @@ final class FakeTargetAX: AccessibilityClient {
     func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
     func hold() { state.withLock { $0.held = true } }
     var targetReads: Int { state.withLock { $0.targetReads } }
+    /// Caret context reads so far.
+    var caretReads: Int { state.withLock { $0.caretReads } }
+    /// What the next caret context reads answer; its element token is replaced by the token asked for.
+    func setCaretContext(_ context: CaretContext?) { state.withLock { $0.caretContext = context } }
 
     func release() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -320,6 +376,15 @@ final class FakeTargetAX: AccessibilityClient {
     }
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
+
+    func caretContext(token: ElementToken) async -> CaretContext? {
+        state.withLock { state in
+            state.caretReads += 1
+            return state.caretContext.map {
+                CaretContext(before: $0.before, after: $0.after, elementToken: String(token.rawValue))
+            }
+        }
+    }
 }
 
 /// A focused element: a native text area, a web text field, a password field or a button.
@@ -351,7 +416,12 @@ final class SignalLog {
     }
 
     var settled: [(id: UUID, outcome: DictationOutcome)] {
-        signals.compactMap { if case .settled(let id, let outcome, _, _) = $0 { (id, outcome) } else { nil } }
+        signals.compactMap { if case .settled(let id, let outcome, _, _, _) = $0 { (id, outcome) } else { nil } }
+    }
+
+    /// Each settled signal's cleanup model id.
+    var cleanupModels: [String?] {
+        signals.compactMap { if case .settled(_, _, _, _, let model) = $0 { .some(model) } else { nil } }
     }
 }
 
@@ -376,6 +446,10 @@ final class DictationRig {
 
     let suiteName = "io.github.camkeith.halo.tests.controller.\(UUID().uuidString)"
     let settings: DictationSettings
+    let cleanupSettings: CleanupSettings
+    /// Answers `modelNotReady` (like `DictationCleaner.passThrough`) until a test tells it otherwise.
+    let cleanup = FakeCleaner()
+    var lowPower = false
     let clock = ManualClock()
     let source = FakeKeySource()
     let hotkeys = FakeHotkeys()
@@ -395,8 +469,9 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1)) {
+    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
@@ -419,6 +494,9 @@ final class DictationRig {
                 microphoneAccess: { [unowned self] in microphoneAccess },
                 inputs: { [unowned self] in inputs },
                 transcriber: speech.transcriber,
+                cleaner: cleanup.cleaner,
+                cleanupSettings: cleanupSettings,
+                lowPower: { [unowned self] in lowPower },
                 inserter: inserter,
                 accessibility: ax,
                 scope: { [unowned self] in scope },
@@ -432,7 +510,7 @@ final class DictationRig {
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
                 timebase: timebase,
-                captureTail: .zero))
+                history: history))
     }
 
     isolated deinit {

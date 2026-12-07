@@ -4,7 +4,11 @@ import os
 /// The app's typed side of `HaloSpeechServiceXPC` (add-speech-service D2). Errors are `SpeechServiceError` from a
 /// reply, thrown as is, or `ServiceClientError` for the connection. Send `appendAudio` calls from one task, in order.
 public actor SpeechServiceClient {
+    /// Begins a latency interval and returns the closure that ends it; tests inject a recorder.
+    typealias LatencyInterval = @Sendable (StaticString) -> @Sendable () -> Void
+
     private let endpoint: NSXPCListenerEndpoint?
+    private let latencyInterval: LatencyInterval
     private var connection: NSXPCConnection?
 
     /// The speech service embedded in the running app.
@@ -14,7 +18,19 @@ public actor SpeechServiceClient {
 
     /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
     public init(endpoint: NSXPCListenerEndpoint?) {
+        self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
+    }
+
+    init(endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval) {
         self.endpoint = endpoint
+        self.latencyInterval = latencyInterval
+    }
+
+    /// The `latency` signposter's interval, the production `LatencyInterval`.
+    private static let signpostInterval: LatencyInterval = { name in
+        let signposter = HaloLog.signposter
+        let state = signposter.beginInterval(name, id: signposter.makeSignpostID())
+        return { signposter.endInterval(name, state) }
     }
 
     isolated deinit {
@@ -48,11 +64,12 @@ public actor SpeechServiceClient {
         proxy()?.appendAudio(sessionID: sessionID.uuidString, samples: SpeechAudioFormat.data(from: samples))
     }
 
-    /// Ends the session's audio and returns its transcript.
-    public func finishSession(sessionID: UUID) async throws -> Transcript {
-        let signposter = HaloLog.signposter
-        let interval = signposter.beginInterval("endOfSpeechToText", id: signposter.makeSignpostID())
-        defer { signposter.endInterval("endOfSpeechToText", interval) }
+    /// Ends the session's audio and returns its transcript. A `.history` pass (a retry or recovery) skips the
+    /// `endOfSpeechToText` signpost and logs `historyPass` instead, so it never mixes into dictation latency
+    /// (add-dictation-history D9).
+    public func finishSession(sessionID: UUID, kind: SpeechSessionKind = .dictation) async throws -> Transcript {
+        let endInterval = kind == .history ? nil : latencyInterval("endOfSpeechToText")
+        defer { endInterval?() }
         let clock = ContinuousClock()
         let start = clock.now
         let outcome: TranscriptionOutcome = try await request { service, reply in
@@ -61,6 +78,12 @@ public actor SpeechServiceClient {
         switch outcome {
         case .transcribed(let transcript):
             let ms = (clock.now - start) / .milliseconds(1)
+            if kind == .history {
+                HaloLog.speech.notice(
+                    "historyPass ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public)"
+                )
+                return transcript
+            }
             HaloLog.speech.notice(
                 "endOfSpeechToText ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public) mode=\(transcript.mode.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public)"
             )
@@ -68,6 +91,12 @@ public actor SpeechServiceClient {
         case .failed(let error):
             throw error
         }
+    }
+
+    /// Runs the service's cleanup model on rule-pre-passed text; a model failure is a reply, not a throw.
+    public func cleanup(_ request: CleanupModelRequest) async throws -> CleanupModelReply {
+        let data = try request.jsonData()
+        return try await self.request { service, reply in service.cleanup(data, withReply: reply) }
     }
 
     /// One way: drops an open session.

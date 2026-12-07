@@ -39,12 +39,22 @@ report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-va
     | sed 's|^|App/Halo.entitlements:|')"
 
 # 5. Only HaloML depends on ML packages: no other manifest names them, project.yml declares no
-#    remote package, and no Swift file outside Packages/HaloML imports them.
+#    remote package, and no Swift file outside Packages/HaloML imports them. The vendored llama.cpp
+#    (add-dictation-cleanup D6) is named only by HaloML's manifest and its own, and only HaloSpeechEngine
+#    and its tests import CLlama.
 ML_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(MLX[A-Za-z]*|FluidAudio)([.[:space:]]|$)'
+LLAMA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?CLlama([.[:space:]]|$)'
 report mlConfinement "$(
     grep -HniE 'mlx-swift|ml-explore|FluidAudio' Packages/*/Package.swift | grep -v '^Packages/HaloML/Package.swift:'
     awk '/^[^[:space:]#]/ { p = ($0 ~ /^packages:/) } p && /^[[:space:]]+(url|github):/ { print FILENAME ":" FNR ":" }' project.yml
     grep -rnE --include='*.swift' --exclude-dir=.build "$ML_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloML/'
+    find Packages -name Package.swift \
+        ! -path '*/.build/*' \
+        ! -path 'Packages/HaloML/Package.swift' \
+        ! -path 'Packages/HaloML/Vendor/LlamaCPU/Package.swift' \
+        -exec grep -HniE 'LlamaCPU|CLlama' {} +
+    grep -rnE --include='*.swift' --exclude-dir=.build "$LLAMA_IMPORTS" App Services AppTests Packages \
+        | grep -vE '^Packages/HaloML/(Sources/HaloSpeechEngine|Tests/HaloSpeechEngineTests)/'
 )"
 
 # 6. Only the app downloads models (add-model-store design.md D1, D10): no manifest but HaloModels names
@@ -122,6 +132,14 @@ report legalCopies "$(
             echo "${copy}:1:"
         fi
     done
+)"
+
+# 13. No installTap (add-capture-hub D3, D11): tap buffers are 100 to 400 ms, so only the legacy
+#     MicrophoneCapture.swift (the paired baseline) may call installTap or installAudioTap.
+report noInstallTap "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./Packages/HaloPlatform/Sources/HaloPlatform/MicrophoneCapture.swift -print0 \
+        | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
 exit $failed

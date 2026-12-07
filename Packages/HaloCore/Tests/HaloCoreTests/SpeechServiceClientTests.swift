@@ -58,6 +58,14 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     func cancelSession(sessionID: String) {
         record.withLock { $0.cancelled.append(sessionID) }
     }
+
+    /// Echoes the request's text upper-cased, so the test sees the request arrive and the reply decode.
+    func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let text = (try? CleanupModelRequest(jsonData: request))?.text.uppercased()
+        let answer = CleanupModelReply(
+            text: text, failure: text == nil ? .modelFailed : nil, modelMilliseconds: text == nil ? nil : 7)
+        reply((try? answer.jsonData()) ?? Data())
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SpeechServiceClientTests {
@@ -82,6 +90,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         #expect(try await client.finishSession(sessionID: session) == RecordingSpeechResponder.transcript)
         await client.cancelSession(sessionID: session)
         _ = try await client.prepare()
+        let control = CleanupControl(style: .standard, lists: false, email: false)
+        #expect(
+            try await client.cleanup(CleanupModelRequest(text: "send it", control: control, deadlineMilliseconds: 250))
+                == CleanupModelReply(text: "SEND IT", failure: nil, modelMilliseconds: 7))
 
         let record = responder.record.withLock { $0 }
         #expect(record.prewarms == ["de"])
@@ -105,6 +117,29 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         _ = try await client.finishSession(sessionID: session)
 
         #expect(responder.record.withLock { $0.chunkFirstSamples } == (0..<200).map(Float.init))
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func historyFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                { intervals.withLock { $0.append("\(name)") } }
+            })
+
+        let history = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: history, language: .en, kind: .history))
+        let transcript = try await client.finishSession(sessionID: history, kind: .history)
+        #expect(transcript == RecordingSpeechResponder.transcript)
+        #expect(intervals.withLock { $0 }.isEmpty)
+
+        let dictation = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en))
+        _ = try await client.finishSession(sessionID: dictation)
+        #expect(intervals.withLock { $0 } == ["endOfSpeechToText"])
         withExtendedLifetime(delegate) {}
     }
 

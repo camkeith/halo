@@ -124,7 +124,13 @@ public struct IslandNoticeView: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
         }
         .padding(HaloTokens.Spacing.md)
-        .frame(width: kind.need, height: BodyWidth.noticeHeight, alignment: .leading)
+        .frame(width: width, height: BodyWidth.noticeHeight, alignment: .leading)
+    }
+
+    /// The measured need, or the whole notice body when the title is longer than the one measured.
+    private var width: CGFloat {
+        guard let title, title.count > kind.title.count else { return kind.need }
+        return BodyWidth.noticeFloor
     }
 
     private var symbol: String {

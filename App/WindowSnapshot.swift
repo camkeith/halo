@@ -42,6 +42,7 @@
             ("onboarding-try-silence", { F.window(F.trySilence) }),
             ("onboarding-try-error", { F.window(F.tryError) }),
             ("onboarding-try-result", { F.window(F.tryResult) }),
+            ("onboarding-try-it-cleaned", { F.window(F.tryCleaned) }),
             ("onboarding-try-fallback-engine", { F.window(F.tryFallbackEngine) }),
             ("onboarding-ledger-not-downloaded", { F.window(F.ledger(F.notDownloaded)) }),
             ("onboarding-ledger-downloading", { F.window(F.ledger(F.downloading)) }),
@@ -72,16 +73,30 @@
             ("settings-guide-allowed", { F.guide(.typing, regime: .accessibility, allowed: true) }),
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
+            ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
             ("settings-general", { S.generalWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
             ("settings-dictation-lower", { S.window(S.dictationLower, startsAtBottom: true) }),
             ("settings-dictation-language-missing", { S.window(S.dictationLanguageMissing) }),
+            ("settings-dictation-cleanup", { S.cleanupWindow(S.cleanupDefaults) }),
+            ("settings-dictation-cleanup-off", { S.cleanupWindow(S.cleanupOff) }),
+            ("settings-dictation-cleanup-not-downloaded", { S.cleanupWindow(S.cleanupNotDownloaded) }),
+            ("settings-dictation-cleanup-downloading", { S.cleanupWindow(S.cleanupDownloading) }),
+            ("settings-dictation-cleanup-failed", { S.cleanupWindow(S.cleanupFailed) }),
+            ("settings-dictation-cleanup-language", { S.cleanupWindow(S.cleanupLanguage) }),
+            ("settings-dictation-cleanup-custom-list", { S.cleanupWindow(S.cleanupCustomList, list: true) }),
+            ("settings-dictation-cleanup-low-power", { S.cleanupWindow(S.cleanupLowPower) }),
+            // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
+            ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
+            ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
+            ("settings-privacy-history", { S.privacyHistoryWindow() }),
+            ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
             (
                 "legal-privacy",
@@ -96,6 +111,27 @@
             ("floating-bar-ready", { FloatingBarFixtures.window(.ready) }),
             ("floating-bar-paused", { FloatingBarFixtures.window(.paused) }),
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
+            ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
+            ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("dictations-empty", { D.window(.empty) }),
+            ("dictations-history-off", { D.window(.historyOff) }),
+            ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
+            ("dictations-locked", { D.window(.locked) }),
+            ("dictations-loading", { D.window(.loading) }),
+            ("dictations-list", { D.window(.list) }),
+            ("dictations-detail", { D.window(.detail) }),
+            ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
+            ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
+            ("dictations-playing", { D.window(.playing) }),
+            ("dictations-recovered", { D.window(.recovered) }),
+            ("dictations-untranscribed", { D.window(.untranscribed) }),
+            ("dictations-audio-expired", { D.window(.audioExpired) }),
+            ("dictations-audio-unreadable", { D.window(.audioUnreadable) }),
+            ("dictations-retrying", { D.window(.retrying) }),
+            ("dictations-retry-failed", { D.window(.retryFailed) }),
+            ("dictations-no-matches", { D.window(.noMatches) }),
+            ("dictations-search-failed", { D.window(.searchFailed) }),
+            ("main-window-home-dictations", { D.homeWindow() }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -104,6 +140,7 @@
 
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
+        private typealias D = DictationsFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -129,9 +166,10 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller.
+            // A stuck capture never hangs the caller. Each capture settles for 1.5 s, so the limit allows 3 s for each
+            // of the two appearances of every window.
             Task {
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: .seconds(60 + windows.count * 2 * 3))
                 fail("timeout")
             }
             return true

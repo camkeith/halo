@@ -69,15 +69,34 @@ import Testing
             #expect(text.contains("last transcript"))
             #expect(text.contains("in memory"))
             #expect(text.contains("encrypted library"))
-            #expect(text.contains("Dictation text is not written into that library."))
+            #expect(text.contains("keeps your dictations and their audio in an encrypted library on your Mac"))
+            #expect(text.contains("30 days unless you change it"))
+            #expect(text.contains("dictation history"))
             #expect(text.contains("no recovery-key screen"))
             #expect(text.contains("no Offline switch"))
+            #expect(!text.contains("not written into that library"))
+            #expect(!text.contains("does not keep the dictation audio"))
+            #expect(!text.contains("does not keep that audio"))
+            #expect(!text.contains("secure erase"))
             #expect(!text.contains("no encrypted library"))
             #expect(!text.contains("no recovery key"))
             #expect(!text.contains("switch blocks"))
             #expect(!text.contains("keep your recovery key"))
             #expect(!text.contains("only your recovery key"))
         }
+        // The privacy policy describes the journal, recovery that never types, the two windows and deletion
+        // (add-dictation-history D2, D4, D5; gap-local-data-protection 9.6).
+        #expect(privacy.contains("while you speak"))
+        #expect(privacy.contains("Halo never types recovered words into an app."))
+        #expect(privacy.contains("**Keep dictations** is 30 days"))
+        #expect(privacy.contains("**Keep dictation audio** is Same as dictations"))
+        #expect(privacy.contains("**Delete All Dictations**"))
+        #expect(privacy.contains("removes its words from the search index"))
+        #expect(privacy.contains("local snapshots of your disk for up to 24 hours"))
+        #expect(!privacy.contains("This build does not keep a dictation history."))
+        #expect(!privacy.contains("**Dictation history** would be kept"))
+        #expect(!privacy.contains("**Dictation audio** would be kept"))
+        #expect(terms.contains("[Keeping and deleting data](privacy.md#keeping-and-deleting-data)"))
     }
 
     @MainActor @Test func browserLineNamesTheArrow() {

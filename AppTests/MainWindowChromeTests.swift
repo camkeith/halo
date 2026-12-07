@@ -116,6 +116,110 @@ import Testing
     }
 }
 
+/// The Dictations section's three columns: the content column has its own toolbar section, so AppKit draws no hard
+/// scroll-edge pocket (a band with a hairline) across the list and the detail (add-dictation-history "Snapshot
+/// review").
+@Suite @MainActor struct DictationsChromeTests {
+    @Test func toolbarSplitsAtTheList() async throws {
+        let window = DictationsFixtures.window(.detail)
+        defer { window.close() }
+        window.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(500))
+
+        let items = window.toolbar?.items ?? []
+        let dividers = items.compactMap { ($0 as? NSTrackingSeparatorToolbarItem)?.dividerIndex }
+        #expect(dividers == [0, 1], "items: \(items.map(\.itemIdentifier.rawValue))")
+    }
+
+    /// SwiftUI rebuilds the toolbar when the section changes; the separator leaves with the list and comes back.
+    @Test func separatorFollowsSectionSwitches() async throws {
+        let navigation = MainWindowNavigation(section: .dictations)
+        let state = DictationsFixtures.state(.list)
+        let window = MainWindowController.makeWindow(
+            navigation: navigation,
+            dictations: DictationsColumns {
+                DictationListView(state: state, actions: DictationsActions())
+            } detail: {
+                DictationNoSelectionView()
+            })
+        defer { window.close() }
+        window.orderFront(nil)
+        func dividers() async throws -> [Int] {
+            try await Task.sleep(for: .milliseconds(500))
+            return (window.toolbar?.items ?? []).compactMap { ($0 as? NSTrackingSeparatorToolbarItem)?.dividerIndex }
+        }
+
+        #expect(try await dividers() == [0, 1])
+        navigation.section = .home
+        #expect(try await dividers() == [0])
+        navigation.section = .dictations
+        #expect(try await dividers() == [0, 1])
+        navigation.section = .notes
+        #expect(try await dividers() == [0])
+    }
+
+    @Test(
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        .timeLimit(.minutes(1)),
+        arguments: ["light", "dark"], ["detail", "no-matches"]
+    )
+    func toolbarRegionIsGround(appearance: String, sample: String) async throws {
+        let name: NSAppearance.Name = appearance == "dark" ? .darkAqua : .aqua
+        // With no row shown (no matches) the detail column is DictationNoSelectionView, which must also own a scroll
+        // view. The states with no list at all fill the section in the two-column form instead.
+        let window = DictationsFixtures.window(sample == "no-matches" ? .noMatches : .detail)
+        defer { window.close() }
+        window.appearance = NSAppearance(named: name)
+        window.center()
+        window.orderFront(nil)
+        try await Task.sleep(for: .seconds(1.5))
+        let image = try await WindowSnapshot.capture(window)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+
+        let scale = window.backingScaleFactor
+        let toolbarHeight = window.frame.height - window.contentLayoutRect.height
+        let content = try #require(window.contentView)
+        let sidebarMaxX = try #require(
+            sidebarScrollViews(in: window).map { $0.convert($0.bounds, to: nil).maxX }.max(),
+            "no sidebar scroll view found"
+        )
+        let split = try #require(
+            descendants(of: content).compactMap { $0 as? NSSplitView }.first { $0.arrangedSubviews.count == 3 },
+            "no three-column split view found"
+        )
+        let detailColumn = split.arrangedSubviews[2]
+        let detailMinX = detailColumn.convert(detailColumn.bounds, to: nil).minX
+        func px(_ points: CGFloat) -> Int { Int((points * scale).rounded(.down)) }
+
+        // Down each column from the top edge to just under the toolbar, and along the toolbar's bottom edge, where
+        // the hard pocket drew its hairline. The search field sits farther right, over the detail.
+        let gap: CGFloat = 8
+        var samples: [(check: String, x: Int, y: Int)] = []
+        for y in px(6)...px(toolbarHeight + 4) {
+            samples.append(("list column", px(sidebarMaxX + gap), y))
+            samples.append(("detail column", px(detailMinX + gap), y))
+        }
+        for y in px(toolbarHeight - 2)...px(toolbarHeight + 2) {
+            for x in px(sidebarMaxX + gap)...px(detailMinX - gap) { samples.append(("list edge", x, y)) }
+            for x in px(detailMinX + gap)...px(detailMinX + 120) { samples.append(("detail edge", x, y)) }
+        }
+        let colors = samples.map { rgba(bitmap, $0.x, $0.y) }
+        if colors.allSatisfy({ $0.a == 0 }) || colors.allSatisfy(isBlack) {
+            Issue.record("capture is blank; the GUI session must be awake and unlocked")
+            return
+        }
+
+        let token = HaloTokens.Color.ground.value(for: name)
+        let ground = RGBA(r: Int(token >> 16 & 0xff), g: Int(token >> 8 & 0xff), b: Int(token & 0xff), a: 255)
+        for (check, color) in zip(samples, colors) where !color.matches(ground, within: 6) {
+            Issue.record(
+                "\(check.check) (\(appearance), \(sample)) at \(check.x), \(check.y) px: \(color.hex), ground \(ground.hex)"
+            )
+            return
+        }
+    }
+}
+
 /// A pixel's 8-bit channels as the capture stores them. colorAt(x:y:) reports the image's sRGB values in a Generic
 /// RGB color, so the components are read as they are, never through usingColorSpace (design.md D7 "Colors").
 private struct RGBA {

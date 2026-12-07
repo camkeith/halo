@@ -364,6 +364,10 @@ import Testing
 
     @Test func tryItFormats() {
         #expect(TryPhase.hallmark(engine: "Parakeet Ultra", seconds: 0.05) == "on this Mac · Parakeet Ultra · 0.05 s")
+        #expect(
+            TryPhase.hallmark(engine: "Parakeet Ultra", cleanup: "S1-mini", seconds: 0.18)
+                == "on this Mac · Parakeet Ultra · S1-mini · 0.18 s")
+        #expect(TryPhase.spokenLine("um hello") == "You said: \u{201C}um hello\u{201D}")
         #expect(TryPhase.timerText(2.43) == "0:02.4")
         #expect(TryPhase.timerText(65) == "1:05.0")
         #expect(

@@ -1,13 +1,15 @@
 import AppKit
 import HaloCore
 import HaloPlatform
+import HaloUI
 
 /// The menu bar item (design.md D4, add-dictation D11). The button shows the template Halo image, and the image with
 /// the capture dot while a dictation listens. Until onboarding is complete "Finish Setting Up Halo…" takes Open
 /// Halo's place, because onboarding replaces the main window (D12); after it, "Halo Needs Attention" leads while a
 /// check needs the user and stands in for Diagnostics…, which it opens, so Open Halo stays
 /// (add-permissions-onboarding D11). The dictation items follow the lead: Start or Stop, Pause or Resume, the last
-/// outcome's notice, Paste and Copy Last Transcript with their recorded chords, and the engine line.
+/// outcome's notice, Paste and Copy Last Transcript with their recorded chords and their Option alternates that use the
+/// words as spoken (add-dictation-cleanup D9), and the engine line.
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Which items the menu shows, above the separator and Quit Halo.
     struct Layout: Equatable {
@@ -34,6 +36,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The latest speech service status; nil until it answers.
         var speech: SpeechServiceStatus?
         var language: DictationLanguage = .en
+        /// The newest recovered dictation while the recovered flag is set (add-dictation-history D4); nil hides
+        /// "Recovered Dictations".
+        var recoveredID: String?
+        /// Whether a dictation is kept in Dictations now (history on and the library open), which words the
+        /// no-field notice (add-dictation-history D13).
+        var keepsDictations = false
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
@@ -56,6 +64,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Paste and Copy Last Transcript are enabled.
         var hasTranscript = false
         var engineLine = "Speech model not ready"
+        /// The dictation "Recovered Dictations" selects; nil hides the item.
+        var recoveredID: String?
 
         static func make(_ dictation: Dictation, now: Date) -> Content {
             var content = Content()
@@ -74,9 +84,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
                 let outcome = dictation.lastOutcome
             {
-                content.notice = notice(outcome, keptCancel: dictation.transcript?.cancelled == true)
+                content.notice = notice(
+                    outcome, keptCancel: dictation.transcript?.cancelled == true, saved: dictation.keepsDictations)
             }
             content.hasTranscript = dictation.transcript != nil
+            content.recoveredID = dictation.recoveredID
             if let engine = dictation.speech?.engine(for: dictation.language) {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
@@ -84,11 +96,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         /// The notice for a failure, or for a cancel that kept its transcript (D14); nil for the rest.
-        static func notice(_ outcome: DictationOutcome, keptCancel: Bool) -> String? {
+        static func notice(_ outcome: DictationOutcome, keptCancel: Bool, saved: Bool = false) -> String? {
             switch outcome {
             case .inserted, .discarded: nil
             case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
-            case .failed(.copiedInstead(.noTextField, _)): "No text field. Copied instead."
+            case .failed(.copiedInstead(.noTextField, _)): FloatingBarNotice.noTextField(saved: saved).message
             case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
             case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
             case .failed(.notInserted(.pausedTooLong, _)):
@@ -110,6 +122,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var togglePause: () -> Void
         var pasteLast: () -> Void
         var copyLast: () -> Void
+        /// The Option alternates: the raw words, before cleanup (`LastTranscript.rawText`).
+        var pasteLastAsSpoken: () -> Void = {}
+        var copyLastAsSpoken: () -> Void = {}
         var recordMeeting: () -> Void = {}
         var chooseListening: () -> Void = {}
         var hideHalo: () -> Void = {}
@@ -121,12 +136,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     final class Menu: NSObject, NSMenuItemValidation {
         let menu = NSMenu()
         let leadItem = NSMenuItem(title: "", action: #selector(openLead), keyEquivalent: "")
+        let recoveredItem = NSMenuItem(
+            title: "Recovered Dictations", action: #selector(openRecoveredDictations), keyEquivalent: "")
         let dictationItem = NSMenuItem(title: "", action: #selector(startOrStop), keyEquivalent: "")
         let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
         /// Disabled text: no action.
         let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
+        let pasteSpokenItem = NSMenuItem(
+            title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
+        let copySpokenItem = NSMenuItem(
+            title: "Copy Last Transcript as Spoken", action: #selector(copyLastAsSpoken), keyEquivalent: "")
         let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(recordMeeting), keyEquivalent: "")
         let modeItem = NSMenuItem(
             title: "Choose how Halo listens", action: #selector(chooseListening), keyEquivalent: "")
@@ -146,15 +168,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
+        /// Opens the main window on Dictations with the given dictation selected.
+        var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
         private var content = Content()
 
         override init() {
             super.init()
             let dictationItems = [
-                dictationItem, pauseItem, noticeItem, pasteItem, copyItem, recordItem, modeItem, hideItem, insertItem,
-                cancelItem, engineItem,
+                dictationItem, pauseItem, noticeItem, pasteItem, pasteSpokenItem, copyItem, copySpokenItem, recordItem,
+                modeItem, hideItem, insertItem, cancelItem, engineItem,
             ]
+            for item in [pasteSpokenItem, copySpokenItem] {
+                item.isAlternate = true
+                item.keyEquivalentModifierMask = .option
+                item.setAccessibilityLabel(item.title)
+            }
             recordItem.setAccessibilityLabel(recordItem.title)
             modeItem.setAccessibilityLabel(modeItem.title)
             hideItem.setAccessibilityLabel(hideItem.title)
@@ -162,10 +191,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             cancelItem.setAccessibilityLabel(cancelItem.title)
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
-            for item in [leadItem] + dictationItems + [openItem, diagnosticsItem] where item.action != nil {
+            for item in [leadItem, recoveredItem] + dictationItems + [openItem, diagnosticsItem]
+            where item.action != nil {
                 item.target = self
             }
-            for item in [leadItem] + dictationItems { menu.addItem(item) }
+            for item in [leadItem, recoveredItem] + dictationItems { menu.addItem(item) }
             menu.addItem(.separator())
             for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
@@ -179,6 +209,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             self.content = content
             leadItem.title = layout.lead ?? ""
             leadItem.isHidden = layout.lead == nil
+            recoveredItem.isHidden = content.recoveredID == nil
             openItem.isHidden = !layout.showsOpenHalo
             diagnosticsItem.isHidden = !layout.showsDiagnostics
             let dictation = actions != nil
@@ -188,8 +219,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
             noticeItem.title = content.notice ?? ""
             noticeItem.isHidden = !dictation || content.notice == nil
-            pasteItem.isHidden = !dictation
-            copyItem.isHidden = !dictation
+            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem] { item.isHidden = !dictation }
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
@@ -197,13 +227,24 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            for (alternate, primary) in [(pasteSpokenItem, pasteItem), (copySpokenItem, copyItem)] {
+                alternate.keyEquivalent = primary.keyEquivalent
+                alternate.keyEquivalentModifierMask = Self.alternateMask(primary.keyEquivalentModifierMask)
+            }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
         }
 
+        /// An alternate shares its primary's key and adds Option, so AppKit pairs them. AppKit folds the pair only
+        /// when the masks differ, so a chord that already holds Option adds the first modifier it lacks instead.
+        static func alternateMask(_ primary: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+            let extra = [NSEvent.ModifierFlags.option, .shift, .control, .command].first { !primary.contains($0) }
+            return primary.union(extra ?? .option)
+        }
+
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             switch menuItem {
-            case pasteItem, copyItem: content.hasTranscript && actions != nil
+            case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem: actions != nil
             default: true
             }
@@ -217,12 +258,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { actions?.copyLast() }
+        @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
+        @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
         @objc private func recordMeeting() { actions?.recordMeeting() }
         @objc private func chooseListening() { actions?.chooseListening() }
         @objc private func hideHalo() { actions?.hideHalo() }
         @objc private func insertNow() { actions?.insertNow() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func openMain() { openWindow() }
+        @objc private func openRecoveredDictations() {
+            if let id = content.recoveredID { openRecovered(id) }
+        }
         @objc private func showDiagnostics() { openDiagnostics() }
     }
 

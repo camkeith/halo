@@ -15,7 +15,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
         var settings: DictationSettings
+        var cleanup: CleanupSettings
         var alwaysOn: AlwaysOnSettings
+        /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
+        var history: HistorySettingsModel
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -36,6 +39,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
         var downloadModels: @MainActor () -> Void
+        /// Starts the download of one model, or its re-download through staging after a failed check.
+        var downloadModel: @MainActor (ModelSpec.ID) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
         var resetOnboarding: @MainActor () -> Void
@@ -43,6 +48,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var copyReport: @MainActor () -> Void
         var openLegal: @MainActor (String) -> Void
         var openBrowser: @MainActor (URL) -> Void
+        /// Finds the "Keep my wording in" apps.
+        var apps: AppLookup
+        var lowPower: LowPowerState
     }
 
     struct Tab {
@@ -195,8 +203,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
     }
 
-    private var dictationActions: DictationSettingsActions {
+    var dictationActions: DictationSettingsActions {
         let settings = sources.settings
+        let cleanup = sources.cleanup
         return DictationSettingsActions(
             setKey: { key in settings.key = DictationKey(rawValue: key.rawValue) ?? .fn },
             setKeyBehavior: { behavior in
@@ -213,7 +222,32 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             downloadModels: { [weak self] in self?.sources.downloadModels() },
             setShowHaloIn: { settings.showHaloIn = $0.rawValue },
             setShowLatency: { settings.showLatency = $0 },
-            setShowLastDictation: { settings.showLastDictation = $0 })
+            setShowLastDictation: { settings.showLastDictation = $0 },
+            setCleanupEnabled: { cleanup.enabled = $0 },
+            setCleanupStyle: { style in cleanup.style = CleanupStyle(rawValue: style.rawValue) ?? .standard },
+            setCleanupLists: { cleanup.lists = $0 },
+            setCleanupMatchContext: { cleanup.matchContext = $0 },
+            addRulesOnlyApp: { [weak self] in self?.chooseRulesOnlyApp() },
+            removeRulesOnlyApp: { cleanup.remove($0) },
+            restoreRulesOnlyDefaults: { cleanup.restoreDefaultRulesOnly() },
+            downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) })
+    }
+
+    /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window. The
+    /// chosen bundle's id joins the rules-only list.
+    private func chooseRulesOnlyApp() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.directoryURL = URL(filePath: "/Applications")
+        panel.prompt = "Add"
+        let cleanup = sources.cleanup
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
+            MainActor.assumeIsolated { cleanup.add(id) }
+        }
     }
 
     private func choose(microphone uid: String?) {
@@ -246,7 +280,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if environment != live.environment { live.environment = environment }
     }
 
-    /// Asks the speech service now, then once a second while Parakeet Ultra loads.
+    /// Asks the speech service now, then once a second while Parakeet Ultra or S1-mini loads.
     private func refreshSpeech() {
         guard speechTask == nil else { return }
         speechTask = Task { [weak self] in
@@ -255,7 +289,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 let status = await fetch()
                 guard let self, !Task.isCancelled else { return }
                 if let status { live.speech = status }
-                guard status?.engines[.ultra] == .loading else { break }
+                guard status?.engines[.ultra] == .loading || status?.cleanup == .loading else { break }
                 try? await Task.sleep(for: .seconds(1))
             }
             self?.speechTask = nil
@@ -266,6 +300,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func observeDownloads() {
         withObservationTracking {
             _ = sources.ultraDownloading()
+            _ = sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id]
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -380,8 +415,12 @@ private struct DictationHost: View {
             listener: sources.listener(), backgroundDelivery: sources.backgroundDelivery(),
             inactiveSeconds: sources.inactiveSeconds(), speech: live.speech,
             ultraDownloading: sources.ultraDownloading(),
-            level: live.level)
-        DictationSettingsView(state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder)
+            level: live.level, cleanup: sources.cleanup, apps: sources.apps,
+            cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
+            lowPower: sources.lowPower.isOn)
+        DictationSettingsView(
+            state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
+            appIcon: SettingsInputs.appIcon)
     }
 }
 
@@ -443,8 +482,9 @@ private struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
+        let history = sources.history
         PrivacySettingsView(
-            state: PrivacyPaneBuilder.state(sources.report()),
+            state: PrivacyPaneBuilder.state(sources.report(), history: history.state),
             actions: PrivacySettingsActions(
                 openPermission: { id in
                     switch id {
@@ -461,7 +501,18 @@ private struct PrivacyHost: View {
                         for spec in ModelRegistry.all { await coordinator?.remove(spec.id) }
                     }
                 },
-                resetSettings: { sources.resetSettings() }))
+                resetSettings: { sources.resetSettings() },
+                setKeep: { id in
+                    guard let keep = DictationKeep(rawValue: id) else { return }
+                    Task { await history.setKeep(keep) }
+                },
+                setAudio: { id in
+                    guard let audio = DictationAudioKeep(rawValue: id) else { return }
+                    Task { await history.setAudio(audio) }
+                },
+                confirmHistoryChange: { history.confirm() },
+                cancelHistoryChange: { history.cancel() },
+                deleteAllDictations: { Task { await history.deleteAll() } }))
     }
 }
 
@@ -469,11 +520,14 @@ private struct AdvancedHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
+        let history = sources.history
         AdvancedSettingsView(
+            state: AdvancedSettingsViewState(showFineness: history.showFineness),
             actions: AdvancedSettingsActions(
                 showDiagnostics: { sources.showDiagnostics() },
                 copyReport: { sources.copyReport() },
-                resetSettings: { sources.resetSettings() }))
+                resetSettings: { sources.resetSettings() },
+                setShowFineness: { history.setShowFineness($0) }))
     }
 }
 
