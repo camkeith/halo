@@ -17,6 +17,8 @@ public enum StoreError: Error, Equatable, Sendable {
     case tagExists
     /// A note not in Trash already has this title under `TitleKey`.
     case titleTaken
+    /// A note moved past the version a multi-note write expected; nothing was written.
+    case conflict
 
     var reason: String {
         switch self {
@@ -36,6 +38,7 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidTag: "invalidTag"
         case .tagExists: "tagExists"
         case .titleTaken: "titleTaken"
+        case .conflict: "conflict"
         }
     }
 }

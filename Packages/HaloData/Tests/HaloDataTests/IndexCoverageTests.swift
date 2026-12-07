@@ -19,6 +19,7 @@ import Testing
         case undoChangeSet
         case undoTurn
         case restoreNote
+        case commitNotes
     }
 
     @Test(arguments: BodyWrite.allCases)
@@ -56,6 +57,14 @@ import Testing
                     at: try storeInstant("2026-12-01T08:45:00Z"))
                 try await clearIndexed(store, note)
                 _ = try await store.undoTurn(id: "turn-1", at: later)
+            case .commitNotes:
+                note = try await existing(store)
+                try await clearIndexed(store, note)
+                let edit = NoteEdit(
+                    id: note, expectedVersionID: try await store.noteVersionID(id: note), title: "N",
+                    body: "two [[Target]]")
+                try await store.commitNotes(
+                    [edit], messageKey: "linked-mention", refs: .note(id: note), author: .owner, at: later)
             case .restoreNote:
                 note = try await existing(store)
                 try await store.trashNote(id: note, at: try storeInstant("2026-12-01T08:45:00Z"))

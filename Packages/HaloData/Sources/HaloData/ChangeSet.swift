@@ -104,6 +104,70 @@ enum ChangeJournal {
         createdAt: String,
         indexedAt: String? = nil
     ) throws -> String {
+        let fields = try applyEdit(
+            db, noteID: noteID, title: title, body: body, author: author, runs: runs, createdAt: createdAt,
+            indexedAt: indexedAt)
+        guard !fields.isEmpty else { throw StoreError.invalidJournal }
+        return try insertSet(
+            db,
+            refs: noteRefs(noteID),
+            author: author,
+            turnID: turnID,
+            messageKey: "edited-note",
+            createdAt: createdAt,
+            fields: fields
+        )
+    }
+
+    /// Several notes' titles and bodies as one change set and one Undo (add-notes-editor D15). Every note must
+    /// still be at its expected version, or `StoreError.conflict` is thrown before anything is written. Returns the
+    /// fields to record; the caller indexes the bodies and records the set with `record`.
+    static func applyEdits(
+        _ db: Database, _ edits: [NoteEdit], author: ChangeAuthor, createdAt: String, indexedAt: String?
+    ) throws -> [Field] {
+        guard !edits.isEmpty, Set(edits.map(\.id)).count == edits.count else { throw StoreError.invalidJournal }
+        for edit in edits {
+            guard
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT current_version_id FROM note WHERE id = ?", arguments: [edit.id])
+            else { throw StoreError.invalidJournal }
+            let current: String? = row["current_version_id"]
+            guard current == edit.expectedVersionID else { throw StoreError.conflict }
+        }
+        var fields: [Field] = []
+        for edit in edits {
+            fields += try applyEdit(
+                db, noteID: edit.id, title: edit.title, body: edit.body, author: author, runs: edit.runs,
+                createdAt: createdAt, indexedAt: indexedAt)
+        }
+        guard !fields.isEmpty else { throw StoreError.invalidJournal }
+        return fields
+    }
+
+    /// Records one change set over `fields` with the message `subject` names.
+    static func record(
+        _ db: Database, subject: ChangeSubject, author: ChangeAuthor, turnID: String?, messageKey: String,
+        createdAt: String, fields: [Field]
+    ) throws -> String {
+        let refs: String
+        switch subject {
+        case .note(let id):
+            refs = noteRefs(id)
+        case .tag(let path, let count):
+            let id = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [Tags.key(path)])
+            refs = try objectRefs(id.map { [ObjectRef(kind: "tag", id: $0)] } ?? [], count: count)
+        }
+        return try insertSet(
+            db, refs: refs, author: author, turnID: turnID, messageKey: messageKey, createdAt: createdAt,
+            fields: fields)
+    }
+
+    /// Writes one note's title and body, with a new version when the body or its taint changed, and returns the
+    /// fields to record: none when nothing changed. `indexedAt` is stored with the row update.
+    private static func applyEdit(
+        _ db: Database, noteID: String, title: String?, body: String, author: ChangeAuthor, runs: [TaintRun]?,
+        createdAt: String, indexedAt: String?
+    ) throws -> [Field] {
         guard
             let row = try Row.fetchOne(
                 db,
@@ -129,7 +193,7 @@ enum ChangeJournal {
             author: author
         )
         let taintChanged = nextRuns != previousRuns
-        guard titleChanged || bodyChanged || taintChanged else { throw StoreError.invalidJournal }
+        guard titleChanged || bodyChanged || taintChanged else { return [] }
 
         var fields: [Field] = []
         if bodyChanged || taintChanged {
@@ -165,15 +229,7 @@ enum ChangeJournal {
                 arguments: [title, NoteTitles.key(title), body, indexedAt, noteID]
             )
         }
-        return try insertSet(
-            db,
-            refs: noteRefs(noteID),
-            author: author,
-            turnID: turnID,
-            messageKey: "edited-note",
-            createdAt: createdAt,
-            fields: fields
-        )
+        return fields
     }
 
     /// Owner clear of one span, including characters the text diff did not change. An agent writes nothing.
@@ -1125,12 +1181,32 @@ extension UndoResult {
 
 enum ChangeMessage {
     static func text(key: String, noteExists: Bool, title: String?) throws -> String {
-        let fallback = try fallback(key)
-        if noteExists, let title, !title.isEmpty {
-            return "\(fallback) \"\(title)\""
+        let live = noteExists ? title.flatMap { $0.isEmpty ? nil : $0 } : nil
+        if key == "renamed-note" {
+            return live.map { "Renamed a note to \($0)" } ?? "Renamed a note"
         }
-        return fallback
+        if let sentence = titled[key] {
+            return live.map { "\(sentence.prefix) \"\($0)\"" } ?? sentence.alone
+        }
+        let fallback = try fallback(key)
+        return live.map { "\(fallback) \"\($0)\"" } ?? fallback
     }
+
+    /// The notes editor's keys (add-notes-editor D7, D14, D16, D17): the words before the live title, and the
+    /// sentence once the note is gone.
+    private static let titled: [String: (prefix: String, alone: String)] = [
+        "inserted-template": ("Inserted a template into", "Inserted a template"),
+        "added-block-id": ("Added a block link to", "Added a block link"),
+        "linked-mention": ("Linked a mention in", "Linked a mention"),
+        "dictated-to-today": ("Dictated into", "Dictated into a note"),
+        "restored-version": ("Restored an earlier version of", "Restored an earlier version"),
+        "named-version": ("Named a version of", "Named a version"),
+        "moved-tags-to-text": ("Moved tags into the text of", "Moved tags into a note's text"),
+    ]
+
+    /// Keys `commitNotes` accepts with a note subject, and with a tag subject (library-views' tag sentences).
+    static let noteSubjectKeys: Set<String> = Set(titled.keys).union(["renamed-note"])
+    static let tagSubjectKeys: Set<String> = ["tagged-notes", "untagged-notes", "renamed-tag", "deleted-tag"]
 
     /// Organization sentences. `name` is the live folder name or tag path, and nil once that object is gone.
     static func text(key: String, count: Int, name: String?) throws -> String {
