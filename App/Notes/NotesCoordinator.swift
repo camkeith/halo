@@ -1,0 +1,542 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloNotes
+import HaloUI
+
+/// The one path for every note write the App makes (add-notes-editor D15): saves go through each note's
+/// `NoteSession`; everything else (rename, Today, templates, block ids, mentions, tags, restore, names, Mark as My
+/// Own Writing, properties) comes here. Before a write that touches an open note it saves the note's pending text,
+/// holds its editor read-only, writes, reloads the editor by the smallest edit and lets it take input again; a write
+/// that lost a race with another one (`StoreError.conflict`) runs once more. Each write registers one Undo whose
+/// handler reverts its change set through the journal, so later typing survives, and whose Redo applies it again.
+@MainActor final class NotesCoordinator {
+    let store: LocalStore
+    let settings: NotesSettings
+    let gate: NotesWorkGate
+    var days: DailyNoteCalendar
+    var now: @MainActor () -> Date
+    /// Where a write's Undo goes: the window that made it.
+    var undoManager: @MainActor () -> UndoManager? = { nil }
+    /// A note's text, title or links changed in the store (the library list, the inspector).
+    var notesChanged: @MainActor () -> Void = {}
+
+    private let clock: any Clock<Duration>
+    private var sessions: [String: NoteSession] = [:]
+
+    init(
+        store: LocalStore, settings: NotesSettings, gate: NotesWorkGate, days: DailyNoteCalendar = .current,
+        clock: any Clock<Duration> = ContinuousClock(), now: @escaping @MainActor () -> Date = Date.init
+    ) {
+        self.store = store
+        self.settings = settings
+        self.gate = gate
+        self.days = days
+        self.clock = clock
+        self.now = now
+    }
+
+    // MARK: Sessions
+
+    /// Opens a note in `view`: loads it and follows its edits until `close`.
+    func open(noteID: String, in view: HaloTextView) async throws -> NoteSession {
+        if let existing = sessions[noteID], existing.view === view { return existing }
+        let session = NoteSession(noteID: noteID, view: view, store: store, clock: clock, gate: gate, now: now)
+        try await session.load()
+        sessions[noteID] = session
+        return session
+    }
+
+    func session(noteID: String) -> NoteSession? { sessions[noteID] }
+
+    func session(for view: HaloTextView) -> NoteSession? {
+        sessions.values.first { $0.view === view }
+    }
+
+    /// The view leaves the note: its text is saved, and a note left as an empty "Untitled" is deleted (D7).
+    func close(_ session: NoteSession) async {
+        await session.close()
+        if sessions[session.noteID] === session { sessions[session.noteID] = nil }
+        await discardIfEmptyUntitled(session.noteID)
+    }
+
+    /// Saves every open note; `applicationShouldTerminate` waits for it.
+    func flushAll() async {
+        for session in Array(sessions.values) { await session.flush() }
+    }
+
+    // MARK: Creation (D7, D16)
+
+    /// "Untitled", then "Untitled 2" and so on, in `folderID`.
+    func newNote(folderID: String?) async throws -> String {
+        let title = try await store.nextUntitledTitle()
+        let id = try await store.createNote(title: title, folderID: folderID, at: now())
+        notesChanged()
+        return id
+    }
+
+    /// The note a link names: the note that holds the title, the daily note when the title is a date in the daily
+    /// format, otherwise a new note with that title (D9, D16). A note created here is one Undo.
+    func noteForLink(_ target: String) async throws -> String {
+        let title = target.trimmingCharacters(in: .whitespaces)
+        if let id = try await store.noteID(forTitleKey: TitleKey.make(title)) { return id }
+        return try await createFromLink(title).value
+    }
+
+    /// Creates the note a link names (following it, Create, a create row). A title in the daily format creates that
+    /// date's daily note, or resolves to it. The Undo is registered at once, before the note exists, so a link
+    /// inserted in the same event and the new note are one Undo step: Undo deletes a note left as created and moves
+    /// one edited since to Trash; Redo brings it back.
+    @discardableResult
+    func createFromLink(_ title: String) -> Task<String, any Error> {
+        let title = title.trimmingCharacters(in: .whitespaces)
+        if let day = days.date(fromTitle: title, format: settings.effectiveDailyTitleFormat) {
+            return Task { try await self.dailyNote(for: day) }
+        }
+        let creation = Task { () throws -> Created in
+            let id = try await self.store.createNote(title: title, at: self.now())
+            let version = try await self.store.noteVersionID(id: id)
+            self.notesChanged()
+            return Created(id: id, version: version)
+        }
+        registerCreationUndo(title: title, creation: creation)
+        return Task { try await creation.value.id }
+    }
+
+    /// A note made from a link, and its version right after creation.
+    private struct Created: Sendable {
+        var id: String
+        var version: String?
+    }
+
+    /// Today's daily note, created from the daily template when it does not exist (⌘T, D16).
+    func openToday() async throws -> String {
+        try await dailyNote(for: now())
+    }
+
+    /// The daily note for the local date of `day`, created when missing: titled in the daily format (with " 2" when
+    /// a note that is not a daily note holds that title), from the daily template.
+    func dailyNote(for day: Date) async throws -> String {
+        let key = days.dateKey(day)
+        if let id = try await store.dailyNoteID(for: key) { return id }
+        let format = settings.effectiveDailyTitleFormat
+        let base = days.title(day, format: format)
+        var (body, runs) = ("", [TaintRun]?.none)
+        if let template = settings.dailyTemplateID,
+            let record = try await store.noteRecord(id: template), record.isTemplate, !record.isTrashed
+        {
+            let expansion = TemplateExpander.expand(
+                record.body, title: base, date: day, calendar: days.calendar, locale: days.locale)
+            body = expansion.text
+            runs = try await store.noteTaintRuns(id: template).compactMap { run in
+                expansion.run(start: run.start, end: run.end).map {
+                    TaintRun(start: $0.start, end: $0.end, label: run.label)
+                }
+            }
+        }
+        var number = 1
+        while true {
+            let title = number == 1 ? base : "\(base) \(number)"
+            do {
+                let id = try await store.createNote(title: title, body: body, runs: runs, dailyDate: key, at: now())
+                notesChanged()
+                return id
+            } catch StoreError.titleTaken {
+                number += 1
+            } catch StoreError.dailyNoteExists {
+                if let id = try await store.dailyNoteID(for: key) { return id }
+                throw StoreError.dailyNoteExists
+            }
+        }
+    }
+
+    /// Deletes a note that still has its default "Untitled" title, an empty body and no version but its creation, so
+    /// it never shows in Notes, Home, Trash or History (D7).
+    func discardIfEmptyUntitled(_ noteID: String) async {
+        guard sessions[noteID] == nil,
+            let record = try? await store.noteRecord(id: noteID), !record.isTrashed, record.body.isEmpty,
+            Self.isDefaultTitle(record.title), (try? await store.noteVersions(id: noteID).count) ?? 2 <= 1
+        else { return }
+        do {
+            try await store.deleteNoteNow(id: noteID)
+            notesChanged()
+        } catch {
+            HaloLog.notes.notice("notes discard failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        }
+    }
+
+    static func isDefaultTitle(_ title: String?) -> Bool {
+        guard let title else { return true }
+        return title.range(of: #"^Untitled( [0-9]+)?$"#, options: .regularExpression) != nil
+    }
+
+    // MARK: Writes (D9, D10, D13, D14, D16, D17)
+
+    /// Renames the note and rewrites every link to it in other notes and its own, keeping anchors and display text,
+    /// as one change set and one Undo (D9).
+    func rename(noteID: String, to newTitle: String) async throws {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let record = try await store.noteRecord(id: noteID) else { return }
+        let old = record.title ?? ""
+        guard old != title else { return }
+        let referrers = Array(Set(try await store.backlinks(noteID: noteID).map(\.sourceNoteID)).subtracting([noteID]))
+            .sorted()
+        try await write("Rename", touching: [noteID] + referrers) { store, now in
+            var edits: [NoteEdit] = []
+            for id in [noteID] + referrers {
+                guard let note = try await store.noteRecord(id: id) else { continue }
+                let rewritten =
+                    old.isEmpty ? note.body : LinkRewriter.renaming(from: old, to: title, in: note.body).text
+                guard id == noteID || rewritten != note.body else { continue }
+                edits.append(
+                    NoteEdit(
+                        id: id, expectedVersionID: note.versionID, title: id == noteID ? title : note.title,
+                        body: rewritten))
+            }
+            return try await store.commitNotes(
+                edits, messageKey: "renamed-note", refs: .note(id: noteID), author: .owner, at: now)
+        }
+        HaloLog.notes.notice("notes rename referrers=\(referrers.count, privacy: .public)")
+    }
+
+    /// Appends `- HH:mm text` to today's note, creating it when needed (D17). Returns the note.
+    @discardableResult
+    func appendToToday(text: String, at time: Date) async throws -> String {
+        let id = try await dailyNote(for: time)
+        let clock = days.title(time, format: "HH:mm")
+        try await write("Add to Today", touching: [id]) { store, now in
+            guard let note = try await store.noteRecord(id: id) else { throw StoreError.invalidJournal }
+            let change = TodayAppend.appending(TodayAppend.line(text: text, time: clock), to: note.body)
+            return try await store.commitNotes(
+                [NoteEdit(id: id, expectedVersionID: note.versionID, title: note.title, body: change.text)],
+                messageKey: "dictated-to-today", refs: .note(id: id), author: .owner, at: now)
+        }
+        return id
+    }
+
+    /// Inserts a template's expansion at `offset` in the note, with the template's taint runs (D16).
+    func insertTemplate(_ templateID: String, into noteID: String, at offset: Int) async throws {
+        guard let template = try await store.noteRecord(id: templateID) else { return }
+        let templateRuns = try await store.noteTaintRuns(id: templateID)
+        let days = self.days
+        try await write("Insert Template", touching: [noteID]) { store, now in
+            guard let note = try await store.noteRecord(id: noteID) else { throw StoreError.invalidJournal }
+            let expansion = TemplateExpander.expand(
+                template.body, title: note.title ?? "", date: now, calendar: days.calendar, locale: days.locale)
+            let text = note.body as NSString
+            let at = min(max(0, offset), text.length)
+            let length = (expansion.text as NSString).length
+            let body = text.replacingCharacters(in: NSRange(location: at, length: 0), with: expansion.text)
+            var runs: [TaintRun] = try await store.noteTaintRuns(id: noteID).flatMap { run -> [TaintRun] in
+                if run.end <= at { return [run] }
+                if run.start >= at {
+                    return [TaintRun(start: run.start + length, end: run.end + length, label: run.label)]
+                }
+                return [
+                    TaintRun(start: run.start, end: at, label: run.label),
+                    TaintRun(start: at + length, end: run.end + length, label: run.label),
+                ]
+            }
+            runs += templateRuns.compactMap { run in
+                expansion.run(start: run.start, end: run.end).map {
+                    TaintRun(start: $0.start + at, end: $0.end + at, label: run.label)
+                }
+            }
+            runs.sort { $0.start < $1.start }
+            return try await store.commitNotes(
+                [NoteEdit(id: noteID, expectedVersionID: note.versionID, title: note.title, body: body, runs: runs)],
+                messageKey: "inserted-template", refs: .note(id: noteID), author: .owner, at: now)
+        }
+    }
+
+    /// The id of the block at `blockRange` in the note, adding ` ^id` when it has none (D9). Nil when that block
+    /// cannot carry an id.
+    func ensureBlockID(noteID: String, blockRange: NSRange) async throws -> String? {
+        guard let note = try await store.noteRecord(id: noteID),
+            let result = BlockIDs.ensure(in: note.body, blockRange: blockRange)
+        else { return nil }
+        guard result.change != nil else { return result.id }
+        var id: String?
+        try await write("Add Block Link", touching: [noteID]) { store, now in
+            guard let note = try await store.noteRecord(id: noteID),
+                let fresh = BlockIDs.ensure(in: note.body, blockRange: blockRange)
+            else { throw StoreError.invalidJournal }
+            id = fresh.id
+            guard let change = fresh.change else { return nil }
+            return try await store.commitNotes(
+                [NoteEdit(id: noteID, expectedVersionID: note.versionID, title: note.title, body: change.text)],
+                messageKey: "added-block-id", refs: .note(id: noteID), author: .owner, at: now)
+        }
+        return id
+    }
+
+    /// The unlinked mentions of the note in other notes (D10): note id and each occurrence's range.
+    func unlinkedMentions(of noteID: String) async throws -> [(noteID: String, ranges: [NSRange])] {
+        guard let target = try await store.noteRecord(id: noteID) else { return [] }
+        let terms = [target.title ?? ""] + HaloMarkdown.parse(target.body).aliases
+        return try await store.unlinkedMentionCandidates(noteID: noteID).compactMap { candidate in
+            let ranges = MentionFinder.mentions(of: terms, in: candidate.body)
+            return ranges.isEmpty ? nil : (candidate.noteID, ranges)
+        }
+    }
+
+    /// Turns one mention in `sourceNoteID` into a link to `targetNoteID` (Link, D10).
+    func linkMention(in sourceNoteID: String, occurrence: NSRange, to targetNoteID: String) async throws {
+        guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return }
+        try await write("Link Mention", touching: [sourceNoteID]) { store, now in
+            guard let note = try await store.noteRecord(id: sourceNoteID) else { throw StoreError.invalidJournal }
+            let change = MentionLinker.link(occurrence: occurrence, in: note.body, title: title)
+            guard !change.isEmpty else { return nil }
+            return try await store.commitNotes(
+                [NoteEdit(id: sourceNoteID, expectedVersionID: note.versionID, title: note.title, body: change.text)],
+                messageKey: "linked-mention", refs: .note(id: sourceNoteID), author: .owner, at: now)
+        }
+    }
+
+    /// Links every listed mention of the note in one change set (Link All, D10).
+    func linkAllMentions(to targetNoteID: String) async throws {
+        guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return }
+        let mentions = try await unlinkedMentions(of: targetNoteID)
+        guard !mentions.isEmpty else { return }
+        try await write("Link All Mentions", touching: mentions.map(\.noteID)) { store, now in
+            var edits: [NoteEdit] = []
+            for mention in mentions {
+                guard let note = try await store.noteRecord(id: mention.noteID) else { continue }
+                var body = note.body
+                // Last first, so the earlier ranges stay where they were.
+                for range in mention.ranges.sorted(by: { $0.location > $1.location }) {
+                    body = MentionLinker.link(occurrence: range, in: body, title: title).text
+                }
+                guard body != note.body else { continue }
+                edits.append(
+                    NoteEdit(id: mention.noteID, expectedVersionID: note.versionID, title: note.title, body: body))
+            }
+            guard !edits.isEmpty else { return nil }
+            return try await store.commitNotes(
+                edits, messageKey: "linked-mention", refs: .note(id: targetNoteID), author: .owner, at: now)
+        }
+    }
+
+    /// Writes an earlier version's text and runs as a new version (D14).
+    func restore(noteID: String, versionID: String) async throws {
+        try await write("Restore Version", touching: [noteID]) { store, now in
+            try await store.restoreNoteVersion(id: noteID, versionID: versionID, at: now)
+        }
+    }
+
+    /// Saves pending text, then names the current version (Save Version…, D14); a nil or blank name removes it.
+    func nameVersion(noteID: String, name: String?) async throws {
+        try await write("Name Version", touching: [noteID]) { store, now in
+            try await store.nameNoteVersion(id: noteID, name: name, at: now)
+        }
+    }
+
+    /// Marks a span of the note first-party (D8). Pending text is saved first, so the span is the stored one.
+    func markOwn(noteID: String, range: NSRange) async throws {
+        try await write("Mark as My Own Writing", touching: [noteID]) { store, now in
+            try await store.markNoteAsOwn(
+                id: noteID, start: range.location, end: range.location + range.length, author: .owner, at: now)
+        }
+    }
+
+    /// Sets a front matter property's value, editing only its own lines (D4).
+    func setProperty(noteID: String, name: String, value: PropertyValue) async throws {
+        try await write("Change Property", touching: [noteID]) { store, now in
+            guard let note = try await store.noteRecord(id: noteID) else { throw StoreError.invalidJournal }
+            let body = FrontMatterEditor.setValue(value, for: name, in: note.body)
+            guard body != note.body else { return nil }
+            return try await store.commitNote(id: noteID, title: note.title, body: body, author: .owner, at: now)
+        }
+    }
+
+    /// Sets a property name's type for the whole library (D4).
+    func setPropertyType(name: String, type: StoredPropertyType) async throws {
+        try await write("Change Property Type", touching: []) { store, now in
+            try await store.setPropertyType(name: name, type: type, at: now)
+        }
+    }
+
+    // MARK: Tags (D13)
+
+    /// Tag…: adds `path` to each note's front matter `tags`.
+    func tag(noteIDs: [String], path: String) async throws {
+        try await tagEdit("Tag", key: "tagged-notes", path: path, noteIDs: noteIDs) {
+            TagEditor.adding(path: path, in: $0).text
+        }
+    }
+
+    /// Remove Tag: drops `path` from front matter and the `#` of each body `#path`.
+    func untag(noteIDs: [String], path: String) async throws {
+        try await tagEdit("Remove Tag", key: "untagged-notes", path: path, noteIDs: noteIDs) {
+            TagEditor.removing(path: path, includingDescendants: false, in: $0).text
+        }
+    }
+
+    /// Rename Tag: rewrites `old` and the paths below it in every note that has them.
+    func renameTag(from old: String, to new: String) async throws {
+        guard TagEditor.isValidPath(new) else { throw StoreError.invalidTag }
+        let ids = try await store.noteIDs(taggedWith: old, includingDescendants: true)
+        try await tagEdit("Rename Tag", key: "renamed-tag", path: new, noteIDs: ids) {
+            TagEditor.renaming(from: old, to: new, in: $0).text
+        }
+    }
+
+    /// Delete Tag: Remove Tag for `path` and the paths below it in every note that has them.
+    func deleteTag(path: String) async throws {
+        let ids = try await store.noteIDs(taggedWith: path, includingDescendants: true)
+        try await tagEdit("Delete Tag", key: "deleted-tag", path: path, noteIDs: ids) {
+            TagEditor.removing(path: path, includingDescendants: true, in: $0).text
+        }
+    }
+
+    private func tagEdit(
+        _ name: String, key: String, path: String, noteIDs: [String], edit: @escaping @Sendable (String) -> String
+    ) async throws {
+        guard !noteIDs.isEmpty else { return }
+        try await write(name, touching: noteIDs) { store, now in
+            var edits: [NoteEdit] = []
+            for id in noteIDs {
+                guard let note = try await store.noteRecord(id: id) else { continue }
+                let body = edit(note.body)
+                guard body != note.body else { continue }
+                edits.append(NoteEdit(id: id, expectedVersionID: note.versionID, title: note.title, body: body))
+            }
+            guard !edits.isEmpty else { return nil }
+            return try await store.commitNotes(
+                edits, messageKey: key, refs: .tag(path: path, count: edits.count), author: .owner, at: now)
+        }
+    }
+
+    // MARK: The write path and the undo bridge (D15)
+
+    /// One store write: open notes it touches are saved and held, the write runs (once more after a conflict), the
+    /// editors reload, and the change set gets one Undo named `name`.
+    private func write(
+        _ name: String, touching noteIDs: [String],
+        _ operation: @escaping @MainActor (LocalStore, Date) async throws -> String?
+    ) async throws {
+        let setID = try await held(noteIDs) {
+            do {
+                return try await operation(self.store, self.now())
+            } catch StoreError.conflict {
+                // Another write moved a note after this one read it; the operation reads the notes again.
+                return try await operation(self.store, self.now())
+            }
+        }
+        notesChanged()
+        if let setID { registerUndo(name: name, notes: noteIDs) { [setID] } }
+    }
+
+    /// Runs `body` with the open notes among `noteIDs` saved first and read-only during it, then reloaded.
+    private func held<T>(_ noteIDs: [String], _ body: @MainActor () async throws -> T) async throws -> T {
+        let open = Set(noteIDs).compactMap { sessions[$0] }
+        for session in open { await session.flush() }
+        for session in open { session.beginBusy() }
+        do {
+            let value = try await body()
+            for session in open { await session.endBusy() }
+            return value
+        } catch {
+            for session in open { await session.endBusy() }
+            throw error
+        }
+    }
+
+    /// The registration's own target, so a Redo that would do nothing can be removed alone.
+    private final class UndoToken {}
+
+    /// Registers an Undo that reverts the change sets `pending` yields. The store is an actor, so the handler starts
+    /// a task and, synchronously inside the handler, registers the inverse: NSUndoManager files a registration as
+    /// Redo only while `isUndoing` is true (library-views D12).
+    @discardableResult
+    private func registerUndo(
+        name: String, notes: [String], _ pending: @escaping @MainActor () async throws -> [String]
+    ) -> UndoToken? {
+        guard let manager = undoManager() else { return nil }
+        let token = UndoToken()
+        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+            withExtendedLifetime(token) { self?.revert(name: name, notes: notes, pending) }
+        }
+        manager.setActionName(name)
+        return token
+    }
+
+    private func revert(
+        name: String, notes: [String], _ pending: @escaping @MainActor () async throws -> [String]
+    ) {
+        let task = Task { () async throws -> [String] in
+            let sets = try await pending()
+            return try await self.held(notes) {
+                var recorded: [String] = []
+                for id in sets.reversed() {
+                    let result = try await self.store.undoChangeSet(id: id, at: self.now())
+                    if let next = result.recordedChangeSetID { recorded.append(next) }
+                }
+                return recorded
+            }
+        }
+        let redo = registerUndo(name: name, notes: notes) { try await task.value }
+        Task {
+            do {
+                let recorded = try await task.value
+                if recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
+            } catch {
+                if let redo { undoManager()?.removeAllActions(withTarget: redo) }
+                HaloLog.notes.notice("notes undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+            notesChanged()
+        }
+    }
+
+    /// Undo of a note created from a link: it is deleted when nothing changed since, otherwise moved to Trash; Redo
+    /// creates it again or restores it.
+    private func registerCreationUndo(title: String, creation: Task<Created, any Error>) {
+        guard let manager = undoManager() else { return }
+        let token = UndoToken()
+        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+            withExtendedLifetime(token) {
+                guard let self else { return }
+                let undone = Task { () -> Created? in
+                    guard let created = try? await creation.value else { return nil }
+                    await self.closeIfOpen(created.id)
+                    let record = try? await self.store.noteRecord(id: created.id)
+                    if record?.versionID == created.version {
+                        try? await self.store.deleteNoteNow(id: created.id)
+                        self.notesChanged()
+                        return nil
+                    }
+                    _ = try? await self.store.trashNote(id: created.id, at: self.now())
+                    self.notesChanged()
+                    return created
+                }
+                self.registerCreationRedo(title: title, trashed: undone)
+            }
+        }
+        manager.setActionName("New Note")
+    }
+
+    private func registerCreationRedo(title: String, trashed: Task<Created?, Never>) {
+        guard let manager = undoManager() else { return }
+        let token = UndoToken()
+        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+            withExtendedLifetime(token) {
+                guard let self else { return }
+                Task {
+                    if let created = await trashed.value {
+                        _ = try? await self.store.restoreNote(id: created.id, at: self.now())
+                        self.notesChanged()
+                    } else {
+                        _ = try? await self.createFromLink(title).value
+                    }
+                }
+            }
+        }
+        manager.setActionName("New Note")
+    }
+
+    private func closeIfOpen(_ noteID: String) async {
+        guard let session = sessions[noteID] else { return }
+        await session.close()
+        sessions[noteID] = nil
+    }
+}

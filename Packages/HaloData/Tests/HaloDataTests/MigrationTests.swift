@@ -10,7 +10,7 @@ import Testing
     private let v2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
-    private let v5NotesDigest = "bf96e63eeb8718357c51f22a7a901735503132b78cf85c2da97c8a7eed333a06"
+    private let v5NotesDigest = "b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557"
     private static let all = ["v1", "v2", "v3", "v4-library-views", "v5-notes-editor"]
 
     @Test func v1TextMatchesThePin() throws {

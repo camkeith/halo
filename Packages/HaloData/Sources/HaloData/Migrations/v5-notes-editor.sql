@@ -91,3 +91,10 @@ CREATE TABLE attachment (
   created_at TEXT NOT NULL
 );
 CREATE INDEX attachment_note ON attachment (note_id);
+
+DROP TRIGGER note_fts_update;
+CREATE TRIGGER note_fts_update AFTER UPDATE OF title, body ON note BEGIN
+  INSERT INTO note_fts(note_fts, rowid, title, body)
+  VALUES ('delete', old.rowid, old.title, old.body);
+  INSERT INTO note_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+END;

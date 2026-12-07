@@ -50,6 +50,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    /// The notes preferences (add-notes-editor D16, D17, D19).
+    private lazy var notesSettings = NotesSettings(defaults: .standard, history: historySettings)
+    /// Holds background notes work while a dictation runs (D22).
+    private let notesGate = NotesWorkGate()
+    /// Every note write the App makes (D15); created when the library opens, never for a test host.
+    private(set) var notesCoordinator: NotesCoordinator?
+    /// No-field dictation into today's note (D17); created with dictation.
+    private var today: TodayDictation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -178,6 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {
         guard let store = localStore else { return }
+        // HaloNotes indexes every body write from the first one after open (add-notes-editor D6).
+        await store.setNoteIndexer(NoteIndexAdapter())
         do {
             try await store.open()
         } catch {
@@ -205,6 +215,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHistory(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
+        startNotes(store)
+    }
+
+    /// The notes coordinator over the open library, and the launch backfill of notes never indexed (D6, D15). Runs
+    /// once: a second open report starts nothing again.
+    private func startNotes(_ store: LocalStore) {
+        guard notesCoordinator == nil else { return }
+        let coordinator = NotesCoordinator(store: store, settings: notesSettings, gate: notesGate)
+        coordinator.undoManager = { [weak self] in self?.mainWindowController?.window.undoManager }
+        coordinator.notesChanged = { [weak self] in
+            guard let self else { return }
+            Task { await self.libraryModel.reload() }
+        }
+        notesCoordinator = coordinator
+        NotesBackfill(store: store, gate: notesGate).start()
+    }
+
+    /// File › Today, the status item's Open Today and a no-field notice's Open: today's note in the main window,
+    /// created when missing (D16).
+    func openToday() {
+        guard let coordinator = notesCoordinator else { return }
+        showMainWindow()
+        Task {
+            do {
+                let id = try await coordinator.openToday()
+                libraryModel.state.open(.item(.note, id))
+            } catch {
+                HaloLog.notes.notice("notes today failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Saves every open note before Halo quits, waiting up to 2 s (D7).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let coordinator = notesCoordinator else { return .terminateNow }
+        let reply = TerminationReply(application: sender)
+        Task {
+            await coordinator.flushAll()
+            reply.send()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            reply.send()
+        }
+        return .terminateLater
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -627,13 +682,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
         let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
-        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
+        let today = TodayDictation(
+            settings: notesSettings, coordinator: { [weak self] in self?.notesCoordinator }, keepsDictations: keeps)
+        self.today = today
+        let destinations: @MainActor () -> NoFieldDestinations = { today.destinations() }
+        let openToday: @MainActor () -> Void = { [weak self] in self?.openToday() }
+        let bar = FloatingBarController(
+            dictation: controller, noFieldDestinations: destinations, openDictations: open, openToday: openToday)
         floatingBar = bar
         let island = IslandHost(
-            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+            dictation: controller, settings: settings, bar: bar, noFieldDestinations: destinations,
+            openDictations: open, openToday: openToday)
         self.island = island
+        today.destinationsChanged = { [weak island] in island?.noFieldDestinationsChanged() }
         bar.start()
         island.start()
+        // Notes work waits while a dictation runs (D22); a no-field dictation goes into Today after its outcome (D17).
+        let gate = notesGate
+        Task { await gate.follow(controller.signals()) }
+        Task {
+            await today.follow(controller.signals()) { id in
+                controller.lastTranscript?.sessionID == id ? controller.lastTranscript?.text : nil
+            }
+        }
         observeDictation()
     }
 
@@ -655,7 +726,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                keepsDictations: history?.isKeeping ?? false,
+                savesToToday: today?.destinations().contains(.today) ?? false))
     }
 
     /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
@@ -764,5 +836,21 @@ extension AppDelegate: NSMenuItemValidation {
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
+    }
+}
+
+/// Answers `applicationShouldTerminate` once: when the notes are saved or 2 s passed, whichever comes first (D7).
+@MainActor private final class TerminationReply {
+    private let application: NSApplication
+    private var sent = false
+
+    init(application: NSApplication) {
+        self.application = application
+    }
+
+    func send() {
+        guard !sent else { return }
+        sent = true
+        application.reply(toApplicationShouldTerminate: true)
     }
 }

@@ -38,6 +38,7 @@ extension LocalStore {
         dailyDate: String? = nil, isTemplate: Bool = false, at time: Date
     ) async throws -> String {
         let stamp = StoreTime.string(from: time)
+        let body = body.nativeUTF8
         return try await exclusive {
             let input = self.noteIndexer?.index(title: title, body: body)
             return try await self.write { db in
@@ -68,6 +69,11 @@ extension LocalStore {
             guard ChangeMessage.tagSubjectKeys.contains(messageKey) else { throw StoreError.invalidJournal }
         }
         let stamp = StoreTime.string(from: time)
+        let edits = edits.map { edit in
+            var native = edit
+            native.body = edit.body.nativeUTF8
+            return native
+        }
         return try await exclusive {
             let indexer = self.noteIndexer
             let inputs = edits.map { indexer?.index(title: $0.title ?? "", body: $0.body) }

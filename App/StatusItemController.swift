@@ -42,6 +42,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Whether a dictation is kept in Dictations now (history on and the library open), which words the
         /// no-field notice (add-dictation-history D13).
         var keepsDictations = false
+        /// Whether a no-field dictation also goes into today's note now (add-notes-editor D17).
+        var savesToToday = false
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
@@ -86,7 +88,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             {
                 content.notice = notice(
                     outcome, keptCancel: dictation.transcript?.cancelled == true,
-                    savedTo: dictation.keepsDictations ? .dictations : [])
+                    savedTo: NoFieldDestinations(rawValue: 0)
+                        .union(dictation.keepsDictations ? .dictations : [])
+                        .union(dictation.savesToToday ? .today : []))
             }
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID

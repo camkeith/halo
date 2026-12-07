@@ -1,0 +1,96 @@
+import AppKit
+import Foundation
+import HaloData
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// Halo's own dictation into a focused note (add-notes-editor D8): in process, first-party, one Undo, no pasteboard
+/// write, queued while the note is busy, and not subject to the control scope.
+@Suite @MainActor struct OwnTargetDictationTests {
+    /// An inserter on a chosen-apps scope that trusts nothing, whose in-process target is the rig window's focused
+    /// note editor. `scopeChecks` counts how often the scope was asked.
+    private func inserter(_ rig: NotesRig, scopeChecks: CallCount = CallCount()) -> TextInserter {
+        let inserter = TextInserter(
+            accessibility: LiveAccessibilityClient(),
+            pasteboard: PasteboardWriter(sourceBundleID: "io.github.camkeith.halo.dev"),
+            snapshotter: ClipboardSnapshotter(), poster: KeyPoster(), clock: SystemInsertionClock(),
+            scope: {
+                scopeChecks.value += 1
+                return .chosenAppsOnly
+            },
+            trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
+        inserter.ownTarget = { [window = rig.window] in OwnTextTargetProvider.target(window.firstResponder) }
+        return inserter
+    }
+
+    @Test func aFocusedNoteTakesTheWordsFirstParty() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Start ", at: rig.instant)
+        let session = try await rig.open(id)
+        session.view.setSelectedRange(NSRange(location: 6, length: 0))
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.strings[.string] = "pasted"
+        // Each user action is its own undo group, as one event is in the app.
+        rig.undo.groupsByEvent = false
+        rig.undo.beginUndoGrouping()
+        #expect(session.view.readPaste(from: pasteboard, matchStyle: false))
+        rig.undo.endUndoGrouping()
+        let checks = CallCount()
+        let inserter = inserter(rig, scopeChecks: checks)
+        let changeCount = NSPasteboard.general.changeCount
+
+        let result = try #require(inserter.insertInProcess(" dictated"))
+
+        #expect(result.route == .inProcess)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(session.view.string == "Start pasted dictated")
+        #expect(NSPasteboard.general.changeCount == changeCount)
+        #expect(checks.value == 0)
+        await session.flush()
+        #expect(try await rig.store.noteTaintRuns(id: id) == [TaintRun(start: 6, end: 12, label: .thirdParty)])
+
+        #expect(rig.undo.undoActionName == HaloTextView.dictationActionName)
+        rig.undo.undo()
+        #expect(session.view.string == "Start pasted")
+    }
+
+    @Test func aBusyNoteGetsTheWordsAfterTheReload() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Body", at: rig.instant)
+        let session = try await rig.open(id)
+        session.view.setSelectedRange(NSRange(location: 4, length: 0))
+        let inserter = inserter(rig)
+
+        session.beginBusy()
+        #expect(inserter.insertInProcess(" later") != nil)
+        #expect(session.view.string == "Body")
+        await session.endBusy()
+
+        #expect(session.view.string == "Body later")
+        await session.flush()
+        #expect(try await rig.body(id) == "Body later")
+    }
+
+    @Test func noFocusedNoteKeepsTheNoFieldPath() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", body: "Body", at: rig.instant)
+        let session = try await rig.open(id)
+        let inserter = inserter(rig)
+
+        rig.window.makeFirstResponder(nil)
+        #expect(inserter.insertInProcess("words") == nil)
+
+        // A Reading view never takes dictation.
+        let reading = HaloTextView(frame: .zero)
+        reading.readingRenderer = ReadingRenderer(readingStyle: ReadingStyle(defaults: rig.defaults), actions: .inert)
+        #expect(OwnTextTargetProvider.target(reading) == nil)
+        #expect(OwnTextTargetProvider.target(session.view) != nil)
+        #expect(session.view.string == "Body")
+    }
+}

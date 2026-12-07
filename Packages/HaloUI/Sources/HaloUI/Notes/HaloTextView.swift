@@ -79,6 +79,8 @@ public final class HaloTextView: NSTextView {
     private let layoutDelegate = NoteLayoutDelegate()
     private var pendingEdit: (range: NSRange, newLength: Int)?
     private var pendingDictation: [String] = []
+    private var pendingKeys: [NSEvent] = []
+    private var editableBeforeBusy = true
     private var keystrokeInterval: OSSignpostIntervalState?
     private lazy var foreignTextRotor = ForeignTextRotor(view: self)
 
@@ -203,7 +205,7 @@ public final class HaloTextView: NSTextView {
     }
 
     /// Halo's own dictation, inserted in process as first-party text and one Undo (design D8).
-    /// It meets HaloPlatform's `OwnTextTarget` requirement; the App declares the conformance,
+    /// The App wraps the view in HaloPlatform's `OwnTextTarget` (`NoteDictationTarget`),
     /// because HaloUI does not depend on HaloPlatform.
     /// While the view is read-only (a Halo write is in progress) the text waits and is
     /// inserted at the caret once the view is editable again; it is never dropped.
@@ -218,6 +220,81 @@ public final class HaloTextView: NSTextView {
 
     /// Dictated text waiting for the view to be editable again.
     public var pendingDictationCount: Int { pendingDictation.count }
+
+    // MARK: Busy and reload (design D15, K7)
+
+    /// True while a Halo write to this note runs. The view is read-only meanwhile; keys typed
+    /// then wait and are replayed in order when it ends, after the reload, so none is lost.
+    /// Dictation waits the same way (`insert(_:)`).
+    public var isBusy = false {
+        didSet {
+            guard isBusy != oldValue else { return }
+            if isBusy {
+                editableBeforeBusy = isEditable
+                isEditable = false
+                return
+            }
+            isEditable = editableBeforeBusy
+            let waiting = pendingKeys
+            pendingKeys = []
+            for event in waiting { keyDown(with: event) }
+        }
+    }
+
+    /// Keys typed while busy, not applied yet.
+    public var pendingKeyCount: Int { pendingKeys.count }
+
+    public override func keyDown(with event: NSEvent) {
+        if isBusy {
+            pendingKeys.append(event)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// Replaces the text with `text` and its `runs` by the one smallest edit, outside Undo
+    /// (a Halo write landed): the selection stays, shifted when it is past the edit, and so
+    /// does the scroll position. Typing undo from before the edit is dropped.
+    public func reload(_ text: String, runs: [EditorTaintRun]) {
+        guard let storage = textStorage else { return }
+        let origin = enclosingScrollView?.contentView.bounds.origin
+        var selection = selectedRanges.map(\.rangeValue)
+        if let (range, replacement) = TextChange.difference(from: storage.string, to: text) {
+            let length = (replacement as NSString).length
+            let delta = length - range.length
+            storage.replaceCharacters(
+                in: range, with: NSAttributedString(string: replacement, attributes: typingAttributes))
+            selection = selection.map { Self.shifted($0, past: range, delta: delta) }
+            // Typing undo holds offsets into the old text; replaying it over the new text would edit the wrong
+            // characters. The Halo write has its own Undo in the window (design D15).
+            breakUndoCoalescing()
+            undoManager?.removeAllActions(withTarget: self)
+            undoManager?.removeAllActions(withTarget: storage)
+            sourceStyler?.textDidChange(
+                editedRange: NSRange(location: range.location, length: length), changeInLength: delta)
+        }
+        if NoteTextTaint.runs(in: storage) != runs {
+            storage.beginEditing()
+            NoteTextTaint.apply(runs, to: storage)
+            storage.endEditing()
+        }
+        setSelectedRanges(selection.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+        if let origin, let clip = enclosingScrollView?.contentView {
+            clip.scroll(to: origin)
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// `range` after `edited` (in the old text) was replaced by `delta` more units. A range
+    /// that touched the edit keeps its start and clamps to the new end.
+    static func shifted(_ range: NSRange, past edited: NSRange, delta: Int) -> NSRange {
+        if range.location >= edited.location + edited.length {
+            return NSRange(location: range.location + delta, length: range.length)
+        }
+        if range.location + range.length <= edited.location { return range }
+        let end = max(range.location, range.location + range.length + delta)
+        return NSRange(location: range.location, length: end - range.location)
+    }
 
     public override var isEditable: Bool {
         didSet {

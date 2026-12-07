@@ -66,6 +66,8 @@ final class DictationWiring {
         self.accessibility = accessibility
         let inserter = TextInserter.live(
             sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
+        // A focused note editor takes the words in process, first-party, before any other route (add-notes-editor D8).
+        inserter.ownTarget = { OwnTextTargetProvider.current() }
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
         controller = DictationController(

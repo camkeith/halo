@@ -107,7 +107,7 @@ public actor LocalStore {
     private static let migrationV2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private static let migrationV4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
-    private static let migrationV5NotesDigest = "bf96e63eeb8718357c51f22a7a901735503132b78cf85c2da97c8a7eed333a06"
+    private static let migrationV5NotesDigest = "b4c0aed18b3d2c305fd4743319fc2917944304618a84e72c32024ff49bfe5557"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -214,7 +214,8 @@ public actor LocalStore {
 
     @discardableResult
     public func insertNote(title: String?, body: String, createdAt: Date) async throws -> String {
-        try await exclusive {
+        let body = body.nativeUTF8
+        return try await exclusive {
             try await self.insertNoteNow(title: title, body: body, createdAt: createdAt)
         }
     }
@@ -226,7 +227,8 @@ public actor LocalStore {
         id: String, title: String?, body: String, author: ChangeAuthor, turnID: String? = nil,
         runs: [TaintRun]? = nil, at time: Date
     ) async throws -> String {
-        try await exclusive {
+        let body = body.nativeUTF8
+        return try await exclusive {
             try await self.commitNoteNow(
                 id: id, title: title, body: body, author: author, turnID: turnID, runs: runs, at: time)
         }
@@ -1701,5 +1703,16 @@ public actor LocalStore {
         } catch {
             return "unknown"
         }
+    }
+}
+
+extension String {
+    /// The text in native contiguous UTF-8. A body bridged from an `NSString` (an editor's text, an `NSString` edit)
+    /// reads every character through Objective-C; the parse, the section split, the taint diff and the binds each
+    /// walk it, so a long note's write converts it once at the store's door (add-notes-editor task 13.4).
+    var nativeUTF8: String {
+        var copy = self
+        copy.makeContiguousUTF8()
+        return copy
     }
 }

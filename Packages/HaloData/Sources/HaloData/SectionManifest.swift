@@ -72,27 +72,26 @@ enum SectionManifest {
             guard String(bytes: piece, encoding: .utf8) != nil else { throw StoreError.invalidJournal }
             bytes.append(piece)
         }
-        guard let text = String(bytes: bytes, encoding: .utf8) else { throw StoreError.invalidJournal }
+        // Not `String(bytes:encoding:)`, which drops a leading byte order mark: a body keeps every byte.
+        guard let text = String(validating: bytes, as: UTF8.self) else { throw StoreError.invalidJournal }
         return text
     }
 
     private struct Piece {
         var hash: String
-        var compressed: Data
+        var bytes: Data
     }
 
+    /// The body's sections with their addresses. A section is compressed only when its blob is new (`writeVersion`),
+    /// so a small edit to a long note compresses one section, not all of them.
     private static func encodedPieces(of body: String) throws -> [Piece] {
         let pieces = split(body)
         var joined = Data()
         var stored: [Piece] = []
         stored.reserveCapacity(pieces.count)
         for bytes in pieces {
-            guard String(bytes: bytes, encoding: .utf8) != nil else { throw StoreError.invalidJournal }
-            let hash = address(of: bytes)
-            let compressed = try compress(bytes)
-            let decoded = try decompress(compressed, hash: hash)
-            guard decoded == bytes else { throw StoreError.invalidJournal }
-            stored.append(Piece(hash: hash, compressed: compressed))
+            guard String(validating: bytes, as: UTF8.self) != nil else { throw StoreError.invalidJournal }
+            stored.append(Piece(hash: address(of: bytes), bytes: bytes))
             joined.append(bytes)
         }
         guard joined == Data(body.utf8) else { throw StoreError.invalidJournal }
@@ -103,14 +102,12 @@ enum SectionManifest {
         _ db: Database, versionID: String, noteID: String, createdAt: String, pieces: [Piece], taintRuns: String
     ) throws {
         var counts: [String: Int] = [:]
-        var payload: [String: Data] = [:]
+        var bytes: [String: Data] = [:]
         var order: [String] = []
         for piece in pieces {
-            if let previous = payload[piece.hash] {
-                guard previous == piece.compressed else { throw StoreError.invalidJournal }
-            } else {
+            if bytes[piece.hash] == nil {
                 order.append(piece.hash)
-                payload[piece.hash] = piece.compressed
+                bytes[piece.hash] = piece.bytes
             }
             counts[piece.hash, default: 0] += 1
         }
@@ -118,42 +115,41 @@ enum SectionManifest {
             sql: "INSERT INTO note_version (id, note_id, created_at, taint_runs) VALUES (?, ?, ?, ?)",
             arguments: [versionID, noteID, createdAt, taintRuns]
         )
+        let exists = try db.cachedStatement(sql: "SELECT EXISTS (SELECT 1 FROM section_blob WHERE hash = ?)")
+        let addReference = try db.cachedStatement(
+            sql: "UPDATE section_blob SET ref_count = ref_count + ? WHERE hash = ?")
         for hash in order {
-            guard let compressed = payload[hash], let count = counts[hash] else { throw StoreError.invalidJournal }
-            if let existing = try Data.fetchOne(
-                db, sql: "SELECT compressed FROM section_blob WHERE hash = ?", arguments: [hash])
-            {
-                guard existing == compressed else { throw StoreError.invalidJournal }
-                try db.execute(
-                    sql: "UPDATE section_blob SET ref_count = ref_count + ? WHERE hash = ?",
-                    arguments: [count, hash]
-                )
-            } else {
-                try db.execute(
-                    sql: """
-                        INSERT INTO section_blob (hash, compressed, stored_bytes, ref_count)
-                        VALUES (?, ?, ?, ?)
-                        """,
-                    arguments: [hash, compressed, compressed.count, count]
-                )
+            guard let section = bytes[hash], let count = counts[hash] else { throw StoreError.invalidJournal }
+            // The address is the SHA-256 of the section's bytes, so a stored blob with it holds the same text.
+            if try Bool.fetchOne(exists, arguments: [hash]) == true {
+                try addReference.execute(arguments: [count, hash])
+                continue
             }
-        }
-        for (ordinal, piece) in pieces.enumerated() {
+            let compressed = try compress(section)
+            guard try decompress(compressed, hash: hash) == section else { throw StoreError.invalidJournal }
             try db.execute(
                 sql: """
-                    INSERT INTO note_version_section (version_id, note_id, ordinal, section_hash)
+                    INSERT INTO section_blob (hash, compressed, stored_bytes, ref_count)
                     VALUES (?, ?, ?, ?)
                     """,
-                arguments: [versionID, noteID, ordinal, piece.hash]
+                arguments: [hash, compressed, compressed.count, count]
             )
-            try db.execute(
-                sql: """
-                    INSERT INTO section_seen (note_id, section_hash, first_written_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT (note_id, section_hash) DO NOTHING
-                    """,
-                arguments: [noteID, piece.hash, createdAt]
-            )
+        }
+        // Prepared once per version: a long note has a hundred sections or more.
+        let insertSection = try db.cachedStatement(
+            sql: """
+                INSERT INTO note_version_section (version_id, note_id, ordinal, section_hash)
+                VALUES (?, ?, ?, ?)
+                """)
+        let insertSeen = try db.cachedStatement(
+            sql: """
+                INSERT INTO section_seen (note_id, section_hash, first_written_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (note_id, section_hash) DO NOTHING
+                """)
+        for (ordinal, piece) in pieces.enumerated() {
+            try insertSection.execute(arguments: [versionID, noteID, ordinal, piece.hash])
+            try insertSeen.execute(arguments: [noteID, piece.hash, createdAt])
         }
         try db.execute(
             sql: "UPDATE note SET current_version_id = ? WHERE id = ?",
@@ -161,8 +157,16 @@ enum SectionManifest {
         )
     }
 
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
     private static func address(of bytes: Data) -> String {
-        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        var hex: [UInt8] = []
+        hex.reserveCapacity(64)
+        for byte in SHA256.hash(data: bytes) {
+            hex.append(hexDigits[Int(byte >> 4)])
+            hex.append(hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: hex, as: UTF8.self)
     }
 
     private static func compress(_ source: Data) throws -> Data {

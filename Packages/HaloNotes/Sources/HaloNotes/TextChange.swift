@@ -46,7 +46,7 @@ public struct TextChange: Sendable, Equatable {
 
     /// The one replacement that turns `old` into `new`: the common prefix and suffix
     /// are kept, and neither cuts a surrogate pair.
-    static func difference(from old: String, to new: String) -> (range: NSRange, replacement: String)? {
+    public static func difference(from old: String, to new: String) -> (range: NSRange, replacement: String)? {
         let a = Array(old.utf16)
         let b = Array(new.utf16)
         guard a != b else { return nil }

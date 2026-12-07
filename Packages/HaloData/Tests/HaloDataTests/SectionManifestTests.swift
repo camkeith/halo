@@ -24,6 +24,16 @@ import Testing
         }
     }
 
+    /// A body that starts with a byte order mark reads back with it (add-notes-editor D3, every byte kept).
+    @Test func leadingByteOrderMarkRoundTrips() async throws {
+        try await withStore { store in
+            let body = "\u{FEFF}# Title\r\nText"
+            let note = try await store.insertNote(title: nil, body: body, createdAt: Date())
+            let version = try await store.writeNoteVersion(noteID: note, body: body, createdAt: Date())
+            #expect(try await store.noteVersionBody(id: version).utf8.elementsEqual(body.utf8))
+        }
+    }
+
     @Test func repeatedByteUnderTheHardCutStaysOneSection() async throws {
         try await withStore { store in
             var bytes = Data("# a\n".utf8)

@@ -76,6 +76,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             case paste
             /// The main window on Dictations, selecting the dictation (add-dictation-history D13).
             case open(String?)
+            /// Today's note, where a no-field dictation was saved (add-notes-editor D17).
+            case openToday
         }
 
         var kind: NoticeKind
@@ -87,9 +89,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private let dictation: DictationController
     private let settings: DictationSettings
     private let bar: FloatingBarController
-    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
-    private let keepsDictations: @MainActor () -> Bool
+    /// Where a dictation with no text field is kept now: Dictations and Today (add-dictation-history D13,
+    /// add-notes-editor D17).
+    private let noFieldDestinations: @MainActor () -> NoFieldDestinations
     private let openDictations: @MainActor (String?) -> Void
+    private let openToday: @MainActor () -> Void
     /// Where the current no-field notice's words were saved (D17), read when the notice appears.
     private var noFieldSavedTo: NoFieldDestinations = []
     /// The recovered notice's count and the dictation its Open selects (D4).
@@ -134,14 +138,16 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     init(
         dictation: DictationController, settings: DictationSettings, bar: FloatingBarController,
-        keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        noFieldDestinations: @escaping @MainActor () -> NoFieldDestinations = { [] },
+        openDictations: @escaping @MainActor (String?) -> Void = { _ in },
+        openToday: @escaping @MainActor () -> Void = {}
     ) {
         self.dictation = dictation
         self.settings = settings
         self.bar = bar
-        self.keepsDictations = keepsDictations
+        self.noFieldDestinations = noFieldDestinations
         self.openDictations = openDictations
+        self.openToday = openToday
     }
 
     /// Shows the recovered notice once, from rest only (D4); the machine ignores it during a dictation.
@@ -150,6 +156,14 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         post(machine.handle(.recovered(count: count)))
         guard machine.capture == .fault(.recovered) else { return }
         armNotice()
+        refresh()
+    }
+
+    /// A Today append failed after the no-field notice appeared: the notice shows the variant without Today in place
+    /// (add-notes-editor D17).
+    func noFieldDestinationsChanged() {
+        guard machine.capture == .fault(.noField) else { return }
+        noFieldSavedTo = noFieldDestinations()
         refresh()
     }
 
@@ -391,7 +405,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             post(machine.handle(.nothingHeard))
         case .copiedInstead(.noTextField, _):
             guard machine.capture != .fault(.noField) else { return }
-            noFieldSavedTo = keepsDictations() ? .dictations : []
+            noFieldSavedTo = noFieldDestinations()
             post(machine.handle(.noTextField))
         case .copiedInstead(.couldNotType, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
@@ -532,7 +546,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
             return Notice(
                 kind: .noField, title: copy.title, action: copy.action,
-                effect: noFieldSavedTo.isEmpty ? .paste : .open(session))
+                effect: noFieldSavedTo.isEmpty
+                    ? .paste : noFieldSavedTo.contains(.today) ? .openToday : .open(session))
         case .transcriptionFailed:
             return Notice(kind: .transcriptionFailed, title: "Couldn't transcribe.", action: "OK", effect: .dismiss)
         case .microphone:
@@ -771,8 +786,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
             if let focus = self.dictation.hotkeyFocus {
                 let field = focus.hasTextField && !focus.isSecure
-                self.machine.savesToDictations = self.keepsDictations()
-                self.noFieldSavedTo = self.machine.savesToDictations ? .dictations : []
+                self.noFieldSavedTo = self.noFieldDestinations()
+                self.machine.savesToDictations = self.noFieldSavedTo.contains(.dictations)
                 self.post(self.machine.handle(.focusResolved(hasField: field)))
             } else {
                 self.post(self.machine.handle(.focusTimedOut))
@@ -891,6 +906,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             switch currentNotice()?.effect {
             case .paste: dictation.pasteLast()
             case .open(let id): openDictations(id)
+            case .openToday: openToday()
             case .dismiss, nil: break
             }
             dismissNotice()

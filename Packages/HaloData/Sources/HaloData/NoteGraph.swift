@@ -63,12 +63,10 @@ enum NoteGraph {
         var seen: Set<String> = []
         for property in properties where !property.nameKey.isEmpty {
             guard seen.insert(property.nameKey).inserted else { continue }
-            try db.execute(
-                sql: "INSERT INTO note_property (note_id, name_key) VALUES (?, ?)",
-                arguments: [noteID, property.nameKey])
-            try db.execute(
-                sql: "INSERT OR IGNORE INTO property_type (name_key, name, type) VALUES (?, ?, ?)",
-                arguments: [property.nameKey, property.name, property.inferredType.rawValue])
+            try db.cachedStatement(sql: "INSERT INTO note_property (note_id, name_key) VALUES (?, ?)")
+                .execute(arguments: [noteID, property.nameKey])
+            try db.cachedStatement(sql: "INSERT OR IGNORE INTO property_type (name_key, name, type) VALUES (?, ?, ?)")
+                .execute(arguments: [property.nameKey, property.name, property.inferredType.rawValue])
         }
         try pruneProperties(db)
     }
@@ -110,7 +108,9 @@ enum NoteGraph {
             guard let path = try? Tags.validPath(raw) else { continue }
             let key = Tags.key(path)
             let id: String
-            if let existing = try String.fetchOne(db, sql: "SELECT id FROM tag WHERE path_key = ?", arguments: [key]) {
+            if let existing = try String.fetchOne(
+                db.cachedStatement(sql: "SELECT id FROM tag WHERE path_key = ?"), arguments: [key])
+            {
                 id = existing
             } else {
                 id = UUID().uuidString.lowercased()
@@ -198,6 +198,13 @@ enum NoteGraph {
                     """,
                 arguments: [versionID, source])
         }
+        // One prepared statement for every occurrence: a long note has thousands (task 13.4's busy window).
+        let insertEvidence = try db.cachedStatement(
+            sql: """
+                INSERT INTO edge_evidence (
+                  id, edge_id, episode_kind, episode_id, span_start, span_end, anchor, observed_at, taint
+                ) VALUES (?, ?, 'note_version', ?, ?, ?, ?, ?, ?)
+                """)
         for id in order {
             guard let edge = desired[id] else { continue }
             let edgeID: String
@@ -218,16 +225,10 @@ enum NoteGraph {
             }
             guard let versionID else { continue }
             for occurrence in edge.all {
-                try db.execute(
-                    sql: """
-                        INSERT INTO edge_evidence (
-                          id, edge_id, episode_kind, episode_id, span_start, span_end, anchor, observed_at, taint
-                        ) VALUES (?, ?, 'note_version', ?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        LocalStore.newID(), edgeID, versionID, occurrence.link.start, occurrence.link.end,
-                        occurrence.link.anchor, instant, occurrence.taint.rawValue,
-                    ])
+                try insertEvidence.execute(arguments: [
+                    LocalStore.newID(), edgeID, versionID, occurrence.link.start, occurrence.link.end,
+                    occurrence.link.anchor, instant, occurrence.taint.rawValue,
+                ])
             }
         }
         try deleteOrphanGhosts(db)
@@ -246,7 +247,7 @@ enum NoteGraph {
             "SELECT id FROM note WHERE title_key = ? ORDER BY created_at, id LIMIT 1",
         ]
         for sql in queries {
-            if let id = try String.fetchOne(db, sql: sql, arguments: [key]) {
+            if let id = try String.fetchOne(db.cachedStatement(sql: sql), arguments: [key]) {
                 try ensureNode(db, key: noteKey(id), kind: "note", noteID: id, label: nil, at: instant)
                 return noteKey(id)
             }
@@ -281,9 +282,9 @@ enum NoteGraph {
     private static func ensureNode(
         _ db: Database, key: String, kind: String, noteID: String?, label: String?, at instant: String
     ) throws {
-        try db.execute(
-            sql: "INSERT OR IGNORE INTO graph_node (key, kind, note_id, label, created_at) VALUES (?, ?, ?, ?, ?)",
-            arguments: [key, kind, noteID, label, instant])
+        try db.cachedStatement(
+            sql: "INSERT OR IGNORE INTO graph_node (key, kind, note_id, label, created_at) VALUES (?, ?, ?, ?, ?)"
+        ).execute(arguments: [key, kind, noteID, label, instant])
     }
 
     /// Points every edge of the ghost for `key` at the note and deletes the ghost. A live edge that now repeats

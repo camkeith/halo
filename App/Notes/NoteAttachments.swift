@@ -1,0 +1,346 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloPlatform
+import HaloUI
+import Observation
+import UniformTypeIdentifiers
+
+/// The App's paste and copy support for note editors (add-notes-editor D8, D12, D19): this launch's taint-runs token
+/// (random, in memory only), the dictated marker check, Keep formatting, and attachments.
+@MainActor final class NotePasteSupport: NotePasteboard {
+    let taintRunsToken: String
+    private let settings: NotesSettings
+    let attachments: NoteAttachments
+
+    init(settings: NotesSettings, attachments: NoteAttachments) {
+        var generator = SystemRandomNumberGenerator()
+        taintRunsToken = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator))
+        }
+        .joined()
+        self.settings = settings
+        self.attachments = attachments
+    }
+
+    func isDictatedToken(_ token: String) -> Bool { DictationPasteMarker.current.matches(token) }
+
+    var keepsFormatting: Bool { settings.keepsFormatting }
+
+    func pasteAttachments(from pasteboard: any NotePasteboardReading, into view: HaloTextView) -> Bool {
+        attachments.paste(from: pasteboard, into: view)
+    }
+}
+
+/// Pasted and dropped images and PDFs (D12): each is stored encrypted for the note and embedded as `![[name]]` at the
+/// caret, as text from outside Halo. Another type, or a file over 100 MB, is refused with an inline caption under
+/// the editor that the next edit or its close button dismisses.
+@MainActor @Observable final class NoteAttachments {
+    static let typeRefusal = "Halo keeps images and PDFs in notes. This file wasn't added."
+    static let sizeRefusal = "That file is over 100 MB, so Halo didn't add it."
+
+    /// The refusal caption showing, if any.
+    var caption: String?
+
+    @ObservationIgnored private let store: LocalStore
+    /// The note a view shows (the coordinator's sessions).
+    @ObservationIgnored private let noteID: @MainActor (HaloTextView) -> String?
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private var captionObserver: (any NSObjectProtocol)?
+    /// The adds started by pastes, for tests.
+    @ObservationIgnored private(set) var pending: Task<Void, Never>?
+
+    init(
+        store: LocalStore, noteID: @escaping @MainActor (HaloTextView) -> String?,
+        now: @escaping @MainActor () -> Date = Date.init
+    ) {
+        self.store = store
+        self.noteID = noteID
+        self.now = now
+    }
+
+    /// One file or image to add.
+    struct Item: Sendable {
+        var name: String
+        var contentType: String
+        var data: Data
+    }
+
+    /// Reads the pasteboard's file or image and adds it; true when the paste was taken (added or refused).
+    func paste(from pasteboard: any NotePasteboardReading, into view: HaloTextView) -> Bool {
+        guard let id = noteID(view) else { return false }
+        let item: Item
+        switch Self.item(from: pasteboard, at: now()) {
+        case .success(let read): item = read
+        case .failure(let refusal):
+            show(refusal, in: view)
+            return true
+        }
+        let location = view.selectedRange().location
+        let store = self.store
+        let instant = now()
+        let previous = pending
+        pending = Task {
+            await previous?.value
+            do {
+                let name = try await store.addAttachment(
+                    noteID: id, name: item.name, contentType: item.contentType, data: item.data, taint: .thirdParty,
+                    at: instant)
+                self.insertEmbed(name, at: location, in: view)
+            } catch StoreError.attachmentTooLarge {
+                self.show(.size, in: view)
+            } catch StoreError.attachmentType {
+                self.show(.type, in: view)
+            } catch {
+                HaloLog.notes.notice(
+                    "notes attachment failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+        return true
+    }
+
+    enum Refusal: Error {
+        case type
+        case size
+    }
+
+    /// The pasteboard's file URL or image data as one item, or the caption that refuses it. A file is checked by
+    /// size before it is read.
+    static func item(from pasteboard: any NotePasteboardReading, at time: Date) -> Result<Item, Refusal> {
+        let types = pasteboard.types ?? []
+        if types.contains(.fileURL), let string = pasteboard.string(forType: .fileURL),
+            let url = URL(string: string), url.isFileURL
+        {
+            guard let type = contentType(forExtension: url.pathExtension) else { return .failure(.type) }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size <= LocalStore.attachmentByteLimit else { return .failure(.size) }
+            guard let data = try? Data(contentsOf: url) else { return .failure(.type) }
+            return .success(Item(name: url.lastPathComponent, contentType: type, data: data))
+        }
+        for (pasteType, contentType, fileExtension) in [
+            (NSPasteboard.PasteboardType.png, "image/png", "png"), (.tiff, "image/tiff", "tiff"),
+            (.pdf, "application/pdf", "pdf"),
+        ] where types.contains(pasteType) {
+            guard let data = pasteboard.data(forType: pasteType) else { continue }
+            guard data.count <= LocalStore.attachmentByteLimit else { return .failure(.size) }
+            return .success(
+                Item(name: pastedName(at: time, fileExtension: fileExtension), contentType: contentType, data: data))
+        }
+        return .failure(.type)
+    }
+
+    /// `Pasted image 20261207140200.png`.
+    static func pastedName(at time: Date, fileExtension: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMddHHmmss"
+        return "Pasted image \(formatter.string(from: time)).\(fileExtension)"
+    }
+
+    /// The MIME type Halo keeps for a file extension, or nil for a type it does not keep.
+    static func contentType(forExtension fileExtension: String) -> String? {
+        guard let type = UTType(filenameExtension: fileExtension.lowercased())?.preferredMIMEType?.lowercased(),
+            LocalStore.attachmentContentTypes.contains(type)
+        else { return nil }
+        return type
+    }
+
+    private func insertEmbed(_ name: String, at location: Int, in view: HaloTextView) {
+        let embed = "![[\(name)]]"
+        let length = view.string.utf16.count
+        view.setSelectedRange(NSRange(location: min(location, length), length: 0))
+        view.insert(embed, runs: [EditorTaintRun(start: 0, end: embed.utf16.count, label: .thirdParty)])
+    }
+
+    private func show(_ refusal: Refusal, in view: HaloTextView) {
+        caption = refusal == .size ? Self.sizeRefusal : Self.typeRefusal
+        if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
+        captionObserver = NotificationCenter.default.addObserver(
+            forName: NSText.didChangeNotification, object: view, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismissCaption() }
+        }
+    }
+
+    /// The caption's close button, or the next edit.
+    func dismissCaption() {
+        caption = nil
+        if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
+        captionObserver = nil
+    }
+}
+
+/// Loads one remote image when the owner clicks Load or Load All (D12, synthesis section 8 item 10): `https` only,
+/// redirects only to `https`, 15 s, at most 20 MB, through a session built from the configuration it is given
+/// (production: ephemeral, no cookies, no cache, no referrer), so nothing about the owner reaches the host but the
+/// request itself. The image stays in memory for that view.
+final class RemoteImageLoader: Sendable {
+    static let timeout: TimeInterval = 15
+    static let byteLimit = 20_000_000
+
+    enum Failure: Error, Equatable {
+        case notHTTPS
+        case redirectRefused
+        case tooLarge
+        case status
+        case network
+    }
+
+    private let configuration: URLSessionConfiguration
+
+    init(configuration: URLSessionConfiguration = RemoteImageLoader.productionConfiguration()) {
+        self.configuration = configuration
+    }
+
+    /// Ephemeral, with cookies, the cache and stored credentials off.
+    static func productionConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        return configuration
+    }
+
+    /// The image's bytes, or nil when it was refused or failed. The log names no host.
+    func load(_ url: URL) async -> Data? {
+        do {
+            let data = try await fetch(url)
+            HaloLog.notes.notice("notes remote load host=redacted ok=1")
+            return data
+        } catch {
+            HaloLog.notes.notice("notes remote load host=redacted ok=0")
+            return nil
+        }
+    }
+
+    func fetch(_ url: URL) async throws -> Data {
+        guard url.scheme?.lowercased() == "https" else { throw Failure.notHTTPS }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.timeout)
+        request.httpShouldHandleCookies = false
+        let loading = CappedLoad(limit: Self.byteLimit)
+        let session = URLSession(configuration: configuration, delegate: loading, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                loading.start(session.dataTask(with: request), continuation: continuation)
+            }
+        } onCancel: {
+            loading.cancel()
+        }
+    }
+}
+
+/// One capped download: refuses a redirect to anything but `https`, a status outside 2xx and a body over the limit
+/// (stopping as soon as it passes it).
+private final class CappedLoad: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let limit: Int
+    private let lock = NSLock()
+    private var data = Data()
+    private var failure: RemoteImageLoader.Failure?
+    private var continuation: CheckedContinuation<Data, any Error>?
+    private var task: URLSessionDataTask?
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func start(_ task: URLSessionDataTask, continuation: CheckedContinuation<Data, any Error>) {
+        lock.withLock {
+            self.task = task
+            self.continuation = continuation
+        }
+        task.resume()
+    }
+
+    func cancel() {
+        lock.withLock { task }?.cancel()
+    }
+
+    private func fail(_ failure: RemoteImageLoader.Failure, _ task: URLSessionTask) {
+        lock.withLock { if self.failure == nil { self.failure = failure } }
+        task.cancel()
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard request.url?.scheme?.lowercased() == "https" else {
+            fail(.redirectRefused, task)
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            fail(.status, dataTask)
+            completionHandler(.cancel)
+            return
+        }
+        guard response.expectedContentLength <= Int64(limit) else {
+            fail(.tooLarge, dataTask)
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let over = lock.withLock {
+            self.data.append(data)
+            return self.data.count > limit
+        }
+        if over { fail(.tooLarge, dataTask) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let (continuation, failure, data) = lock.withLock {
+            let pending = self.continuation
+            self.continuation = nil
+            return (pending, self.failure, self.data)
+        }
+        if let failure {
+            continuation?.resume(throwing: failure)
+        } else if error != nil {
+            continuation?.resume(throwing: RemoteImageLoader.Failure.network)
+        } else if let http = task.response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+            continuation?.resume(returning: data)
+        } else {
+            continuation?.resume(throwing: RemoteImageLoader.Failure.status)
+        }
+    }
+}
+
+extension LinkOpener {
+    /// The live opener (D12): `http`, `https` and `mailto:` open with `NSWorkspace` on a click; every other scheme
+    /// opens only after the question `LinkPolicy` asks, shown as a sheet on `window` (or an app-modal alert); remote
+    /// images load through `loader`. The PDF sheet's delegate uses the same opener.
+    @MainActor static func live(
+        loader: RemoteImageLoader, window: @escaping @MainActor () -> NSWindow? = { NSApp.keyWindow }
+    ) -> LinkOpener {
+        LinkOpener(
+            openInBrowser: { NSWorkspace.shared.open($0) },
+            openInMail: { NSWorkspace.shared.open($0) },
+            openOutside: { NSWorkspace.shared.open($0) },
+            confirm: { message, confirmTitle in
+                let alert = NSAlert()
+                alert.messageText = message
+                alert.addButton(withTitle: confirmTitle)
+                alert.addButton(withTitle: "Cancel")
+                if let window = window() {
+                    return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+                }
+                return alert.runModal() == .alertFirstButtonReturn
+            },
+            loadImage: { await loader.load($0) })
+    }
+}

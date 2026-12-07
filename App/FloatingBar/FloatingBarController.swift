@@ -60,6 +60,11 @@ enum FloatingBarStateMap {
         }
     }
 
+    /// Whether a notice's Open shows today's note: a no-field dictation saved there (add-notes-editor D17).
+    static func opensToday(_ notice: FloatingBarNotice) -> Bool {
+        if case .noTextField(let savedTo) = notice { savedTo.contains(.today) } else { false }
+    }
+
     /// The dictation a notice's Open selects: the session of a saved no-field dictation (its last transcript), or the
     /// newest recovered dictation. Nil when the notice has no Open.
     static func openID(for notice: FloatingBarNotice, lastSession: UUID?, recoveredID: String?) -> String? {
@@ -78,10 +83,13 @@ enum FloatingBarStateMap {
     static let noticeSeconds = Duration.seconds(4)
 
     private let dictation: DictationController
-    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
-    private let keepsDictations: @MainActor () -> Bool
+    /// Where a dictation with no text field is kept now: Dictations and Today (add-dictation-history D13,
+    /// add-notes-editor D17). Read while the bar observes, so a failed Today append redraws the notice in place.
+    private let noFieldDestinations: @MainActor () -> NoFieldDestinations
     /// Opens the main window on Dictations, selecting the given dictation.
     private let openDictations: @MainActor (String?) -> Void
+    /// Opens today's note, for a notice whose words were saved there.
+    private let openToday: @MainActor () -> Void
     /// A notice shown while dictation is idle (the recovered notice, D4), and the dictation its Open selects.
     private var ownNotice: (notice: FloatingBarNotice, id: String?)?
     private var ownNoticeTask: Task<Void, Never>?
@@ -92,12 +100,15 @@ enum FloatingBarStateMap {
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
     init(
-        dictation: DictationController, keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
+        dictation: DictationController,
+        noFieldDestinations: @escaping @MainActor () -> NoFieldDestinations = { [] },
+        openDictations: @escaping @MainActor (String?) -> Void = { _ in },
+        openToday: @escaping @MainActor () -> Void = {}
     ) {
         self.dictation = dictation
-        self.keepsDictations = keepsDictations
+        self.noFieldDestinations = noFieldDestinations
         self.openDictations = openDictations
+        self.openToday = openToday
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
@@ -162,7 +173,7 @@ enum FloatingBarStateMap {
         if case .idle = state {} else { ownNotice = nil }
         let kind: FloatingBarInput.Kind =
             if let ownNotice { .failed(ownNotice.notice) } else {
-                FloatingBarStateMap.inputKind(state, savedTo: keepsDictations() ? .dictations : [])
+                FloatingBarStateMap.inputKind(state, savedTo: noFieldDestinations())
             }
         let input = FloatingBarInput(
             kind: kind,
@@ -234,9 +245,16 @@ enum FloatingBarStateMap {
             at: input.at)
     }
 
-    /// The notice's Open: the main window on Dictations with its dictation selected.
+    /// The notice's Open: today's note when the words were saved there, otherwise the main window on Dictations with
+    /// its dictation selected.
     private func openFromNotice() {
         guard case .notice(let notice) = model.kind else { return }
+        if FloatingBarStateMap.opensToday(notice) {
+            ownNotice = nil
+            openToday()
+            sync()
+            return
+        }
         let id = FloatingBarStateMap.openID(
             for: notice, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
         ownNotice = nil
