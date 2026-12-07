@@ -10,11 +10,23 @@ import HaloPlatform
 
 @MainActor
 func runCapture(_ arguments: [String]) -> Never {
+    let pid = option("--pid", in: arguments).flatMap { pid_t($0) } ?? getpid()
+    if arguments.contains("--is-running-input") {
+        emitLine("{\"isRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
+        exit(0)
+    }
     guard let runsText = option("--runs", in: arguments), let runs = Int(runsText), runs > 0 else {
         printUsage()
         exit(2)
     }
-    let pid = option("--pid", in: arguments).flatMap { pid_t($0) } ?? getpid()
+    if arguments.contains("--paired") {
+        let pairedRun = PairedCaptureRun(runs: runs, device: HubCaptureRun.Device(arguments))
+        Task { @MainActor in
+            await pairedRun.run()
+            exit(0)
+        }
+        dispatchMain()
+    }
     if arguments.contains("--hub") {
         let hubRun = HubCaptureRun(
             runs: runs, device: HubCaptureRun.Device(arguments), pause: arguments.contains("--pause"))
@@ -250,6 +262,21 @@ final class HubCaptureRun {
             emitLine("{\"device\":\"notConnected\"}")
             exit(1)
         }
+        await prepare(uid)
+        for index in 0..<runs {
+            guard let timings = await record(run: index) else {
+                emitDefault(unchangedFrom: defaultBefore)
+                exit(1)
+            }
+            emitLine("{\"run\":\(index),\(timings.json)}")
+            if pause && index == runs / 2 { await pauseAndResume() }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        await release(defaultBefore: defaultBefore)
+    }
+
+    /// Pins the client to `uid`, prepares it and prints whether the input runs while prepared; exits on failure.
+    func prepare(_ uid: String?) async {
         client.select(deviceUID: uid)
         do {
             try client.prepare()
@@ -259,15 +286,10 @@ final class HubCaptureRun {
         }
         try? await Task.sleep(for: .seconds(1))
         emitLine("{\"prepared\":true,\"isRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
+    }
 
-        for index in 0..<runs {
-            guard await record(run: index) else {
-                emitDefault(unchangedFrom: defaultBefore)
-                exit(1)
-            }
-            if pause && index == runs / 2 { await pauseAndResume() }
-            try? await Task.sleep(for: .milliseconds(500))
-        }
+    /// Prints whether the input runs once the last demand is gone, and whether the default input changed.
+    func release(defaultBefore: AudioObjectID?) async {
         // The drain stops the input once the last demand is gone.
         try? await Task.sleep(for: .milliseconds(500))
         emitLine("{\"releasedRunningInput\":\(CaptureRun.isRunningInput(pid: pid).json)}")
@@ -275,38 +297,13 @@ final class HubCaptureRun {
     }
 
     /// One dictation-shaped run: start, record 300 ms past the first sample, finish through now, stop.
-    private func record(run index: Int) async -> Bool {
-        let begin = mach_absolute_time()
-        do {
-            try client.start()
-        } catch {
-            emitLine("{\"run\":\(index),\"started\":false}")
-            return false
-        }
-        let stream = client.beginRecording()
-        let consumer = Task { for await _ in stream {} }
-        guard let seen = waitForFirstSample(), let hostTime = client.firstBufferHostTime else {
-            emitLine("{\"run\":\(index),\"firstSample\":false}")
-            client.stop()
-            return false
-        }
-        try? await Task.sleep(for: .milliseconds(300))
-        let finishBegin = mach_absolute_time()
-        await client.finishRecording(through: finishBegin)
-        let finishEnd = mach_absolute_time()
-        await consumer.value
-        client.stop()
-        emitLine(
-            "{\"run\":\(index),"
-                + "\"firstSampleMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(hostTime) - Int64(begin)))),"
-                + "\"deliveredMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(seen) - Int64(begin)))),"
-                + "\"finishMs\":\(CaptureRun.format(CaptureRun.milliseconds(Int64(finishEnd) - Int64(finishBegin))))}")
-        return true
+    func record(run index: Int) async -> RunTimings? {
+        await RunTimings.measure(run: index, capture: client)
     }
 
     /// Records for 300 ms, pauses for 1 s (reading `isRunningInput` 500 ms in, with no other client), resumes and
     /// records 500 ms more: joined when the same stream kept going and gained chunks.
-    private func pauseAndResume() async {
+    func pauseAndResume() async {
         do {
             try client.start()
         } catch {
@@ -338,16 +335,6 @@ final class HubCaptureRun {
         emitLine("{\"pausedRunningInput\":\(pausedRunning.json),\"pauseJoined\":\(joined.json)}")
     }
 
-    /// Polls for the client's first sample; returns the mach time it was seen, nil after 3 s.
-    private func waitForFirstSample() -> UInt64? {
-        let deadline = mach_absolute_time() + CaptureRun.ticks(milliseconds: 3_000)
-        while mach_absolute_time() < deadline {
-            if client.firstBufferHostTime != nil { return mach_absolute_time() }
-            usleep(100)
-        }
-        return nil
-    }
-
     private func emitDefault(unchangedFrom before: AudioObjectID?) {
         emitLine("{\"defaultInputUnchanged\":\((InputDevice.defaultInputID() == before).json)}")
     }
@@ -355,6 +342,119 @@ final class HubCaptureRun {
     @MainActor private final class Counter {
         var count = 0
         var ended = false
+    }
+}
+
+/// One dictation-shaped run's timings: start to the first sample's host time, start to the moment it was seen, and
+/// `finishRecording(through: now)` to the stream's end.
+@MainActor
+struct RunTimings {
+    var firstSampleMs: Double
+    var deliveredMs: Double
+    var finishMs: Double
+
+    var json: String {
+        "\"firstSampleMs\":\(CaptureRun.format(firstSampleMs)),\"deliveredMs\":\(CaptureRun.format(deliveredMs)),"
+            + "\"finishMs\":\(CaptureRun.format(finishMs))"
+    }
+
+    /// Start, record 300 ms past the first sample, finish through now, stop. Prints a failure line and returns nil
+    /// when the capture does not start or no sample arrives within 3 s.
+    static func measure(run index: Int, capture: any MicrophoneCapturing) async -> RunTimings? {
+        let begin = mach_absolute_time()
+        do {
+            try capture.start()
+        } catch {
+            emitLine("{\"run\":\(index),\"started\":false}")
+            return nil
+        }
+        let stream = capture.beginRecording()
+        let consumer = Task { for await _ in stream {} }
+        guard let seen = waitForFirstSample(capture), let hostTime = capture.firstBufferHostTime else {
+            emitLine("{\"run\":\(index),\"firstSample\":false}")
+            capture.stop()
+            return nil
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        let finishBegin = mach_absolute_time()
+        await capture.finishRecording(through: finishBegin)
+        let finishEnd = mach_absolute_time()
+        await consumer.value
+        capture.stop()
+        return RunTimings(
+            firstSampleMs: CaptureRun.milliseconds(Int64(hostTime) - Int64(begin)),
+            deliveredMs: CaptureRun.milliseconds(Int64(seen) - Int64(begin)),
+            finishMs: CaptureRun.milliseconds(Int64(finishEnd) - Int64(finishBegin)))
+    }
+
+    /// Polls for the capture's first sample; returns the mach time it was seen, nil after 3 s.
+    private static func waitForFirstSample(_ capture: any MicrophoneCapturing) -> UInt64? {
+        let deadline = mach_absolute_time() + CaptureRun.ticks(milliseconds: 3_000)
+        while mach_absolute_time() < deadline {
+            if capture.firstBufferHostTime != nil { return mach_absolute_time() }
+            usleep(100)
+        }
+        return nil
+    }
+}
+
+/// `insbench capture --paired` (add-capture-hub D12 item 2, task 9.5): the legacy `MicrophoneCapture` and a
+/// `.dictation` hub client on the same device, alternating run by run with the first path swapped each pair. One
+/// line per run, the hub's `isRunningInput` lines (prepared, paused alone, released), the default-input check, and
+/// last a summary from `PairedVerdict` in device mode. Codes and timings only: never a device name or UID.
+@MainActor
+final class PairedCaptureRun {
+    private let runs: Int
+    private let device: HubCaptureRun.Device
+    private let hubRun: HubCaptureRun
+    private let legacy = MicrophoneCapture()
+
+    init(runs: Int, device: HubCaptureRun.Device) {
+        self.runs = runs
+        self.device = device
+        hubRun = HubCaptureRun(runs: runs, device: device, pause: true)
+    }
+
+    func run() async {
+        let defaultBefore = InputDevice.defaultInputID()
+        guard let uid = device.resolve() else {
+            emitLine("{\"device\":\"notConnected\"}")
+            exit(1)
+        }
+        legacy.select(deviceUID: uid)
+        do {
+            try legacy.prepare()
+        } catch {
+            emitLine("{\"prepared\":false}")
+            exit(1)
+        }
+        await hubRun.prepare(uid)
+
+        var samples: [PairedVerdict.Key: [Double]] = [:]
+        for index in 0..<runs {
+            let hubFirst = (index / 2).isMultiple(of: 2)
+            let path: PairedVerdict.Path = index.isMultiple(of: 2) == hubFirst ? .hub : .old
+            let timings: RunTimings?
+            if path == .hub {
+                timings = await hubRun.record(run: index)
+            } else {
+                timings = await RunTimings.measure(run: index, capture: legacy)
+                try? legacy.prepare()
+            }
+            guard let timings else {
+                await hubRun.release(defaultBefore: defaultBefore)
+                exit(1)
+            }
+            emitLine("{\"path\":\"\(path == .hub ? "hub" : "legacy")\",\"run\":\(index),\(timings.json)}")
+            samples[PairedVerdict.Key(path, .cold, .keyToAudioMs), default: []].append(timings.firstSampleMs)
+            samples[PairedVerdict.Key(path, .cold, .keyToDeliveredMs), default: []].append(timings.deliveredMs)
+            if path == .hub { samples[PairedVerdict.Key(.hub, .cold, .finishMs), default: []].append(timings.finishMs) }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        legacy.stop()
+        await hubRun.pauseAndResume()
+        await hubRun.release(defaultBefore: defaultBefore)
+        emitLine(PairedVerdict(samples, mode: .device).jsonLine())
     }
 }
 

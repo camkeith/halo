@@ -45,13 +45,17 @@ final class SyntheticInput: CaptureInput {
     /// The test signal: the input's frame index since the last `build` to a sample value, the same on
     /// every channel.
     let signal: @Sendable (Int) -> Float
+    /// When set, the test signal is a function of each frame's host time instead (the paired check's
+    /// utterance, placed relative to a key-down).
+    let timedSignal: (@Sendable (UInt64) -> Float)?
 
     init(
         sampleRate: Double = 48_000, channelCount: Int = 1, pacing: Pacing? = nil,
-        signal: @escaping @Sendable (Int) -> Float = { _ in 0 }
+        signal: @escaping @Sendable (Int) -> Float = { _ in 0 }, timedSignal: (@Sendable (UInt64) -> Float)? = nil
     ) {
         state = Mutex(State(format: CaptureFormat(sampleRate: sampleRate, channelCount: channelCount), pacing: pacing))
         self.signal = signal
+        self.timedSignal = timedSignal
     }
 
     // MARK: CaptureInput
@@ -166,7 +170,13 @@ final class SyntheticInput: CaptureInput {
 
     /// One cycle of `frames` frames on every channel through the receiver. Called with the lock held.
     private func emit(_ state: inout State, receiver: CaptureReceiver, frames: Int, hostTime: UInt64) {
-        let values = (0..<frames).map { signal(state.frame + $0) }
+        let values: [Float]
+        if let timedSignal {
+            let ticksPerFrame = Double(Self.ticks(seconds: 1)) / state.format.sampleRate
+            values = (0..<frames).map { timedSignal(hostTime + UInt64(Double($0) * ticksPerFrame)) }
+        } else {
+            values = (0..<frames).map { signal(state.frame + $0) }
+        }
         let channels = [[Float]](repeating: values, count: state.format.channelCount)
         withBufferList(channels) { list, _ in
             var stamp = AudioTimeStamp()

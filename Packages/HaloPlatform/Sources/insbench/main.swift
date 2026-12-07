@@ -26,6 +26,11 @@ let usage = """
       capture --hub --runs <n> [--uid <device> | --builtin | --nondefault] [--pause]
           the same on a dictation client of the capture hub, with finish-through times
           and a check that the system default input did not change
+      capture --paired --runs <n> [--uid <device> | --builtin | --nondefault]
+          the legacy capture and a hub dictation client, alternating run by run, and
+          a device-mode verdict from the paired check's gate
+      capture --is-running-input [--pid <n>]
+          whether the process (default: this one) is running audio input
 
     """
 
