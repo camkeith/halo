@@ -212,6 +212,9 @@ final class LlamaCleanupHost: CleanupRunner, @unchecked Sendable {
     private var sampler: UnsafeMutablePointer<llama_sampler>?
     private var vocab: OpaquePointer?
     private var prefixCount = 0
+    /// The last request's generated tokens and the time spent decoding them one at a time, for the latency harness
+    /// (R5). Numbers only; never logged.
+    let lastGeneration = Mutex<(tokens: Int, nanoseconds: UInt64)>((0, 0))
 
     private init(thread: LlamaThread, contextSize: Int) {
         self.thread = thread
@@ -317,17 +320,23 @@ final class LlamaCleanupHost: CleanupRunner, @unchecked Sendable {
         case .failed: return (nil, .modelFailed)
         }
         var bytes: [UInt8] = []
+        var generated = 0
+        var decodeNanoseconds: UInt64 = 0
         for _ in 0..<maxTokens {
             let token = llama_sampler_sample(sampler, context, -1)
             if llama_vocab_is_eog(vocab, token) { break }
             bytes += piece(token)
             if self.deadline.passed { return (nil, .deadline) }
+            let decodeStart = DispatchTime.now().uptimeNanoseconds
             switch decode([token], from: position) {
             case .ok: position += 1
             case .aborted: return (nil, .deadline)
             case .failed: return (nil, .modelFailed)
             }
+            decodeNanoseconds += DispatchTime.now().uptimeNanoseconds - decodeStart
+            generated += 1
         }
+        lastGeneration.withLock { $0 = (generated, decodeNanoseconds) }
         let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return (text, nil)
     }

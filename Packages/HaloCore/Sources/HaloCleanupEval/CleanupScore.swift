@@ -19,12 +19,18 @@ public enum CleanupScore {
         return (major, underClean, correctionApplied, instructionKept)
     }
 
-    /// Lowercased words separated by single spaces; apostrophes removed, other punctuation is a word break.
+    /// Lowercased words separated by single spaces; apostrophes removed, other punctuation is a word break, and a
+    /// change between digits and letters is a word break too, so "3:15pm" holds "3:15" and "25k" holds "25".
     static func normalize(_ text: String) -> String {
-        let cleaned = text.lowercased().filter { $0 != "'" && $0 != "\u{2019}" }.map {
-            $0.isLetter || $0.isNumber ? $0 : " "
+        var cleaned = ""
+        var previous: Character?
+        for character in text.lowercased() where character != "'" && character != "\u{2019}" {
+            let kept: Character = character.isLetter || character.isNumber ? character : " "
+            if let previous, kept != " ", previous != " ", previous.isNumber != kept.isNumber { cleaned.append(" ") }
+            cleaned.append(kept)
+            previous = kept
         }
-        return String(cleaned).split(separator: " ").joined(separator: " ")
+        return cleaned.split(separator: " ").joined(separator: " ")
     }
 
     static func contains(_ normalizedText: String, _ phrase: String) -> Bool {

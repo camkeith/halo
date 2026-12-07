@@ -320,7 +320,7 @@ struct AppLookup {
 
 /// Low Power Mode, kept current from `NSProcessInfoPowerStateDidChange` so the Settings Status row follows it with
 /// the window open (D10).
-@Observable final class LowPowerState {
+@MainActor @Observable final class LowPowerState {
     private(set) var isOn: Bool
     @ObservationIgnored private let read: @MainActor () -> Bool
     @ObservationIgnored private var token: (any NSObjectProtocol)?

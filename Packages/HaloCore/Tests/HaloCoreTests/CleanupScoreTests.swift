@@ -126,6 +126,14 @@ import Testing
         #expect(!CleanupScore.score(testCase, output: "Email John.Smith@Acme.com, dont wait.").major)
     }
 
+    @Test func aNumberGluedToAUnitStillMatches() throws {
+        let testCase = try Self.make(mustInclude: [["3:15"], ["25"]], retracted: ["4"], cues: ["no"])
+        let score = CleanupScore.score(testCase, output: "The call is at 3:15pm, budget 25k, room 4B no.")
+        #expect(!score.major)
+        #expect(score.correctionApplied == false)
+        #expect(CleanupScore.score(testCase, output: "At 3:15pm with 25k for B4.").major)
+    }
+
     @Test func decodingNeedsEveryField() {
         #expect(throws: (any Error).self) { try CleanupCase(jsonLine: #"{"id":"A01","category":"A"}"#) }
         let line =

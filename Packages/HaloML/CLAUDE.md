@@ -10,7 +10,7 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 - Products and targets:
   - `HaloLLMEngine` depends on product `MLX`.
   - `HaloSpeechEngine` depends on products `HaloCore`, `FluidAudio` and `CLlama`.
-  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore`, `FluidAudio` and `CLlama`. `HaloLLMEngineTests` depends on `HaloLLMEngine` only (no MLX load in those tests).
+  - `HaloSpeechEngineTests` (test target) depends on `HaloSpeechEngine`, `HaloCore`, `HaloCleanupEval` (the cleanup harness types, tests only), `FluidAudio` and `CLlama`. `HaloLLMEngineTests` depends on `HaloLLMEngine` only (no MLX load in those tests).
 - Resolved pins are committed in `Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. `Packages/*/Package.resolved` is gitignored.
 - FluidAudio 0.18.5 also exports a top-level `ModelRegistry`: a file that imports both modules writes `HaloCore.ModelRegistry`.
 
@@ -39,6 +39,8 @@ The only package with machine-learning dependencies. It confines MLX to `HaloLLM
 `Tests/HaloSpeechEngineTests/` (Swift Testing, fakes in `Fakes.swift`): `RoutingTests`, `AneSchedulerTests`, `DictationSessionTests`, `SpeechEngineTests` (including the cleanup load order and retry), `SpeechServiceResponderTests` (including the cleanup reply and log line), `SpeechLibraryLoggingTests`, `LinkTests`, `LlamaRuntimeTests` (the CPU features `DOTPROD`, `REPACK`, `LLAMAFILE` and exactly one backend device, the CPU), `CleanupEngineTests` (the prompt, the token budget, the parameters, and verify-before-load with a counting loader). They need no model, no network and no Apple speech asset, and run only through `make test` (the scheme lists `HaloML/HaloSpeechEngineTests`), never `swift test`. `Tests/HaloLLMEngineTests/ModelManagerTests.swift` covers the admission queue (also through `make test`).
 
 The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` (xcodebuild passes `TEST_RUNNER_`-prefixed variables to the test process without the prefix). Its `cleanupSmoke` loads the installed s1-mini and runs the model card's example through `CleanupPipeline` (needs s1-mini installed). It reads the installed store, never writes or downloads, and synthesizes its audio with `/usr/bin/say` into a temporary directory. CI never sets the variable.
+
+`CleanupHarnessTests` is opt-in the same way (needs s1-mini installed): for each `CleanupStyle` it runs the 83 cases of `Evals/cleanup/cases.jsonl` through `CleanupRouting`, `CleanupPipeline` with `CleanupEngine` and the casing pass with no context, writes one result line per case to `build/cleanup-harness/<style>.jsonl`, and asserts the D12 gates. Its fidelity runs lift the request deadline to 10 s so a busy Mac cannot turn a model answer into the fallback. With `TEST_RUNNER_HALO_CLEANUP_LATENCY=1` and `make test BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'`, `modelLatency` asserts model-route p50 at most 150 ms and p95 at most 250 ms for cases of 25 words or fewer and prints the 26 to 40 word figures, the per-token decode time (`LlamaCleanupHost.lastGeneration`, numbers only) and the machine.
 
 ## Rules
 

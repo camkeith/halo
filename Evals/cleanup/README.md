@@ -72,6 +72,6 @@ TEST_RUNNER_HALO_MODEL_TESTS=1 TEST_RUNNER_HALO_CLEANUP_LATENCY=1 \
   make test BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'   # latency; on AC power with nothing else running
 ```
 
-The model run writes one result line per case to `build/cleanup-harness/<style>.jsonl` (route, reason, guard trip, output, score) for reading. Never set either variable in CI.
+The model run writes one result line per case to `build/cleanup-harness/<style>.jsonl` (route, reason, guard trip, the model's own text, the output, the score) for reading. Its fidelity runs lift the request deadline to 10 s, so a busy Mac cannot turn a model answer into the rule fallback; the latency run keeps model time separate. No case has 26 to 40 words, so the latency run also times the first 28, 34 and 40 words of G01 and G02 (unscored) for the figures at the word limit. Never set either variable in CI.
 
 A change to the prompt, model, rules or guard must not add a major meaning change. A failing case is fixed by a general rule, never by a change fitted to that one case without a second case of the same shape (design R1).

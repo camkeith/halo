@@ -37,6 +37,7 @@ let package = Package(
             dependencies: [
                 "HaloSpeechEngine",
                 .product(name: "HaloCore", package: "HaloCore"),
+                .product(name: "HaloCleanupEval", package: "HaloCore"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "CLlama", package: "LlamaCPU"),
             ],
