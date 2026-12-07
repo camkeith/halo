@@ -128,6 +128,13 @@ final class DictationWiring {
         observeMicrophoneSetting()
     }
 
+    /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
+    var retryCleanup: DictationRetryCleanup {
+        DictationRetryCleanup(
+            settings: cleanupSettings, cleaner: cleaner,
+            lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, clock: SystemInsertionClock())
+    }
+
     isolated deinit {
         lidChanges?.cancel()
         for observer in observers { observer.center.removeObserver(observer.token) }

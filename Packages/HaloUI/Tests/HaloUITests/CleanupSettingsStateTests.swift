@@ -27,7 +27,7 @@ import Testing
             S.enabledFootnote
                 == "Removes filler words, applies spoken corrections like “scratch that”, and formats punctuation. "
                 + "“New line” and “new paragraph” work either way. Your exact words stay available: hold Option in "
-                + "the Halo menu to paste them as spoken.")
+                + "the Halo menu to paste them as spoken, or choose Undo AI Edit in Dictations.")
         #expect(S.styleTitle == "Style")
         #expect(S.Style.allCases.map(\.title) == ["Standard", "Casual", "Very casual"])
         #expect(

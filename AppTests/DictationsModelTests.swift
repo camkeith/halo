@@ -38,7 +38,7 @@ import Testing
     func makeModel(
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
-        isCapturing: @escaping @MainActor () -> Bool = { false }
+        isCapturing: @escaping @MainActor () -> Bool = { false }, cleanup: DictationRetryCleanup? = nil
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -50,7 +50,8 @@ import Testing
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) }))
+                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) }),
+            cleanup: cleanup)
         await model.attach(store)
         return model
     }
@@ -184,6 +185,29 @@ import Testing
         #expect(rebuilt.state.detail?.restorePrevious != nil)
         await rebuilt.restorePrevious(id: id)
         #expect(rebuilt.state.detail?.shownText == "zebra quartz")
+    }
+
+    /// A retry cleans the new words as dictation does (add-dictation-cleanup D11), so a dictation with fillers and
+    /// spoken punctuation shows Undo AI Edit and a fineness line below 100%.
+    @Test func aRetryCleansTheNewWords() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let raw = "um send the report comma then book the room"
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success(raw)]).transcriber, cleanup: rulesRetryCleanup())
+        await model.retry(id: id, engine: "appleSpeech")
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.rawText == raw)
+        #expect(stored.cleanedText != raw)
+        #expect(!stored.cleanedText.contains("um "))
+        #expect(stored.cleanupModel == "rules")
+        #expect(stored.cleanupMilliseconds != nil)
+        #expect(model.state.detail?.shownText == stored.cleanedText)
+        #expect(model.state.detail?.undoAIEdit == "Undo AI Edit")
+        #expect(model.state.detail?.finenessLine?.hasSuffix("cleaned up") == true)
+        await model.toggleAIEdit(id: id)
+        #expect(model.state.detail?.shownText == raw)
     }
 
     @Test func aFailedRetryLeavesTheTextAndSaysSo() async throws {

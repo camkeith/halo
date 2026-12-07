@@ -15,9 +15,14 @@ struct DictationControllerTests {
 
     /// Holds Fn for `hold` of controller time and releases it.
     private func dictate(hold: Duration = .milliseconds(300)) async {
+        await dictate(rig, hold: hold)
+    }
+
+    /// The same on another rig.
+    private func dictate(_ rig: DictationRig, hold: Duration = .milliseconds(300)) async {
         rig.fnDown()
         #expect(await rig.waitForListening())
-        #expect(await pushToTalkTimersScheduled())
+        #expect(await eventually { rig.clock.sleepers == 3 })
         rig.advance(hold)
         rig.fnUp()
     }
@@ -624,6 +629,77 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.clip == .plain("Hello there."))
         controller.pasteLast(asSpoken: true)
         #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.um hello there" })
+    }
+
+    // MARK: History (add-dictation-cleanup D11)
+
+    /// The words each session hands to history, by session id.
+    @MainActor final class HistoryTexts {
+        var texts: [(id: UUID, text: DictationHistoryText)] = []
+
+        var sink: DictationHistorySink {
+            DictationHistorySink(
+                willCapture: {}, began: { _ in }, audio: { _, _ in },
+                transcribed: { [unowned self] id, text in texts.append((id, text)) }, settled: { _, _ in },
+                untranscribed: { _ in }, discarded: { _ in })
+        }
+    }
+
+    @Test func historyGetsTheRawAndCleanedTextAndTheCleanupModel() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 1 })
+        let model = history.texts.first
+        #expect(model?.text.transcript.text == "um hello there")
+        #expect(model?.text.cleanedText == "Hello there.")
+        #expect(model?.text.cleanupModel == "s1-mini-q4km")
+        #expect(model?.text.cleanupMilliseconds != nil)
+        // The id is the last transcript's, so Undo AI Edit in Dictations reaches Paste Last.
+        #expect(await rig.waitFor { if case .inserted = $0 { true } else { false } })
+        #expect(rig.controller.lastTranscript?.sessionID == model?.id)
+
+        // A terminal takes the rules: the fillers go, the model is never asked.
+        rig.frontmost = Self.terminal
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 2 })
+        let rules = history.texts.last?.text
+        #expect(rules?.transcript.text == "um hello there")
+        #expect(rules?.cleanedText == "hello there")
+        #expect(rules?.cleanupModel == "rules")
+        #expect(rig.cleanup.calls == 1)
+    }
+
+    @Test func historyGetsNoCleanupModelWithCleanupOff() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.cleanupSettings.enabled = false
+        rig.speech.setDefaultText("um hello there")
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.texts.count == 1 })
+        #expect(history.texts.first?.text.cleanedText == "um hello there")
+        #expect(history.texts.first?.text.cleanupModel == nil)
+        #expect(history.texts.first?.text.cleanupMilliseconds == nil)
+    }
+
+    /// Paste Last pastes the cleaned text unless Undo AI Edit chose the raw words (add-dictation-history D7).
+    @Test func pasteLastFollowsUndoAIEdit() async throws {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        let id = try #require(controller.lastTranscript?.sessionID)
+        controller.replaceLastTranscript(id: id, text: "um hello there")
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi Hello there.um hello there" })
+        controller.replaceLastTranscript(id: id, text: "Hello there.")
+        #expect(controller.lastTranscript?.text == "Hello there.")
+        #expect(controller.lastTranscript?.rawText == "um hello there")
     }
 
     @Test func theSettledSignalNamesTheCleanupModel() async {

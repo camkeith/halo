@@ -216,7 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .listening, .paused, .finalizing: true
                     case .idle, .inserted, .failed: false
                     }
-                }))
+                }),
+            cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
         navigation.selectDictation = { [weak model] id in Task { await model?.select(id: id) } }
@@ -273,7 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.retention = retention
         retention.start()
-        let recovery = DictationRecovery(store: store, retry: retry, history: history, settings: historySettings)
+        let recovery = DictationRecovery(
+            store: store, retry: retry, history: history, settings: historySettings, cleanup: dictation?.retryCleanup)
         self.recovery = recovery
         Task { await recovery.run() }
     }

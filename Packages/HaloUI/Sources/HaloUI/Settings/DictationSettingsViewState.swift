@@ -516,7 +516,7 @@ public struct CleanupRowsState: Sendable, Equatable {
     public static let enabledFootnote =
         "Removes filler words, applies spoken corrections like “scratch that”, and formats punctuation. "
         + "“New line” and “new paragraph” work either way. Your exact words stay available: hold Option in the "
-        + "Halo menu to paste them as spoken."
+        + "Halo menu to paste them as spoken, or choose Undo AI Edit in Dictations."
     public static let styleTitle = "Style"
     public static let listsTitle = "Format lists"
     public static let listsFootnote = "Three or more items become a bulleted list."
