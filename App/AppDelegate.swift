@@ -220,7 +220,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .listening, .paused, .finalizing: true
                     case .idle, .inserted, .failed: false
                     }
-                }))
+                },
+                glossary: { wiring.vocabulary.glossary },
+                snippets: { wiring.vocabulary.snippets },
+                commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
+                learnFromCorrections: { wiring.personalization.learn },
+                personalization: { [weak self] in self?.personalizationStore }))
         model.start()
         dictations = model
         navigation.selectDictation = { [weak model] id in Task { await model?.select(id: id) } }
@@ -331,7 +336,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.retention = retention
         retention.start()
-        let recovery = DictationRecovery(store: store, retry: retry, history: history, settings: historySettings)
+        let vocabulary = dictation?.vocabulary
+        let commonWords = dictation?.commonWords
+        let recovery = DictationRecovery(
+            store: store, retry: retry, history: history, settings: historySettings,
+            personalize: { transcript in
+                await DictationsModel.personalize(
+                    transcript, glossary: vocabulary?.glossary ?? .empty, snippets: vocabulary?.snippets ?? .empty,
+                    commonWords: { commonWords?.answers(for: $0, language: $1) ?? CommonWords() })
+            })
         self.recovery = recovery
         Task { await recovery.run() }
     }

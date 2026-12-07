@@ -157,6 +157,14 @@ actor PersonalizationStore {
         return id
     }
 
+    /// Pairs a correction in Dictations taught Halo (D11): applied at once as one change set, or nil when every pair
+    /// was already there.
+    func learnCorrection(_ pairs: [LearnedPair]) async throws -> String? {
+        let id = try await edit { try await $0.learn(pairs: pairs, via: .correction) }
+        if id != nil { hooks.log(PersonalizationLogLine.learned(pairs: pairs.count)) }
+        return id
+    }
+
     /// One journaled edit of the dictionary or snippets (Settings, D16): the write runs, and a committed change set
     /// is published at once. Errors (a duplicate, for one) reach the caller.
     func edit(_ write: @Sendable (LocalStore) async throws -> String?) async throws -> String? {

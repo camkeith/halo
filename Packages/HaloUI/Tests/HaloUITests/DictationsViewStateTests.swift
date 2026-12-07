@@ -449,4 +449,182 @@ import Testing
             #expect(!text.lowercased().contains("coming soon"), "\(text)")
         }
     }
+
+    // MARK: Replacements, corrections and learning (add-personalization 9.1 to 9.3)
+
+    private static let threeKinds = [
+        DictationReplacementInput(
+            ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary),
+        DictationReplacementInput(
+            ordinal: 1, original: "Oluwasean", replacement: "Oluwaseun", kind: .fuzzy, source: .screen,
+            canAddToDictionary: true),
+        DictationReplacementInput(
+            ordinal: 2, original: "my link", replacement: "calendly.com/sio/30", kind: .snippet, source: .snippet),
+    ]
+    private static let threeText = "Siobhan and Oluwaseun, here is calendly.com/sio/30 for the call"
+
+    @Test func liveReplacementsAreMarkedAndListed() {
+        let state = detailState(
+            DictationDetailInput(
+                id: "a", createdAt: Self.at1402, rawText: Self.threeText, replacements: Self.threeKinds))
+        #expect(state.markers.map(\.ordinal) == [0, 1, 2])
+        #expect(
+            state.markers.map(\.row) == [
+                "Shivon \u{2192} Siobhan, from your dictionary",
+                "Oluwasean \u{2192} Oluwaseun, a name on screen",
+                "my link \u{2192} calendly.com/sio/30, the snippet \u{201C}my link\u{201D}",
+            ])
+        #expect(state.changesTitle == "3 changes")
+        #expect(state.undoAll)
+        let text = Self.threeText as NSString
+        #expect(
+            state.markers.map { text.substring(with: $0.range) } == ["Siobhan", "Oluwaseun", "calendly.com/sio/30"])
+        #expect(state.markers[0].accessibilityLabel == "Siobhan, replaced, Shivon")
+        #expect(state.markers.map(\.addToDictionary) == [false, true, false])
+        // Neutral, never gold (D10).
+        for marker in state.markers {
+            #expect(marker.color == HaloTokens.Color.ink3)
+            #expect(marker.color != HaloTokens.Color.goldInk)
+            #expect(marker.color != HaloTokens.Color.goldWash)
+            #expect(marker.sentence.hasSuffix("."))
+            #expect(!marker.sentence.contains("\u{2014}"))
+        }
+    }
+
+    @Test func undoneReplacementsAreNotMarked() {
+        var items = Self.threeKinds
+        items[1].undone = true
+        let state = detailState(
+            DictationDetailInput(id: "a", createdAt: Self.at1402, rawText: Self.threeText, replacements: items))
+        #expect(state.markers.map(\.ordinal) == [0, 2])
+        #expect(state.changesTitle == "2 changes")
+        let none = detailState(
+            DictationDetailInput(
+                id: "a", createdAt: Self.at1402, rawText: "Shivon",
+                replacements: [
+                    DictationReplacementInput(
+                        ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary,
+                        undone: true)
+                ]))
+        #expect(none.markers.isEmpty)
+        #expect(none.changesTitle == nil)
+        #expect(!none.undoAll)
+    }
+
+    @Test func undoAIEditViewHasNoMarkers() {
+        let item = DictationReplacementInput(
+            ordinal: 0, original: "joaquin", replacement: "Joaqu\u{ED}n", kind: .exact, source: .dictionary)
+        let input = DictationDetailInput(
+            id: "a", createdAt: Self.at1402, rawText: "ask Joaqu\u{ED}n about it",
+            cleanedText: "Ask Joaqu\u{ED}n about it.",
+            aiEditUndone: true, replacements: [item])
+        #expect(detailState(input).markers.isEmpty)
+        var cleaned = input
+        cleaned.aiEditUndone = false
+        #expect(detailState(cleaned).markers.count == 1)
+        // A correction wins over the AI edit view, and its markers are found again in the corrected text.
+        var corrected = input
+        corrected.correctedText = "Ask Joaqu\u{ED}n about it today."
+        #expect(detailState(corrected).markers.count == 1)
+        // A correction that removed the words draws no marker.
+        corrected.correctedText = "Ask him about it."
+        #expect(detailState(corrected).markers.isEmpty)
+    }
+
+    @Test func sourceSentenceForEachKind() {
+        func sentence(_ kind: DictationReplacementKind, _ source: DictationReplacementSource) -> String? {
+            detailState(
+                DictationDetailInput(
+                    id: "a", createdAt: Self.at1402, rawText: "for Siobhan",
+                    replacements: [
+                        DictationReplacementInput(
+                            ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: kind, source: source)
+                    ])
+            ).markers.first?.sentence
+        }
+        let wrote = "Halo wrote \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}, "
+        #expect(sentence(.alias, .dictionary) == wrote + "from your dictionary.")
+        #expect(sentence(.exact, .dictionary) == wrote + "from your dictionary.")
+        #expect(sentence(.fuzzy, .screen) == wrote + "a name on screen.")
+        #expect(sentence(.alias, .learned) == wrote + "a word Halo learned.")
+        #expect(sentence(.ctc, .dictionary) == wrote + "recognized from your dictionary.")
+        #expect(sentence(.snippet, .snippet) == wrote + "the snippet \u{201C}Shivon\u{201D}.")
+    }
+
+    @Test func clipboardLineOnlyWithTheNote() {
+        func marker(missing: Bool) -> DictationReplacementMarker? {
+            detailState(
+                DictationDetailInput(
+                    id: "a", createdAt: Self.at1402, rawText: "pasted: ",
+                    replacements: [
+                        DictationReplacementInput(
+                            ordinal: 0, original: "paste it", replacement: "pasted: ", kind: .snippet,
+                            source: .snippet, clipboardMissing: missing)
+                    ])
+            ).markers.first
+        }
+        #expect(
+            marker(missing: true)?.clipboardLine
+                == "The clipboard was not available, so \u{201C}{clipboard}\u{201D} was left empty.")
+        #expect(marker(missing: false)?.clipboardLine == nil)
+        #expect(marker(missing: false) != nil)
+    }
+
+    @Test func undoAllOnlyWithTwoOrMore() {
+        let one = detailState(
+            DictationDetailInput(
+                id: "a", createdAt: Self.at1402, rawText: Self.threeText, replacements: [Self.threeKinds[0]]))
+        #expect(one.changesTitle == "1 change")
+        #expect(!one.undoAll)
+        let two = detailState(
+            DictationDetailInput(
+                id: "a", createdAt: Self.at1402, rawText: Self.threeText,
+                replacements: Array(Self.threeKinds.prefix(2))))
+        #expect(two.undoAll)
+    }
+
+    @Test func secondOccurrenceIsMarkedAtItsOwnPlace() {
+        let state = detailState(
+            DictationDetailInput(
+                id: "a", createdAt: Self.at1402, rawText: "Siobhan said Siobhan",
+                replacements: [
+                    DictationReplacementInput(
+                        ordinal: 0, original: "Shivon", replacement: "Siobhan", occurrence: 1, kind: .alias,
+                        source: .dictionary)
+                ]))
+        #expect(state.markers.first?.range == NSRange(location: 13, length: 7))
+    }
+
+    @Test func correctedTextDisablesUndoAIEditAndAsksBeforeRetry() {
+        var input = DictationDetailInput(
+            id: "a", createdAt: Self.at1402, rawText: "send it to shivon", cleanedText: "Send it to Shivon.")
+        var state = detailState(input)
+        #expect(state.undoAIEdit == "Undo AI Edit")
+        #expect(state.undoAIEditEnabled)
+        #expect(state.undoAIEditHelp == nil)
+        #expect(state.correct)
+        input.correctedText = "Send it to Siobhan."
+        input.confirmingRetry = true
+        state = detailState(input)
+        #expect(state.shownText == "Send it to Siobhan.")
+        #expect(state.undoAIEdit == "Undo AI Edit")
+        #expect(!state.undoAIEditEnabled)
+        #expect(state.undoAIEditHelp == "Shows your corrected text. Use Correct\u{2026} to change it.")
+        #expect(state.retryConfirmation == "Retry replaces your corrected text.")
+        input.confirmingRetry = false
+        #expect(detailState(input).retryConfirmation == nil)
+    }
+
+    @Test func learnedLineNamesOneSpellingOrCountsSeveral() {
+        var input = DictationDetailInput(
+            id: "a", createdAt: Self.at1402, rawText: "send it to Siobhan",
+            learned: [DictationLearnedPair(wrong: "Shivon", right: "Siobhan")])
+        #expect(detailState(input).learnedLine == "Halo will write \u{201C}Siobhan\u{201D} for \u{201C}Shivon\u{201D}.")
+        #expect(detailState(input).learnedPairs.isEmpty)
+        input.learned.append(DictationLearnedPair(wrong: "Marid", right: "Mair\u{E9}ad"))
+        #expect(detailState(input).learnedLine == "Halo learned 2 spellings.")
+        #expect(detailState(input).learnedPairs.count == 2)
+        input.learned = []
+        #expect(detailState(input).learnedLine == nil)
+    }
 }

@@ -40,12 +40,14 @@ public struct DictationSummary: Equatable, Sendable {
     /// True when a cleaned text differs from the raw text (Undo AI Edit applies), and whether that edit is undone.
     public let cleanedDiffers: Bool
     public let aiEditUndone: Bool
+    /// True when the dictation has corrected text, which Undo AI Edit does not change (add-personalization D23).
+    public let corrected: Bool
 
     public init(
         id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
         state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool,
         language: String? = nil, engine: String? = nil, hasAudio: Bool = false, cleanedDiffers: Bool = false,
-        aiEditUndone: Bool = false
+        aiEditUndone: Bool = false, corrected: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -61,6 +63,7 @@ public struct DictationSummary: Equatable, Sendable {
         self.hasAudio = hasAudio
         self.cleanedDiffers = cleanedDiffers
         self.aiEditUndone = aiEditUndone
+        self.corrected = corrected
     }
 }
 

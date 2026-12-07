@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloPlatform
 import Synchronization
 import Testing
 
@@ -34,7 +35,10 @@ import Testing
         return (try await fixture.reopened(), ids)
     }
 
-    func makeRecovery(_ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory) -> DictationRecovery {
+    func makeRecovery(
+        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory,
+        glossary: AppGlossary? = nil
+    ) -> DictationRecovery {
         let readiness = readiness
         let retry = DictationRetry(
             speech: speech.transcriber,
@@ -42,8 +46,39 @@ import Testing
                 SpeechServiceStatus(
                     engines: [.ultra: readiness.ready.withLock { $0 } ? .ready : .loading], appleLanguages: [])
             })
+        guard let glossary else {
+            return DictationRecovery(
+                store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock)
+        }
         return DictationRecovery(
-            store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock)
+            store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock,
+            personalize: {
+                await DictationsModel.personalize(
+                    $0, glossary: glossary, snippets: .empty, commonWords: { _, _ in CommonWords() })
+            })
+    }
+
+    /// add-personalization D23: the first transcription of a recovered dictation applies the current dictionary.
+    @Test func recoveryAppliesTheDictionary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let speech = ScriptedSpeech([.success("send it to Shivon")])
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let glossary = Glossary(entries: [
+            GlossaryEntry(
+                canonical: "Siobhan", source: .dictionary, starred: false, lastUsed: nil,
+                aliases: [GlossaryAlias(text: "Shivon", source: .manual)])
+        ])
+        let recovery = makeRecovery(
+            store, speech: speech, history: history, glossary: AppGlossary(glossary: glossary, termWords: CommonWords())
+        )
+        readiness.ready.withLock { $0 = true }
+        await recovery.run()
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "send it to Siobhan")
+        #expect(record.shownText == "send it to Siobhan")
+        #expect(record.replacements.map(\.original) == ["Shivon"])
     }
 
     /// The changes posted so far, read up to a sentinel posted now.

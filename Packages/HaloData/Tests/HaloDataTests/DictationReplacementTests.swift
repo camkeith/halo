@@ -111,11 +111,13 @@ import Testing
         try await withReplacementStore { store in
             let id = try await finished(store, "Hello Siobhan", [])
             #expect(try await store.searchDictations(query: "Mairead").isEmpty)
+            #expect(try await store.dictationSummary(id: id)?.corrected == false)
             try await store.setCorrectedText(id: id, text: "Hello Siobhan and Mairead")
             #expect(try await store.searchDictations(query: "Mairead") == [id])
             let summary = try #require(try await store.dictationSummary(id: id))
             #expect(summary.preview == "Hello Siobhan and Mairead")
             #expect(!summary.shownEqualsRaw)
+            #expect(summary.corrected)
         }
     }
 

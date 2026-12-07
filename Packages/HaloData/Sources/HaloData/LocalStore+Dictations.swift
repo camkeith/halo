@@ -125,6 +125,7 @@ extension LocalStore {
         var sql = """
             SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
               ai_edit_undone,
+              (corrected_text IS NOT NULL) AS corrected,
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
               substr(
                 COALESCE(
@@ -163,12 +164,14 @@ extension LocalStore {
             let audio: Int = row["has_audio"]
             let differs: Int = row["cleaned_differs"]
             let undone: Int = row["ai_edit_undone"]
+            let corrected: Int = row["corrected"]
             return DictationSummary(
                 id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
                 audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
-                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
+                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
+                corrected: corrected == 1)
         }
     }
 

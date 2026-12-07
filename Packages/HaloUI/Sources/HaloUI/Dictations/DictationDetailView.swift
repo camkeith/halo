@@ -44,14 +44,29 @@ public struct DictationNoSelectionView: View {
 public final class DictationDetailScrollView: NSScrollView {
     /// The reading text. Never touch its `layoutManager`: that switches the view to TextKit 1.
     public let textView: NSTextView
+    private let reading: ReadingTextView
     private let stack = FlippedStackView()
     private let header = FittingHostingView()
     private let footer = FittingHostingView()
     private var shownText: String?
+    private var markers: [DictationReplacementMarker] = []
     private var detailID: String?
+    private var state: DictationDetailState?
+    private var actions = DictationsActions()
+    private var replacementPopover: NSPopover?
+
+    /// Whether the Changes list is open (add-personalization D10). The view holds it, not the hosted footer, so the
+    /// footer's height is measured with the list as drawn; a new dictation starts with it closed.
+    public var changesExpanded = false {
+        didSet {
+            guard changesExpanded != oldValue, let state else { return }
+            renderFooter(state)
+        }
+    }
 
     init() {
-        textView = ReadingTextView(usingTextLayoutManager: true)
+        reading = ReadingTextView(usingTextLayoutManager: true)
+        textView = reading
         super.init(frame: .zero)
         hasVerticalScroller = true
         hasHorizontalScroller = false
@@ -71,6 +86,7 @@ public final class DictationDetailScrollView: NSScrollView {
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.setAccessibilityLabel(DictationsCopy.textLabel)
+        reading.openMarker = { [weak self] ordinal in self?.showReplacement(ordinal: ordinal) }
 
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -101,33 +117,84 @@ public final class DictationDetailScrollView: NSScrollView {
     required init?(coder: NSCoder) { nil }
 
     func update(state: DictationDetailState, actions: DictationsActions) {
-        header.setRoot(AnyView(DictationDetailHeader(state: state)))
-        footer.setRoot(AnyView(DictationDetailFooter(state: state, actions: actions)))
+        self.actions = actions
         if state.id != detailID {
             detailID = state.id
+            changesExpanded = false
+            replacementPopover?.close()
             contentView.scroll(to: NSPoint(x: 0, y: -contentInsets.top))
             reflectScrolledClipView(contentView)
         }
-        guard state.shownText != shownText else { return }
+        self.state = state
+        header.setRoot(AnyView(DictationDetailHeader(state: state)))
+        renderFooter(state)
+        reading.markers = state.markers
+        guard state.shownText != shownText || state.markers != markers else { return }
+        if state.shownText != shownText || state.markers.isEmpty { replacementPopover?.close() }
         shownText = state.shownText
-        textView.textStorage?.setAttributedString(Self.reading(state.shownText))
+        markers = state.markers
+        textView.textStorage?.setAttributedString(Self.reading(state.shownText, markers: state.markers))
         textView.isHidden = state.shownText.isEmpty
         textView.invalidateIntrinsicContentSize()
     }
 
-    /// SF Pro 15/22 in `ink`: dictated words are the user's words (DESIGN.md), so not New York.
-    static func reading(_ text: String) -> NSAttributedString {
+    private func renderFooter(_ state: DictationDetailState) {
+        let expanded = Binding<Bool>(
+            get: { [weak self] in self?.changesExpanded ?? false },
+            set: { [weak self] in self?.changesExpanded = $0 })
+        footer.setRoot(
+            AnyView(DictationDetailFooter(state: state, actions: actions, changesExpanded: expanded)))
+    }
+
+    /// Opens the popover of the replacement `ordinal` over its words (D10): what Halo wrote and why, Undo and, for a
+    /// name on screen, Add to Dictionary. Clicking a marker opens it; the whole-window snapshots open it directly.
+    public func showReplacement(ordinal: Int) {
+        guard let state, let marker = state.markers.first(where: { $0.ordinal == ordinal }),
+            let rect = reading.rect(of: marker.range)
+        else { return }
+        replacementPopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let id = state.id
+        let actions = actions
+        popover.contentViewController = NSHostingController(
+            rootView: DictationReplacementPopover(
+                marker: marker,
+                undo: { [weak popover] in
+                    popover?.close()
+                    actions.undoReplacement(id, marker.ordinal)
+                },
+                add: { [weak popover] in
+                    popover?.close()
+                    actions.addToDictionary(id, marker.term)
+                }))
+        replacementPopover = popover
+        popover.show(relativeTo: rect, of: reading, preferredEdge: .maxY)
+    }
+
+    /// SF Pro 15/22 in `ink`: dictated words are the user's words (DESIGN.md), so not New York. Each replacement's
+    /// words carry a 1 pt dotted underline in `ink-3` (D10); the letters keep `ink`.
+    static func reading(_ text: String, markers: [DictationReplacementMarker] = []) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = 22
         paragraph.maximumLineHeight = 22
         paragraph.paragraphSpacing = HaloTokens.Layout.paragraphGap
-        return NSAttributedString(
+        let result = NSMutableAttributedString(
             string: text,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 15),
                 .foregroundColor: HaloTokens.Color.ink.nsColor,
                 .paragraphStyle: paragraph,
             ])
+        let length = result.length
+        for marker in markers where NSMaxRange(marker.range) <= length {
+            result.addAttributes(
+                [
+                    .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue,
+                    .underlineColor: marker.color.nsColor,
+                ], range: marker.range)
+        }
+        return result
     }
 }
 
@@ -178,8 +245,63 @@ private final class FlippedStackView: NSStackView {
     override var isFlipped: Bool { true }
 }
 
-/// A text view laid out by its stack: its height is TextKit 2's usage bounds (estimated past the viewport).
-private final class ReadingTextView: NSTextView {
+/// A text view laid out by its stack: its height is TextKit 2's usage bounds (estimated past the viewport). A click on
+/// a replacement's words opens its popover; VoiceOver reaches each one through the Changes rotor, which reads it as
+/// "Siobhan, replaced, Shivon" (add-personalization D10).
+private final class ReadingTextView: NSTextView, @preconcurrency NSAccessibilityCustomRotorItemSearchDelegate {
+    var markers: [DictationReplacementMarker] = []
+    var openMarker: (Int) -> Void = { _ in }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        // The insertion index lies after the clicked letter's midpoint, so the letter before it counts too.
+        if event.clickCount == 1,
+            let marker = markers.first(where: {
+                NSLocationInRange(index, $0.range) || (index > 0 && NSLocationInRange(index - 1, $0.range))
+            }), rect(of: marker.range)?.insetBy(dx: -2, dy: -2).contains(point) == true
+        {
+            openMarker(marker.ordinal)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// The marked words' first line, in this view's coordinates.
+    func rect(of range: NSRange) -> NSRect? {
+        guard let window else { return nil }
+        let screen = firstRect(forCharacterRange: range, actualRange: nil)
+        guard !screen.isEmpty else { return nil }
+        return convert(window.convertFromScreen(screen), from: nil)
+    }
+
+    override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
+        guard !markers.isEmpty else { return super.accessibilityCustomRotors() }
+        return super.accessibilityCustomRotors() + [
+            NSAccessibilityCustomRotor(label: "Changes", itemSearchDelegate: self)
+        ]
+    }
+
+    func rotor(
+        _ rotor: NSAccessibilityCustomRotor, resultFor searchParameters: NSAccessibilityCustomRotor.SearchParameters
+    ) -> NSAccessibilityCustomRotor.ItemResult? {
+        let current = searchParameters.currentItem?.targetRange.location
+        let next: DictationReplacementMarker?
+        switch searchParameters.searchDirection {
+        case .previous:
+            next = markers.last { $0.range.location < (current ?? Int.max) }
+        case .next:
+            next = markers.first { $0.range.location > (current ?? -1) }
+        @unknown default:
+            next = nil
+        }
+        guard let next else { return nil }
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: self)
+        result.targetRange = next.range
+        result.customLabel = next.accessibilityLabel
+        return result
+    }
+
     override var intrinsicContentSize: NSSize {
         guard let manager = textLayoutManager else { return NSSize(width: NSView.noIntrinsicMetric, height: 0) }
         let height = manager.usageBoundsForTextContainer.height
@@ -234,12 +356,17 @@ private struct DictationDetailHeader: View {
 private struct DictationDetailFooter: View {
     let state: DictationDetailState
     let actions: DictationsActions
+    @Binding var changesExpanded: Bool
 
     @State private var popover = false
+    @State private var learnedPopover = false
     @State private var confirmingDelete = false
+    @State private var correcting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+            if let learned = state.learnedLine { learnedLine(learned) }
+            if let title = state.changesTitle { changes(title) }
             if state.hallmark != nil || state.finenessLine != nil {
                 FlowRow(spacing: HaloTokens.Spacing.md) {
                     if let hallmark = state.hallmark { HallmarkView(text: hallmark) }
@@ -270,6 +397,94 @@ private struct DictationDetailFooter: View {
         } message: {
             Text(DictationsCopy.deleteMessage)
         }
+        .alert(
+            state.retryConfirmation ?? "",
+            isPresented: Binding(get: { state.retryConfirmation != nil }, set: { _ in })
+        ) {
+            Button(DictationsCopy.retry) { actions.confirmRetry(true) }
+            Button(DictationsCopy.cancel, role: .cancel) { actions.confirmRetry(false) }
+        }
+        .sheet(isPresented: $correcting) {
+            DictationCorrectSheet(
+                text: state.shownText,
+                save: { text in
+                    correcting = false
+                    actions.correct(state.id, text)
+                },
+                cancel: { correcting = false })
+        }
+    }
+
+    /// What Correct… taught Halo, with Undo (D11). A line naming several spellings opens a popover listing them.
+    private func learnedLine(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+            StatusGlyph(.info)
+            if state.learnedPairs.isEmpty {
+                Text(text)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Button {
+                    learnedPopover.toggle()
+                } label: {
+                    Text(text)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(state.learnedPairs.joined(separator: " "))
+                .popover(isPresented: $learnedPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                        ForEach(state.learnedPairs, id: \.self) { line in
+                            Text(line)
+                                .haloTextStyle(HaloTokens.Typography.callout)
+                                .foregroundStyle(HaloTokens.Color.ink.color)
+                        }
+                    }
+                    .padding(HaloTokens.Spacing.md)
+                }
+            }
+            Button(DictationsCopy.undo) { actions.undoLearned() }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+        }
+    }
+
+    /// The Changes list (D10): one row per live replacement with its own Undo (and Add to Dictionary for a name on
+    /// screen), reachable with Tab and Full Keyboard Access; Undo All for two or more.
+    private func changes(_ title: String) -> some View {
+        DisclosureGroup(isExpanded: $changesExpanded) {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                ForEach(state.markers) { marker in
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        Text(marker.row)
+                            .haloTextStyle(HaloTokens.Typography.callout)
+                            .foregroundStyle(HaloTokens.Color.ink.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(marker.accessibilityLabel)
+                        Spacer(minLength: HaloTokens.Spacing.sm)
+                        if marker.addToDictionary {
+                            Button(DictationsCopy.addToDictionary) { actions.addToDictionary(state.id, marker.term) }
+                                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        }
+                        Button(DictationsCopy.undo) { actions.undoReplacement(state.id, marker.ordinal) }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                            .accessibilityLabel("\(DictationsCopy.undo), \(marker.accessibilityLabel)")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+                if state.undoAll {
+                    Button(DictationsCopy.undoAll) { actions.undoAllReplacements(state.id) }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                }
+            }
+            .padding(.top, HaloTokens.Spacing.sm)
+        } label: {
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func fineness(_ text: String) -> some View {
@@ -357,9 +572,18 @@ private struct DictationDetailFooter: View {
                 Button(state.copyTitle) { actions.copy(id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
             }
+            if state.correct {
+                Button(DictationsCopy.correct) { correcting = true }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(!state.actionsEnabled)
+            }
             if let undo = state.undoAIEdit {
                 Button(undo) { actions.toggleAIEdit(id) }
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .disabled(!state.undoAIEditEnabled)
+                    .help(state.undoAIEditHelp ?? "")
+                    .accessibilityHint(state.undoAIEditHelp ?? "")
             }
             if let restore = state.restorePrevious {
                 Button(restore.title) { actions.restorePrevious(id) }
@@ -374,6 +598,143 @@ private struct DictationDetailFooter: View {
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
                 .padding(.leading, -HaloTokens.Spacing.sm)
                 .disabled(!state.actionsEnabled)
+        }
+    }
+}
+
+/// A replacement's popover (add-personalization D10): what Halo wrote and where it came from, the clipboard line for
+/// a snippet that found none, what Undo does, then Undo and, for a name on screen, Add to Dictionary.
+public struct DictationReplacementPopover: View {
+    private let marker: DictationReplacementMarker
+    private let undo: () -> Void
+    private let add: () -> Void
+
+    public init(marker: DictationReplacementMarker, undo: @escaping () -> Void, add: @escaping () -> Void) {
+        self.marker = marker
+        self.undo = undo
+        self.add = add
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text(marker.sentence)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+            if let clipboard = marker.clipboardLine {
+                Text(clipboard)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+            Text(DictationsCopy.replacementUndoLine)
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Button(DictationsCopy.undo, action: undo)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                if marker.addToDictionary {
+                    Button(DictationsCopy.addToDictionary, action: add)
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 320, alignment: .leading)
+        .padding(HaloTokens.Spacing.lg)
+    }
+}
+
+/// Correct… (add-personalization D11): the shown text in an editable TextKit 2 text view in the reading style, with
+/// Cancel and Save. Save is off while the text is empty or unchanged.
+struct DictationCorrectSheet: View {
+    let original: String
+    let save: (String) -> Void
+    let cancel: () -> Void
+    @State private var text: String
+
+    init(text: String, save: @escaping (String) -> Void, cancel: @escaping () -> Void) {
+        original = text
+        self.save = save
+        self.cancel = cancel
+        _text = State(initialValue: text)
+    }
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
+            Text(DictationsCopy.correctTitle)
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .accessibilityAddTraits(.isHeader)
+            CorrectionTextView(text: $text)
+                .frame(minHeight: 160, maxHeight: 320)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Spacer()
+                Button(DictationsCopy.cancel, action: cancel)
+                    .buttonStyle(HaloButtonStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
+                Button(DictationsCopy.correctSave) { save(trimmed) }
+                    .buttonStyle(HaloButtonStyle(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty || trimmed == original)
+            }
+        }
+        .padding(HaloTokens.Layout.contentInset)
+        .frame(width: 520)
+        .background(HaloTokens.Color.ground.color)
+    }
+}
+
+/// An editable `NSTextView` on TextKit 2 in its own scroll view, in the reading style (SF Pro 15/22, `ink`).
+private struct CorrectionTextView: NSViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        scroll.backgroundColor = HaloTokens.Color.surface.nsColor
+        let view = NSTextView(usingTextLayoutManager: true)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.textContainerInset = NSSize(width: HaloTokens.Spacing.sm, height: HaloTokens.Spacing.sm)
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        view.font = NSFont.systemFont(ofSize: 15)
+        view.textColor = HaloTokens.Color.ink.nsColor
+        view.insertionPointColor = HaloTokens.Color.ink.nsColor
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 22
+        paragraph.maximumLineHeight = 22
+        view.defaultParagraphStyle = paragraph
+        view.typingAttributes = [
+            .font: NSFont.systemFont(ofSize: 15), .foregroundColor: HaloTokens.Color.ink.nsColor,
+            .paragraphStyle: paragraph,
+        ]
+        view.textStorage?.setAttributedString(DictationDetailScrollView.reading(text))
+        view.setAccessibilityLabel(DictationsCopy.textLabel)
+        view.delegate = context.coordinator
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {}
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        let text: Binding<String>
+
+        init(text: Binding<String>) { self.text = text }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            text.wrappedValue = view.string
         }
     }
 }
