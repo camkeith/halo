@@ -64,6 +64,12 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case teachHaloNeedsSelection
     case teachHaloNeedsCopy
     case teachHaloTooLong
+    /// Teach Halo found the word (and its alias) already in the dictionary: nothing was added.
+    case teachHaloKnown(term: String)
+    /// The library is locked, so Teach Halo stored nothing.
+    case teachHaloLocked
+    /// The store refused the word.
+    case teachHaloFailed
 
     public var message: String {
         switch self {
@@ -105,6 +111,12 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "Copy the word, then use Teach Halo."
         case .teachHaloTooLong:
             "Teach Halo works on a word or a name, up to three words."
+        case .teachHaloKnown(let term):
+            "\u{201C}\(term)\u{201D} is already in your dictionary."
+        case .teachHaloLocked:
+            "Halo's library is locked, so it can't add words right now."
+        case .teachHaloFailed:
+            "Couldn't add that word to your dictionary."
         }
     }
 
@@ -148,10 +160,10 @@ public enum FloatingBarNotice: Equatable, Sendable {
     public var status: HealthStatus {
         switch self {
         case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
-            .teachHaloNeedsCopy, .teachHaloTooLong:
+            .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed: .problem
-        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField: .attention
+        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
+        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention
         }
     }
 }

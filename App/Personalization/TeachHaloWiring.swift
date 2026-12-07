@@ -92,19 +92,25 @@ import HaloUI
         }
     }
 
-    /// One `taught-word` change set and the notice whose Undo reverses it. Nothing to undo when the word (and alias)
-    /// were already there; a locked library stores nothing and shows nothing.
+    /// One `taught-word` change set and the notice whose Undo reverses it. A word (and alias) already there says so,
+    /// with nothing to undo; a locked library or a refused write stores nothing and says so.
     private func add(_ term: String, alias: String?) async {
-        guard let store else { return }
+        guard let store else {
+            show(PersonalNotice(.teachHaloLocked))
+            return
+        }
         let id: String?
         do {
             id = try await store.teach(term: term, alias: alias)
         } catch {
+            show(PersonalNotice(.teachHaloFailed))
             return
         }
-        var undo: (@MainActor () -> Void)?
-        if let id { undo = { Task { await store.undo(id) } } }
-        show(PersonalNotice(.learned(term: term, alias: alias), action: undo))
+        guard let id else {
+            show(PersonalNotice(.teachHaloKnown(term: term)))
+            return
+        }
+        show(PersonalNotice(.learned(term: term, alias: alias)) { Task { await store.undo(id) } })
     }
 }
 

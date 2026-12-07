@@ -197,7 +197,21 @@ import Testing
         #expect(FloatingBarNotice.teachHaloNeedsCopy.message == "Copy the word, then use Teach Halo.")
         #expect(
             FloatingBarNotice.teachHaloTooLong.message == "Teach Halo works on a word or a name, up to three words.")
-        let hints: [FloatingBarNotice] = [.teachHaloNeedsSelection, .teachHaloNeedsCopy, .teachHaloTooLong]
+        #expect(
+            FloatingBarNotice.teachHaloKnown(term: "Siobhan").message
+                == "\u{201C}Siobhan\u{201D} is already in your dictionary.")
+        #expect(
+            FloatingBarNotice.teachHaloLocked.message == "Halo's library is locked, so it can't add words right now.")
+        #expect(FloatingBarNotice.teachHaloFailed.message == "Couldn't add that word to your dictionary.")
+        #expect(FloatingBarNotice.teachHaloLocked.status == .attention)
+        #expect(FloatingBarNotice.teachHaloFailed.status == .problem)
+        for notice in [FloatingBarNotice.teachHaloKnown(term: "Siobhan"), .teachHaloLocked, .teachHaloFailed] {
+            #expect(notice.actionTitle == nil)
+            #expect(notice.cancelTitle == nil)
+        }
+        let hints: [FloatingBarNotice] = [
+            .teachHaloNeedsSelection, .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown(term: "Siobhan"),
+        ]
         for notice in hints {
             #expect(notice.actionTitle == nil)
             #expect(notice.cancelTitle == nil)

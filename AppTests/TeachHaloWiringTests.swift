@@ -96,6 +96,25 @@ import Testing
         #expect(try await library.store.dictionaryEntries().isEmpty)
     }
 
+    /// A word already in the dictionary says so, with no Undo; a locked library says it is locked (D13).
+    @Test func aKnownWordAndALockedLibrarySaySo() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "Siobhan")
+        let (wiring, notices) = make(library, read: .added("Siobhan"))
+        await wiring.run()
+        #expect(notices.shown.map(\.notice) == [.teachHaloKnown(term: "Siobhan")])
+        #expect(notices.shown.first?.notice.message == "\u{201C}Siobhan\u{201D} is already in your dictionary.")
+        #expect(notices.shown.first?.action == nil)
+        #expect(try await library.store.dictionaryEntries().count == 1)
+
+        wiring.store = nil
+        await wiring.run()
+        #expect(notices.shown.last?.notice == .teachHaloLocked)
+        #expect(notices.shown.last?.notice.message == "Halo's library is locked, so it can't add words right now.")
+        #expect(notices.shown.last?.action == nil)
+    }
+
     @Test func theServiceAddsThePasteboardSelection() async throws {
         let library = try await TemporaryStore()
         defer { library.remove() }
