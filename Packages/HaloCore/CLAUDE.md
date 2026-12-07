@@ -11,8 +11,8 @@ Pure Swift code shared by `Halo.app`, `HaloSpeech.xpc` and `HaloLLM.xpc`: the lo
 
 | Type | File | Role |
 |---|---|---|
-| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models`, `store` |
-| `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service) and `endOfSpeechToText` (app) |
+| `HaloLog` | `Sources/HaloCore/HaloLog.swift` | OSLog subsystem `io.github.camkeith.halo` and the loggers `app`, `xpc`, `ui`, `speech`, `llm`, `models`, `store`, `notes` (add-notes-editor D24: codes, counts and durations only) |
+| `HaloLog.signposter` | `Sources/HaloCore/HaloLog.swift` | `OSSignposter`, category `latency`: the intervals `prewarm`, `finalPass`, `modelLoad` (service), `endOfSpeechToText` (app) and `editorKeystroke` (HaloUI's `HaloTextView`, add-notes-editor D5) |
 | `ServiceKind` | `Sources/HaloCore/ServiceContract.swift` | `.speech`, `.llm`; derives a service's bundle id from the app's (`<app id>.speech`, `<app id>.llm`): a Release app gives `io.github.camkeith.halo.speech` and `.llm`, a Debug app (`io.github.camkeith.halo.dev`) gives `io.github.camkeith.halo.dev.speech` and `.dev.llm` |
 | `PingReply` | `Sources/HaloCore/ServiceContract.swift` | kind, version, build, process id; crosses XPC as JSON `Data` |
 | `HaloServiceXPC` | `Sources/HaloCore/ServiceContract.swift` | the `@objc` protocol both services export (`ping(withReply:)`) |

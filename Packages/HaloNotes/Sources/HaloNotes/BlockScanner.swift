@@ -106,6 +106,12 @@ public enum BlockScanner {
         tokens(of: block, in: NSStringUnits(text))
     }
 
+    /// The wikilink or embed starting at `offset` (where a `.wikilink` or `.embed`
+    /// token starts), with its target, anchor and display; nil when there is none.
+    public static func wikilink(at offset: Int, in text: NSString) -> Link? {
+        HaloInline.wikilink(NSStringUnits(text), at: offset, limit: text.length)
+    }
+
     // MARK: Scanning
 
     static func scanAll<T: UTF16Text>(_ text: T) -> [ScannedBlock] {

@@ -1,0 +1,461 @@
+import AppKit
+import HaloCore
+import os
+
+/// An in-process text target for Halo's own dictation (design D8). HaloPlatform declares
+/// the public protocol in task 12.1; until then HaloUI keeps the same requirement here.
+@MainActor protocol OwnTextTarget: AnyObject {
+    func insert(_ text: String)
+}
+
+/// The one text view for notes (design D5): TextKit 2 only, plain Markdown kept byte for
+/// byte, private by default, every character carrying its provenance (`.haloTaint`).
+public final class HaloTextView: NSTextView, OwnTextTarget {
+    /// The action name of a dictation insert, so Edit shows "Undo Dictation".
+    public static let dictationActionName = "Dictation"
+    public static let foreignTextHelp = "Text you didn't write in Halo"
+    public static let foreignTextRotorLabel = "Text from outside Halo"
+
+    /// Context menu actions refused unless `TextServicesPolicy.allowed` (design D19): Look Up and
+    /// Translate (`_rvMenuItemAction`), Writing Tools, and Search With and Share, which hand the
+    /// selection to another app or the web.
+    static let refusedMenuActions: Set<String> = [
+        "_rvMenuItemAction", "showWritingTools:", "_searchWithGoogleFromMenu:", "_performStandardShareMenuItem:",
+    ]
+
+    /// True once the view was switched to TextKit 1; it never should be.
+    public private(set) var didSwitchToTextKit1 = false
+    public var textServicesPolicy: TextServicesPolicy = .shared
+    /// The App's paste and copy support; without it every paste is third-party plain text.
+    public weak var pasteboardProvider: (any NotePasteboard)?
+    /// Size actions step it; the styler restyles when it changes.
+    public var readingStyle: ReadingStyle? {
+        didSet {
+            if let oldValue {
+                NotificationCenter.default.removeObserver(self, name: ReadingStyle.didChange, object: oldValue)
+            }
+            if let readingStyle {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(readingStyleDidChange(_:)), name: ReadingStyle.didChange,
+                    object: readingStyle)
+            }
+        }
+    }
+    /// Styled source mode; nil in the Reading view.
+    public var sourceStyler: SourceStyler? {
+        didSet {
+            oldValue?.textView = nil
+            sourceStyler?.textView = self
+            if readingStyle == nil { readingStyle = sourceStyler?.readingStyle }
+            sourceStyler?.styleAll()
+        }
+    }
+
+    private var contentStorage: NSTextContentStorage?
+    private let layoutDelegate = NoteLayoutDelegate()
+    private var pendingEdit: (range: NSRange, newLength: Int)?
+    private var pendingDictation: [String] = []
+    private var keystrokeInterval: OSSignpostIntervalState?
+    private lazy var foreignTextRotor = ForeignTextRotor(view: self)
+
+    // MARK: Creation
+
+    public override convenience init(frame frameRect: NSRect) {
+        self.init(frame: frameRect, textContainer: nil)
+    }
+
+    public convenience init() {
+        self.init(frame: .zero)
+    }
+
+    /// Always TextKit 2: a container without a text layout manager is replaced by one that has it.
+    public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        var storage: NSTextContentStorage?
+        var textContainer = container
+        if container?.textLayoutManager == nil {
+            let layoutManager = NSTextLayoutManager()
+            let newContainer = NSTextContainer(
+                size: NSSize(width: frameRect.width, height: CGFloat.greatestFiniteMagnitude))
+            newContainer.widthTracksTextView = true
+            layoutManager.textContainer = newContainer
+            let contentStorage = NSTextContentStorage()
+            contentStorage.addTextLayoutManager(layoutManager)
+            storage = contentStorage
+            textContainer = newContainer
+        }
+        super.init(frame: frameRect, textContainer: textContainer)
+        contentStorage = storage ?? textContentStorage
+        configure()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("HaloTextView is created in code")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func configure() {
+        isRichText = false
+        importsGraphics = false
+        allowsImageEditing = false
+        usesFontPanel = false
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        isAutomaticDataDetectionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        smartInsertDeleteEnabled = false
+        inlinePredictionType = .no
+        mathExpressionCompletionType = .no
+        isContinuousSpellCheckingEnabled = true
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        allowsUndo = true
+        drawsBackground = false
+        textContainerInset = NSSize(width: NoteLayoutFragment.ruleOffset + HaloTokens.Spacing.sm, height: 0)
+        typingAttributes = [
+            .font: NSFont.systemFont(ofSize: ReadingStyle.humanSizes[ReadingStyle.defaultStep]),
+            .foregroundColor: HaloTokens.Color.ink.nsColor,
+        ]
+        textLayoutManager?.delegate = layoutDelegate
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willSwitchToTextKit1(_:)),
+            name: NSTextView.willSwitchToNSLayoutManagerNotification,
+            object: self)
+        addToolTip(bounds, owner: self, userData: nil)
+    }
+
+    @objc private func willSwitchToTextKit1(_ notification: Notification) {
+        didSwitchToTextKit1 = true
+        HaloLog.notes.error("notes textkit1 switch")
+        assertionFailure("notes textkit1 switch")
+    }
+
+    // MARK: Provenance
+
+    /// Typed text is first-party, whatever run the caret follows (design D8).
+    public override var typingAttributes: [NSAttributedString.Key: Any] {
+        get {
+            var attributes = super.typingAttributes
+            attributes[.haloTaint] = EditorTaint.firstParty.rawValue
+            return attributes
+        }
+        set {
+            var attributes = newValue
+            attributes[.haloTaint] = EditorTaint.firstParty.rawValue
+            super.typingAttributes = attributes
+        }
+    }
+
+    /// The text's runs that are not first-party.
+    public var taintRuns: [EditorTaintRun] {
+        textStorage.map { NoteTextTaint.runs(in: $0) } ?? []
+    }
+
+    /// Replaces the whole text with `text` and its runs, outside Undo (loading a note).
+    public func load(_ text: String, runs: [EditorTaintRun]) {
+        let attributed = NSMutableAttributedString(string: text, attributes: typingAttributes)
+        NoteTextTaint.apply(runs, to: attributed)
+        textStorage?.setAttributedString(attributed)
+        undoManager?.removeAllActions(withTarget: self)
+        setSelectedRange(NSRange(location: 0, length: 0))
+        sourceStyler?.styleAll()
+    }
+
+    /// Inserts `text` over the selection with `runs` (offsets into `text`) as one undoable edit.
+    public func insert(_ text: String, runs: [EditorTaintRun], actionName: String? = nil) {
+        let range = rangeForUserTextChange
+        guard range.location != NSNotFound, shouldChangeText(in: range, replacementString: text) else { return }
+        let attributed = NSMutableAttributedString(string: text, attributes: typingAttributes)
+        NoteTextTaint.apply(runs, to: attributed)
+        textStorage?.replaceCharacters(in: range, with: attributed)
+        setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
+        didChangeText()
+        if let actionName { undoManager?.setActionName(actionName) }
+    }
+
+    /// Halo's own dictation, inserted in process as first-party text and one Undo (design D8).
+    /// While the view is read-only (a Halo write is in progress) the text waits and is
+    /// inserted at the caret once the view is editable again; it is never dropped.
+    public func insert(_ text: String) {
+        guard !text.isEmpty else { return }
+        guard isEditable else {
+            pendingDictation.append(text)
+            return
+        }
+        insertDictation(text)
+    }
+
+    /// Dictated text waiting for the view to be editable again.
+    public var pendingDictationCount: Int { pendingDictation.count }
+
+    public override var isEditable: Bool {
+        didSet {
+            guard isEditable, !oldValue, !pendingDictation.isEmpty else { return }
+            let waiting = pendingDictation
+            pendingDictation = []
+            for text in waiting { insertDictation(text) }
+        }
+    }
+
+    private func insertDictation(_ text: String) {
+        breakUndoCoalescing()
+        let grouped = (undoManager?.groupingLevel ?? 1) == 0
+        if grouped { undoManager?.beginUndoGrouping() }
+        insert(text, runs: [], actionName: Self.dictationActionName)
+        if grouped { undoManager?.endUndoGrouping() }
+        breakUndoCoalescing()
+    }
+
+    /// Text set by an assistive app is inserted as typing is: first-party (design D8).
+    public override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {
+        guard isEditable, let accessibilitySelectedText else { return }
+        insert(accessibilitySelectedText, runs: [])
+    }
+
+    // MARK: Paste and copy (design D8, D19)
+
+    /// AppKit's own types (Services and drags use the legacy string type) plus Halo's and image data.
+    public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        let own = super.readablePasteboardTypes
+        return own + NotePaste.readableTypes.filter { !own.contains($0) }
+    }
+
+    public override func paste(_ sender: Any?) {
+        _ = readPaste(from: NSPasteboard.general, matchStyle: false)
+    }
+
+    public override func pasteAsRichText(_ sender: Any?) {
+        _ = readPaste(from: NSPasteboard.general, matchStyle: false)
+    }
+
+    public override func pasteAsPlainText(_ sender: Any?) {
+        _ = readPaste(from: NSPasteboard.general, matchStyle: true)
+    }
+
+    /// Drops and services arrive here; they follow the same order as a paste.
+    public override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        readPaste(from: pboard, matchStyle: false)
+    }
+
+    /// Reads a paste in the design D19 order and inserts it with its provenance.
+    @discardableResult
+    public func readPaste(from pasteboard: any NotePasteboardReading, matchStyle: Bool) -> Bool {
+        guard isEditable, let content = NotePaste.read(pasteboard, provider: pasteboardProvider, matchStyle: matchStyle)
+        else { return false }
+        switch content {
+        case .attachments:
+            return pasteboardProvider?.pasteAttachments(from: pasteboard, into: self) ?? false
+        case .text(let text, let runs):
+            insert(text, runs: runs)
+            return true
+        }
+    }
+
+    public override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        pasteboardProvider == nil
+            ? super.writablePasteboardTypes : super.writablePasteboardTypes + [NotePaste.taintRunsType]
+    }
+
+    public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == NotePaste.taintRunsType else { return super.writeSelection(to: pboard, type: type) }
+        let ranges = selectedRanges.map(\.rangeValue)
+        guard let provider = pasteboardProvider, ranges.count == 1, let range = ranges.first, range.length > 0,
+            let storage = textStorage,
+            let data = NotePaste.payload(
+                runs: NoteTextTaint.runs(in: storage, range: range), token: provider.taintRunsToken)
+        else { return false }
+        return pboard.setData(data, forType: type)
+    }
+
+    // MARK: Text services (design D19)
+
+    public override var writingToolsBehavior: NSWritingToolsBehavior {
+        get { textServicesPolicy.allowed ? .default : .none }
+        set {}
+    }
+
+    public override func validRequestor(
+        forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+        textServicesPolicy.allowed ? super.validRequestor(forSendType: sendType, returnType: returnType) : nil
+    }
+
+    public override func showDefinition(for attrString: NSAttributedString?, at textBaselineOrigin: NSPoint) {
+        guard textServicesPolicy.allowed else { return }
+        super.showDefinition(for: attrString, at: textBaselineOrigin)
+    }
+
+    public override func quickLook(with event: NSEvent) {
+        guard textServicesPolicy.allowed else { return }
+        super.quickLook(with: event)
+    }
+
+    public override func quickLookPreviewItems(_ sender: Any?) {
+        guard textServicesPolicy.allowed else { return }
+        super.quickLookPreviewItems(sender)
+    }
+
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = super.menu(for: event) else { return nil }
+        return textServicesPolicy.allowed ? menu : Self.privateMenu(menu)
+    }
+
+    /// The menu without Look Up, Translate, Writing Tools, Search With, Share and Services.
+    static func privateMenu(_ menu: NSMenu) -> NSMenu {
+        let services = NSApp?.servicesMenu
+        for item in menu.items.reversed() {
+            let action = item.action.map(NSStringFromSelector) ?? ""
+            if refusedMenuActions.contains(action) || (services != nil && item.submenu === services) {
+                menu.removeItem(item)
+            }
+        }
+        var previousWasSeparator = true
+        for item in menu.items {
+            if item.isSeparatorItem, previousWasSeparator {
+                menu.removeItem(item)
+            } else {
+                previousWasSeparator = item.isSeparatorItem
+            }
+        }
+        if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+        return menu
+    }
+
+    // MARK: Text size (design D5)
+
+    @objc public func makeTextLarger(_ sender: Any?) { readingStyle?.bigger() }
+    @objc public func makeTextSmaller(_ sender: Any?) { readingStyle?.smaller() }
+    @objc public func makeTextStandardSize(_ sender: Any?) { readingStyle?.actualSize() }
+
+    public override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(makeTextLarger(_:)): return readingStyle?.canGrow ?? false
+        case #selector(makeTextSmaller(_:)): return readingStyle?.canShrink ?? false
+        case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    @objc private func readingStyleDidChange(_ notification: Notification) {
+        sourceStyler?.styleAll()
+    }
+
+    // MARK: Editing hooks
+
+    public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else {
+            return false
+        }
+        let ranges = affectedRanges.map(\.rangeValue)
+        if let replacementStrings, let lower = ranges.map(\.location).min(),
+            let upper = ranges.map({ $0.location + $0.length }).max()
+        {
+            let removed = ranges.reduce(0) { $0 + $1.length }
+            let inserted = replacementStrings.reduce(0) { $0 + ($1 as NSString).length }
+            pendingEdit = (NSRange(location: lower, length: upper - lower), upper - lower - removed + inserted)
+            if keystrokeInterval == nil {
+                keystrokeInterval = HaloLog.signposter.beginInterval("editorKeystroke")
+            }
+        }
+        return true
+    }
+
+    public override func didChangeText() {
+        super.didChangeText()
+        if let edit = pendingEdit {
+            pendingEdit = nil
+            let delta = edit.newLength - edit.range.length
+            sourceStyler?.textDidChange(
+                editedRange: NSRange(location: edit.range.location, length: edit.newLength), changeInLength: delta)
+        }
+        if let interval = keystrokeInterval {
+            keystrokeInterval = nil
+            HaloLog.signposter.endInterval("editorKeystroke", interval)
+        }
+    }
+
+    /// The character range of the text laid out in the viewport, or nil before layout.
+    public var visibleCharacterRange: NSRange? {
+        guard let layoutManager = textLayoutManager, let storage = textContentStorage,
+            let viewport = layoutManager.textViewportLayoutController.viewportRange
+        else { return nil }
+        let start = storage.offset(from: storage.documentRange.location, to: viewport.location)
+        let end = storage.offset(from: storage.documentRange.location, to: viewport.endLocation)
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    // MARK: Accessibility (design D8)
+
+    public override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
+        super.accessibilityCustomRotors()
+            + [NSAccessibilityCustomRotor(label: Self.foreignTextRotorLabel, itemSearchDelegate: foreignTextRotor)]
+    }
+
+    /// The ranges the "Text from outside Halo" rotor visits, in order.
+    public var foreignTextRanges: [NSRange] {
+        textStorage.map { NoteTextTaint.foreignRanges(in: $0) } ?? []
+    }
+
+    public override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        removeAllToolTips()
+        addToolTip(bounds, owner: self, userData: nil)
+    }
+}
+
+extension HaloTextView: NSViewToolTipOwner {
+    /// The margin rule's help tag, only beside lines that hold text from outside Halo.
+    public func view(
+        _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        guard point.x < textContainerOrigin.x, let layoutManager = textLayoutManager else { return "" }
+        let local = CGPoint(x: 0, y: point.y - textContainerOrigin.y)
+        guard let fragment = layoutManager.textLayoutFragment(for: local),
+            let paragraph = fragment.textElement as? NSTextParagraph
+        else { return "" }
+        for line in fragment.textLineFragments {
+            let bounds = line.typographicBounds.offsetBy(dx: 0, dy: fragment.layoutFragmentFrame.minY)
+            if bounds.minY <= local.y, local.y < bounds.maxY,
+                NoteLayoutFragment.isForeign(paragraph.attributedString, line.characterRange)
+            {
+                return Self.foreignTextHelp
+            }
+        }
+        return ""
+    }
+}
+
+/// The "Text from outside Halo" rotor: steps through the ranges that are not first-party.
+final class ForeignTextRotor: NSObject, NSAccessibilityCustomRotorItemSearchDelegate {
+    weak var view: HaloTextView?
+
+    init(view: HaloTextView) {
+        self.view = view
+    }
+
+    func rotor(
+        _ rotor: NSAccessibilityCustomRotor, resultFor searchParameters: NSAccessibilityCustomRotor.SearchParameters
+    ) -> NSAccessibilityCustomRotor.ItemResult? {
+        guard let view else { return nil }
+        let ranges = MainActor.assumeIsolated { view.foreignTextRanges }
+        let current = searchParameters.currentItem?.targetRange
+        let next: NSRange?
+        switch searchParameters.searchDirection {
+        case .next:
+            next = ranges.first { current == nil || $0.location > current!.location }
+        case .previous:
+            next = ranges.last { current == nil || $0.location < current!.location }
+        @unknown default:
+            next = nil
+        }
+        guard let next else { return nil }
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: view)
+        result.targetRange = next
+        return result
+    }
+}
