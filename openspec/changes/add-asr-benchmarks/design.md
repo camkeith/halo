@@ -262,3 +262,18 @@ Plan review of 2026-12-07 (scope, platform, verification and product lenses). Ev
 - 2026-12-07 uv: 0.11.2 (Homebrew) on this Mac, unchanged.
 - 2026-12-07 Datasets (Hub API `sha`): `hf-audio/open-asr-leaderboard` `de79e57adf9983993bcc72586d7313460825f5eb` (not gated); `ArtificialAnalysis/Earnings22-Cleaned-AA-chunked` `27f7d0056d593231974a752ce03c1e965da69b3f` (apache-2.0); `ArtificialAnalysis/Earnings22-Cleaned-AA` `5999936ee3d8d3cde160e3c65a8cc6ff5b7c5276` (apache-2.0); `VoiceArena/MonsoonASR-Open-ASR-leaderboard-en-IN` `bc1da7b42ef6e2853123c97bf6d22067e4802d11` (cc-by-4.0). All equal the D2 pins; none is gated.
 - 2026-12-07 Leaderboard snapshot: the Space's revision is still `b06be8cc4f1bed41cdb6122e266a4a05afcf67dc`, and its `init.py` newest entry is "07-12-2026", version 1.18.1.
+
+### Data preparation (tasks 2.1 to 2.4)
+
+- 2026-12-07 `pins.json` (task 2.1): 351 files (3 AMI parquet, 341 Earnings-22 WAV chunks, the chunk manifest and the call references, 4 Monsoon parquet, 1 VoxPopuli parquet), sizes and LFS `oid` from the Hub tree API at each pinned revision; the two non-LFS JSON lines files measured with `shasum -a 256` and equal to the D2 values. A file may carry its own `repo` and `revision` (only the Earnings-22 references file does). License lines: the Earnings-22 and Monsoon repositories carry `license` in their card metadata (apache-2.0, cc-by-4.0); `hf-audio/open-asr-leaderboard` has no card license field, so AMI (CC-BY-4.0) and VoxPopuli (CC0) are recorded from the license column of that card's ESB table at `de79e57a`.
+- 2026-12-07 `make bench-data` refusals (tasks 2.2, 2.3): `BENCH_SETS=nope` exits 1 from `prep.py` (2 through `make`) before any download; with `PATH=/usr/bin:/bin` the target prints "uv not found; install it with brew install uv" and `make` exits 2.
+- 2026-12-07 full `nice -n 10 make bench-data` (task 2.4), Apple M4 Max, 48 GB, macOS 26.1 (25B78): 20:48:42 to 21:59:05 UTC (about 70 minutes, mostly the 341 Earnings-22 downloads at about 7 per minute, unauthenticated); power battery at start, AC at end; `vm.loadavg` 61.77 91.57 134.82 at start, 55.49 71.50 88.54 at end. 4.02 GB into the shared cache (huggingface_hub 2.5.0 stores content-addressed blobs under `~/.cache/huggingface/hub/blobs/`, with per-repository `snapshots/` links), 1.9 GB of prepared clips in `build/bench/data/`. Earnings-22 chunks were already 16 kHz mono 16-bit and were written as is; the AMI, Monsoon and VoxPopuli parquet audio was converted with `afconvert` (VoxPopuli's embedded WAVs are 32-bit float, format 3).
+
+| Set | Clips | Hours | At most 15 s | Over 15 s | Over 30 s |
+|---|---|---|---|---|---|
+| ami-cleaned | 7,805 | 8.02 | 7,772 | 33 | 0 |
+| earnings22-chunked | 341 (6 calls) | 1.92 | 99 | 242 | 0 |
+| monsoon-en-in | 2,102 | 5.62 | 2,102 | 0 | 0 |
+| voxpopuli-cleaned | 628 | 1.98 | 492 | 136 | 3 |
+
+- Verify note (task 2.4): `afinfo` prints the format as `1 ch,  16000 Hz, Int16` with two spaces after the comma, so the verify pattern was corrected to `rg '1 ch, +16000 Hz, Int16'`; the original pattern could never match.

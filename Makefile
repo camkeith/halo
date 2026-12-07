@@ -30,7 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check
+	g0 g0-check bench-data
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -150,6 +150,14 @@ g0:
 # The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
 g0-check:
 	$(PYTHON) -I Evals/dictation-load/g0.py selftest
+
+# Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
+# build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
+bench-data:
+	@command -v uv >/dev/null 2>&1 || { echo "uv not found; install it with brew install uv" >&2; exit 1; }
+	@echo "network: downloads the benchmark sets from huggingface.co"
+	HF_HUB_DISABLE_TELEMETRY=1 BENCH_SETS="$(BENCH_SETS)" uv run --isolated --no-project --python 3.12 \
+		--with pyarrow==26.0.1 --with huggingface_hub==2.5.0 python -I Evals/asr-bench/prep.py
 
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:
