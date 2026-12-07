@@ -192,8 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.store.notice("store seed failed reason=\(LibraryWindowModel.reason(error), privacy: .public)")
             }
         #endif
-        await storeDidOpen(store)
+        // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
+        await storeDidOpen(store)
     }
 
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
@@ -253,9 +254,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
-    /// (add-dictation-history D4, D5). The library list follows the history's changes.
+    /// (add-dictation-history D4, D5). The library list follows the history's changes. Runs once: a second open
+    /// report (Try Again racing the launch open) starts nothing again.
     private func startHistory(_ store: LocalStore) {
-        guard let history, let retry else { return }
+        guard historyChanges == nil, let history, let retry else { return }
         historyChanges = Task { [weak self] in
             await history.attach(store)
             for await change in await history.changes() {

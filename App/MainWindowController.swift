@@ -20,6 +20,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
         self.model = model
         self.dictations = dictations
+        if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(),

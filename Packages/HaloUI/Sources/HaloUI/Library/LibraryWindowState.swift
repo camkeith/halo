@@ -142,6 +142,9 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var fixedNow: Date?
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
+    /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): no view modes there,
+    /// their items open in them, and the root lists every item whatever the Lens range.
+    public var ownedSections: Set<LibrarySection>
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
@@ -154,7 +157,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
-        skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay
+        skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = []
     ) {
         self.registry = registry
         self.snapshot = snapshot
@@ -183,6 +186,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.calendar = calendar
         self.fixedNow = fixedNow
         self.skeletonDelay = skeletonDelay
+        self.ownedSections = ownedSections
     }
 
     public var now: Date { fixedNow ?? Date() }
@@ -191,8 +195,11 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     // MARK: Modes
 
-    /// The modes the current destination offers.
-    public var availableModes: [LibraryViewMode] { LibraryViewMode.modes(for: section) }
+    /// The modes the current destination offers. A section whose owner supplies the root draws its own view, so no
+    /// mode applies there (D3, D18).
+    public var availableModes: [LibraryViewMode] {
+        ownedSections.contains(section) ? [] : LibraryViewMode.modes(for: section)
+    }
 
     public func mode(for section: LibrarySection) -> LibraryViewMode {
         guard let mode = modes[section], LibraryViewMode.modes(for: section).contains(mode) else {
@@ -231,7 +238,14 @@ public struct LibraryWindowState: Equatable, Sendable {
         path.removeLast()
     }
 
+    /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
+    /// anywhere else (Home, search, the palette and the switcher), so Back returns to that section (D18).
     public mutating func open(_ route: LibraryRoute) {
+        if case .item(let kind, _) = route, ownedSections.contains(kind.section),
+            destination != .section(kind.section)
+        {
+            select(.section(kind.section))
+        }
         path.append(route)
     }
 
@@ -317,7 +331,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var subtitle: String {
         guard load == .ready else { return "" }
         if case .section(.trash) = destination { return ItemKind.note.count(trash.count) }
-        let count = viewState.filtered(lens: effectiveLens, kinds: currentKinds).count
+        var lens = effectiveLens
+        // An owner's section root lists every item, so a range set elsewhere does not narrow its count.
+        if ownedSections.contains(section) { lens.range = nil }
+        let count = viewState.filtered(lens: lens, kinds: currentKinds).count
         let kinds = currentKinds
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
@@ -417,7 +434,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     public var paletteContext: PaletteContext {
         PaletteContext(
-            registry: registry, section: section, mode: mode, hasLastTranscript: hasLastTranscript,
+            registry: registry, section: section, mode: mode, availableModes: availableModes,
+            hasLastTranscript: hasLastTranscript,
             copyLastTranscriptHint: copyLastTranscriptHint)
     }
 

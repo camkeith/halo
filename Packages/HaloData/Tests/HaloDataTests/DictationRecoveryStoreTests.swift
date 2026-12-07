@@ -18,6 +18,21 @@ import Testing
         return (fixture.root.appending(path: "Staging/\(recordingID).haloaudio"), recordingID)
     }
 
+    /// Opening an open store (the library's Try Again racing the launch open) does nothing: a dictation still
+    /// recording is not recovered under its journal.
+    @Test func openingAnOpenStoreRecoversNothing() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let store = fixture.store()
+        try await store.open()
+        try await beginJournal(store, id: id)
+        try await store.open()
+        #expect(await store.lastRecoveryCounts == DictationRecoveryCounts(recovered: 0, empty: 0))
+        #expect(try await store.dictation(id: LocalStore.key(id))?.state == .recording)
+        await store.close()
+    }
+
     @Test func aTornSeventhFrameRecoversSixSeconds() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

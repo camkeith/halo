@@ -73,6 +73,30 @@ import Testing
         #expect(controller.validateMenuItem(modeItem(.calendar)))
     }
 
+    /// With Dictations owned, its root offers no mode in the View menu (D3, D18).
+    @Test func ownedDictationsOffersNoMode() {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state.ownedSections = LibraryOwnerViews.sections
+        let controller = MainWindowController(model: model)
+        defer { controller.window.close() }
+        model.perform(.section(.dictations))
+        #expect(!controller.validateMenuItem(modeItem(.timeline)))
+        #expect(!controller.validateMenuItem(modeItem(.list)))
+    }
+
+    /// Opening a dictation from Home goes to Dictations, which clears the recovered flag (add-dictation-history
+    /// D4), and pushes its detail there.
+    @Test func openingADictationFromHomeShowsDictations() {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state.ownedSections = LibraryOwnerViews.sections
+        let shown = ShownCount()
+        model.host.dictationsShown = { shown.value += 1 }
+        model.state.open(.item(.dictation, "d1"))
+        #expect(model.state.destination == .section(.dictations))
+        #expect(model.state.path == [.item(.dictation, "d1")])
+        #expect(shown.value == 1)
+    }
+
     @Test func backIsDisabledAtRootAndKeepsPlace() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)
@@ -364,4 +388,9 @@ actor SearchStub {
         try await Task.sleep(for: .milliseconds(20))
     }
     Issue.record("condition not met within \(timeout)", sourceLocation: sourceLocation)
+}
+
+/// How many times the host was told Dictations is shown.
+@MainActor private final class ShownCount {
+    var value = 0
 }

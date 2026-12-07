@@ -174,13 +174,14 @@
             return state
         }
 
-        /// The shipping build searching dictation text for `text`. Hits are the dictations whose text holds the
-        /// query's first word, with that word marked as the store's `snippet()` marks it; problems come from the
-        /// real parser.
+        /// The shipping build searching dictation text for `text` on `destination`. Hits are the dictations whose
+        /// text holds the query's first word, with that word marked as the store's `snippet()` marks it; problems
+        /// come from the real parser.
         @MainActor static func searching(
-            _ text: String, range: DateInterval? = nil, mode: LibraryViewMode = .timeline
+            _ text: String, range: DateInterval? = nil, mode: LibraryViewMode = .timeline,
+            destination: LibraryDestination = .section(.home)
         ) -> LibraryWindowState {
-            let state = shipped(mode: mode)
+            let state = shipped(destination, mode: mode)
             let word = String(text.split(separator: " ").first ?? "")
             let hits = dictationSeeds.filter { wordRange(word, in: $0.text) != nil }
                 .filter { seed in range.map { $0.start <= seed.at && seed.at < $0.end } ?? true }

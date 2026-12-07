@@ -5,8 +5,8 @@ import Testing
 @testable import HaloUI
 
 /// The owner seam as Dictations uses it (add-library-views D3, D18; add-dictation-history D10): the owner's view is
-/// the Dictations section root, it stays the root while a query is active (it searches itself), and a pushed
-/// dictation is the owner's item view. Other sections keep the built-in views.
+/// the Dictations section root, the library's search results replace it while a query is active, as in every
+/// section, and a pushed dictation is the owner's item view. Other sections keep the built-in views.
 @Suite @MainActor struct MainWindowSeamTests {
     private struct Marker: NSViewRepresentable {
         let name: String
@@ -48,10 +48,10 @@ import Testing
         #expect(identifiers(LibraryWindowState(destination: .section(.dictations))) == ["seam-root"])
     }
 
-    @Test func theOwnersRootStaysWhileAQueryIsActive() {
+    @Test func searchResultsReplaceTheOwnersRootWhileAQueryIsActive() {
         var state = LibraryWindowState(destination: .section(.dictations))
         state.lens.query = "garden"
-        #expect(identifiers(state) == ["seam-root"])
+        #expect(identifiers(state).isEmpty)
     }
 
     @Test func homeKeepsTheBuiltInViews() {

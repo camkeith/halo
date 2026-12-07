@@ -6,27 +6,33 @@
 
     /// Fixed Dictations windows for `make snapshots` (add-dictation-history D11): each state comes from fixed inputs
     /// passed through `DictationsViewState.build`, with no store and no-op actions, shown in the library's main
-    /// window on Dictations through the owner seam (add-library-views D18): the list as the section root, and a
-    /// sample about one dictation with its detail pushed. The text is invented sample prose, never user data.
+    /// window on Dictations through the owner seam (add-library-views D18): the list as the section root, a sample
+    /// about one dictation with its detail pushed, and the library's search results, which replace the root while a
+    /// query is active. The text is invented sample prose, never user data.
     @MainActor enum DictationsFixtures {
         enum Sample {
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
-            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, noMatches
-            case searchFailed
+            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
+            case noMatches
         }
 
         static func window(_ sample: Sample) -> NSWindow {
             LibraryFixtures.window(windowState(sample), ownerView: LibraryOwnerViews.fixed(state(sample)))
         }
 
-        /// The library window around a sample: on Dictations, the sample's query in the toolbar field, its detail
-        /// pushed when the sample is about one dictation, and the load state the section is in.
+        /// The library window around a sample: on Dictations, its detail pushed when the sample is about one
+        /// dictation, the load state the section is in, or the library's search for the two search samples.
         static func windowState(_ sample: Sample) -> LibraryWindowState {
+            switch sample {
+            case .searchResults: return searching("call")
+            case .noMatches: return searching("passport")
+            default: break
+            }
             let state = state(sample)
             var window = LibraryFixtures.shipped(.section(.dictations))
+            window.ownedSections = LibraryOwnerViews.sections
             let hasRows = ![.empty, .historyOff, .locked, .loading].contains(sample)
             window.snapshot = LibrarySnapshot(dictations: hasRows ? libraryItems : [])
-            window.lens.query = state.query
             window.fixedNow = clock.now
             window.calendar.timeZone = timeZone
             switch sample {
@@ -35,8 +41,15 @@
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
-            case .empty, .historyOff, .historyOffRecovered, .list, .noMatches, .searchFailed: break
+            case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
             }
+            return window
+        }
+
+        /// The library's results for `text` on Dictations, over the owned list.
+        private static func searching(_ text: String) -> LibraryWindowState {
+            var window = LibraryFixtures.searching(text, destination: .section(.dictations))
+            window.ownedSections = LibraryOwnerViews.sections
             return window
         }
 
@@ -83,7 +96,7 @@
                 build(rows: [row(recoveredItem)], selection: recoveredItem.id, availability: .historyOff)
             case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
             case .loading: build(rows: [], selection: nil, availability: .loading)
-            case .list: build(selection: notes.id)
+            case .list, .searchResults, .noMatches: build(selection: notes.id)
             case .detail: build(selection: mail.id)
             case .detailCleaned: build(selection: cleaned.id)
             case .playing:
@@ -104,14 +117,6 @@
                 build(selection: mail.id) { $0.transcription = .running }
             case .retryFailed:
                 build(selection: mail.id) { $0.transcription = .failed(engine: SpeechEngineID.parakeetV2.displayName) }
-            case .noMatches:
-                DictationsViewState.build(
-                    rows: items.map(row), selection: notes.id, detail: notes, query: "planning review agenda",
-                    searchResults: [], chord: "Fn", keepWindow: "30 days", clock: clock)
-            case .searchFailed:
-                DictationsViewState.build(
-                    rows: items.map(row), selection: notes.id, detail: notes, query: "garden",
-                    searchResults: [], searchFailed: true, chord: "Fn", keepWindow: "30 days", clock: clock)
             }
         }
 

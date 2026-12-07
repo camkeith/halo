@@ -108,7 +108,7 @@ The detail column SHALL be a navigation stack whose root is the selected section
 
 ### Requirement: Owner views
 
-The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection, with no view-mode picker or Lens bar; the toolbar search field SHALL stay, and the root SHALL search with its query itself.
+The window SHALL ask the App for a view by reference, either an item (kind and id) or a section root. A view returned for an item SHALL replace the built-in item view. A view returned for a section root SHALL replace the built-in collection, with no view-mode picker or Lens bar. The toolbar search field SHALL stay, and while a query is active the library's search results SHALL replace the root, as in every section.
 
 #### Scenario: Owner item view wins
 - **WHEN** the App returns its own view for a dictation item
@@ -116,7 +116,19 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 #### Scenario: Owner section root
 - **WHEN** the App returns a view for the Dictations section root
-- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field filters that root, which stays on screen
+- **THEN** it replaces the built-in collection, no view-mode picker or Lens bar is shown, and typing in the toolbar search field shows the library's results for Dictations in place of that root
+
+### Requirement: Owned sections
+
+On a section whose root the App supplies, the View menu and the palette SHALL offer no view mode, and the section's count SHALL ignore the Lens range. An item of that section opened from anywhere else (Home, search results, the palette or the switcher) SHALL open in its section, over the owner's root, so Back returns there.
+
+#### Scenario: Owned item opened from Home
+- **WHEN** the App owns the Dictations section root and a dictation row on Home is opened
+- **THEN** the window shows Dictations with that dictation's item view pushed, and Back returns to the Dictations list
+
+#### Scenario: Range set on Home
+- **WHEN** the Lens range is today on Home and the user selects the owned Dictations section
+- **THEN** the subtitle counts every dictation, and View › as Timeline and as List are disabled
 
 ### Requirement: Read-only dictation view
 

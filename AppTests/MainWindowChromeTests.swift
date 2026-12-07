@@ -7,7 +7,7 @@ import Testing
 
 /// A main window state the chrome is checked in: the empty shipping window, the fixture library (registry with
 /// Notes) in Home Timeline, Home List, Home Calendar Month and Trash (add-library-views D15, K2), and Dictations'
-/// owner views: the list as the section root, its no-match state, and a pushed detail (D18).
+/// owner views: the list as the section root, the library's no-match results over it, and a pushed detail (D18).
 enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case empty, homeTimeline, homeList, homeCalendarMonth, trash, dictationsList, dictationsNoMatches
     case dictationsDetail

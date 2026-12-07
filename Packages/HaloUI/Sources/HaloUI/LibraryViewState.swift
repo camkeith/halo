@@ -112,11 +112,6 @@ public struct LibraryListRow: Equatable, Sendable, Identifiable {
         self.title = title
         self.timestamp = timestamp
     }
-
-    /// The dictation this row stands for, so Home can open it in Dictations; nil for a meeting or a note.
-    public var dictationID: String? {
-        id.hasPrefix("dictation:") ? String(id.dropFirst("dictation:".count)) : nil
-    }
 }
 
 /// What one library section shows. Pure values: no store, no view. Only kinds the registry makes visible are

@@ -183,4 +183,40 @@ import Testing
         state.load = .unavailable
         #expect(state.subtitle.isEmpty)
     }
+
+    /// An item whose section has an owner opens in that section from Home, so Back returns to the owner's list
+    /// (D18); without an owner it pushes where it is.
+    @Test func anOwnedItemOpensInItsSection() {
+        var state = state(.shipping)
+        state.open(.item(.dictation, "d1"))
+        #expect(state.destination == .section(.home))
+        #expect(state.path == [.item(.dictation, "d1")])
+
+        state = self.state(.shipping)
+        state.ownedSections = [.dictations]
+        state.selection = ["dictation:d2"]
+        state.open(.item(.dictation, "d1"))
+        #expect(state.destination == .section(.dictations))
+        #expect(state.path == [.item(.dictation, "d1")])
+        state.open(.item(.dictation, "d2"))
+        #expect(state.path == [.item(.dictation, "d1"), .item(.dictation, "d2")])
+    }
+
+    /// An owner's section root draws its own view: no mode applies there, from the menu or the palette, and a range
+    /// set on Home does not narrow its count (D3).
+    @Test func anOwnedSectionRootHasNoModesAndNoRange() {
+        var state = state(.shipping)
+        state.ownedSections = [.dictations]
+        state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
+        #expect(state.subtitle == "1 dictation")
+        state.select(.section(.dictations))
+        #expect(state.availableModes.isEmpty)
+        state.setMode(.list)
+        #expect(state.modes[.dictations] == nil)
+        #expect(
+            !PaletteCommand.available(in: state.paletteContext).contains {
+                if case .viewAs = $0 { true } else { false }
+            })
+        #expect(state.subtitle == "2 dictations")
+    }
 }

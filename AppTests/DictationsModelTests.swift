@@ -83,7 +83,7 @@ import Testing
         return id
     }
 
-    @Test func dictationsAreGroupedNewestFirstAndSearchable() async throws {
+    @Test func dictationsAreGroupedNewestFirst() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         // Three today (now is 08:00 UTC) and two yesterday.
@@ -102,13 +102,6 @@ import Testing
         // Nothing was selected, so the newest is.
         #expect(state.selection == ids[0])
         #expect(state.detail?.shownText == "sample words alpha")
-
-        await model.search("violet")
-        #expect(model.state.orderedIDs == [ids[2]])
-        await model.search("no-such-word")
-        #expect(model.state.emptyKind == .noMatches("no-such-word"))
-        await model.search("")
-        #expect(model.state.orderedIDs.count == 5)
     }
 
     @Test func copyWritesTheShownTextWithoutMarkers() async throws {
@@ -329,22 +322,7 @@ import Testing
         #expect(player.loadedID == older)
     }
 
-    /// A search that hides the selected dictation moves the selection to the newest match, so the detail never shows
-    /// a dictation the list no longer lists.
-    @Test func searchMovesTheSelectionToAMatch() async throws {
-        let fixture = try await TemporaryStore()
-        defer { fixture.remove() }
-        let report = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 9))
-        let newest = DictationHistory.key(try await dictate(fixture.store, "thanks for the walk", minutesAgo: 2))
-        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
-        #expect(model.state.selection == newest)
-        await model.search("report")
-        #expect(model.state.orderedIDs == [report])
-        #expect(model.state.selection == report)
-        #expect(model.state.detail?.id == report)
-    }
-
-    @Test func aFailedDeleteOrSearchSaysSo() async throws {
+    @Test func aFailedDeleteSaysSo() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let id = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 5))
@@ -354,21 +332,12 @@ import Testing
         #expect(spoken.lines == [DictationsCopy.deleteFailed])
         #expect(try await fixture.store.dictation(id: id) != nil)
         #expect(await model.deleteAll() == false)
-        await model.search("report")
-        #expect(model.state.emptyKind == .searchFailed)
-        await model.search("")
-        #expect(model.state.emptyKind == .none)
     }
 
     @Test func chordFollowsTheGlobeKey() {
         #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
         #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
         #expect(DictationsModel.chordName(key: .rightOption, globeFree: true) == "Right Option")
-    }
-
-    @Test func searchWordsAreQuotedForFullTextSearch() {
-        #expect(DictationsModel.ftsQuery("don't stop") == "\"don't\"* \"stop\"*")
-        #expect(DictationsModel.ftsQuery("a\"b") == "\"a\"\"b\"*")
     }
 }
 
@@ -404,7 +373,6 @@ final class GatedReads: DictationsStore {
     }
     func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
     func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
-    func searchDictations(query: String) async throws -> [String] { try await store.searchDictations(query: query) }
     func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
         try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
     }
@@ -419,7 +387,7 @@ final class GatedReads: DictationsStore {
     func deleteAllDictations() async throws { try await store.deleteAllDictations() }
 }
 
-/// The library, except that deletes and searches fail.
+/// The library, except that deletes fail.
 struct FailingStore: DictationsStore {
     struct Failure: Error {}
     let store: LocalStore
@@ -433,7 +401,6 @@ struct FailingStore: DictationsStore {
     }
     func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
     func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
-    func searchDictations(query: String) async throws -> [String] { throw Failure() }
     func readSamples(recordingID: String) async throws -> [Float] {
         try await store.readSamples(recordingID: recordingID)
     }

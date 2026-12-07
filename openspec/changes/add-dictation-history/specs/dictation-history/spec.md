@@ -145,19 +145,15 @@ Each Dictations row SHALL have a context menu with Copy, Play, Retry, Undo AI Ed
 - **THEN** it offers Copy and Delete, and no Play or Retry
 
 ### Requirement: Dictations search
-The main window's toolbar search field SHALL filter the Dictations list through the library's full-text index over the raw and cleaned text, in place: on Dictations the list is the section root and searches with the window's query itself (add-library-views D18).
+The main window's toolbar search field SHALL search Dictations with the library's search (add-library-views D9, D18): while a query is active the library's results for dictations, with its operators, problem lines, marked excerpts and Lens range, replace the Dictations list, and clearing the query returns to the list with its selection.
 
 #### Scenario: Search
-- **WHEN** the user presses ⌘F and types a word from one dictation
-- **THEN** only the dictations containing that word are listed, and a word in none shows the headline "No matches", the sentence "No matches for 'word' in dictations." and Clear Search
+- **WHEN** the user presses ⌘F in the list and types a word from one dictation
+- **THEN** only the dictations containing that word are listed as results, and a word in none shows "No matches for 'word' in dictations."
 
-#### Scenario: Search hides the selected dictation
-- **WHEN** a dictation is selected and the user types a word it does not contain
-- **THEN** the newest match is selected and shown, so the detail never shows a dictation the list does not list
-
-#### Scenario: Search fails
-- **WHEN** the full-text search itself fails
-- **THEN** the list shows the headline "Search failed", the sentence "Halo couldn't search your dictations. Your dictations are unchanged." and Clear Search, not "No matches"
+#### Scenario: Operators in Dictations
+- **WHEN** Dictations is shown and the query is `has:audio`
+- **THEN** only the dictations with a stored recording are listed as results, and no dictation is matched for the literal text "has:audio"
 
 ### Requirement: Localized dates and times
 Day headers, row times, the hallmark and the detail title SHALL follow the user's locale and 12 or 24 hour setting.
@@ -178,7 +174,7 @@ The Dictations list SHALL support ↑ and ↓ to move, Return to open the dictat
 - **THEN** a confirmation is shown and nothing is deleted until it is confirmed
 
 ### Requirement: Dictations states
-The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked, loading and no search matches. With no list to show (empty, history off, library locked) the state SHALL fill the section root, with no empty column.
+The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked) the state SHALL fill the section root, with no empty column.
 
 #### Scenario: Empty
 - **WHEN** the library holds no dictations and history is on

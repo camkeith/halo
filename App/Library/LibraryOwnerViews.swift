@@ -5,6 +5,9 @@ import SwiftUI
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
+    /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
+    static let sections: Set<LibrarySection> = [.dictations]
+
     /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
     /// view.
     static func make(library: LibraryWindowModel, dictations: DictationsModel?)
@@ -39,12 +42,11 @@ enum LibraryOwnerViews {
         }
     }
 
-    /// The model's actions, with Open pushing the detail, Clear Search clearing the window's query (the list reads
-    /// it from the Lens) and a successful Delete popping the deleted dictation's detail.
+    /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's
+    /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
         actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
-        actions.search = { [weak library] text in library?.state.lens.query = text }
         actions.delete = { [weak library, weak dictations] id in
             Task {
                 guard let dictations else { return }
@@ -57,17 +59,15 @@ enum LibraryOwnerViews {
     }
 }
 
-/// The Dictations section root over the live model. The window's toolbar field is its search field: the query comes
-/// from the Lens, and ⌘F in the list focuses that field.
+/// The Dictations section root over the live model. The window's toolbar field searches the library, and its
+/// results replace this root while a query is active (D3, D9); ⌘F in the list focuses that field.
 private struct DictationsSectionRoot: View {
     let model: DictationsModel
     let actions: DictationsActions
     let focusSearch: @MainActor () -> Void
-    @Environment(\.libraryLens) private var lens
 
     var body: some View {
         DictationListView(state: model.state, actions: actions, focusSearch: focusSearch)
-            .task(id: lens.query) { await model.search(lens.query) }
     }
 }
 

@@ -126,8 +126,11 @@ public actor LocalStore {
         self.migrationTarget = migrationTarget
     }
 
+    /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
+    /// dictation journal that is still recording.
     public func open() async throws {
         try await exclusive {
+            guard self.pool == nil else { return }
             do {
                 try await self.openNow()
             } catch let error as StoreError {

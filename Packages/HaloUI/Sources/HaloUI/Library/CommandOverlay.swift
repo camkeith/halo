@@ -5,6 +5,8 @@ public struct PaletteContext: Equatable, Sendable {
     public var registry: LibrarySectionRegistry
     public var section: LibrarySection
     public var mode: LibraryViewMode
+    /// The modes the current destination offers: none on a section whose owner supplies the root (D3).
+    public var availableModes: [LibraryViewMode]
     /// The recorded Copy Last Transcript chord as text, or nil when nothing is recorded.
     public var copyLastTranscriptHint: String?
     /// True while the dictation controller holds a last transcript.
@@ -12,11 +14,12 @@ public struct PaletteContext: Equatable, Sendable {
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
-        hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
+        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
     ) {
         self.registry = registry
         self.section = section
         self.mode = mode
+        self.availableModes = availableModes ?? LibraryViewMode.modes(for: section)
         self.hasLastTranscript = hasLastTranscript
         self.copyLastTranscriptHint = copyLastTranscriptHint
     }
@@ -71,7 +74,7 @@ public enum PaletteCommand: Hashable, Sendable {
     public static func available(in context: PaletteContext) -> [PaletteCommand] {
         let registry = context.registry
         var commands = registry.visibleSections(in: .primary).map(PaletteCommand.goTo)
-        let modes = LibraryViewMode.modes(for: context.section)
+        let modes = context.availableModes
         if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
         commands.append(.searchLibrary)
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
