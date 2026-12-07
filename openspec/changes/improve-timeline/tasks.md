@@ -19,7 +19,7 @@ Conventions for every task:
 
 ## 2. Layout tokens (D5, D6)
 
-- [ ] 2.1 In `Design/System/tokens.json` under `layout`, add `timelineRail: 16` (the rail column), `timelineMark: 7` (dot diameter and square side) and `timelineRing: 9` (the ring's outer diameter), as bare numbers beside `transcriptTimestampGutter` (the file's existing style). Run `make design`. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && make design && grep -E 'timelineRail: CGFloat = 16|timelineMark: CGFloat = 7|timelineRing: CGFloat = 9' Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift | wc -l | tr -d ' '` prints `3`, and `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && /usr/bin/python3 -I Scripts/gen-design.py --check && echo ok` prints `ok`.
+- [x] 2.1 In `Design/System/tokens.json` under `layout`, add `timelineRail: 16` (the rail column), `timelineMark: 7` (dot diameter and square side) and `timelineRing: 9` (the ring's outer diameter), as bare numbers beside `transcriptTimestampGutter` (the file's existing style). Run `make design`. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && make design && grep -E 'timelineRail: CGFloat = 16|timelineMark: CGFloat = 7|timelineRing: CGFloat = 9' Packages/HaloUI/Sources/HaloUI/Generated/Tokens.swift | wc -l | tr -d ' '` prints `3`, and `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && /usr/bin/python3 -I Scripts/gen-design.py --check && echo ok` prints `ok`.
 
 ## 3. The pure rail model (D2, D3, D5, D6, D10)
 

@@ -95,6 +95,9 @@ public enum HaloTokens {
         public static let sidebarIdeal: CGFloat = 220
         public static let sidebarMax: CGFloat = 280
         public static let sidebarMin: CGFloat = 200
+        public static let timelineMark: CGFloat = 7
+        public static let timelineRail: CGFloat = 16
+        public static let timelineRing: CGFloat = 9
         public static let transcriptCollapseBelow: CGFloat = 560
         public static let transcriptSpeakerGutter: CGFloat = 96
         public static let transcriptTimestampGutter: CGFloat = 64
