@@ -1,0 +1,539 @@
+import AppKit
+import SwiftUI
+
+/// Timeline (improve-timeline D2 to D11): the library's items as a chronological rail in one `List` with native
+/// selection, arrow keys, Return and type-select. Older days sit above, the list opens with the now line centered and
+/// loads older pages as the user scrolls up. Day headers are plain rows (not floating section headers, which would
+/// draw a band); Home's header and the Lens bar are one pinned inset on opaque `ground`. Named so SwiftUI's
+/// `TimelineView` stays visible inside HaloUI.
+struct LibraryTimelineView: View {
+    @Binding var state: LibraryWindowState
+    let actions: LibraryActions
+    let canOpen: (LibraryRoute) -> Bool
+
+    /// Which entries are on screen, kept out of the window state so scrolling never rebuilds the rail (D3).
+    @State private var viewport = RailViewport()
+    /// False until the opening scroll has applied: the list draws nothing and pages nothing until then (D2).
+    @State private var positioned = false
+    /// Draw-in delays by row id for the rows of this visit (D8); empty once they have drawn.
+    @State private var drawIn: [String: TimeInterval] = [:]
+    /// The list's visible area in window coordinates, under the top inset.
+    @State private var visibleArea: CGRect = .zero
+    @State private var nowHeight: CGFloat = 0
+    @AccessibilityFocusState private var nowFocused: Bool
+
+    var body: some View {
+        let rail = state.timelineRail
+        let nowLinked = Self.nowLinksAbove(rail)
+        ScrollViewReader { proxy in
+            List(selection: $state.selection) {
+                ForEach(rail.entries) { entry in
+                    row(entry, nowLinked: nowLinked)
+                        .onAppear { appeared(entry.id, proxy: proxy) }
+                        .onDisappear { viewport.visible.remove(entry.id) }
+                }
+            }
+            .opacity(positioned ? 1 : 0)
+            .libraryListChrome()
+            .onGeometryChange(for: CGRect.self) { geometry in
+                let frame = geometry.frame(in: .global)
+                let insets = geometry.safeAreaInsets
+                return CGRect(
+                    x: frame.minX, y: frame.minY + insets.top, width: frame.width,
+                    height: max(0, frame.height - insets.top - insets.bottom))
+            } action: {
+                visibleArea = $0
+            }
+            .overlay(alignment: .top) {
+                PinnedDayOverlay(rail: rail, viewport: viewport, positioned: positioned)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    if let header = state.homeHeader { HomeHeaderRow(header: header) }
+                    LensBar(state: $state)
+                }
+                .background(HaloTokens.Color.ground.color)
+            }
+            .contextMenu(forSelectionType: String.self) { ids in
+                RowMenu(ids: ids, state: $state, actions: actions, canOpen: canOpen)
+            } primaryAction: { ids in
+                openFirst(ids, state: &state, canOpen: canOpen)
+            }
+            .onCopyCommand { copySelection(state: state, actions: actions) }
+            .onMoveCommand { direction in
+                guard direction == .up || direction == .down else { return }
+                selectLatest(proxy)
+            }
+            .onChange(of: state.selection) { old, new in arrowFromEmpty(old: old, new: new, proxy: proxy) }
+            .onAppear { position(proxy, visit: !positioned) }
+            .onDisappear { recordTop() }
+            .onChange(of: RailFilter(state: state)) { old, new in
+                reposition(proxy, visit: old.destination != new.destination)
+            }
+            .onChange(of: state.scrollToNowRequest) { scrollToNow(proxy) }
+            .onChange(of: state.railRevision) { railChanged(proxy) }
+        }
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder private func row(_ entry: RailEntry, nowLinked: Bool) -> some View {
+        switch entry.kind {
+        case .day(let header, let date, _):
+            DayHeaderRow(header: header, date: date)
+        case .row(let row, let cell):
+            TimelineRowView(
+                time: row.time, title: AttributedString(row.title),
+                caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
+                copied: state.copied.contains(row.id), label: row.accessibilityLabel,
+                copy: copyAction(row.kind, row.itemID, actions: actions),
+                rail: cell, arriving: row.kind == .dictation && state.arrivals.contains(row.itemID),
+                drawInDelay: drawIn[row.id], reduceMotion: state.reduceMotion
+            )
+            .ledgerRow(selected: state.selection.contains(row.id))
+            .tag(row.id)
+            .draggable(row.id)
+        case .gap:
+            RailGapRow(text: entry.gapText ?? "")
+        case .now(let date):
+            RailNowRow(
+                time: LibraryFormat.time(date, calendar: state.calendar), live: state.isLive, linksAbove: nowLinked
+            )
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: {
+                viewport.nowFrame = $0
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                nowHeight = $0
+            }
+            .accessibilityFocused($nowFocused)
+        case .runway:
+            RailRunwayRow(height: max(0, visibleArea.height / 2 - nowHeight / 2))
+        }
+    }
+
+    /// The now line continues the rail when the entry above it is a row or a gap of today (D4, D6).
+    private static func nowLinksAbove(_ rail: TimelineRail) -> Bool {
+        guard let index = rail.entries.firstIndex(where: { $0.id == RailEntry.nowID }), index > 0 else {
+            return false
+        }
+        if case .day = rail.entries[index - 1].kind { return false }
+        return true
+    }
+
+    // MARK: Position (D2, D3)
+
+    /// Scrolls to the opening position after the first layout, then shows the list: the entry recorded before an
+    /// item opened (Back), else the now line centered, else the newest rows at the bottom (a range in the past).
+    /// `visit` draws in the rows this visit brings (D8); Back never draws in.
+    private func position(_ proxy: ScrollViewProxy, visit: Bool) {
+        Task { @MainActor in
+            let rail = state.timelineRail
+            let restore = state.timelineTopID.flatMap { id in rail.entries.contains { $0.id == id } ? id : nil }
+            withTransaction(Self.still) {
+                if let restore {
+                    proxy.scrollTo(restore, anchor: .top)
+                } else if rail.containsNow {
+                    proxy.scrollTo(RailEntry.nowID, anchor: .center)
+                } else if let last = rail.entries.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            }
+            // One more turn, so the scroll has applied before any row shows or pages.
+            await Task.yield()
+            let delays = visit && restore == nil ? drawInDelays(rail) : [:]
+            drawIn = delays
+            positioned = true
+            markSeen(rail)
+            if restore == nil && rail.containsNow { nowFocused = true }
+            if !delays.isEmpty {
+                try? await Task.sleep(for: .seconds(RailMotion.bound))
+                drawIn = [:]
+            }
+        }
+    }
+
+    /// A new destination, Lens or kinds: hide the list again and open the new rail at its opening position.
+    private func reposition(_ proxy: ScrollViewProxy, visit: Bool) {
+        positioned = false
+        drawIn = [:]
+        position(proxy, visit: visit)
+    }
+
+    /// Now and Scroll to Now (D9): the now line back to the center, with `snap` or at once with Reduce Motion, and
+    /// VoiceOver focus on it.
+    private func scrollToNow(_ proxy: ScrollViewProxy) {
+        guard state.timelineRail.containsNow else { return }
+        withAnimation(state.reduceMotion ? nil : .snappy(duration: HaloTokens.Motion.snap)) {
+            proxy.scrollTo(RailEntry.nowID, anchor: .center)
+        }
+        nowFocused = true
+    }
+
+    /// Prefetch (D3): an entry within 20 of the page's first appearing after the list is positioned adds the next
+    /// older page, and the entry that was at the top is scrolled back to the top without animation.
+    private func appeared(_ id: String, proxy: ScrollViewProxy) {
+        viewport.visible.insert(id)
+        let rail = state.timelineRail
+        guard positioned, !viewport.paging, rail.hasOlder,
+            rail.entries.prefix(Self.prefetchDistance).contains(where: { $0.id == id }),
+            let top = viewport.topmost(in: rail)
+        else { return }
+        viewport.paging = true
+        withTransaction(Self.still) {
+            state.loadOlderTimeline()
+            proxy.scrollTo(top, anchor: .top)
+        }
+        // The rows of the new page lay out in the next turn; anchor again once they have (K1).
+        Task { @MainActor in
+            withTransaction(Self.still) { proxy.scrollTo(top, anchor: .top) }
+            await Task.yield()
+            viewport.paging = false
+        }
+    }
+
+    /// A rebuild (an arrival, a reload, the clock): while the now line is on screen it stays where it was, the way a
+    /// log follows its tail (D2); the rows the user has now seen do not draw in on the next visit (D8).
+    private func railChanged(_ proxy: ScrollViewProxy) {
+        guard positioned else { return }
+        markSeen(state.timelineRail)
+        guard !viewport.paging, state.timelineRail.containsNow, viewport.visible.contains(RailEntry.nowID),
+            let now = viewport.nowFrame, visibleArea.height > nowHeight
+        else { return }
+        let fraction = min(1, max(0, (now.minY - visibleArea.minY) / (visibleArea.height - nowHeight)))
+        withTransaction(Self.still) {
+            proxy.scrollTo(RailEntry.nowID, anchor: UnitPoint(x: 0, y: fraction))
+        }
+    }
+
+    /// Opening an item records the entry at the top, so Back returns there (D2).
+    private func recordTop() {
+        guard !state.path.isEmpty, let top = viewport.topmost(in: state.timelineRail) else { return }
+        state.timelineTopID = top
+    }
+
+    // MARK: Draw-in (D8)
+
+    /// The rows that fit the column nearest to now, those not yet seen, nearest first with the stagger.
+    private func drawInDelays(_ rail: TimelineRail) -> [String: TimeInterval] {
+        let count = RailMotion.visibleCount(viewport: visibleArea.height)
+        var rows: [TimelineRow] = []
+        for entry in rail.entries.reversed() {
+            guard case .row(let row, _) = entry.kind else { continue }
+            if rail.containsNow && row.createdAt > state.now { continue }
+            rows.append(row)
+            if rows.count == count { break }
+        }
+        let fresh = rows.filter { RailMotion.drawsIn(createdAt: $0.createdAt, seenThrough: state.railSeenThrough) }
+        let delays = RailMotion.drawInDelays(visibleCount: fresh.count, reduceMotion: state.reduceMotion)
+        return Dictionary(zip(fresh.map(\.id), delays), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The newest item on the rail has been drawn.
+    private func markSeen(_ rail: TimelineRail) {
+        let newest = rail.entries.lazy.reversed().compactMap { entry -> Date? in
+            guard case .row(let row, _) = entry.kind else { return nil }
+            return row.createdAt
+        }.first
+        guard let newest, newest > (state.railSeenThrough ?? .distantPast) else { return }
+        state.railSeenThrough = newest
+    }
+
+    // MARK: Keyboard anchor (D11, K7)
+
+    /// The newest row at or before now (the last row when there is no now line).
+    private static func latestRowID(_ rail: TimelineRail) -> String? {
+        var latest: String?
+        for entry in rail.entries {
+            if entry.id == RailEntry.nowID { break }
+            if case .row = entry.kind { latest = entry.id }
+        }
+        return latest
+    }
+
+    /// With no selection, the first Up or Down arrow selects the newest row at or before now.
+    private func selectLatest(_ proxy: ScrollViewProxy) {
+        guard state.selection.isEmpty, let latest = Self.latestRowID(state.timelineRail) else { return }
+        state.selection = [latest]
+        proxy.scrollTo(latest)
+    }
+
+    /// The table may take the arrow itself and select its first row; an arrow from an empty selection selects the
+    /// newest row at or before now instead (K7).
+    private func arrowFromEmpty(old: Set<String>, new: Set<String>, proxy: ScrollViewProxy) {
+        guard old.isEmpty, new.count == 1, let event = NSApp.currentEvent, event.type == .keyDown,
+            Self.arrowKeys.contains(event.keyCode), let latest = Self.latestRowID(state.timelineRail),
+            new != [latest]
+        else { return }
+        state.selection = [latest]
+        proxy.scrollTo(latest)
+    }
+
+    /// Down and Up arrow key codes.
+    private static let arrowKeys: Set<UInt16> = [125, 126]
+    /// Entries from the page's first within which an appearing entry loads the next older page (D3).
+    private static let prefetchDistance = 20
+
+    /// A transaction with no animation, for scrolls that must not move what the user reads.
+    private static var still: Transaction {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        return transaction
+    }
+}
+
+/// The destination, Lens and kinds the rail is filtered by. A change opens the new rail at its opening position; a
+/// new destination is a visit (D8), a Lens or kinds change draws nothing in.
+private struct RailFilter: Equatable {
+    let destination: LibraryDestination
+    let range: DateInterval?
+    let tags: Set<String>
+    let kinds: Set<ItemKind>
+
+    init(state: LibraryWindowState) {
+        let lens = state.effectiveLens
+        destination = state.destination
+        range = lens.range
+        tags = lens.tagPaths
+        kinds = state.currentKinds
+    }
+}
+
+/// What the Timeline knows about its scroll position, outside the window state. Only the pinned day reads the
+/// visible set in a body, so an entry scrolling in or out redraws the overlay, not the list.
+@MainActor @Observable final class RailViewport {
+    var visible: Set<String> = []
+    /// The now line's frame in window coordinates, for follow now (D2).
+    @ObservationIgnored var nowFrame: CGRect?
+    /// A page is loading: entries appearing meanwhile do not load another.
+    @ObservationIgnored var paging = false
+
+    /// The topmost visible entry of `rail`.
+    func topmost(in rail: TimelineRail) -> String? {
+        rail.entries.first { visible.contains($0.id) }?.id
+    }
+}
+
+// MARK: Rail pieces
+
+/// The rail's geometry inside a ledger row (D6): the 16 pt column sits between the time gutter and the title, with
+/// `Spacing.sm` on both sides.
+enum RailGeometry {
+    /// The rail's center from the row's leading content inset.
+    static let centerX =
+        HaloTokens.Layout.transcriptTimestampGutter + HaloTokens.Spacing.sm + HaloTokens.Layout.timelineRail / 2
+    /// The title's leading edge from the row's leading content inset.
+    static let titleLeading =
+        HaloTokens.Layout.transcriptTimestampGutter + HaloTokens.Spacing.sm * 2 + HaloTokens.Layout.timelineRail
+}
+
+extension RailMark {
+    /// The mark's height on the rail: where the segments above and below it end.
+    var extent: CGFloat {
+        self == .ring ? HaloTokens.Layout.timelineRing : HaloTokens.Layout.timelineMark
+    }
+}
+
+extension RailMotion {
+    /// DESIGN.md's enter curve (ease-out 0.2, 0, 0, 1).
+    static func enter(duration: TimeInterval) -> Animation {
+        .timingCurve(0.2, 0, 0, 1, duration: duration)
+    }
+}
+
+/// The bounds of a row's rail column, so the row's background draws the segments to its mark.
+struct RailMarkBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// A row's rail column: one line of the title's type (so its first baseline is the title's) with the mark centered
+/// on it, in `ink2`, `onGraphite` on the focused selection. Hidden from VoiceOver; the row's label names its kind.
+struct RailMarkColumn: View {
+    let mark: RailMark
+    let lineStyle: TypeStyle
+    /// The mark is drawn; false while an arrival or draw-in has not reached it.
+    let shown: Bool
+    /// An arrival scales the mark in from 0.6.
+    let scales: Bool
+
+    var body: some View {
+        Text(" ")
+            .haloTextStyle(lineStyle)
+            .hidden()
+            .frame(width: HaloTokens.Layout.timelineRail)
+            .anchorPreference(key: RailMarkBounds.self, value: .bounds) { $0 }
+            .overlay {
+                RailMarkShape(mark: mark)
+                    .scaleEffect(shown || !scales ? 1 : 0.6)
+                    .opacity(shown ? 1 : 0)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The mark by kind (D5): a filled dot, a filled square or a hollow ring.
+struct RailMarkShape: View {
+    let mark: RailMark
+
+    var body: some View {
+        let ink = RowInk(token: HaloTokens.Color.ink2)
+        switch mark {
+        case .dot:
+            Circle().fill(ink)
+                .frame(width: HaloTokens.Layout.timelineMark, height: HaloTokens.Layout.timelineMark)
+        case .square:
+            Rectangle().fill(ink)
+                .frame(width: HaloTokens.Layout.timelineMark, height: HaloTokens.Layout.timelineMark)
+        case .ring:
+            Circle().strokeBorder(ink, lineWidth: 1.5)
+                .frame(width: HaloTokens.Layout.timelineRing, height: HaloTokens.Layout.timelineRing)
+        }
+    }
+}
+
+/// The rail through one row: from the top edge to the mark and from the mark to the bottom edge, as one path so an
+/// arrival can trim it from the top.
+struct RailSegments: Shape {
+    let x: CGFloat
+    let markTop: CGFloat
+    let markBottom: CGFloat
+    let above: Bool
+    let below: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if above {
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addLine(to: CGPoint(x: x, y: markTop))
+        }
+        if below {
+            path.move(to: CGPoint(x: x, y: markBottom))
+            path.addLine(to: CGPoint(x: x, y: rect.maxY))
+        }
+        return path
+    }
+}
+
+/// More than two hours within a day (D10): an empty gutter, the rail dotted through the row, and "3 hours later" in
+/// caption `ink3` at the title's edge. Not selectable; VoiceOver reads its text.
+struct RailGapRow: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .haloTextStyle(HaloTokens.Typography.caption)
+            .foregroundStyle(HaloTokens.Color.ink3.color)
+            .padding(.leading, RailGeometry.titleLeading)
+            .padding(.vertical, HaloTokens.Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RailSegments(x: RailGeometry.centerX, markTop: 0, markBottom: 0, above: false, below: true)
+                    .stroke(HaloTokens.Color.ink3.color, style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    .accessibilityHidden(true)
+            }
+            .listRowInsets(LedgerInsets.row)
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// The now line (D4): a 1 pt rule across the ledger with the current time set on it in the gutter over a `ground`
+/// knockout, `ink2` at rest and `goldInk` only while Halo is listening. The rail meets the rule when the last item
+/// before now links down to it. VoiceOver reads "Now" with the time.
+struct RailNowRow: View {
+    let time: String
+    let live: Bool
+    let linksAbove: Bool
+
+    /// The rule starts this far before the content inset, so a short dash leads into the time as on the ledger.
+    private static let lead = HaloTokens.Spacing.md
+
+    var body: some View {
+        let ink = (live ? HaloTokens.Color.goldInk : HaloTokens.Color.ink2).color
+        ZStack(alignment: .leading) {
+            Rectangle()
+                .fill(ink)
+                .frame(height: 1)
+            Text(time)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .monospacedDigit()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, HaloTokens.Spacing.xs)
+                .background(HaloTokens.Color.ground.color)
+                .padding(.leading, Self.lead - HaloTokens.Spacing.xs)
+        }
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { proxy in
+                RailSegments(
+                    x: Self.lead + RailGeometry.centerX, markTop: proxy.size.height / 2, markBottom: 0,
+                    above: linksAbove, below: false
+                )
+                .stroke(HaloTokens.Color.ink3.color, lineWidth: 1)
+            }
+            .accessibilityHidden(true)
+        }
+        .listRowInsets(
+            EdgeInsets(
+                top: 0, leading: HaloTokens.Layout.contentInset - Self.lead, bottom: 0,
+                trailing: HaloTokens.Layout.contentInset)
+        )
+        .listRowSeparator(.hidden)
+        .selectionDisabled()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Now")
+        .accessibilityValue(time)
+        .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// The empty space after the now line that lets it reach the center (D2): `ground`, not selectable, hidden from
+/// VoiceOver.
+struct RailRunwayRow: View {
+    let height: CGFloat
+
+    var body: some View {
+        HaloTokens.Color.ground.color
+            .frame(height: height)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+            .accessibilityHidden(true)
+    }
+}
+
+/// The day that owns the top row, pinned under the Lens bar once its own header has scrolled away (D7): an overlay
+/// on opaque `ground` with a `rule` hairline below, so the inset's height never changes. Hidden from VoiceOver.
+private struct PinnedDayOverlay: View {
+    let rail: TimelineRail
+    let viewport: RailViewport
+    let positioned: Bool
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        if positioned, let day = rail.pinnedDay(visible: viewport.visible) {
+            DayHeaderLabel(header: day.header, date: day.date)
+                .padding(.horizontal, HaloTokens.Layout.contentInset)
+                .padding(.vertical, HaloTokens.Spacing.sm)
+                .frame(maxWidth: .infinity)
+                .background(HaloTokens.Color.ground.color)
+                .overlay(alignment: .bottom) {
+                    HaloTokens.Color.rule.color.frame(height: 1 / max(1, displayScale))
+                }
+                .accessibilityHidden(true)
+        }
+    }
+}
