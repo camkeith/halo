@@ -5,7 +5,8 @@ import Testing
 
 /// Opt-in (`HALO_NETWORK_TESTS=1`): re-checks every `ModelRegistry` pin against the Hub (add-model-store design.md
 /// D12). Never fetches a weight file: LFS and Xet files are checked by their linked SHA-256; only the small non-LFS
-/// files, for which the Hub sends a git SHA-1, are fetched and hashed (about 1.3 MB). Never run by `make test` or CI.
+/// files, for which the Hub sends a git SHA-1, are fetched and hashed (about 1.8 MB with the meeting models' three).
+/// Covers `ModelRegistry.all` and `ModelRegistry.meetings`. Never run by `make test` or CI.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["HALO_NETWORK_TESTS"] == "1"))
 struct RegistryPinTests {
     /// Stops at the Hub's own response so the `X-Linked-*` headers are read before any CDN redirect.
@@ -23,7 +24,9 @@ struct RegistryPinTests {
         return URLSession(configuration: configuration)
     }()
 
-    private static let cases = ModelRegistry.all.flatMap { spec in spec.files.map { PinCase(spec: spec, file: $0) } }
+    private static let cases = (ModelRegistry.all + ModelRegistry.meetings).flatMap { spec in
+        spec.files.map { PinCase(spec: spec, file: $0) }
+    }
 
     struct PinCase: Sendable, CustomTestStringConvertible {
         let spec: ModelSpec

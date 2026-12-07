@@ -198,6 +198,23 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         cancelled?.cancel()
     }
 
+    /// No meeting session opens in this responder yet (the engine refuses the meeting kinds), so every meeting call
+    /// finds no session (add-meeting-capture D7; task 6.7 routes them).
+    public func appendAudioForUpdate(
+        sessionID: String, samples: Data, withReply reply: @escaping @Sendable (Data) -> Void
+    ) {
+        Self.send(LiveUpdateOutcome.failed(.sessionNotFound), to: reply)
+    }
+
+    public func appendMeetingReference(sessionID: String, samples: Data) {}
+
+    public func setMeetingGate(sessionID: String, on: Bool) {}
+
+    public func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let failure = MeetingPassFailure(error: .sessionNotFound, stoppedMilliseconds: 0)
+        Self.send(MeetingTranscriptOutcome.failed(failure), to: reply)
+    }
+
     private static func send(_ message: some SpeechJSONMessage, to reply: @Sendable (Data) -> Void) {
         reply((try? message.jsonData()) ?? Data())
     }

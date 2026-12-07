@@ -88,7 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
-        let coordinator = ResourceCoordinator(store: .live())
+        // The meeting models are verified and installed like the others but never listed by onboarding or
+        // Settings › Models (add-meeting-capture D17).
+        let coordinator = ResourceCoordinator(store: .live(), models: ModelRegistry.all + ModelRegistry.meetings)
         resourceCoordinator = coordinator
         let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs
@@ -136,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
                     let id = arguments[index + 1]
-                    if ModelRegistry.all.contains(where: { $0.id == id }) {
+                    if (ModelRegistry.all + ModelRegistry.meetings).contains(where: { $0.id == id }) {
                         await coordinator.install(id)?.value
                     } else {
                         HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")

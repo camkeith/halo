@@ -512,6 +512,24 @@ import Testing
 
     // MARK: Downloads and the engine (D8, task 8.1)
 
+    /// add-meeting-capture D17: meeting audio is not part of first run, so neither the ledger nor the download choice
+    /// names a meeting model, even when one is toggled by id.
+    @Test func ledgerAndChoiceLeaveOutTheMeetingModels() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let meetingIDs = Set(ModelRegistry.meetings.map(\.id))
+        #expect(meetingIDs == ["silero-vad-coreml", "localvqe-coreml"])
+        let ledger = harness.model.state.ledger.map(\.id)
+        #expect(ledger == ModelRegistry.all.map(\.id))
+        #expect(meetingIDs.isDisjoint(with: ledger))
+        let choice = DownloadChoice(progress: harness.progress, memoryBytes: 64 * HardwareModelTiers.gibibyte)
+        #expect(meetingIDs.isDisjoint(with: choice.recommended))
+        #expect(meetingIDs.isDisjoint(with: choice.installOrder))
+        choice.toggle(ModelRegistry.sileroVad.id)
+        #expect(meetingIDs.isDisjoint(with: choice.installOrder))
+        #expect(meetingIDs.isDisjoint(with: harness.progress.downloadSelection ?? []))
+    }
+
     @Test func getStartedInstallsUltraThenS1Mini() async {
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }

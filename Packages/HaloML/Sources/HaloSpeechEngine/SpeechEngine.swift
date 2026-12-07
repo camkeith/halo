@@ -69,6 +69,15 @@ public actor SpeechEngine {
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
         finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
+        let jobKind: AneJobKind
+        switch kind {
+        case .dictation: jobKind = .dictationFinal
+        case .alwaysOn: jobKind = .alwaysOnLive
+        case .history: jobKind = .historyPass
+        case .meetingLive, .meetingRepass:
+            // Meeting sessions never open as dictation sessions (add-meeting-capture D8, D9).
+            return .failure(.engineFailed(description: "meeting session kind"))
+        }
         var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
             appleLanguages = await apple.installedLanguages()
@@ -80,12 +89,6 @@ public actor SpeechEngine {
         )
         if let runner = runners[engine] {
             let (scheduler, job) = (scheduler, Self.prewarmJob(runner, engine: engine))
-            let jobKind: AneJobKind =
-                switch kind {
-                case .dictation: .dictationFinal
-                case .alwaysOn: .alwaysOnLive
-                case .history: .historyPass
-                }
             let rewarmPriority: TaskPriority = kind == .dictation ? .userInitiated : .utility
             let session = DictationSession(
                 runner: runner, scheduler: scheduler, engine: engine, language: language, jobKind: jobKind,

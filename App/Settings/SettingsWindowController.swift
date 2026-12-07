@@ -458,7 +458,7 @@ private struct PrivacyHost: View {
                 deleteModels: {
                     let coordinator = sources.coordinator
                     Task {
-                        for spec in ModelRegistry.all { await coordinator?.remove(spec.id) }
+                        for spec in ModelRegistry.all + ModelRegistry.meetings { await coordinator?.remove(spec.id) }
                     }
                 },
                 resetSettings: { sources.resetSettings() },

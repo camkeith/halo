@@ -11,7 +11,18 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var prewarms: [String] = []
         var chunkFirstSamples: [Float] = []
         var cancelled: [String] = []
+        var updateSampleCounts: [Int] = []
+        var referenceSampleCounts: [Int] = []
+        var gates: [Bool] = []
     }
+
+    static let update = LiveTranscriptUpdate(
+        confirmed: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 11_000, text: "fake")],
+        volatile: "tail", speech: [true, true, false])
+    static let meetingTranscript = MeetingTranscript(
+        segments: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 2_000, text: "fake")],
+        engine: .ultra, audioMilliseconds: 75_000, decodeMilliseconds: 120)
+    static let failure = MeetingPassFailure(error: .engineFailed(description: "x"), stoppedMilliseconds: 30_000)
 
     static let transcript = Transcript(
         text: "fake", engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 2_000, decodeMilliseconds: 40)
@@ -57,6 +68,34 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
 
     func cancelSession(sessionID: String) {
         record.withLock { $0.cancelled.append(sessionID) }
+    }
+
+    func appendAudioForUpdate(sessionID: String, samples: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let outcome: LiveUpdateOutcome
+        if sessionID == SpeechServiceClientTests.unknownSession.uuidString {
+            outcome = .failed(.sessionNotFound)
+        } else {
+            let count = (try? SpeechAudioFormat.samples(from: samples))?.count ?? -1
+            record.withLock { $0.updateSampleCounts.append(count) }
+            outcome = .updated(Self.update)
+        }
+        reply((try? outcome.jsonData()) ?? Data())
+    }
+
+    func appendMeetingReference(sessionID: String, samples: Data) {
+        let count = (try? SpeechAudioFormat.samples(from: samples))?.count ?? -1
+        record.withLock { $0.referenceSampleCounts.append(count) }
+    }
+
+    func setMeetingGate(sessionID: String, on: Bool) {
+        record.withLock { $0.gates.append(on) }
+    }
+
+    func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let outcome: MeetingTranscriptOutcome =
+            sessionID == SpeechServiceClientTests.unknownSession.uuidString
+            ? .failed(Self.failure) : .transcribed(Self.meetingTranscript)
+        reply((try? outcome.jsonData()) ?? Data())
     }
 }
 
@@ -128,6 +167,69 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en))
         _ = try await client.finishSession(sessionID: dictation)
         #expect(intervals.withLock { $0 } == ["endOfSpeechToText"])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func meetingMethodsRoundTrip() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let live = UUID()
+
+        _ = try await client.beginSession(
+            SpeechSessionRequest(sessionID: live, language: .en, kind: .meetingLive, track: .others))
+        let update = try await client.appendAudioForUpdate(
+            sessionID: live, samples: [Float](repeating: 0.1, count: 16_000))
+        #expect(update == RecordingSpeechResponder.update)
+        await client.setMeetingGate(sessionID: live, on: true)
+        let repass = UUID()
+        await client.appendMeetingReference(sessionID: repass, samples: [Float](repeating: 0, count: 16_000))
+        #expect(
+            try await client.finishMeetingSession(sessionID: repass, kind: .meetingRepass)
+                == RecordingSpeechResponder.meetingTranscript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.updateSampleCounts == [16_000])
+        #expect(record.referenceSampleCounts == [16_000])
+        #expect(record.gates == [true])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func meetingFailuresAreThrown() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            try await client.appendAudioForUpdate(sessionID: Self.unknownSession, samples: [0])
+        }
+        await #expect(throws: RecordingSpeechResponder.failure) {
+            try await client.finishMeetingSession(sessionID: Self.unknownSession, kind: .meetingRepass)
+        }
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// Spec "No dictation latency mixing": a repass (and a live finish) opens no `endOfSpeechToText` interval.
+    @Test func meetingFinishSkipsTheDictationLatencyInterval() async throws {
+        let (delegate, listener) = Self.serve(RecordingSpeechResponder())
+        defer { listener.invalidate() }
+        let intervals = OSAllocatedUnfairLock(initialState: [String]())
+        let client = SpeechServiceClient(
+            endpoint: listener.endpoint,
+            latencyInterval: { name in
+                intervals.withLock { $0.append("begin \(name)") }
+                return { intervals.withLock { $0.append("end \(name)") } }
+            })
+
+        for kind in [SpeechSessionKind.meetingRepass, .meetingLive] {
+            let session = UUID()
+            _ = try await client.beginSession(
+                SpeechSessionRequest(sessionID: session, language: .en, kind: kind, track: .me))
+            _ = try await client.appendAudioForUpdate(sessionID: session, samples: [0, 0])
+            _ = try await client.finishMeetingSession(sessionID: session, kind: kind)
+        }
+        #expect(intervals.withLock { $0 }.isEmpty)
         withExtendedLifetime(delegate) {}
     }
 

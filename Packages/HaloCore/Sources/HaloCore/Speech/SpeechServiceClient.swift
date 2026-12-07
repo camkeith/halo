@@ -93,6 +93,50 @@ public actor SpeechServiceClient {
         }
     }
 
+    /// Appends 16 kHz mono samples to a live meeting session and returns its caption update (add-meeting-capture
+    /// D7). Never inside a latency interval.
+    public func appendAudioForUpdate(sessionID: UUID, samples: [Float]) async throws -> LiveTranscriptUpdate {
+        let data = SpeechAudioFormat.data(from: samples)
+        let outcome: LiveUpdateOutcome = try await request { service, reply in
+            service.appendAudioForUpdate(sessionID: sessionID.uuidString, samples: data, withReply: reply)
+        }
+        switch outcome {
+        case .updated(let update): return update
+        case .failed(let error): throw error
+        }
+    }
+
+    /// One way: Others-track samples for a repass opened with `echoReference`, aligned with its Me samples.
+    public func appendMeetingReference(sessionID: UUID, samples: [Float]) {
+        proxy()?.appendMeetingReference(sessionID: sessionID.uuidString, samples: SpeechAudioFormat.data(from: samples))
+    }
+
+    /// One way: turns bleed gating of a live Me session on or off.
+    public func setMeetingGate(sessionID: UUID, on: Bool) {
+        proxy()?.setMeetingGate(sessionID: sessionID.uuidString, on: on)
+    }
+
+    /// Ends a `meetingLive` or `meetingRepass` session and returns its segments. It logs one `meetingLive` or
+    /// `meetingRepass` line with codes and milliseconds only and never opens the `endOfSpeechToText` interval, so
+    /// meeting work never mixes into dictation latency. A service failure throws `MeetingPassFailure`.
+    public func finishMeetingSession(sessionID: UUID, kind: SpeechSessionKind) async throws -> MeetingTranscript {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let outcome: MeetingTranscriptOutcome = try await request { service, reply in
+            service.finishMeetingSession(sessionID: sessionID.uuidString, withReply: reply)
+        }
+        switch outcome {
+        case .transcribed(let transcript):
+            let ms = (clock.now - start) / .milliseconds(1)
+            HaloLog.speech.notice(
+                "\(kind.rawValue, privacy: .public) ms=\(ms, format: .fixed(precision: 1), privacy: .public) engine=\(transcript.engine.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public) decodeMs=\(transcript.decodeMilliseconds, privacy: .public)"
+            )
+            return transcript
+        case .failed(let failure):
+            throw failure
+        }
+    }
+
     /// One way: drops an open session.
     public func cancelSession(sessionID: UUID) {
         proxy()?.cancelSession(sessionID: sessionID.uuidString)

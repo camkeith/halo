@@ -14,6 +14,8 @@ public enum HaloLog {
     public static let store = Logger(subsystem: subsystem, category: "store")
 
     /// Latency intervals (`prewarm`, `finalPass`, `modelLoad`, `endOfSpeechToText`), add-speech-service D9;
-    /// `captureClose` (finishing a capture through the key release), add-capture-hub.
+    /// `captureClose` (finishing a capture through the key release), add-capture-hub; `meetingLiveHop` (one live
+    /// meeting window's decode) and `meetingRepassBlock` (one post-meeting block), add-meeting-capture D8 and D11, never
+    /// inside `endOfSpeechToText`.
     public static let signposter = OSSignposter(subsystem: subsystem, category: "latency")
 }

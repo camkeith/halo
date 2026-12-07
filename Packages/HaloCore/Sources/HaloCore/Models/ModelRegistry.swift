@@ -166,9 +166,66 @@ public enum ModelRegistry {
             "Parakeet TDT 0.6B v2 by NVIDIA (nvidia/parakeet-tdt-0.6b-v2), Core ML conversion by FluidInference. CC BY 4.0."
     )
 
+    /// Silero VAD v6.2.1 (unified, 256 ms), Core ML: the meeting voice detector, loaded CPU-only from its verified
+    /// install with `MLModel(contentsOf:)` (add-meeting-capture D10, D17). In `meetings`, not in `all`.
+    public static let sileroVad = ModelSpec(
+        id: "silero-vad-coreml",
+        repo: "FluidInference/silero-vad-coreml",
+        revision: "b419383c55c110e2c9271fa6ee0ea83d03c70d96",
+        files: [
+            ModelFile(
+                path: "silero-vad-unified-256ms-v6.2.1.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "8067594eb3126ab8318af507f0c00cabfed40d5fedb8a0ee5075dd02e903d909"),
+            ModelFile(
+                path: "silero-vad-unified-256ms-v6.2.1.mlmodelc/coremldata.bin", size: 625,
+                sha256: "7db35a4fd995222a7fb0129713473b15d1462572ab4a2e5e4d56bcaad9e40f41"),
+            ModelFile(
+                path: "silero-vad-unified-256ms-v6.2.1.mlmodelc/metadata.json", size: 3_335,
+                sha256: "2740be542c611e1ba358e1849b4e265c65cdf0b17192767e1e5de86a31ac94d6"),
+            ModelFile(
+                path: "silero-vad-unified-256ms-v6.2.1.mlmodelc/model.mil", size: 176_918,
+                sha256: "c6a9d1bf22d413265da0a07a1d14151c3ea2fad296b3aa5859275b33ef1c3270"),
+            ModelFile(
+                path: "silero-vad-unified-256ms-v6.2.1.mlmodelc/weights/weight.bin", size: 882_304,
+                sha256: "53ecc8b5081146140ab654c89109cf001f2183abddd7a2411c5081feeffff063"),
+        ],
+        license: "MIT",
+        attribution:
+            "Silero VAD by Silero Team (snakers4/silero-vad), Core ML conversion by FluidInference. MIT License."
+    )
+
+    /// LocalVQE v1.3 (4.8M, 256 ms), Core ML: the echo remover for the Me track on speakers, loaded CPU-only from its
+    /// verified install (add-meeting-capture D10, D17). In `meetings`, not in `all`.
+    public static let localVqe = ModelSpec(
+        id: "localvqe-coreml",
+        repo: "FluidInference/localvqe-coreml",
+        revision: "4205430781c240397073d6f7bf676fb4c732fc12",
+        files: [
+            ModelFile(
+                path: "localvqe-v1.3-4.8M-256ms.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "a0e97d957f54c9a144993bfbb9d3d8320def9de35a77844e20fbf0703fa461c6"),
+            ModelFile(
+                path: "localvqe-v1.3-4.8M-256ms.mlmodelc/coremldata.bin", size: 3_531,
+                sha256: "9ac719cbfbc018ce1f1168062ee1629b77bd86f4881567bca8668591817f402f"),
+            ModelFile(
+                path: "localvqe-v1.3-4.8M-256ms.mlmodelc/model.mil", size: 349_829,
+                sha256: "11da4803a13bcc357550904fcbfeb4a169b0c4b38e529787aeed8a9b233c528c"),
+            ModelFile(
+                path: "localvqe-v1.3-4.8M-256ms.mlmodelc/weights/weight.bin", size: 19_281_728,
+                sha256: "fc5f290cbfb497718d9d9568ee965c352bfe4663bab49b30a10e91f8fcfff826"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "LocalVQE by LocalAI (localai-org/LocalVQE), Core ML conversion by FluidInference. Apache License 2.0."
+    )
+
     /// The models onboarding installs, in order.
     public static let onboarding = [parakeetUltra, s1MiniQ4KM]
 
-    /// Every registry model.
+    /// Every registry model onboarding and Settings › Models list. The meeting models are in `meetings` instead.
     public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2]
+
+    /// The meeting models (add-meeting-capture D17): downloaded from the meeting first-use window or Settings ›
+    /// Meetings, never from onboarding or the Models checklist.
+    public static let meetings = [sileroVad, localVqe]
 }
