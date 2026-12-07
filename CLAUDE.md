@@ -79,8 +79,8 @@ website/                  Astro static site: pages, layouts, React islands, gene
 infra/website/            Terraform for the site: private S3 bucket, CloudFront with OAC, headers policy, CSP file, directory-index function [exists]
 
 Packages/HaloData/        GRDB + static SQLCipher store, migrations, FTS, encrypted audio, retention, change journal [exists]
+Packages/HaloNotes/       Halo Markdown profile on swift-markdown 0.9.0; linked by Halo.app only (`add-notes-editor`) [exists]
 Packages/HaloAgent/       agent loop, tool registry, MCP host, router, policy                                  (planned)
-Packages/HaloNotes/       Halo Markdown profile, link and tag extraction, templates (`add-notes-editor`)       (planned)
 Services/HaloLink/        launchd agent broker for external read surfaces                                       (planned)
 Tools/halo/               `halo` CLI and MCP shim                                                               (planned)
 ```
@@ -92,6 +92,7 @@ Dependency rules (enforced by `make lint` where noted):
 - Only `HaloModels` depends on `swift-huggingface` or imports a `HuggingFace` module, and no service imports `HaloModels`: only the app downloads models (lint guard 6, `hubConfinement`). Only `Halo.app` links `HaloModels` (`project.yml`); the services do not, and `HaloAppTests` imports it without linking it (`link: false`).
 - Only `Halo.app` links `HaloPlatform`; no service imports it (lint guard 8, `platformConfinement`). `HaloAppTests` imports it without linking it (`link: false`).
 - Only `Halo.app` links `HaloData` (lint guard 9, `storeConfinement`). No service imports it. `HaloAppTests` imports it without linking it (`link: false`). SQLCipher is static in the app (smoke check 15). The database key never crosses XPC and is never logged.
+- Only `Halo.app` links `HaloNotes`, directly and through `HaloUI` (its one package dependency). Only files under `Packages/HaloNotes/` import `Markdown`, and only its manifest names swift-markdown or swift-cmark (lint guard `notesConfinement`). No service imports it (smoke check `notesConfinement`). `HaloAppTests` imports it without linking it (`link: false`).
 - The brand images in `HaloUI`'s `Resources/Brand/` are byte copies of `Design/Brand/logo/` (lint guard 7, `brandCopies`). `App/Resources/Legal/` is a byte copy of `docs/legal/` (lint guard 12, `legalCopies`). Smoke check 16 checks the built app.
 - Services verify models with `HaloCore`'s `ModelVerifier` immediately before loading and compute their own install paths from `ModelRegistry` and `ModelStoreLocation`; no model path crosses XPC (add-speech-service D3).
 - No literal colors in `App` or `Packages/HaloUI/Sources` outside the generated tokens and `ColorToken.swift`; use `HaloUI` color tokens (lint guard 3).
@@ -131,7 +132,7 @@ Requires Xcode 26.0.1 (see `.xcode-version`). Every action has a Makefile target
 Rules:
 
 - HaloPlatform's only third-party dependency is KeyboardShortcuts 3.1.0. Only `Packages/HaloPlatform/Sources/HaloPlatform` imports it (guard 11, `shortcutsConfinement`). Guard 10 (`inputSafety`) checks the input APIs. Smoke check 10 checks the bundled listening image. The insertion harness entry point is `swift run --package-path Packages/HaloPlatform insbench`.
-- Use `swift build` or `swift test` only for `Packages/HaloCore`, `Packages/HaloUI`, `Packages/HaloModels`, `Packages/HaloPlatform` and `Packages/HaloData`, never for `Packages/HaloML` (MLX needs the Xcode build for its Metal library).
+- Use `swift build` or `swift test` only for `Packages/HaloCore`, `Packages/HaloUI`, `Packages/HaloModels`, `Packages/HaloPlatform`, `Packages/HaloData` and `Packages/HaloNotes`, never for `Packages/HaloML` (MLX needs the Xcode build for its Metal library).
 - The paired capture check `PairedCaptureCheck` in `HaloPlatform` is opt-in: `HALO_PAIRED_CAPTURE=1` (with `HALO_PAIRED_OUT=<file>` for its JSON lines) runs it on a synthetic input; never set that variable in CI. `-HaloLegacyCapture YES` (Debug only) runs dictation on the legacy `MicrophoneCapture` path for paired real-app measurements. Lint guard 13 (`noInstallTap`) rejects `installTap(` and `installAudioTap(` in every Swift file except the legacy `MicrophoneCapture.swift`.
 - Tests never use the network. The only network tests are the opt-in `HubNetworkTests` and `RegistryPinTests` in `HaloModels`, run with `HALO_NETWORK_TESTS=1 swift test --package-path Packages/HaloModels --filter 'HubNetworkTests|RegistryPinTests'` (about 2.3 MB into temporary directories); never set that variable in CI.
 - `make test` runs inside the hosted `Halo.app` (`HaloAppTests` uses `TEST_HOST`). When the app is a test host (`XCTestConfigurationFilePath` is set) it creates no `ResourceCoordinator`, no `SpeechServiceClient`, and no `LocalStore`, so tests never touch the real model store or the real library and the speech service loads no model; model tests and store tests pass their own temporary root.
@@ -195,7 +196,7 @@ The design system is **Touchstone**, specified in [DESIGN.md](DESIGN.md) (prose 
 
 **README.md and CLAUDE.md MUST be updated in every change that merges a feature** (and `Packages/<name>/CLAUDE.md` when a package changes or is added). Move items from planned to available only when they ship. `make docs-check` enforces part of this.
 
-Each package documents itself in `Packages/HaloCore/CLAUDE.md`, `Packages/HaloUI/CLAUDE.md`, `Packages/HaloML/CLAUDE.md`, `Packages/HaloModels/CLAUDE.md`, `Packages/HaloPlatform/CLAUDE.md` and `Packages/HaloData/CLAUDE.md`. `make docs-check` fails when a package's CLAUDE.md is missing, when CLAUDE.md does not name a package, when a doc names a `make` target that does not exist, or when README.md does not name the Xcode in `.xcode-version`. It also fails when README.md or CLAUDE.md is missing (`add-project-docs`).
+Each package documents itself in `Packages/HaloCore/CLAUDE.md`, `Packages/HaloUI/CLAUDE.md`, `Packages/HaloML/CLAUDE.md`, `Packages/HaloModels/CLAUDE.md`, `Packages/HaloPlatform/CLAUDE.md`, `Packages/HaloData/CLAUDE.md` and `Packages/HaloNotes/CLAUDE.md`. `make docs-check` fails when a package's CLAUDE.md is missing, when CLAUDE.md does not name a package, when a doc names a `make` target that does not exist, or when README.md does not name the Xcode in `.xcode-version`. It also fails when README.md or CLAUDE.md is missing (`add-project-docs`).
 
 ## 11. Owner decisions pending
 

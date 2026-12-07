@@ -5,7 +5,7 @@ SwiftUI views and the Touchstone design system in code: generated tokens, the co
 ## Manifest
 
 - `Package.swift`: swift-tools 6.2, platform macOS 26.0, product `HaloUI`, targets `HaloUI` and `HaloUITests`. Warnings are errors.
-- No package dependencies. Resources: `Resources/Fonts`, `Resources/Brand` and `Resources/Glyphs` copied as is (`.copy`, `Bundle.module`). `Resources/Glyphs` holds the Reduce Motion stills.
+- One package dependency, `HaloNotes` (`../HaloNotes`), for the notes editor's per-keystroke block scanner (add-notes-editor D2); views still take value state and closures and never touch the store. Resources: `Resources/Fonts`, `Resources/Brand` and `Resources/Glyphs` copied as is (`.copy`, `Bundle.module`). `Resources/Glyphs` holds the Reduce Motion stills.
 - Linked by `Halo.app` only; the XPC services do not link it.
 
 ## Public types that exist today
