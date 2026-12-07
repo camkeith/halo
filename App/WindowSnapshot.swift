@@ -87,6 +87,9 @@
             ("settings-dictation-cleanup-language", { S.cleanupWindow(S.cleanupLanguage) }),
             ("settings-dictation-cleanup-custom-list", { S.cleanupWindow(S.cleanupCustomList, list: true) }),
             ("settings-dictation-cleanup-low-power", { S.cleanupWindow(S.cleanupLowPower) }),
+            // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
+            ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
+            ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
@@ -138,9 +141,9 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller.
+            // A stuck capture never hangs the caller. 90 entries take about 300 s on a busy Mac, so the cap is twice that.
             Task {
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: .seconds(600))
                 fail("timeout")
             }
             return true

@@ -484,11 +484,13 @@ public struct CleanupRowsState: Sendable, Equatable {
     public var languageName: String
     /// Low Power Mode is on.
     public var lowPower: Bool
+    /// The user added or removed an app, so Restore Defaults has an effect.
+    public var isCustomized: Bool
 
     public init(
         enabled: Bool = true, style: Style = .standard, lists: Bool = true, matchContext: Bool = true,
         apps: [App] = [], model: Model = .ready, service: Service = .ready, language: String = "en",
-        languageName: String = "English", lowPower: Bool = false
+        languageName: String = "English", lowPower: Bool = false, isCustomized: Bool = false
     ) {
         self.enabled = enabled
         self.style = style
@@ -500,6 +502,7 @@ public struct CleanupRowsState: Sendable, Equatable {
         self.language = language
         self.languageName = languageName
         self.lowPower = lowPower
+        self.isCustomized = isCustomized
     }
 
     // MARK: Copy
@@ -534,12 +537,13 @@ public struct CleanupRowsState: Sendable, Equatable {
 
     // MARK: Controls
 
-    /// Match the text around the cursor, and with `modelControlsEnabled` Style and Format lists, have an effect.
+    /// Style and Match the text around the cursor have an effect whenever cleanup is on: Style applies on the
+    /// rules route too, in every language (D3).
     public var controlsEnabled: Bool { enabled }
 
-    /// Style and Format lists shape the model's output, which runs only for English. They stay enabled while the
-    /// model is not downloaded, because they apply once it is.
-    public var modelControlsEnabled: Bool { enabled && language == "en" }
+    /// Format lists shapes only the model's output, which runs only for English. It stays enabled while the model is
+    /// not downloaded, because it applies once it is.
+    public var listsEnabled: Bool { enabled && language == "en" }
 
     // MARK: Profile
 
@@ -553,8 +557,15 @@ public struct CleanupRowsState: Sendable, Equatable {
         case .ready:
             switch service {
             case .starting: "Starting on this Mac."
-            case .ready: "Runs on this Mac."
-            case .failed: "Could not start. Cleanup uses rules."
+            case .ready:
+                if lowPower {
+                    "Ready on this Mac. Low Power Mode uses rules for now."
+                } else if language != "en" {
+                    "Ready on this Mac for English dictation."
+                } else {
+                    "Runs on this Mac."
+                }
+            case .failed: "Could not start. Dictation uses rules."
             }
         }
     }

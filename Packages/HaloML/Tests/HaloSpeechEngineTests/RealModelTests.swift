@@ -148,7 +148,13 @@ struct RealModelTests {
             transcript: "so um i need to like send the the report by uh friday no wait make that thursday",
             language: .en, route: .model, reason: .none,
             control: CleanupControl(style: .standard, lists: false, email: false), terminal: false,
-            generate: { await engine.generate($0) })
+            generate: { request in
+                // The first request on a cold engine can pass the production deadline on a busy Mac; the
+                // deadline itself is checked in `cleanupDeadlineAborts`.
+                var request = request
+                request.deadlineMilliseconds = 10_000
+                return await engine.generate(request)
+            })
         print(
             "RealModelTests: cleanup route=\(outcome.route) reason=\(outcome.reason) ms=\(outcome.modelMilliseconds ?? -1)"
         )
@@ -162,5 +168,24 @@ struct RealModelTests {
         let spec = HaloCore.ModelRegistry.s1MiniQ4KM
         try ModelVerifier.verify(
             spec, in: ModelStoreLocation.installDirectory(for: spec, root: ModelStoreLocation.defaultRoot()))
+    }
+
+    /// The service-side deadline (spec "Deadline"): a 1 ms deadline stops decoding and replies `deadline` with no
+    /// time, and the next request on the same engine still gets text, so the prefix cache survives the abort.
+    @Test func cleanupDeadlineAborts() async throws {
+        let engine = CleanupEngine()
+        guard await engine.load(root: ModelStoreLocation.defaultRoot()) == .ready else {
+            throw Failure(description: "s1-mini is not ready; install it with -HaloInstallOnboardingModels YES")
+        }
+        let control = CleanupControl(style: .standard, lists: false, email: false)
+        let text = "so i need to send the report by friday no wait make that thursday"
+        let aborted = await engine.generate(CleanupModelRequest(text: text, control: control, deadlineMilliseconds: 1))
+        #expect(aborted.failure == .deadline)
+        #expect(aborted.text == nil)
+        #expect(aborted.modelMilliseconds == nil)
+        let next = await engine.generate(
+            CleanupModelRequest(text: text, control: control, deadlineMilliseconds: 10_000))
+        #expect(next.failure == nil)
+        #expect(next.text?.contains("Thursday") == true)
     }
 }

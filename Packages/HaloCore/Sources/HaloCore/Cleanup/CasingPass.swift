@@ -2,25 +2,16 @@ import Foundation
 
 /// Fits the cleaned text to the characters around the caret (add-dictation-cleanup D5): the leading space, the first
 /// letter and the trailing punctuation, with the language variants of gap-multilingual-v1-scope Q4.
+/// Rules-only apps never reach it: they get no caret read, so their text stays as cleaned (review finding 5).
 public enum CasingPass {
-    public enum Mode: Sendable {
-        /// Rules 1 to 4.
-        case full
-        /// Rule 1 only, for rules-only apps: code editors keep the words' case.
-        case spacingOnly
-    }
-
     public static func apply(
-        _ text: String, context: CaretContext?, language: DictationLanguage, style: CleanupStyle, mode: Mode
+        _ text: String, context: CaretContext?, language: DictationLanguage, style: CleanupStyle
     ) -> String {
         guard !text.isEmpty else { return text }
-        guard let context else { return mode == .full && language == .fr ? frenchSpacing(text) : text }
-        var result = text
-        if mode == .full {
-            result = firstLetter(result, before: context.before, language: language, style: style)
-            result = trailing(result, after: context.after)
-            if language == .fr { result = frenchSpacing(result) }
-        }
+        guard let context else { return language == .fr ? frenchSpacing(text) : text }
+        var result = firstLetter(text, before: context.before, language: language, style: style)
+        result = trailing(result, after: context.after)
+        if language == .fr { result = frenchSpacing(result) }
         if needsLeadingSpace(result, before: context.before, language: language) { result = " " + result }
         return result
     }

@@ -41,6 +41,8 @@ struct SettingsInputs: Equatable {
     var cleanupMatchContext = true
     /// The installed apps of the effective rules-only list; ids that are not installed are kept but not listed.
     var rulesOnlyApps: [InstalledApp] = []
+    /// The user changed the rules-only list, so Restore Defaults has an effect.
+    var rulesOnlyCustomized = false
     /// S1-mini in the model store; nil reads as missing.
     var cleanupModel: ModelReadiness?
     var lowPower = false
@@ -79,6 +81,7 @@ struct SettingsInputs: Equatable {
         }
         let effective = cleanup?.effectiveRulesOnly ?? CleanupRouting.defaultRulesOnlyBundleIDs
         rulesOnlyApps = Self.installed(effective, apps: apps)
+        rulesOnlyCustomized = cleanup.map { !$0.rulesOnlyAdded.isEmpty || !$0.rulesOnlyRemoved.isEmpty } ?? false
         self.cleanupModel = cleanupModel
         self.lowPower = lowPower
     }
@@ -159,7 +162,8 @@ struct SettingsInputs: Equatable {
             service: cleanupService(inputs.speech?.cleanup),
             language: language,
             languageName: languages(locale: locale).first { $0.id == language }?.name ?? language,
-            lowPower: inputs.lowPower)
+            lowPower: inputs.lowPower,
+            isCustomized: inputs.rulesOnlyCustomized)
     }
 
     private static func cleanupModel(_ readiness: ModelReadiness?) -> CleanupRowsState.Model {

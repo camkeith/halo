@@ -38,11 +38,10 @@ public enum DictationCleanup {
         if outcome.reason == .modelFailed, thrown.withLock({ $0 }) { outcome.reason = .serviceUnavailable }
         let elapsed = clock.now - start
         var cleaned = outcome.text.trimmingCharacters(in: .whitespaces)
-        // With cleanup off the words stay as spoken, apart from the line commands.
-        if route != .none {
-            cleaned = CasingPass.apply(
-                cleaned, context: context, language: language, style: style,
-                mode: reason == .rulesOnlyApp ? .spacingOnly : .full)
+        // With cleanup off the words stay as spoken, apart from the line commands. A rules-only app has no caret
+        // read and keeps the text as cleaned, French spacing included (D5).
+        if route != .none, reason != .rulesOnlyApp {
+            cleaned = CasingPass.apply(cleaned, context: context, language: language, style: style)
         }
         signposter.endInterval("cleanup", interval)
         return CleanedTranscript(

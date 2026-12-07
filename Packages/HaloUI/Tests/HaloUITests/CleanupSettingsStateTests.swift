@@ -58,30 +58,38 @@ import Testing
         let state = S()
         #expect(state.enabled && state.lists && state.matchContext)
         #expect(state.style == .standard)
-        #expect(state.controlsEnabled && state.modelControlsEnabled)
+        #expect(state.controlsEnabled && state.listsEnabled)
+        #expect(!state.isCustomized)
         #expect(state.languageLine == nil)
     }
 
     @Test func controlsDisabledWhileOff() {
         let off = state { $0.enabled = false }
         #expect(!off.controlsEnabled)
-        #expect(!off.modelControlsEnabled)
+        #expect(!off.listsEnabled)
     }
 
-    @Test func germanDisablesStyleAndListsOnly() {
+    /// Style applies on the rules route in every language, so only Format lists is off for German (review
+    /// finding 4).
+    @Test func germanDisablesListsOnly() {
         let german = state {
             $0.language = "de"
             $0.languageName = "German"
         }
-        #expect(!german.modelControlsEnabled)
+        #expect(!german.listsEnabled)
         #expect(german.controlsEnabled)
         #expect(german.languageLine != nil)
+        #expect(german.profileLine == "Ready on this Mac for English dictation.")
     }
 
     @Test func missingModelKeepsStyleAndListsEnabled() {
         let missing = state { $0.model = .missing }
-        #expect(missing.modelControlsEnabled)
+        #expect(missing.listsEnabled)
         #expect(missing.controlsEnabled)
+    }
+
+    @Test func lowPowerSaysSoInTheProfileLine() {
+        #expect(state { $0.lowPower = true }.profileLine == "Ready on this Mac. Low Power Mode uses rules for now.")
     }
 
     @Test func profileLinePerState() {
@@ -92,7 +100,7 @@ import Testing
             (.failed, .starting, "The download did not pass its check. Cleanup uses rules.", true),
             (.ready, .starting, "Starting on this Mac.", false),
             (.ready, .ready, "Runs on this Mac.", false),
-            (.ready, .failed, "Could not start. Cleanup uses rules.", false),
+            (.ready, .failed, "Could not start. Dictation uses rules.", false),
         ]
         for (model, service, line, offers) in cases {
             let profile = state {

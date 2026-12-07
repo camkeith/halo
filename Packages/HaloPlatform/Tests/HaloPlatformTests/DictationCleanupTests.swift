@@ -219,11 +219,13 @@ struct DictationCleanupTests {
 
     // MARK: Casing, line commands and terminals
 
-    @Test func rulesOnlyAppsAdjustSpacingOnly() async {
+    /// A rules-only app gets no caret read, so its text stays as cleaned: no casing, spacing or French spacing
+    /// change (review finding 5).
+    @Test func rulesOnlyAppsKeepTheTextAsCleaned() async {
         let context = CaretContext(before: "We should", after: "", elementToken: "1")
         let fake = FakeCleaner()
         let code = await run("The launch moved.", fake: fake, bundleID: "com.apple.dt.Xcode", context: context)
-        #expect(code.text == " The launch moved.")
+        #expect(code.text == "The launch moved.")
         let prose = await run("The launch moved.", fake: fake, context: context)
         #expect(prose.text == " the launch moved.")
     }

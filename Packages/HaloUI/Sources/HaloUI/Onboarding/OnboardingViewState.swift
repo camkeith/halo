@@ -79,8 +79,9 @@ public enum TryPhase: Sendable, Equatable {
     /// `level` in dBFS, `elapsed` in seconds.
     case listening(level: Double, elapsed: Double, handsFree: Bool)
     case writing
-    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra.
-    case result(text: String, hallmark: String, caption: String?)
+    /// `hallmark` from `hallmark(engine:cleanup:seconds:)`; `caption` from `fallbackCaption(engine:)` when not Ultra;
+    /// `spoken` the words as spoken when cleanup changed them, shown under the result (add-dictation-cleanup D15).
+    case result(text: String, hallmark: String, caption: String?, spoken: String? = nil)
     /// One of the three message lines below.
     case message(String)
 
@@ -95,6 +96,9 @@ public enum TryPhase: Sendable, Equatable {
         let models = [engine, cleanup].compactMap { $0 }.joined(separator: " · ")
         return "on this Mac · \(models) · \(String(format: "%.2f", seconds)) s"
     }
+
+    /// The line under a cleaned result: the words before cleanup.
+    public static func spokenLine(_ spoken: String) -> String { "You said: \u{201C}\(spoken)\u{201D}" }
 
     public static func fallbackCaption(engine: String) -> String {
         "Parakeet Ultra is still loading, so \(engine) wrote this. Try again in a moment."
@@ -976,7 +980,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .listening: return "Listening"
             case .writing: return "Writing"
-            case .result(let text, _, _): return text
+            case .result(let text, _, _, _): return text
             case .message(let message): return message
             default: return headline
             }

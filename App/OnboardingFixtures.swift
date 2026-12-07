@@ -222,8 +222,8 @@
                     hallmark: TryPhase.hallmark(engine: SpeechEngineID.ultra.displayName, seconds: latency),
                     caption: nil))
         }
-        /// A result S1-mini cleaned (add-dictation-cleanup D15): the spoken correction applied, the hallmark naming
-        /// both models and the time for transcription and cleanup.
+        /// A result S1-mini cleaned (add-dictation-cleanup D15): the spoken correction applied, the words as spoken
+        /// under it, the hallmark naming both models and the time for transcription and cleanup.
         static var tryCleaned: OnboardingInputs {
             tryIt(
                 .result(
@@ -231,7 +231,7 @@
                     hallmark: TryPhase.hallmark(
                         engine: SpeechEngineID.ultra.displayName, cleanup: ModelRegistry.s1MiniQ4KM.displayName,
                         seconds: 0.18),
-                    caption: nil))
+                    caption: nil, spoken: "um so I need to send the report by Wednesday actually Thursday"))
         }
         static var tryFallbackEngine: OnboardingInputs {
             let engine = SpeechEngineID.appleSpeech.displayName

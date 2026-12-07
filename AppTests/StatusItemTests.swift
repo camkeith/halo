@@ -150,6 +150,7 @@ import Testing
         for (dictation, shortcuts) in [
             (Dictation(transcript: Self.transcript), Self.chords), (Dictation(), Self.chords),
             (Dictation(transcript: Self.transcript), ShortcutLookup.fixed()),
+            (Dictation(transcript: Self.transcript), SettingsFixtures.customShortcuts),
         ] {
             let menu = Self.menu(dictation, shortcuts: shortcuts)
             let items = menu.menu.items
@@ -164,12 +165,18 @@ import Testing
                 #expect(!primary.isAlternate)
                 #expect(!alternate.isHidden)
                 #expect(alternate.keyEquivalent == primary.keyEquivalent)
-                #expect(alternate.keyEquivalentModifierMask == primary.keyEquivalentModifierMask.union(.option))
+                #expect(alternate.keyEquivalentModifierMask != primary.keyEquivalentModifierMask)
+                #expect(alternate.keyEquivalentModifierMask.isSuperset(of: primary.keyEquivalentModifierMask))
                 #expect(alternate.isEnabled == primary.isEnabled)
                 #expect(alternate.isEnabled == (dictation.transcript != nil))
             }
         }
         #expect(Self.menu(Dictation(), shortcuts: .fixed()).pasteSpokenItem.keyEquivalentModifierMask == .option)
+        #expect(Self.menu(Dictation()).pasteSpokenItem.keyEquivalentModifierMask == [.control, .command, .option])
+        // A recorded ⌃⌥V already holds Option: the alternate adds Shift so AppKit still folds it (review finding 10).
+        #expect(
+            Self.menu(Dictation(), shortcuts: SettingsFixtures.customShortcuts).pasteSpokenItem
+                .keyEquivalentModifierMask == [.control, .option, .shift])
     }
 
     /// The alternates send the raw-words actions; the primaries keep the cleaned ones.

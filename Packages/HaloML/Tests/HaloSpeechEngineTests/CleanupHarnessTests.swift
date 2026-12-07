@@ -110,8 +110,9 @@ struct CleanupHarnessTests {
             reply.text.withLock { $0 = answer.text }
             return answer
         }
-        let output = CasingPass.apply(
-            outcome.text, context: nil, language: .en, style: style, mode: rulesOnly(testCase) ? .spacingOnly : .full)
+        let output =
+            rulesOnly(testCase)
+            ? outcome.text : CasingPass.apply(outcome.text, context: nil, language: .en, style: style)
         let score = CleanupScore.score(testCase, output: output)
         let modelText = reply.text.withLock { $0 }
         let falseTrip = outcome.trip != nil && modelText.map { !CleanupScore.score(testCase, output: $0).major } == true

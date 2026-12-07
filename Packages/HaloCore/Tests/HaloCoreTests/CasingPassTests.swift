@@ -9,7 +9,6 @@ import Testing
         var expected: String
         var language = DictationLanguage.en
         var style = CleanupStyle.standard
-        var mode = CasingPass.Mode.full
 
         var testDescription: String { "\(language) [\(before)|\(after)] \(text)" }
     }
@@ -64,10 +63,6 @@ import Testing
         Case(before: "Memo", text: "晴れ", expected: "晴れ", language: .ja),
         Case(before: "你好", text: "世界", expected: "世界", language: .zh),
         // Code, mentions and currency.
-        Case(before: "let x =", text: "Foo", expected: " Foo", mode: .spacingOnly),
-        Case(before: "print(", text: "The value", expected: "The value", mode: .spacingOnly),
-        Case(before: "We should ", text: "The launch moved.", expected: "The launch moved.", mode: .spacingOnly),
-        Case(before: "", after: "is it", text: "Done.", expected: "Done.", mode: .spacingOnly),
         Case(before: "ping @", text: "sam about it", expected: "sam about it"),
         Case(before: "#", text: "launch", expected: "launch"),
         Case(before: "$", text: "50 total", expected: "50 total"),
@@ -107,7 +102,7 @@ import Testing
     func casing(_ testCase: Case) {
         let context = CaretContext(before: testCase.before, after: testCase.after, elementToken: "element")
         let output = CasingPass.apply(
-            testCase.text, context: context, language: testCase.language, style: testCase.style, mode: testCase.mode)
+            testCase.text, context: context, language: testCase.language, style: testCase.style)
         #expect(output == testCase.expected)
     }
 
@@ -116,16 +111,9 @@ import Testing
     }
 
     @Test func withoutContextTheTextIsUnchanged() {
-        for mode in [CasingPass.Mode.full, .spacingOnly] {
-            #expect(
-                CasingPass.apply("The launch moved.", context: nil, language: .en, style: .standard, mode: mode)
-                    == "The launch moved.")
-        }
         #expect(
-            CasingPass.apply("Vraiment?", context: nil, language: .fr, style: .standard, mode: .full)
-                == "Vraiment\u{202F}?")
-        #expect(
-            CasingPass.apply("Vraiment?", context: nil, language: .fr, style: .standard, mode: .spacingOnly)
-                == "Vraiment?")
+            CasingPass.apply("The launch moved.", context: nil, language: .en, style: .standard)
+                == "The launch moved.")
+        #expect(CasingPass.apply("Vraiment?", context: nil, language: .fr, style: .standard) == "Vraiment\u{202F}?")
     }
 }

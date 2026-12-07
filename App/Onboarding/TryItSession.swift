@@ -302,10 +302,11 @@ struct TryItCleanup {
         fastest = min(fastest ?? seconds, seconds)
         let name = engine.displayName
         let model = cleaned?.modelID.flatMap { id in ModelRegistry.all.first { $0.id == id }?.displayName }
+        let spoken = cleaned.map(\.transcript).flatMap { $0 == text ? nil : $0 }
         finish(
             .result(
                 text: text, hallmark: TryPhase.hallmark(engine: name, cleanup: model, seconds: seconds),
-                caption: engine == .ultra ? nil : TryPhase.fallbackCaption(engine: name)))
+                caption: engine == .ultra ? nil : TryPhase.fallbackCaption(engine: name), spoken: spoken))
     }
 
     private func finish(_ next: TryPhase) {

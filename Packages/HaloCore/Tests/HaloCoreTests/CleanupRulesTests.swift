@@ -267,8 +267,9 @@ import Testing
         let input = String(repeating: sentence, count: 6)
         #expect(input.split(separator: " ").count >= 100)
         _ = rules(input)
+        // The fastest of five runs, so a test scheduled off the CPU while the suite runs in parallel does not fail.
         let clock = ContinuousClock()
-        let elapsed = clock.measure { _ = rules(input) }
+        let elapsed = (0..<5).map { _ in clock.measure { _ = rules(input) } }.min() ?? .zero
         #expect(elapsed < .milliseconds(5))
     }
 }

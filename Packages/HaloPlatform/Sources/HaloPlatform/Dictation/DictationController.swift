@@ -940,8 +940,24 @@ public struct InputEnvironment: Sendable, Equatable {
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                 }
                 let context = await caretContext(of: session, insertingInto: now)
-                let cleaned = await clean(
+                var cleaned = await clean(
                     transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
+                // A model request can take the deadline and its grace, so the target is read again after it. When
+                // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
+                // it, and push-to-talk cleans again for the new app without the old element's caret context.
+                if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
+                    let app = frontmost() ?? start?.app
+                {
+                    let fresh = await InsertionTarget.capture(
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                    if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
+                        now = fresh
+                        if session.mode == .pushToTalk {
+                            cleaned = await clean(
+                                transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
+                        }
+                    }
+                }
                 let text = cleaned.text
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     // A filler-only dictation: nothing to insert; history keeps the raw words.
@@ -993,6 +1009,12 @@ public struct InputEnvironment: Sendable, Equatable {
         }
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
+    }
+
+    /// Whether cleanup sent a model request, the only step long enough for the focus to move before insertion.
+    static func askedTheModel(_ cleaned: CleanedTranscript) -> Bool {
+        cleaned.route == .model
+            || [.guardTripped, .deadline, .modelFailed, .serviceUnavailable].contains(cleaned.reason)
     }
 
     /// Keeps the cleaned text and the raw words for Paste Last and the "as Spoken" alternates.

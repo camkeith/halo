@@ -285,6 +285,11 @@ import Testing
         let xcode = InstalledApp(id: "com.apple.dt.Xcode", name: "Xcode", path: "/Applications/Xcode.app")
         #expect(Self.cleanupState(apps: [xcode]).apps.map(\.name) == ["Xcode"])
         #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.apps.isEmpty)
+        // Restore Defaults has an effect only on a changed list (review finding 13).
+        #expect(!Self.cleanupState(apps: [xcode]).isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.dt.Xcode") }.isCustomized)
+        #expect(Self.cleanupState(apps: [xcode]) { $0.add("com.apple.Notes") }.isCustomized)
+        #expect(!Self.cleanupState(apps: [xcode]) { $0.remove("com.apple.Terminal") }.isCustomized)
     }
 
     @Test func installedTerminalIsAFixedRowFirst() {
@@ -353,7 +358,7 @@ import Testing
         let rows = Self.state(inputs).statusRows
         #expect(rows.map(\.text) == ["AI cleanup could not start. Dictation uses rules."])
         #expect(rows.first?.action == .showDiagnostics)
-        #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Cleanup uses rules.")
+        #expect(Self.state(inputs).cleanup.profileLine == "Could not start. Dictation uses rules.")
     }
 
     // MARK: Reset Settings

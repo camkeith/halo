@@ -28,7 +28,8 @@ public enum CleanupGuard {
         "okay": ["ok"], "ok": ["okay"],
     ]
 
-    static let suffixes = ["s", "es", "ed", "ing", "nt"]
+    /// No `nt`: a negated contraction must keep its `not`, so "didn't" never meets "did" (review finding 1).
+    static let suffixes = ["s", "es", "ed", "ing"]
     static let numberLetters: Set<String> = ["", "am", "pm", "st", "nd", "rd", "th"]
 
     /// The first check that trips, in D4 order, or nil when the output may be used.
@@ -245,7 +246,7 @@ public enum CleanupGuard {
         }
     }
 
-    /// The word and its bases without `s`, `es`, `ed`, `ing` or `n't`, each also without a final `e` or a doubled
+    /// The word and its bases without `s`, `es`, `ed` or `ing`, each also without a final `e` or a doubled
     /// final consonant, so "shipped" meets "ship" and "making" meets "make".
     static func stems(_ word: String) -> [String] {
         let bases =

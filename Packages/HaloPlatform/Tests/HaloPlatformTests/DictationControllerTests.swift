@@ -601,6 +601,48 @@ struct DictationControllerTests {
         #expect(await eventually { log.cleanupModels == [ModelRegistry.s1MiniQ4KM.id, nil] })
     }
 
+    /// Holds the clock until the hung model request is in flight, then passes its deadline and grace.
+    private func passTheCleanupDeadline() async -> Bool {
+        guard await eventually({ rig.cleanup.calls == 1 }) else { return false }
+        return await eventually {
+            rig.advance(.milliseconds(50))
+            return rig.cleanup.calls == 1 && controller.lastOutcome != nil
+        }
+    }
+
+    /// The focus moves while a toggle dictation's model request runs: the words are held, not pasted into the new
+    /// app (review finding 2).
+    @Test func aFocusChangeDuringCleanupHoldsAToggleDictation() async {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { controller.target?.app == DictationRig.notes })
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = DictationRig.mail
+        #expect(await passTheCleanupDeadline())
+        #expect(controller.lastOutcome == .failed(.notInserted(.focusChanged, appName: "Notes")))
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// The focus moves to a terminal while a push-to-talk dictation's model request runs: the words are cleaned
+    /// again for the terminal, so no newline reaches the shell (review finding 2).
+    @Test func aFocusChangeToATerminalDuringCleanupSendsNoNewline() async {
+        rig.ax.setFocus(focus(.native, token: 9, window: 300), pid: Self.terminal.pid)
+        rig.speech.setDefaultText("first line new line second line")
+        rig.cleanup.answer(.hang)
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = Self.terminal
+        #expect(await passTheCleanupDeadline())
+        #expect(controller.lastOutcome.map { if case .inserted = $0 { true } else { false } } == true)
+        #expect(!rig.world.snapshot.value.value.contains("\n"))
+        #expect(rig.world.snapshot.value.value.hasSuffix("second line"))
+    }
+
     @Test func aFillerOnlyDictationInsertsNothing() async {
         let log = SignalLog(controller.signals())
         rig.speech.setDefaultText("um uh")

@@ -18,15 +18,19 @@ Settings › Dictation SHALL contain a Cleanup section with: Clean up dictation 
 - **THEN** the control line the service receives contains `[Styling: casual]`
 
 ### Requirement: Controls without effect are disabled
-A cleanup control that has no effect SHALL be shown disabled, not hidden: Style, Format lists and Match the text around the cursor while cleanup is off, and Style and Format lists while the dictation language is not English.
+A cleanup control that has no effect SHALL be shown disabled, not hidden: Style, Format lists and Match the text around the cursor while cleanup is off, Format lists while the dictation language is not English, and Restore Defaults while the app list is the default list. Style SHALL stay enabled in every language while cleanup is on, because it applies on the rules route too.
 
 #### Scenario: Cleanup off disables controls
 - **WHEN** Clean up dictation is off
 - **THEN** Style, Format lists and Match the text around the cursor are disabled
 
-#### Scenario: German disables the model controls
+#### Scenario: German disables Format lists
 - **WHEN** the dictation language is German
-- **THEN** Style and Format lists are disabled and the language line is shown under them
+- **THEN** Format lists is disabled with the language line under it, and Style stays enabled
+
+#### Scenario: Default app list
+- **WHEN** the user has not added or removed an app
+- **THEN** Restore Defaults is disabled
 
 ### Requirement: Reset restores cleanup
 Reset Settings SHALL restore every cleanup value and the default app list.
@@ -62,7 +66,18 @@ The Cleanup section SHALL name the model as "S1-mini by Superwhisper" and SHALL 
 
 #### Scenario: Service could not start the model
 - **WHEN** s1-mini is installed and verified but the speech service reports its load failed
-- **THEN** the profile line says it could not start and that cleanup uses rules, and the Dictation Status section shows a row with a Diagnostics action
+- **THEN** the profile line says it could not start and that dictation uses rules, and the Dictation Status section shows a row with a Diagnostics action
+
+### Requirement: Profile line names what overrides the model
+When s1-mini is ready but the next dictation will use rules, the profile line SHALL say why: Low Power Mode, or a dictation language other than English.
+
+#### Scenario: Low Power Mode in the profile line
+- **WHEN** s1-mini is ready and Low Power Mode is on
+- **THEN** the profile line reads "Ready on this Mac. Low Power Mode uses rules for now."
+
+#### Scenario: German with the model ready
+- **WHEN** s1-mini is ready and the dictation language is German
+- **THEN** the profile line reads "Ready on this Mac for English dictation."
 
 ### Requirement: Cleanup language line
 When the dictation language is not English, the Cleanup section SHALL say what cleanup does in that language and that AI cleanup is English only.
@@ -83,15 +98,15 @@ While Low Power Mode is on and cleanup is enabled, the Dictation Status section 
 - **THEN** the Status row appears without reopening Settings
 
 ### Requirement: Cleanup settings snapshots
-Every new Cleanup state SHALL be registered for whole-window snapshots, scrolled so the whole Cleanup section is in frame, and rendered in light and dark by `make snapshots`: defaults, cleanup off, model not downloaded, downloading, could not start, a non-English language, a customized app list and Low Power Mode.
+Every new Cleanup state SHALL be registered for whole-window snapshots, scrolled so the whole Cleanup section is in frame, and rendered in light and dark by `make snapshots`: defaults, cleanup off, model not downloaded, downloading, could not start, a non-English language, a customized app list and Low Power Mode; could not start and Low Power Mode SHALL also be rendered at the top of the pane, so their Status rows are in frame.
 
 #### Scenario: Snapshot run
 - **WHEN** `make snapshots` runs
-- **THEN** `build/snapshots/` contains light and dark PNGs for `settings-dictation-cleanup`, `settings-dictation-cleanup-off`, `settings-dictation-cleanup-not-downloaded`, `settings-dictation-cleanup-downloading`, `settings-dictation-cleanup-failed`, `settings-dictation-cleanup-language`, `settings-dictation-cleanup-custom-list` and `settings-dictation-cleanup-low-power`
+- **THEN** `build/snapshots/` contains light and dark PNGs for `settings-dictation-cleanup`, `settings-dictation-cleanup-off`, `settings-dictation-cleanup-not-downloaded`, `settings-dictation-cleanup-downloading`, `settings-dictation-cleanup-failed`, `settings-dictation-cleanup-language`, `settings-dictation-cleanup-custom-list`, `settings-dictation-cleanup-low-power`, `settings-dictation-cleanup-failed-status` and `settings-dictation-cleanup-low-power-status`
 
 ### Requirement: Onboarding shows cleanup
-Onboarding's Try it step SHALL show the cleaned text of the user's test dictation, and its hallmark SHALL name S1-mini when the model's output was used.
+Onboarding's Try it step SHALL show the cleaned text of the user's test dictation, with the words as spoken under it when cleanup changed them, and its hallmark SHALL name S1-mini when the model's output was used.
 
 #### Scenario: Try it with fillers
 - **WHEN** the user says "um this is uh a test" in Try it with s1-mini ready
-- **THEN** the step shows the cleaned sentence and the hallmark reads "on this Mac · Parakeet Ultra · S1-mini · " followed by the measured seconds
+- **THEN** the step shows the cleaned sentence, a line "You said: “um this is uh a test”" under it, and the hallmark reads "on this Mac · Parakeet Ultra · S1-mini · " followed by the measured seconds

@@ -178,7 +178,7 @@ The Style setting SHALL shape the output on every route that cleans: the model r
 - **THEN** the inserted text has no final period
 
 ### Requirement: Casing and spacing from the caret
-After cleanup, Halo SHALL adjust the leading space, the first letter and the trailing punctuation of the inserted text from the characters around the caret, using the language's rules (German never lowercases a capitalized word; French puts a narrow no-break space before `? ! : ;`; Japanese and Chinese get no spaces). In rules-only apps it SHALL adjust spacing only. Without a context read it SHALL leave the text as cleaned.
+After cleanup, Halo SHALL adjust the leading space, the first letter and the trailing punctuation of the inserted text from the characters around the caret, using the language's rules (German never lowercases a capitalized word; French puts a narrow no-break space before `? ! : ;`; Japanese and Chinese get no spaces). Without a context read it SHALL leave the text as cleaned, except French spacing before `? ! : ;`.
 
 #### Scenario: Mid-sentence insertion
 - **WHEN** the field reads "We should " before the caret and the cleaned text is "The launch moved."
@@ -191,6 +191,13 @@ After cleanup, Halo SHALL adjust the leading space, the first letter and the tra
 #### Scenario: Proper noun at mid-sentence
 - **WHEN** the field reads "Ask " before the caret and the cleaned text is "Siobhan about it."
 - **THEN** "Siobhan" keeps its capital
+
+### Requirement: Rules-only apps keep the cleaned text
+Rules-only apps SHALL get no context read and no casing or spacing change, French spacing included.
+
+#### Scenario: Rules-only app
+- **WHEN** the target is Xcode, which is in the rules-only list, and the cleaned text is "The launch moved."
+- **THEN** Halo inserts "The launch moved." with no casing or spacing change
 
 ### Requirement: One bounded context read
 Halo SHALL read at most 16 UTF-16 units before and 8 after the caret, once, at the start of a dictation, and only when cleanup and Match the text around the cursor are on, typing is allowed for the target, the field is not secure, the selection is empty, and the target is neither a terminal nor a rules-only app. The characters SHALL stay in memory for that dictation only and SHALL never be logged, stored or sent to another process.
@@ -214,6 +221,17 @@ On the model route Halo SHALL give the service a deadline of 250 ms on every Mac
 - **WHEN** the speech service does not reply to a cleanup request
 - **THEN** Halo inserts the rule pass output within the deadline plus 50 ms and logs reason `deadline` or `serviceUnavailable`
 
+### Requirement: Target read again after a model request
+After a model request Halo SHALL read the insertion target again. When the focus moved during cleanup, a toggle or hands-free dictation SHALL follow the focus-change rule, and a push-to-talk dictation SHALL be cleaned again for the new target without the caret context.
+
+#### Scenario: Focus moves during cleanup
+- **WHEN** a toggle dictation started in Notes, and the user switches to Mail while its model request runs
+- **THEN** nothing is inserted into Mail and the outcome is not inserted because the focus changed
+
+#### Scenario: Focus moves to a terminal during cleanup
+- **WHEN** a push-to-talk dictation of "first line new line second line" was released in Notes, and the user switches to Terminal while its model request runs
+- **THEN** Halo cleans the words again for Terminal and inserts them with no newline
+
 ### Requirement: Cleanup latency budget
 On the M4 Max with an optimized build, the model route SHALL take at most 150 ms p50 and 250 ms p95 for dictations of 25 words or fewer, and end of speech to inserted text SHALL stay at most 300 ms p50 and 500 ms p95.
 
@@ -222,11 +240,7 @@ On the M4 Max with an optimized build, the model route SHALL take at most 150 ms
 - **THEN** model-route cases of 25 words or fewer measure at most 150 ms p50 and 250 ms p95
 
 ### Requirement: Raw words kept
-Halo SHALL keep the raw transcript next to the cleaned text for every dictation: in memory for Paste Last and for the menu's Option alternates "Paste Last Transcript as Spoken" and "Copy Last Transcript as Spoken", and in dictation history as the raw and cleaned fields with the cleanup model and milliseconds, so Undo AI Edit can restore the raw words. A filler-only dictation whose cleaned text is empty SHALL insert nothing and keep the raw words.
-
-#### Scenario: Filler-only dictation
-- **WHEN** the user says only "um uh"
-- **THEN** nothing is inserted, the bar hides as it does for any nothing-heard outcome, and the raw words are kept
+Halo SHALL keep the raw transcript next to the cleaned text for every dictation with words to insert: in memory for Paste Last and for the menu's Option alternates "Paste Last Transcript as Spoken" and "Copy Last Transcript as Spoken", and in dictation history as the raw and cleaned fields with the cleanup model and milliseconds, so Undo AI Edit can restore the raw words.
 
 #### Scenario: Paste Last after cleanup
 - **WHEN** a cleaned dictation was inserted and the user chooses Paste Last Transcript
@@ -235,6 +249,13 @@ Halo SHALL keep the raw transcript next to the cleaned text for every dictation:
 #### Scenario: Paste as spoken
 - **WHEN** a cleaned dictation was inserted and the user holds Option and chooses Paste Last Transcript as Spoken
 - **THEN** Halo pastes the raw transcript
+
+### Requirement: Filler-only dictation
+A dictation whose cleaned text is empty SHALL insert nothing; Paste Last SHALL keep the previous dictation, and dictation history SHALL keep the filler-only raw words.
+
+#### Scenario: Filler-only dictation
+- **WHEN** the user says only "um uh"
+- **THEN** nothing is inserted, the bar hides as it does for any nothing-heard outcome, Paste Last still pastes the previous dictation, and dictation history keeps the raw words
 
 ### Requirement: Cleanup log and signpost
 Each dictation's `dictation done` line SHALL carry `cleanup=<route> cleanupReason=<code> cleanupTrip=<code|none> cleanupMs=<n|none>`, the service SHALL log one `cleanup model result=<code> modelMs=<n|none> threads=<n>` line per request, a `cleanup` signpost interval SHALL cover the step, and no log line from Halo, llama.cpp or ggml SHALL contain the text, its length or its token count.

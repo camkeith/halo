@@ -90,7 +90,7 @@ import Testing
             phase
                 == .result(
                     text: "Hello from Halo.", hallmark: "on this Mac · Parakeet Ultra · S1-mini · 0.05 s",
-                    caption: nil))
+                    caption: nil, spoken: "um hello from halo"))
         #expect(requests.withLock { $0 } == ["hello from halo"])
     }
 
@@ -101,7 +101,9 @@ import Testing
         let phase = await result(harness, text: "um hello from halo")
         #expect(
             phase
-                == .result(text: "hello from halo", hallmark: "on this Mac · Parakeet Ultra · 0.05 s", caption: nil))
+                == .result(
+                    text: "hello from halo", hallmark: "on this Mac · Parakeet Ultra · 0.05 s", caption: nil,
+                    spoken: "um hello from halo"))
     }
 
     /// With cleanup off the words show as spoken, under the current hallmark.

@@ -106,6 +106,24 @@ import Testing
         #expect(check("we are going to ship it to the team today", "We're gonna ship it to the team today.") == nil)
     }
 
+    /// A negated contraction replaced by its bare verb flips the meaning, so the guard trips (review finding 1).
+    @Test(arguments: [
+        ("i don't want it", "I do want it."),
+        ("it isn't ready", "It is ready."),
+        ("the build wasn't green", "The build was green."),
+        ("he doesn't agree", "He does agree."),
+        ("he didn't go", "He did go."),
+    ])
+    func droppedNegationTrips(input: String, output: String) {
+        #expect(check(input, output) == .lostWord)
+    }
+
+    @Test func keptNegationPasses() {
+        #expect(check("i don't want it", "I don't want it.") == nil)
+        #expect(check("i don't want it", "I do not want it.") == nil)
+        #expect(check("it is not ready", "It isn't ready.") == nil)
+    }
+
     @Test(arguments: [
         ("the answer is forty two", "The answer is 42."),
         ("the meeting is in room four fifteen", "The meeting is in room 415."),

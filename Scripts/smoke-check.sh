@@ -244,9 +244,11 @@ report 16 legal "$p"
 
 # 17. llama.cpp is CPU only and static in HaloSpeech (add-dictation-cleanup D6): no ggml Metal symbol in any
 #     Mach-O, llama_process and ggml_init not defined in the app, its Debug dylib or HaloLLM, no shared ggml or
-#     llama file anywhere, and in Debug the Q4_K dot product uses sdot (skipped when the symbol is stripped).
-#     The HaloSpeech image is chosen as check 15 chooses the app's.
+#     llama file anywhere, llama.cpp's MIT notice is in HaloSpeech's resources, and in Debug the Q4_K dot product
+#     uses sdot (skipped when the symbol is stripped). The HaloSpeech image is chosen as check 15 chooses the app's.
 p=""
+cmp -s "$SPEECH/Contents/Resources/LICENSE" "$ROOT/Packages/HaloML/Vendor/LlamaCPU/LICENSE" \
+    || p+="HaloSpeech lacks llama.cpp's LICENSE; "
 while IFS= read -r -d '' f; do
     file -b "$f" 2>/dev/null | grep -q '^Mach-O' || continue
     if nm -j "$f" 2>/dev/null | grep -q 'ggml_metal'; then p+="ggml_metal symbol in ${f#"$APP"/}; "; fi

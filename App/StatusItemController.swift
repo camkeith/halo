@@ -210,13 +210,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
-            // An alternate shares its primary's key and adds Option, so AppKit pairs them.
             for (alternate, primary) in [(pasteSpokenItem, pasteItem), (copySpokenItem, copyItem)] {
                 alternate.keyEquivalent = primary.keyEquivalent
-                alternate.keyEquivalentModifierMask = primary.keyEquivalentModifierMask.union(.option)
+                alternate.keyEquivalentModifierMask = Self.alternateMask(primary.keyEquivalentModifierMask)
             }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
+        }
+
+        /// An alternate shares its primary's key and adds Option, so AppKit pairs them. AppKit folds the pair only
+        /// when the masks differ, so a chord that already holds Option adds the first modifier it lacks instead.
+        static func alternateMask(_ primary: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+            let extra = [NSEvent.ModifierFlags.option, .shift, .control, .command].first { !primary.contains($0) }
+            return primary.union(extra ?? .option)
         }
 
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

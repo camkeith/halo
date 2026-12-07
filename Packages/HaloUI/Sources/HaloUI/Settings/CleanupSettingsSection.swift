@@ -25,20 +25,20 @@ struct CleanupSettingsSection: View {
                         Text(style.description)
                             .haloTextStyle(HaloTokens.Typography.callout)
                             .foregroundStyle(HaloTokens.Color.ink2.color)
-                            .opacity(state.modelControlsEnabled ? 1 : 0.5)
+                            .opacity(state.controlsEnabled ? 1 : 0.5)
                     }
                     .padding(.bottom, HaloTokens.Spacing.xs)
                     .tag(style)
                 }
             }
             .pickerStyle(.radioGroup)
-            .disabled(!state.modelControlsEnabled)
+            .disabled(!state.controlsEnabled)
             Toggle(isOn: binding(state.lists, actions.setCleanupLists)) {
-                dimmed(Text(S.listsTitle), state.modelControlsEnabled)
+                dimmed(Text(S.listsTitle), state.listsEnabled)
                 Text(S.listsFootnote)
             }
-            .disabled(!state.modelControlsEnabled)
-            // The reason Style and Format lists are off, directly under them.
+            .disabled(!state.listsEnabled)
+            // The reason Format lists is off, directly under it.
             if let line = state.languageLine {
                 SettingsLine(text: line)
             }
@@ -67,6 +67,7 @@ struct CleanupSettingsSection: View {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Button(S.addAppTitle, action: actions.addRulesOnlyApp)
                 Button(S.restoreDefaultsTitle, action: actions.restoreRulesOnlyDefaults)
+                    .disabled(!state.isCustomized)
                 Spacer(minLength: 0)
             }
         } header: {

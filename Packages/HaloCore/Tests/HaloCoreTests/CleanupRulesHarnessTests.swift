@@ -28,9 +28,8 @@ import Testing
                 modelCalls.withLock { $0 += 1 }
                 return CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil)
             }
-            let output = CasingPass.apply(
-                outcome.text, context: nil, language: .en, style: .standard,
-                mode: rulesOnly ? .spacingOnly : .full)
+            let output =
+                rulesOnly ? outcome.text : CasingPass.apply(outcome.text, context: nil, language: .en, style: .standard)
             let score = CleanupScore.score(testCase, output: output)
             if score.major { majors.append("\(testCase.id): \(output)") }
             if score.underClean { underClean.append(testCase.id) }
