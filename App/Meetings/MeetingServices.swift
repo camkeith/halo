@@ -27,6 +27,7 @@ protocol MeetingStore: Sendable {
         meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int)
         async throws
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String?
+    func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws
     func trashMeeting(id: String, at time: Date) async throws
     func recoverMeeting(id: String) async throws -> Bool
     func meeting(id: String) async throws -> MeetingRecord?

@@ -1,0 +1,505 @@
+import Foundation
+
+// The meeting page's values (add-meeting-capture D16): pure inputs in, display state out. No store and no HaloData
+// import; the App maps a stored meeting into `MeetingViewInput`, and fixtures build one from fixed values.
+
+/// Whose words a row holds: the microphone track or the call audio track (D1).
+public enum MeetingSpeaker: String, Sendable, Equatable {
+    case me
+    case others
+}
+
+/// One transcript segment on the meeting timeline.
+public struct MeetingSegmentInput: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var speaker: MeetingSpeaker
+    public var startMilliseconds: Int
+    public var text: String
+    /// From the final pass; live caption segments are false.
+    public var isFinal: Bool
+
+    public init(id: String, speaker: MeetingSpeaker, startMilliseconds: Int, text: String, isFinal: Bool) {
+        self.id = id
+        self.speaker = speaker
+        self.startMilliseconds = startMilliseconds
+        self.text = text
+        self.isFinal = isFinal
+    }
+}
+
+/// Why a stretch of the meeting has no words (D4).
+public enum MeetingGapReason: Sendable, Equatable {
+    case paused
+    /// A dictation muted the microphone track.
+    case dictation
+    /// The call audio track was lost or not yet allowed.
+    case callAudioLost
+}
+
+/// A gap on the meeting timeline. A nil speaker covers both tracks.
+public struct MeetingGapInput: Equatable, Sendable {
+    public var speaker: MeetingSpeaker?
+    public var startMilliseconds: Int
+    public var endMilliseconds: Int
+    public var reason: MeetingGapReason
+
+    public init(speaker: MeetingSpeaker?, startMilliseconds: Int, endMilliseconds: Int, reason: MeetingGapReason) {
+        self.speaker = speaker
+        self.startMilliseconds = startMilliseconds
+        self.endMilliseconds = endMilliseconds
+        self.reason = reason
+    }
+}
+
+/// Where the meeting is in its life.
+public enum MeetingPhase: Equatable, Sendable {
+    case recording
+    case paused
+    /// Stopped or recovered, waiting for or running its final pass.
+    case writing
+    case done
+    /// The final pass stopped at this point of the meeting timeline.
+    case failed(stoppedMilliseconds: Int)
+}
+
+/// What the meeting's language gets on this Mac (D9).
+public enum MeetingLanguageSupport: Sendable, Equatable {
+    /// Live captions and the final pass (an Ultra language).
+    case live
+    /// No live captions; the final pass writes the transcript (Japanese and Chinese through `SpeechTranscriber`).
+    case afterMeeting
+    /// No engine for it on this Mac.
+    case none
+}
+
+/// One language the header's menu offers: its raw id and display name.
+public struct MeetingLanguageOption: Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// The echo remover's state when the final pass could not remove echo (D10).
+public enum MeetingEchoState: Equatable, Sendable {
+    case notDownloaded
+    case downloading
+    case downloaded
+}
+
+/// The meeting's inputs, from its stored record and the app's live state.
+public struct MeetingViewInput: Equatable, Sendable {
+    public var id: String
+    /// Nil or empty reads "Meeting".
+    public var title: String?
+    public var startedAt: Date
+    /// Set once the meeting stopped; the hallmark's time.
+    public var endedAt: Date?
+    /// The meeting's length so far on its timeline.
+    public var durationMilliseconds: Int
+    /// The call app's display name.
+    public var sourceApp: String?
+    public var language: MeetingLanguageOption
+    public var languages: [MeetingLanguageOption]
+    public var languageSupport: MeetingLanguageSupport
+    /// The language picked after the transcript was written, until Redo Final Transcript runs.
+    public var redoLanguage: String?
+    public var phase: MeetingPhase
+    public var inPerson: Bool
+    /// False when Meeting audio was not allowed or skipped, so only your side was recorded.
+    public var othersCaptured: Bool
+    /// The renamed call audio label; nil reads "Others".
+    public var othersLabel: String?
+    public var segments: [MeetingSegmentInput]
+    public var gaps: [MeetingGapInput]
+    /// Display name of the final pass's engine ("Parakeet Ultra").
+    public var finalEngine: String?
+    public var finalMilliseconds: Int?
+    /// Set when the final pass could not remove echo on speakers.
+    public var echo: MeetingEchoState?
+    /// The meeting still has audio, so the final pass can run again.
+    public var audioKept: Bool
+    public var audioErasedByDelete: Bool
+    /// Resume is still offered after an automatic stop (2 minutes).
+    public var canResume: Bool
+    public var timeZone: TimeZone
+
+    public init(
+        id: String, title: String?, startedAt: Date, endedAt: Date? = nil, durationMilliseconds: Int,
+        sourceApp: String? = nil, language: MeetingLanguageOption, languages: [MeetingLanguageOption] = [],
+        languageSupport: MeetingLanguageSupport = .live, redoLanguage: String? = nil, phase: MeetingPhase,
+        inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
+        segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
+        finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
+        audioErasedByDelete: Bool = false, canResume: Bool = false, timeZone: TimeZone = .current
+    ) {
+        self.id = id
+        self.title = title
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.durationMilliseconds = durationMilliseconds
+        self.sourceApp = sourceApp
+        self.language = language
+        self.languages = languages
+        self.languageSupport = languageSupport
+        self.redoLanguage = redoLanguage
+        self.phase = phase
+        self.inPerson = inPerson
+        self.othersCaptured = othersCaptured
+        self.othersLabel = othersLabel
+        self.segments = segments
+        self.gaps = gaps
+        self.finalEngine = finalEngine
+        self.finalMilliseconds = finalMilliseconds
+        self.echo = echo
+        self.audioKept = audioKept
+        self.audioErasedByDelete = audioErasedByDelete
+        self.canResume = canResume
+        self.timeZone = timeZone
+    }
+}
+
+/// A button inside the meeting page's notes.
+public enum MeetingNoteAction: Equatable, Sendable {
+    /// Opens the Meeting audio row.
+    case turnOnMeetingAudio
+    case downloadEchoRemover
+    case redoFinalTranscript
+    case retry
+
+    public var title: String {
+        switch self {
+        case .turnOnMeetingAudio: "Turn On"
+        case .downloadEchoRemover: "Download"
+        case .redoFinalTranscript: "Redo Final Transcript"
+        case .retry: "Retry"
+        }
+    }
+}
+
+/// One note under the header: a sentence, its glyph and at most one action.
+public struct MeetingNote: Equatable, Sendable, Identifiable {
+    public var id: String { text }
+    public var text: String
+    public var status: HealthStatus
+    public var action: MeetingNoteAction?
+    /// A quiet line under the action ("20 MB · Downloads from huggingface.co").
+    public var caption: String?
+
+    public init(text: String, status: HealthStatus, action: MeetingNoteAction? = nil, caption: String? = nil) {
+        self.text = text
+        self.status = status
+        self.action = action
+        self.caption = caption
+    }
+}
+
+/// One transcript row (DESIGN.md Transcript).
+public struct MeetingRow: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var speaker: MeetingSpeaker
+    /// "12:04" on the meeting timeline.
+    public var time: String
+    /// The speaker's name, always set (VoiceOver and the collapsed line use it).
+    public var speakerName: String
+    /// True on the first row of a turn: the gutter shows the speaker only when it changes.
+    public var showsSpeaker: Bool
+    public var text: String
+    /// Me text is ink, Others text ink-2, so "me versus them" reads without color.
+    public var textToken: ColorToken
+    /// Both gutter labels are ink-2.
+    public var labelToken: ColorToken { HaloTokens.Color.ink2 }
+    /// The Others label's help tag and VoiceOver hint; nil for Me.
+    public var speakerHint: String?
+
+    /// "Others, 12:04, <text>".
+    public var accessibilityLabel: String { "\(speakerName), \(time), \(text)" }
+}
+
+/// A gap row ("Paused", "You dictated here", "Halo couldn't hear the call here").
+public struct MeetingGapRow: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var time: String
+    public var text: String
+}
+
+/// A transcript item in time order.
+public enum MeetingTranscriptItem: Equatable, Sendable, Identifiable {
+    case row(MeetingRow)
+    case gap(MeetingGapRow)
+
+    public var id: String {
+        switch self {
+        case .row(let row): "row:\(row.id)"
+        case .gap(let gap): "gap:\(gap.id)"
+        }
+    }
+}
+
+/// The header's record controls.
+public enum MeetingRecordControls: Equatable, Sendable {
+    case none
+    /// Pause and Stop.
+    case recording
+    /// Resume and Stop.
+    case paused
+    /// Resume after an automatic stop.
+    case resumable
+}
+
+/// What the meeting page shows.
+public struct MeetingViewState: Equatable, Sendable {
+    public var id: String
+    public var title: String
+    /// "2026-12-07 14:02 · 0:42:10" in Martian Mono.
+    public var meta: String
+    public var sourceApp: String?
+    public var language: MeetingLanguageOption
+    public var languages: [MeetingLanguageOption]
+    public var inPerson: Bool
+    public var controls: MeetingRecordControls
+    public var items: [MeetingTranscriptItem]
+    /// Recording or paused: the live edge, the now rule and Jump to live belong to it.
+    public var isLive: Bool
+    public var notes: [MeetingNote]
+    /// "Writing the final transcript" while the final pass runs.
+    public var progress: String?
+    public var hallmark: String?
+    /// The toolbar menu.
+    public var renameEnabled: Bool
+    public var othersLabel: String
+    public var redoTitle: String
+    public var redoEnabled: Bool
+    public var deleteEnabled: Bool
+
+    public static let defaultTitle = "Meeting"
+    public static let meLabel = "Me"
+    public static let inTheRoomLabel = "In the room"
+    public static let othersLabelDefault = "Others"
+    public static let othersHint =
+        "Everyone you heard through your Mac. Halo keeps the audio so voices can be told apart later."
+    public static let renameCallAudio = "Rename Call Audio..."
+    public static let renameHint = "Best for one-to-one calls"
+    public static let renameTitle = "Rename Call Audio"
+    public static let renameButton = "Rename"
+    public static let deleteMeeting = "Delete Meeting..."
+    public static let deleteQuestion = "Delete this meeting?"
+    public static let deleteMessage = "Its audio is erased now. The transcript stays in Trash for 30 days."
+    public static let deleteButton = "Delete Meeting"
+    public static let nothingSaid = "Nothing said yet."
+    public static let jumpToLive = "Jump to live"
+    public static let readLatestCaption = "Read latest caption"
+    public static let writing = "Writing the final transcript"
+    public static let inPersonTitle = "In person"
+    public static let languageTitle = "Language"
+    public static let pause = "Pause"
+    public static let resume = "Resume"
+    public static let stop = "Stop"
+    public static let mySideOnly = "Only your side was recorded. Turn on Meeting audio."
+    public static let echoNotRemoved = "Echo wasn't removed: the echo remover isn't downloaded."
+    public static let echoDownloadCaption = "20 MB \u{00B7} Downloads from huggingface.co"
+    public static let echoDownloading = "Downloading the echo remover"
+    public static let audioErased = "Audio was erased when you deleted this meeting."
+    public static let pausedGap = "Paused"
+    public static let dictationGap = "You dictated here"
+    public static let callAudioGap = "Halo couldn't hear the call here"
+    /// Call audio gaps shorter than this are device switches nobody would read; they are not drawn.
+    public static let shortestCallAudioGap = 1_000
+
+    public static func liveCaptionsUnavailable(_ language: String) -> String {
+        "Live captions aren't available in \(language). Halo writes the transcript when the meeting ends."
+    }
+
+    public static func noEngine(_ language: String) -> String {
+        "Halo can't transcribe \(language) on this Mac. The audio is kept, so you can pick another language."
+    }
+
+    public static func stopped(at time: String) -> String {
+        "Transcription stopped at \(time). Audio is safe."
+    }
+
+    public static func redo(in language: String?) -> String {
+        language.map { "Redo Final Transcript in \($0)" } ?? "Redo Final Transcript"
+    }
+
+    /// Jump to live shows while the meeting is live and the transcript is scrolled away from its end.
+    public func showsJumpToLive(atEnd: Bool) -> Bool { isLive && !atEnd }
+
+    /// The newest confirmed row, as VoiceOver reads it; nil before anything was said.
+    public var latestCaption: String? {
+        items.reversed().lazy.compactMap { item -> String? in
+            if case .row(let row) = item { return row.accessibilityLabel }
+            return nil
+        }.first
+    }
+
+    /// "Nothing said yet." with the live dot while recording with no row.
+    public var emptyLine: String? {
+        isLive && !items.contains { if case .row = $0 { true } else { false } } ? Self.nothingSaid : nil
+    }
+
+    public static func make(_ input: MeetingViewInput) -> MeetingViewState {
+        let others = input.othersLabel.flatMap { $0.isEmpty ? nil : $0 } ?? othersLabelDefault
+        let me = input.inPerson ? inTheRoomLabel : meLabel
+        let isLive = input.phase == .recording || input.phase == .paused
+        let title = input.title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? defaultTitle
+        let meta =
+            "\(LibraryViewState.timestamp(input.startedAt, timeZone: input.timeZone)) \u{00B7} "
+            + TimerFormat.meeting(input.durationMilliseconds / 1_000)
+        let controls: MeetingRecordControls =
+            switch input.phase {
+            case .recording: .recording
+            case .paused: .paused
+            default: input.canResume ? .resumable : .none
+            }
+        let canRedo: Bool =
+            switch input.phase {
+            case .done, .failed: input.audioKept
+            default: false
+            }
+        return MeetingViewState(
+            id: input.id, title: title, meta: meta, sourceApp: input.inPerson ? nil : input.sourceApp,
+            language: input.language, languages: input.languages, inPerson: input.inPerson, controls: controls,
+            items: items(input, me: me, others: others), isLive: isLive, notes: notes(input, canRedo: canRedo),
+            progress: input.phase == .writing ? writing : nil, hallmark: hallmark(input),
+            renameEnabled: !input.inPerson, othersLabel: others, redoTitle: redo(in: input.redoLanguage),
+            redoEnabled: canRedo, deleteEnabled: !isLive)
+    }
+
+    /// Rows and gap rows in time order. A track that has final segments shows only those; a gap ends a turn.
+    private static func items(_ input: MeetingViewInput, me: String, others: String) -> [MeetingTranscriptItem] {
+        let finalTracks = Set(input.segments.filter(\.isFinal).map(\.speaker))
+        let segments = input.segments.filter { $0.isFinal == finalTracks.contains($0.speaker) }
+        let gaps = input.gaps.filter { gap in
+            guard gap.reason == .callAudioLost else { return true }
+            return !input.inPerson && input.othersCaptured
+                && gap.endMilliseconds - gap.startMilliseconds >= shortestCallAudioGap
+        }
+        enum Entry {
+            case segment(MeetingSegmentInput)
+            case gap(Int, MeetingGapInput)
+            var start: Int {
+                switch self {
+                case .segment(let segment): segment.startMilliseconds
+                case .gap(_, let gap): gap.startMilliseconds
+                }
+            }
+            /// At one instant a gap comes first, then Me, then Others.
+            var rank: Int {
+                switch self {
+                case .gap: 0
+                case .segment(let segment): segment.speaker == .me ? 1 : 2
+                }
+            }
+        }
+        let entries = (segments.map(Entry.segment) + gaps.enumerated().map { Entry.gap($0.offset, $0.element) })
+            .enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.start != rhs.element.start { return lhs.element.start < rhs.element.start }
+                if lhs.element.rank != rhs.element.rank { return lhs.element.rank < rhs.element.rank }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+        var previous: MeetingSpeaker?
+        return entries.map { entry in
+            switch entry {
+            case .gap(let index, let gap):
+                previous = nil
+                return .gap(
+                    MeetingGapRow(
+                        id: "\(index)-\(gap.startMilliseconds)", time: time(gap.startMilliseconds),
+                        text: gapText(gap.reason)))
+            case .segment(let segment):
+                let shows = previous != segment.speaker
+                previous = segment.speaker
+                let isMe = segment.speaker == .me
+                return .row(
+                    MeetingRow(
+                        id: segment.id, speaker: segment.speaker, time: time(segment.startMilliseconds),
+                        speakerName: isMe ? me : others, showsSpeaker: shows, text: segment.text,
+                        textToken: isMe ? HaloTokens.Color.ink : HaloTokens.Color.ink2,
+                        speakerHint: isMe ? nil : othersHint))
+            }
+        }
+    }
+
+    private static func notes(_ input: MeetingViewInput, canRedo: Bool) -> [MeetingNote] {
+        var notes: [MeetingNote] = []
+        if !input.inPerson, !input.othersCaptured {
+            notes.append(MeetingNote(text: mySideOnly, status: .attention, action: .turnOnMeetingAudio))
+        }
+        switch input.languageSupport {
+        case .live:
+            break
+        case .afterMeeting:
+            if input.phase == .recording || input.phase == .paused || input.phase == .writing {
+                notes.append(MeetingNote(text: liveCaptionsUnavailable(input.language.name), status: .info))
+            }
+        case .none:
+            notes.append(MeetingNote(text: noEngine(input.language.name), status: .attention))
+        }
+        switch input.echo {
+        case .notDownloaded:
+            notes.append(
+                MeetingNote(
+                    text: echoNotRemoved, status: .info, action: .downloadEchoRemover, caption: echoDownloadCaption))
+        case .downloading:
+            notes.append(MeetingNote(text: echoNotRemoved, status: .info, caption: echoDownloading))
+        case .downloaded:
+            notes.append(
+                MeetingNote(text: echoNotRemoved, status: .info, action: canRedo ? .redoFinalTranscript : nil))
+        case nil:
+            break
+        }
+        if input.audioErasedByDelete {
+            notes.append(MeetingNote(text: audioErased, status: .info))
+        }
+        if case .failed(let stoppedMilliseconds) = input.phase {
+            notes.append(
+                MeetingNote(
+                    text: input.audioKept
+                        ? stopped(at: time(stoppedMilliseconds))
+                        : "Transcription stopped at \(time(stoppedMilliseconds)).", status: .attention,
+                    action: input.audioKept ? .retry : nil))
+        }
+        return notes
+    }
+
+    /// "on this Mac · Parakeet Ultra · 1.4 s · 14:02" once the final transcript is written.
+    private static func hallmark(_ input: MeetingViewInput) -> String? {
+        guard input.phase == .done, let engine = input.finalEngine, let ms = input.finalMilliseconds else {
+            return nil
+        }
+        let seconds = String(format: "%.1f s", Double(ms) / 1_000)
+        return
+            "on this Mac \u{00B7} \(engine) \u{00B7} \(seconds) \u{00B7} \(clock(input.endedAt ?? input.startedAt, input.timeZone))"
+    }
+
+    private static func gapText(_ reason: MeetingGapReason) -> String {
+        switch reason {
+        case .paused: pausedGap
+        case .dictation: dictationGap
+        case .callAudioLost: callAudioGap
+        }
+    }
+
+    /// A point on the meeting timeline: "12:04" under an hour, "1:02:03" from an hour.
+    public static func time(_ milliseconds: Int) -> String {
+        let seconds = max(0, milliseconds / 1_000)
+        guard seconds >= 3_600 else { return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+        return TimerFormat.meeting(seconds)
+    }
+
+    /// `HH:mm` in `timeZone`.
+    static func clock(_ date: Date, _ timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+}

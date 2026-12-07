@@ -71,6 +71,11 @@ public struct LibraryListRow: Equatable, Sendable, Identifiable {
     public var dictationID: String? {
         id.hasPrefix("dictation:") ? String(id.dropFirst("dictation:".count)) : nil
     }
+
+    /// The meeting this row stands for, so the row can open it (add-meeting-capture D16); nil otherwise.
+    public var meetingID: String? {
+        id.hasPrefix("meeting:") ? String(id.dropFirst("meeting:".count)) : nil
+    }
 }
 
 /// What one library section shows. Pure values: no store, no view.

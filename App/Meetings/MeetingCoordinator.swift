@@ -221,6 +221,18 @@ enum MeetingStartSource: Sendable, Equatable {
         HaloLog.app.notice("meeting others=yes")
     }
 
+    /// Calendar was allowed in the first-use window while a meeting records (D14): the event in progress names the
+    /// meeting if it still has the default title, and its end drives auto-stop.
+    func calendarGranted() async {
+        guard let live, live.calendarEnd == nil, let link = dependencies.calendar.linkAtStart() else { return }
+        live.calendarEnd = link.end
+        let id = live.id
+        write { store in
+            try await store.linkMeetingCalendar(
+                id: id, title: link.title, seriesKey: link.seriesKey, occurrenceDate: link.occurrenceDate)
+        }
+    }
+
     /// Not Now on the Meeting audio row: this meeting records the Me track only.
     func othersSkipped() {
         guard let live, !live.recorder.othersRecording else { return }
@@ -313,15 +325,24 @@ enum MeetingStartSource: Sendable, Equatable {
     }
 
     /// The meeting header's In person switch (D1): journaled; while recording, on stops the tap and off starts it.
-    func setInPerson(_ inPerson: Bool, meetingID id: String) async {
-        _ = try? await dependencies.store.setInPerson(id: id, inPerson, at: dependencies.now())
-        guard let live, live.id == id, live.inPerson != inPerson else { return }
+    /// Returns the journal's change set id, or nil when nothing changed.
+    @discardableResult
+    func setInPerson(_ inPerson: Bool, meetingID id: String) async -> String? {
+        let change = try? await dependencies.store.setInPerson(id: id, inPerson, at: dependencies.now())
+        guard let live, live.id == id, live.inPerson != inPerson else { return change }
         live.inPerson = inPerson
         if inPerson {
             live.recorder.stopOthers()
         } else if dependencies.settings.lastProbe == .granted {
             live.recorder.startOthers(dependencies.makeSystemAudio())
         }
+        return change
+    }
+
+    /// Until when Resume can continue meeting `id` after an automatic stop (D12), or nil when it cannot.
+    func resumeDeadline(for id: String) -> Date? {
+        guard live == nil, let resumable, resumable.id == id else { return nil }
+        return resumable.stoppedAt.addingTimeInterval(Self.resumeSeconds)
     }
 
     /// A button on a notice this coordinator posted.

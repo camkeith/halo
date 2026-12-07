@@ -88,7 +88,7 @@ import Testing
         #expect(tabs.tabStyle == .toolbar)
         #expect(
             tabs.tabViewItems.map(\.label)
-                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
+                == ["General", "Dictation", "Meetings", "Always-on", "Models", "Privacy", "Advanced", "About"])
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 

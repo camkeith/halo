@@ -1,0 +1,139 @@
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// Settings › Meetings, Privacy's meeting rows and About's meeting credits (add-meeting-capture D17).
+extension SettingsWindowTests {
+    private func freshSettings() -> MeetingSettings {
+        let name = "halo.meetings.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return MeetingSettings(defaults: defaults)
+    }
+
+    /// Spec "Defaults".
+    @Test func meetingsDefaults() async throws {
+        let state = MeetingsPaneBuilder.state(
+            settings: freshSettings(), calendar: .notDetermined, models: MeetingModelRows.make(coordinator: nil))
+        #expect(state.askWhenCallStarts)
+        #expect(state.autoStopSilence)
+        #expect(state.consentReminder)
+        #expect(state.meetingAudio == .init(words: "Not set up", status: .info, action: .turnOn))
+        #expect(state.calendar == .init(words: "Not set up", status: .info, action: .allow))
+        #expect(
+            DictationShortcuts.recordMeetingDefault
+                == SessionHotkey(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey)))
+        #expect(SettingsInputs.shortcutText(.recordMeeting, lookup: SettingsFixtures.defaultShortcuts) == "⌥⌘R")
+
+        let window = SettingsFixtures.meetingsWindow(installed: false)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == "Meetings")
+    }
+
+    /// Spec "Models missing".
+    @Test func meetingModelsMissing() {
+        let state = SettingsFixtures.meetingsState(installed: false)
+        #expect(state.models.map(\.name) == ["Silero VAD", "LocalVQE"])
+        #expect(state.models.map(\.role) == ["Finds speech for auto-stop", "Removes echo on speakers"])
+        #expect(state.models.map(\.size) == ["1 MB", "20 MB"])
+        #expect(state.models.allSatisfy { $0.phase == .missing })
+        #expect(MeetingModelRow.download == "Download")
+        #expect(MeetingModelRow.source == "Downloads from huggingface.co")
+        #expect(state.silenceFootnoteLine == "Needs the voice detector (1 MB). Download")
+    }
+
+    /// Spec "Models installed".
+    @Test func meetingModelsInstalled() {
+        let state = SettingsFixtures.meetingsState(installed: true)
+        #expect(state.models.allSatisfy { $0.isReady })
+        for (row, spec) in zip(state.models, ModelRegistry.meetings) {
+            #expect(row.phase == .ready(hallmark: LedgerRow.hallmark(for: spec)))
+        }
+        #expect(state.silenceFootnote == nil)
+    }
+
+    /// Spec "Shorten retention": the question names how many meetings lose audio; Delete Now runs the sweep.
+    @Test func shortenMeetingAudioAsksFirstThenSweeps() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let old = Date().addingTimeInterval(-10 * 86_400)
+        let id = try await store.createMeeting(
+            createdAt: old, title: "Old call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.beginMeetingJournal(id: id, track: .me, startOffsetMs: 0, createdAt: old, audioExpiresAt: nil)
+        try await store.appendMeetingAudio(id: id, track: .me, samples: [Float](repeating: 0.1, count: 16_000))
+        try await store.finishMeetingJournal(id: id, track: .me)
+        try await store.setMeetingState(id: id, .done, endedAt: old, durationMs: 1_000, autoStopReason: nil)
+        #expect(try await store.meeting(id: id)?.hasAudio == true)
+
+        let settings = freshSettings()
+        let model = MeetingRetentionModel(settings: settings)
+        model.store = store
+        await model.set(.sevenDays)
+        #expect(model.state.confirmation == "Delete the audio of 1 meeting older than 7 days now? Transcripts stay.")
+        #expect(model.state.keepAudio == "sevenDays")
+        #expect(settings.audioRetention == .thirtyDays)
+        #expect(try await store.meeting(id: id)?.hasAudio == true)
+
+        model.cancel()
+        #expect(model.state.confirmation == nil)
+        #expect(model.state.keepAudio == "thirtyDays")
+
+        await model.set(.sevenDays)
+        await model.confirm()
+        #expect(settings.audioRetention == .sevenDays)
+        #expect(try await store.meeting(id: id)?.hasAudio == false)
+        #expect(try await store.meeting(id: id)?.title == "Old call")
+
+        // Lengthening never asks.
+        await model.set(.forever)
+        #expect(model.state.confirmation == nil)
+        #expect(settings.audioRetention == .forever)
+        #expect(
+            PrivacySettingsViewState.untilTranscribedNote
+                == "Removes the audio that later passes need, such as telling voices apart.")
+    }
+
+    @Test func deleteAllMeetingAudioKeepsTheTranscript() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await store.createMeeting(
+            createdAt: Date(), title: "Call", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.beginMeetingJournal(
+            id: id, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+        try await store.appendMeetingAudio(id: id, track: .me, samples: [Float](repeating: 0.1, count: 16_000))
+        try await store.finishMeetingJournal(id: id, track: .me)
+        try await store.setMeetingState(id: id, .done, endedAt: Date(), durationMs: 1_000, autoStopReason: nil)
+        let model = MeetingRetentionModel(settings: freshSettings())
+        #expect(!model.state.canDeleteAll)
+        model.store = store
+        #expect(model.state.canDeleteAll)
+        await model.deleteAll()
+        #expect(!model.state.deleteAllFailed)
+        #expect(try await store.meeting(id: id)?.hasAudio == false)
+        #expect(try await store.meeting(id: id)?.title == "Call")
+    }
+
+    @Test func aboutCreditsTheMeetingModels() {
+        let about = AboutPaneBuilder.state(version: "1.0", build: "1")
+        let silero = about.models.first { $0.id == ModelRegistry.sileroVad.id }
+        let vqe = about.models.first { $0.id == ModelRegistry.localVqe.id }
+        #expect(silero?.name == "Silero VAD")
+        #expect(silero?.detail.hasPrefix("MIT.") == true)
+        #expect(silero?.detail.contains("Silero Team") == true)
+        #expect(vqe?.name == "LocalVQE")
+        #expect(vqe?.detail.hasPrefix("Apache-2.0.") == true)
+        #expect(vqe?.detail.contains("LocalAI") == true)
+    }
+}

@@ -14,6 +14,8 @@ import Observation
     @ObservationIgnored var dictationsShown: @MainActor () -> Void = {}
     /// Selects a dictation in the Dictations section; the App points it at `DictationsModel.select(id:)`.
     @ObservationIgnored var selectDictation: @MainActor (String) -> Void = { _ in }
+    /// Opens a meeting row's meeting; the App points it at the meeting windows (add-meeting-capture D16).
+    @ObservationIgnored var openMeeting: @MainActor (String) -> Void = { _ in }
 
     init(section: LibrarySection = .home) {
         self.section = section

@@ -45,6 +45,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var copyReport: @MainActor () -> Void
         var openLegal: @MainActor (String) -> Void
         var openBrowser: @MainActor (URL) -> Void
+        /// Settings › Meetings and Privacy's meeting rows (add-meeting-capture D17); nil until the library opens
+        /// meetings, and in tests that do not need them.
+        var meetings: MeetingsSources? = nil
+    }
+
+    /// What Settings › Meetings reads and does.
+    struct MeetingsSources {
+        var settings: MeetingSettings
+        var retention: MeetingRetentionModel
+        var calendarAccess: @MainActor () -> CalendarAccess
+        var requestCalendar: @MainActor () async -> Void
+        /// Set Up Meetings... and Turn On: the first-use window from Settings.
+        var setUp: @MainActor () -> Void
+        var recorder: @MainActor () -> AnyView
+        var models: @MainActor () -> [MeetingModelRow]
+        var download: @MainActor (String) -> Void
     }
 
     struct Tab {
@@ -142,6 +158,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sources.refreshHealth()
         refreshEnvironment()
         live.loginItem = sources.loginItem.status()
+        if let meetings = sources.meetings { live.calendar = meetings.calendarAccess() }
         refreshSpeech()
         updateMeter()
     }
@@ -161,11 +178,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
+        var panes = [
             Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
+        ]
+        if let meetings = sources.meetings {
+            panes.append(
+                Tab(
+                    label: "Meetings", symbol: "video",
+                    view: AnyView(MeetingsHost(live: live, sources: meetings, openPane: sources.openPane))))
+        }
+        panes += [
             Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
@@ -178,6 +203,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.window = window
         live.environment = sources.environment()
         live.loginItem = sources.loginItem.status()
+        live.calendar = sources.meetings?.calendarAccess() ?? .notDetermined
         observeMeterConditions()
         observeDownloads()
         return window
@@ -357,6 +383,43 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    /// Calendar's authorization for Settings › Meetings, read when the window becomes key and after Allow.
+    var calendar = CalendarAccess.notDetermined
+}
+
+private struct MeetingsHost: View {
+    let live: SettingsLive
+    let sources: SettingsWindowController.MeetingsSources
+    let openPane: @MainActor (SystemSettingsPane) -> Void
+
+    var body: some View {
+        let settings = sources.settings
+        MeetingsSettingsView(
+            state: MeetingsPaneBuilder.state(settings: settings, calendar: live.calendar, models: sources.models()),
+            actions: MeetingsSettingsActions(
+                setAskWhenCallStarts: { settings.askWhenCallStarts = $0 },
+                setAutoStopSilence: { settings.autoStopSilence = $0 },
+                setConsentReminder: { settings.consentReminder = $0 },
+                meetingAudio: { action in
+                    switch action {
+                    case .openSettings: openPane(.systemAudio)
+                    case .turnOn, .allow: sources.setUp()
+                    }
+                },
+                calendar: { action in
+                    switch action {
+                    case .openSettings: openPane(.calendars)
+                    case .allow, .turnOn:
+                        Task {
+                            await sources.requestCalendar()
+                            live.calendar = sources.calendarAccess()
+                        }
+                    }
+                },
+                setUp: { sources.setUp() },
+                download: { sources.download($0) }),
+            recorder: sources.recorder)
+    }
 }
 
 private struct GeneralHost: View {
@@ -443,8 +506,10 @@ private struct PrivacyHost: View {
 
     var body: some View {
         let history = sources.history
+        let meetings = sources.meetings?.retention
         PrivacySettingsView(
-            state: PrivacyPaneBuilder.state(sources.report(), history: history.state),
+            state: PrivacyPaneBuilder.state(
+                sources.report(), history: history.state, meetings: meetings?.state),
             actions: PrivacySettingsActions(
                 openPermission: { id in
                     switch id {
@@ -472,7 +537,14 @@ private struct PrivacyHost: View {
                 },
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
-                deleteAllDictations: { Task { await history.deleteAll() } }))
+                deleteAllDictations: { Task { await history.deleteAll() } },
+                setMeetingAudio: { id in
+                    guard let choice = MeetingAudioRetention(rawValue: id) else { return }
+                    Task { await meetings?.set(choice) }
+                },
+                confirmMeetingChange: { Task { await meetings?.confirm() } },
+                cancelMeetingChange: { meetings?.cancel() },
+                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }))
     }
 }
 

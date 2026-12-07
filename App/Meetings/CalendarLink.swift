@@ -115,3 +115,18 @@ struct MeetingCalendarLink: Sendable, Equatable {
         return fields.contains { field in meetingHosts.contains { field.contains($0) } }
     }
 }
+
+/// Calendar access for Settings › Meetings' status row (D13): the authorization status only, never an event read.
+enum CalendarAccess: Sendable, Equatable {
+    case granted
+    case denied
+    case notDetermined
+
+    @MainActor static func current() -> CalendarAccess {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: .granted
+        case .notDetermined: .notDetermined
+        default: .denied
+        }
+    }
+}

@@ -79,6 +79,15 @@ import Testing
         }
     }
 
+    /// A meeting row names its meeting, so the row can open it (add-meeting-capture D16).
+    @Test func meetingRowsNameTheirMeeting() {
+        let snapshot = LibrarySnapshot(
+            meetings: [item("m1", "Standup", older)], dictations: [item("d1", "Dictation", newer)])
+        let rows = LibraryViewState(section: .home, snapshot: snapshot, timeZone: zone).rows
+        #expect(rows.map(\.meetingID) == [nil, "m1"])
+        #expect(rows.map(\.dictationID) == ["d1", nil])
+    }
+
     private func item(_ id: String, _ title: String, _ createdAt: Date) -> LibraryItem {
         LibraryItem(id: id, title: title, createdAt: createdAt)
     }

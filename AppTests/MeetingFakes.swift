@@ -343,6 +343,10 @@ final class GatedMeetingStore: MeetingStore {
         try await base.setInPerson(id: id, inPerson, at: time)
     }
 
+    func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws {
+        try await base.linkMeetingCalendar(id: id, title: title, seriesKey: seriesKey, occurrenceDate: occurrenceDate)
+    }
+
     func trashMeeting(id: String, at time: Date) async throws {
         try await base.trashMeeting(id: id, at: time)
     }

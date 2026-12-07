@@ -1,0 +1,185 @@
+import SwiftUI
+
+/// Settings › Meetings (add-meeting-capture D17, DESIGN.md Settings "Meetings"): the record shortcut, the three
+/// switches, the Meeting audio and Calendar rows, Set Up Meetings... and the meeting models' ledger.
+public struct MeetingsSettingsViewState: Sendable, Equatable {
+    /// A permission row: words, status and at most one action.
+    public struct Permission: Sendable, Equatable {
+        public var words: String
+        public var status: HealthStatus
+        public var action: Action?
+
+        public init(words: String, status: HealthStatus, action: Action?) {
+            self.words = words
+            self.status = status
+            self.action = action
+        }
+    }
+
+    public enum Action: Sendable, Equatable {
+        /// Opens Set Up Meetings... on the Meeting audio row.
+        case turnOn
+        case allow
+        case openSettings
+
+        public var title: String {
+            switch self {
+            case .turnOn: "Turn On"
+            case .allow: "Allow"
+            case .openSettings: "Open System Settings"
+            }
+        }
+    }
+
+    public var askWhenCallStarts: Bool
+    public var autoStopSilence: Bool
+    public var consentReminder: Bool
+    public var meetingAudio: Permission
+    public var calendar: Permission
+    public var models: [MeetingModelRow]
+
+    public init(
+        askWhenCallStarts: Bool, autoStopSilence: Bool, consentReminder: Bool, meetingAudio: Permission,
+        calendar: Permission, models: [MeetingModelRow]
+    ) {
+        self.askWhenCallStarts = askWhenCallStarts
+        self.autoStopSilence = autoStopSilence
+        self.consentReminder = consentReminder
+        self.meetingAudio = meetingAudio
+        self.calendar = calendar
+        self.models = models
+    }
+
+    public static let recordingTitle = "Recording"
+    public static let shortcutTitle = "Record meeting"
+    public static let askTitle = "Ask to record when a call starts"
+    public static let askFooter =
+        "Halo notices when a call app starts using the mic and asks first. It never records on its own."
+    public static let silenceTitle = "Stop after 15 minutes without speech"
+    public static let silenceNeedsModel = "Needs the voice detector (1 MB)."
+    public static let reminderTitle = "Remind me to tell people I'm recording"
+    public static let permissionsTitle = "Permissions"
+    public static let meetingAudioTitle = "Meeting audio"
+    public static let calendarTitle = "Calendar"
+    public static let setUpTitle = "Set Up Meetings..."
+    public static let modelsTitle = "Meeting models"
+    public static let modelsFooter = "Downloads from huggingface.co. Meetings record without them."
+    /// The voice detector's id in the ledger.
+    public static let voiceDetectorID = "silero-vad-coreml"
+
+    /// While the voice detector is missing, the silence switch says what it waits for instead of doing nothing.
+    public var silenceFootnote: String? {
+        models.first { $0.id == Self.voiceDetectorID }.flatMap { $0.isReady ? nil : Self.silenceNeedsModel }
+    }
+
+    /// The footnote as VoiceOver and the spec read it: "Needs the voice detector (1 MB). Download".
+    public var silenceFootnoteLine: String? { silenceFootnote.map { "\($0) \(MeetingModelRow.download)" } }
+}
+
+public struct MeetingsSettingsActions: Sendable {
+    public var setAskWhenCallStarts: @MainActor @Sendable (Bool) -> Void
+    public var setAutoStopSilence: @MainActor @Sendable (Bool) -> Void
+    public var setConsentReminder: @MainActor @Sendable (Bool) -> Void
+    public var meetingAudio: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
+    public var calendar: @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void
+    public var setUp: @MainActor @Sendable () -> Void
+    public var download: @MainActor @Sendable (String) -> Void
+
+    public init(
+        setAskWhenCallStarts: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setAutoStopSilence: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setConsentReminder: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        meetingAudio: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
+        calendar: @escaping @MainActor @Sendable (MeetingsSettingsViewState.Action) -> Void = { _ in },
+        setUp: @escaping @MainActor @Sendable () -> Void = {},
+        download: @escaping @MainActor @Sendable (String) -> Void = { _ in }
+    ) {
+        self.setAskWhenCallStarts = setAskWhenCallStarts
+        self.setAutoStopSilence = setAutoStopSilence
+        self.setConsentReminder = setConsentReminder
+        self.meetingAudio = meetingAudio
+        self.calendar = calendar
+        self.setUp = setUp
+        self.download = download
+    }
+}
+
+public struct MeetingsSettingsView: View {
+    private typealias S = MeetingsSettingsViewState
+
+    private let state: MeetingsSettingsViewState
+    private let actions: MeetingsSettingsActions
+    private let recorder: @MainActor () -> AnyView
+
+    /// `recorder` is the Record meeting shortcut recorder (HaloPlatform's `ShortcutRecorder`).
+    public init(
+        state: MeetingsSettingsViewState, actions: MeetingsSettingsActions, recorder: @escaping @MainActor () -> AnyView
+    ) {
+        self.state = state
+        self.actions = actions
+        self.recorder = recorder
+    }
+
+    public var body: some View {
+        SettingsPane {
+            Section {
+                LabeledContent(S.shortcutTitle) { recorder() }
+                Toggle(isOn: binding(state.askWhenCallStarts, actions.setAskWhenCallStarts)) {
+                    Text(S.askTitle)
+                    Text(S.askFooter)
+                }
+                Toggle(isOn: binding(state.autoStopSilence, actions.setAutoStopSilence)) {
+                    Text(S.silenceTitle)
+                    if let footnote = state.silenceFootnote {
+                        Text(footnote)
+                    }
+                }
+                if state.silenceFootnote != nil {
+                    HStack {
+                        Spacer()
+                        Button(MeetingModelRow.download) { actions.download(S.voiceDetectorID) }
+                            .accessibilityLabel(state.silenceFootnoteLine ?? MeetingModelRow.download)
+                            .accessibilityHint(MeetingModelRow.source)
+                    }
+                }
+                Toggle(S.reminderTitle, isOn: binding(state.consentReminder, actions.setConsentReminder))
+            } header: {
+                Text(S.recordingTitle)
+            }
+            Section {
+                permission(S.meetingAudioTitle, state.meetingAudio, perform: actions.meetingAudio)
+                permission(S.calendarTitle, state.calendar, perform: actions.calendar)
+                Button(S.setUpTitle) { actions.setUp() }
+            } header: {
+                Text(S.permissionsTitle)
+            }
+            Section {
+                ForEach(state.models) { model in
+                    MeetingModelRowView(row: model, download: actions.download)
+                }
+            } header: {
+                Text(S.modelsTitle)
+            } footer: {
+                SettingsLine(text: S.modelsFooter)
+            }
+        }
+    }
+
+    private func permission(
+        _ name: String, _ row: S.Permission, perform: @escaping @MainActor @Sendable (S.Action) -> Void
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+            StatusGlyph(row.status)
+            Text(name)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            Text(row.words)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            if let action = row.action {
+                Button(action.title) { perform(action) }
+            }
+        }
+    }
+}

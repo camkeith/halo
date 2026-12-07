@@ -57,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var callDetector: CallDetector?
     private var outputRoute: OutputRouteObserver?
     private var meetingTasks: [Task<Void, Never>] = []
+    /// One window per meeting while `add-library-views`' seam is not on the branch (D16).
+    private var meetingWindows: MeetingWindows?
+    /// The first-use window, or Set Up Meetings... from Settings (D14).
+    private var meetingSetup: MeetingAudioStepWindowController?
+    private lazy var meetingCalendar = CalendarLink()
+    /// Keep meeting audio and Delete All Meeting Audio (D17); its store is set when the library opens.
+    private lazy var meetingRetention = MeetingRetentionModel(settings: meetingSettings)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -211,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hub = dictation.hub
         let controller = dictation.controller
         let dictationSettings = dictation.settings
-        let calendar = CalendarLink()
+        let calendar = meetingCalendar
         let route = OutputRouteObserver { [weak self] route in
             Task { @MainActor in self?.meetings?.routeChanged(route) }
         }
@@ -228,6 +235,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetings = coordinator
         coordinator.activate()
         floatingBar?.attach(meetings: coordinator)
+        let windows = MeetingWindows(
+            context: MeetingPageContext(
+                store: store, coordinator: coordinator,
+                languageSupport: { [weak self] language in
+                    MeetingPageModel.languageSupport(language, status: self?.speechStatus)
+                },
+                echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
+                downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
+                openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
+                onChanged: { [weak self] in Task { await self?.refreshLibrary() } }))
+        meetingWindows = windows
+        coordinator.onOpenMeeting = { [weak windows] id in windows?.show(id) }
+        navigation.openMeeting = { [weak windows] id in windows?.show(id) }
+        coordinator.onFirstUse = { [weak self] in self?.showMeetingSetup(.firstUse) }
+        coordinator.onOpenSettings = { [weak self] in self?.showSettings(tab: "Meetings") }
+        meetingRetention.store = store
+        let retention = meetingRetention
+        Task { await retention.apply() }
         let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
         callDetector = detector
         let recovery = MeetingRecovery(store: store, postPass: coordinator.postPass) { [weak coordinator] count, id in
@@ -284,6 +309,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await meetings.pause()
             }
         }
+    }
+
+    /// The first-use window (a meeting waits for its Continue) or Set Up Meetings... (D14). A first use replaces an
+    /// open Set Up window, so the waiting meeting gets its Continue.
+    private func showMeetingSetup(_ mode: MeetingAudioStepState.Mode) {
+        if let meetingSetup {
+            guard mode == .firstUse, meetingSetup.model.mode != .firstUse else { return meetingSetup.show() }
+            meetingSetup.window.close()
+        }
+        let model = MeetingAudioStepModel(
+            mode: mode,
+            dependencies: MeetingAudioStepModel.Dependencies(
+                settings: meetingSettings, probe: SystemAudioTap.Probe(), calendar: meetingCalendar,
+                openPane: { $0.open() },
+                models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
+                download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) }, clock: ContinuousClock(),
+                coordinator: meetings))
+        let controller = MeetingAudioStepWindowController(model: model)
+        controller.onClose = { [weak self, weak controller] in
+            if let controller, self?.meetingSetup === controller { self?.meetingSetup = nil }
+        }
+        meetingSetup = controller
+        controller.show()
     }
 
     private func openCurrentMeeting() {
@@ -406,11 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let store = localStore else { return }
         let snapshot: LibrarySnapshot
         do {
-            snapshot = LibrarySnapshot(
-                meetings: try await Self.libraryItems(store, .meeting),
-                notes: try await Self.libraryItems(store, .note),
-                dictations: try await Self.dictationItems(store)
-            )
+            snapshot = try await Self.librarySnapshot(store)
         } catch StoreError.notOpen {
             return
         } catch {
@@ -418,6 +462,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         mainWindowController?.apply(snapshot)
+    }
+
+    /// The main window's lists from the store: meetings (trashed ones left out), notes and dictations.
+    static func librarySnapshot(_ store: LocalStore) async throws -> LibrarySnapshot {
+        LibrarySnapshot(
+            meetings: try await libraryItems(store, .meeting),
+            notes: try await libraryItems(store, .note),
+            dictations: try await dictationItems(store)
+        )
     }
 
     /// Home's dictation rows: each one's preview (or "Audio only" before it is transcribed), so a row says what was
@@ -599,7 +652,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
                 openLegal: { [weak self] id in self?.showLegal(id) },
-                openBrowser: { NSWorkspace.shared.open($0) }))
+                openBrowser: { NSWorkspace.shared.open($0) },
+                meetings: SettingsWindowController.MeetingsSources(
+                    settings: meetingSettings, retention: meetingRetention,
+                    calendarAccess: { CalendarAccess.current() },
+                    requestCalendar: { [weak self] in _ = await self?.meetingCalendar.requestAccess() },
+                    setUp: { [weak self] in self?.showMeetingSetup(.setUp) },
+                    recorder: {
+                        AnyView(ShortcutRecorder(.recordMeeting) { [weak self] in self?.updateDictationStatus() })
+                    },
+                    models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
+                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) })))
     }
 
     /// Settings › Reset Settings: the dictation, Always-on and dictation history defaults. History goes through its

@@ -276,6 +276,58 @@ extension LocalStore {
         }
     }
 
+    /// How many finished meetings have audio recorded at or before `date`: the meetings a shorter Keep meeting audio
+    /// window erases now (D17). Nil counts every finished meeting with audio (Until transcribed).
+    public func meetingAudioCount(createdBefore date: Date?) async throws -> Int {
+        let stamp = date.map { StoreTime.string(from: $0) }
+        return try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT COUNT(DISTINCT m.id) FROM meeting m
+                        JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
+                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?)
+                        """,
+                    arguments: [stamp, stamp]) ?? 0
+            }
+        }
+    }
+
+    /// Delete All Meeting Audio (D17): crypto-shreds the audio of every meeting that is not recording and not waiting
+    /// for its final pass, in the existing delete order. Titles and transcripts stay.
+    public func deleteAllMeetingAudio() async throws {
+        let filter = """
+            subject_kind = 'meeting' AND subject_id NOT IN (
+              SELECT id FROM meeting WHERE state IN ('recording', 'paused', 'processing', 'interrupted'))
+            """
+        try await exclusive {
+            try await self.shred(pathsSQL: "SELECT relative_path FROM recording WHERE \(filter)", arguments: []) { db in
+                try db.execute(sql: "DELETE FROM recording WHERE \(filter)")
+            }
+        }
+    }
+
+    /// Links a meeting to the calendar event found after a late Calendar grant (D14): the title is set only while it
+    /// is still the default, and the series key and occurrence only while they are empty. Not journaled, like the
+    /// title a meeting gets at creation.
+    public func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws {
+        let occurrence = StoreTime.string(from: occurrenceDate)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET
+                          title = CASE WHEN title IS NULL OR trim(title) = '' THEN ? ELSE title END,
+                          calendar_series_key = COALESCE(calendar_series_key, ?),
+                          occurrence_date = COALESCE(occurrence_date, ?)
+                        WHERE id = ?
+                        """,
+                    arguments: [title, seriesKey, occurrence, id])
+            }
+        }
+    }
+
     // MARK: Reads
 
     /// The ids of meetings in `states`, oldest first, trashed ones excluded: launch recovery finds the meetings that

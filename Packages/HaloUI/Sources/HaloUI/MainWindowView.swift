@@ -29,6 +29,7 @@ public struct MainWindowView: View {
     private let externalSection: Binding<LibrarySection?>?
     private let dictations: DictationsColumns?
     private let openDictation: (@MainActor (String) -> Void)?
+    private let openMeeting: (@MainActor (String) -> Void)?
     @State private var localSection: LibrarySection? = .home
 
     /// The window with its own section state, starting on Home.
@@ -37,18 +38,21 @@ public struct MainWindowView: View {
         self.externalSection = nil
         self.dictations = nil
         self.openDictation = nil
+        self.openMeeting = nil
     }
 
     /// The window on a section the App owns, so other surfaces can open it on Dictations. `openDictation` opens a
-    /// dictation row of Home or the library list in the Dictations section.
+    /// dictation row of Home or the library list in the Dictations section; `openMeeting` opens a meeting row's
+    /// meeting (add-meeting-capture D16).
     public init(
         snapshot: LibrarySnapshot = .empty, section: Binding<LibrarySection?>, dictations: DictationsColumns? = nil,
-        openDictation: (@MainActor (String) -> Void)? = nil
+        openDictation: (@MainActor (String) -> Void)? = nil, openMeeting: (@MainActor (String) -> Void)? = nil
     ) {
         self.snapshot = snapshot
         self.externalSection = section
         self.dictations = dictations
         self.openDictation = openDictation
+        self.openMeeting = openMeeting
     }
 
     private var section: Binding<LibrarySection?> { externalSection ?? $localSection }
@@ -111,7 +115,7 @@ public struct MainWindowView: View {
         if state.isEmpty {
             EmptyStateView(title: state.emptyTitle, sentence: state.emptySentence)
         } else {
-            LibraryListView(rows: state.rows, openDictation: openDictation)
+            LibraryListView(rows: state.rows, openDictation: openDictation, openMeeting: openMeeting)
         }
     }
 }
@@ -214,6 +218,7 @@ private final class SeparatorVendor: NSObject, NSToolbarDelegate {
 private struct LibraryListView: View {
     let rows: [LibraryListRow]
     let openDictation: (@MainActor (String) -> Void)?
+    let openMeeting: (@MainActor (String) -> Void)?
 
     var body: some View {
         ScrollView {
@@ -227,6 +232,14 @@ private struct LibraryListView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens it in Dictations")
+                    } else if let id = row.meetingID, let openMeeting {
+                        Button {
+                            openMeeting(id)
+                        } label: {
+                            label(row)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the meeting")
                     } else {
                         label(row)
                     }

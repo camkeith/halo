@@ -1,23 +1,22 @@
 # Privacy Policy
 Effective date: 2026-12-07
 
-This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
+This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: their audio for 30 days unless you change it, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
 
 ## Summary
 
-This build of Halo is a Mac app for dictation. It runs on your Mac.
+This build of Halo is a Mac app for dictation and for recording meetings. It runs on your Mac.
 
 - There is no Halo account. You never sign in to use Halo.
 - Halo has no telemetry, no analytics and no advertising, and we never sell or share your data.
-- We do not receive what you dictate. This build keeps your dictations and their audio in the encrypted library on your Mac, keeps the last transcript in memory, and stores dictation settings in UserDefaults.
+- We do not receive what you dictate or record. This build keeps your dictations, your meetings and their audio in the encrypted library on your Mac, keeps the last transcript in memory, and stores dictation settings in UserDefaults.
 - A model download from huggingface.co can leave your Mac when you choose it. That download is listed in [What leaves your Mac](privacy.md#what-leaves-your-mac). This build has no Offline switch, and nothing in Settings blocks Halo's network.
 
 ## What Halo stores on your Mac
 
-This build keeps your dictation history in an encrypted library on your Mac: the words of each dictation, its audio, and the details shown with it (when you dictated, the app you dictated into, the language, and the speech model and how long it took). It also stores dictation settings in UserDefaults and keeps the last transcript in memory. A later release is designed to keep more in that library:
+This build keeps your dictation history in an encrypted library on your Mac: the words of each dictation, its audio, and the details shown with it (when you dictated, the app you dictated into, the language, and the speech model and how long it took). It also keeps the meetings you record there, as described below, stores dictation and meeting settings in UserDefaults and keeps the last transcript in memory. A later release is designed to keep more in that library:
 
-- audio while Halo is recording in the background, and meeting recordings;
-- transcripts of meetings;
+- audio while Halo is recording in the background;
 - meeting notes, summaries, decisions and next steps;
 - your notes and their version history;
 - the knowledge graph Halo builds from them: the people, projects, decisions and dates it finds, and the links between them;
@@ -27,15 +26,17 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 
 **Dictations.** Halo writes each dictation into the encrypted library while you speak. Its audio is sealed in encrypted pieces of about one second as it arrives, so if Halo quits unexpectedly during a dictation, about the last second of audio is lost, and if your Mac loses power, about the last ten seconds. The next time Halo opens, it transcribes a dictation that was cut off, on your Mac, tells you once that it recovered it, and keeps it in Dictations. Halo never types recovered words into an app. In Dictations you can search your dictations, play their audio, and transcribe one again with another speech model on your Mac; Halo keeps the earlier text, so a retry does not lose words. The last transcript is also kept in memory until you quit Halo, for Paste Last Transcript, and it is not written into a note.
 
-**This build.** Dictation settings are stored in UserDefaults. Dictations are kept in an encrypted library in your user Library, and their audio in separate encrypted files beside it, each with its own key. The last transcript is also kept in memory. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech and cleanup models are separate files in your user Library. You can delete those model files in Settings.
+**Meetings.** Halo records a meeting only when you start it: with the record shortcut, from the menu, or with Record when Halo offers to record a call. It records two tracks on your Mac and never mixes them: your microphone, and, if you allow Meeting audio, the sound other apps play, such as the other side of a call. If you mark a meeting as in person, Halo records your microphone only. Both tracks are sealed in encrypted pieces of about one second as they arrive, so if Halo quits unexpectedly about the last second is lost; the next time Halo opens it finishes the transcript and tells you once that it recovered the meeting. When you dictate during a meeting, Halo leaves your dictated words out of the meeting's microphone track. The library keeps each meeting's title, when it started and how long it ran, the name of the call app, its language, its live captions and its final transcript, and, if you allow Calendar, the title and identifier of the calendar event it happened during. Halo does not store attendees.
 
-**Backups.** The encrypted library, which holds the words of your dictations, and its recovery file can be included in your Mac's own backups. Dictation audio, including audio that is still being recorded, is excluded from backups. Preferences, which is where UserDefaults is stored, can be included too. The copy of the last transcript in memory is not in a backup.
+**This build.** Dictation and meeting settings are stored in UserDefaults. Dictations and meetings are kept in an encrypted library in your user Library, and their audio in separate encrypted files beside it, each with its own key. The last transcript is also kept in memory. Its key is kept in the login keychain. A recovery file is written beside the library, and this build has no recovery-key screen. Downloaded speech, cleanup and meeting models are separate files in your user Library. You can delete those model files in Settings.
 
-**Spotlight.** This build does not add dictated text to Spotlight.
+**Backups.** The encrypted library, which holds the words of your dictations and meetings, and its recovery file can be included in your Mac's own backups. Dictation and meeting audio, including audio that is still being recorded, is excluded from backups. Preferences, which is where UserDefaults is stored, can be included too. The copy of the last transcript in memory is not in a backup.
+
+**Spotlight.** This build does not add dictated text or meeting transcripts to Spotlight.
 
 ## How Halo processes your data
 
-Speech recognition for dictation, for a recovered dictation and for a retry runs on your Mac, and so does the keyword search over your dictations. Cleanup, summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
+Speech recognition for dictation, for a recovered dictation and for a retry runs on your Mac. So does everything Halo does with a meeting: live captions, the final transcript, finding where people speak, and removing the echo of the call when you use speakers. The keyword search over your dictations and meetings also runs on your Mac. Cleanup, summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
 
 For some languages, or while Halo's own speech model is not available, Halo can use Apple's on-device speech recognizer, which is part of macOS. Halo uses it only for languages whose speech assets are already installed on your Mac, and never asks macOS to fetch them.
 
@@ -52,7 +53,7 @@ Not in this build. There is no update check and no Offline switch.
 ### Only when you act
 
 - **Model search.** Not in this build. This build has no model browser, so a search is not sent anywhere.
-- **Model downloads.** Halo downloads speech and cleanup models from huggingface.co when you set it up or when you choose Download or Re-download. Halo shows the size before you download. Hugging Face sees each request and your IP address, under the Hugging Face Privacy Policy. Each model is pinned to an exact version and checked before use.
+- **Model downloads.** Halo downloads speech, cleanup and meeting models from huggingface.co when you set it up or when you choose Download or Re-download. Halo shows the size before you download. Hugging Face sees each request and your IP address, under the Hugging Face Privacy Policy. Each model is pinned to an exact version and checked before use.
 - **Tools and servers you add.** Not in this build.
 - **An external engine.** Not in this build.
 - **Calendar and Contacts changes.** Not in this build.
@@ -70,10 +71,12 @@ This build has no Offline switch. Nothing in Settings blocks Halo's network. The
 
 macOS asks for your permission before Halo can use these. Every permission can be declined, and Halo keeps working with what you allow.
 
-- **Microphone:** to hear you while you dictate.
+- **Microphone:** to hear you while you dictate and while you record a meeting.
 - **Accessibility** (called Device Control and Data Access, or System & App Protection Override, in some versions of macOS): to type text into other apps, and for the context read described below. Without it, Halo puts your text on the clipboard so you can paste it.
 - **Input Monitoring:** to notice the Fn key and your shortcuts. Halo only listens for them; it does not record your typing.
-- **Meeting audio**, **Calendar**, **Contacts** and **Notifications** are not in this build. Halo does not ask for them.
+- **Meeting audio** (System Audio Recording, in Privacy & Security, Screen & System Audio Recording, System Audio Recording Only): to hear the other side of a call while you record a meeting. Halo asks the first time you record a meeting. Without it, meetings record your microphone only.
+- **Calendar:** to name a meeting after the calendar event it happens during and to stop recording when the event ends. Halo reads your calendar when a meeting starts, when an app starts using the microphone, and when you open Settings › Meetings. It stays on your Mac. Halo does not keep what it read to decide whether a call started.
+- **Contacts** and **Notifications** are not in this build. Halo does not ask for them.
 
 Halo never asks for Screen Recording or Full Disk Access, and never takes screenshots.
 
@@ -83,7 +86,9 @@ Halo never asks for Screen Recording or Full Disk Access, and never takes screen
 
 ## Meetings and consent
 
-Meetings are not in this build. Halo does not record call audio. Dictation uses the microphone while you dictate, and keeps the audio of each dictation in the encrypted library for as long as your audio setting allows.
+Halo never records a meeting on its own. When a call app starts using the microphone, Halo can ask whether to record it, and it records only after you choose Record; you can turn the question off in Settings, Meetings. To notice a call, Halo checks which apps on your Mac use the microphone and the speakers; it does not listen to them or keep that list. The first time you record a meeting, Halo reminds you that some places require everyone's consent before a call is recorded, and each later recording starts with a short reminder unless you turn it off. While a meeting records, the floating bar and the menu bar say Recording.
+
+Dictation uses the microphone while you dictate, and keeps the audio of each dictation in the encrypted library for as long as your audio setting allows.
 
 You are responsible for following the recording and privacy laws that apply where you are. See [Recording and consent](terms.md#recording-and-consent) in the Terms of Service.
 
@@ -93,23 +98,27 @@ Dictation settings stay in UserDefaults. Reset Settings returns the dictation an
 
 **Dictation history.** In Settings, Privacy, **Keep dictations** is 30 days unless you choose 24 hours, 7 days, Forever or Don't keep. **Keep dictation audio** is Same as dictations unless you choose Until transcribed, 24 hours, 7 days or 30 days, and audio is never kept longer than its dictation. A dictation that has not been transcribed yet keeps its audio, because that audio is the only copy of its words. With Don't keep, Halo still writes each dictation into the library while you speak, so a crash cannot lose it, and deletes it when the dictation ends. A dictation recovered after a crash, and one whose words could not be transcribed, keeps its audio and is kept for 24 hours so that you can see it and transcribe it again. Dictations from the 24 hours before you choose Don't keep also stay until they are 24 hours old. When a shorter choice would delete dictations or audio you already have, Halo tells you how many and asks first. Halo applies these choices when it opens, when you change them, when your Mac wakes and every hour.
 
+**Meetings.** In Settings, Privacy, **Keep meeting audio** is 30 days unless you choose Until transcribed, 7 days, 90 days or Forever. Titles and transcripts are kept until you delete the meeting. Halo never removes a meeting's audio before its final transcript is written. When a shorter choice would erase audio you already have, Halo tells you how many meetings and asks first. **Delete All Meeting Audio** erases the audio of every meeting and keeps the transcripts.
+
+**Deleting a meeting.** Deleting a meeting erases its audio at once: Halo deletes the keys to its audio from the library and then deletes its audio files. Its title and transcript go to Trash, which keeps them for 30 days and then deletes them, with their search index entries, for good.
+
 **Deleting dictations.** You can delete one dictation in Dictations, or every dictation with **Delete All Dictations** in Settings, Privacy. Deleting a dictation deletes its record and the key to its audio from the library, removes its words from the search index, and then deletes its audio file. macOS can keep local snapshots of your disk for up to 24 hours, and a backup of your Mac can keep older copies; a deleted dictation in such a copy stays encrypted, and Halo cannot remove it from there.
 
 The defaults below describe a later release, not this build:
 
-- **Meeting audio** would be kept for 30 days; the transcript, notes and summary would be kept until you delete them.
+- **Meeting notes and summaries** would be kept until you delete them.
 - **Ask conversations** would be kept until you delete them; you could choose 1 year, 90 days or 30 days instead.
 - **Version history** would keep every version for 24 hours, then one an hour for 30 days, then one a day, within a storage cap. Changes Ask makes to a library would be kept for 12 months so they can be undone, unless you delete the item for good.
 - **Calendar and Contacts changes by Ask:** not in this build. Halo does not keep a copy of calendar or contact fields.
-- **Trash** would keep deleted items for 30 days, then remove them.
+- **Trash** would also keep deleted notes for 30 days, then remove them.
 
-**Delete now**, Trash, **Forget this source**, **Redact** and **Remove from history** are not in this build. This build has no meeting audio.
+**Delete now**, **Forget this source**, **Redact** and **Remove from history** are not in this build.
 
 Reset Settings writes the default dictation choices back into UserDefaults. Quitting Halo drops the last transcript from memory; your dictations stay in the library until their time is up or you delete them. The encrypted library and its recovery file stay on disk, and a backup of your Mac can still hold them and the preferences file. Halo does not promise that a copy you made yourself is gone.
 
 This build does not keep a dictionary of learned words.
 
-Moving the Halo app to the Trash does not delete the encrypted library, your dictations and their audio, downloaded models or the dictation settings in UserDefaults. The library and downloaded models stay in your user Library folder until you delete them. Dictation settings stay in preferences until you remove those preferences.
+Moving the Halo app to the Trash does not delete the encrypted library, your dictations, your meetings and their audio, downloaded models or the dictation settings in UserDefaults. The library and downloaded models stay in your user Library folder until you delete them. Dictation settings stay in preferences until you remove those preferences.
 
 ## Diagnostics
 

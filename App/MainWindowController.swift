@@ -8,7 +8,7 @@ import SwiftUI
 /// (add-dictation-history D10); `navigation` owns the section so other surfaces can open the window on Dictations.
 final class MainWindowController {
     let navigation: MainWindowNavigation
-    private let window: NSWindow
+    let window: NSWindow
     private let live: LibraryLive
     private let dictations: DictationsModel?
     private var closeObserver: (any NSObjectProtocol)?
@@ -123,7 +123,8 @@ private struct MainWindowHost: View {
     var body: some View {
         MainWindowView(
             snapshot: live.snapshot, section: $navigation.section, dictations: dictations,
-            openDictation: { [navigation] id in navigation.showDictations(selecting: id) })
+            openDictation: { [navigation] id in navigation.showDictations(selecting: id) },
+            openMeeting: { [navigation] id in navigation.openMeeting(id) })
     }
 }
 
