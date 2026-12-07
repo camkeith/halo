@@ -239,12 +239,14 @@ final class FakeSpeech: Sendable {
         var waiting: [CheckedContinuation<Void, Never>] = []
         var holdBegin = false
         var beginWaiting: [CheckedContinuation<Void, Never>] = []
+        var vocabularies: [BoostVocabularyRequest] = []
     }
 
     private let state = Mutex(State())
 
     var log: [String] { state.withLock { $0.log } }
     var requests: [SpeechSessionRequest] { state.withLock { $0.requests } }
+    var vocabularies: [BoostVocabularyRequest] { state.withLock { $0.vocabularies } }
 
     func setText(_ text: String, forSession number: Int) { state.withLock { $0.texts[number] = text } }
     func setDefaultText(_ text: String) { state.withLock { $0.defaultText = text } }
@@ -314,7 +316,14 @@ final class FakeSpeech: Sendable {
                     text: text, engine: .ultra, language: .en, mode: .batch, audioMilliseconds: 300,
                     decodeMilliseconds: 40)
             },
-            cancel: { id in self.record("cancel \(self.number(of: id))") })
+            cancel: { id in self.record("cancel \(self.number(of: id))") },
+            setVocabulary: { request in
+                self.state.withLock { state in
+                    state.vocabularies.append(request)
+                    let number = (state.requests.firstIndex { $0.sessionID == request.sessionID } ?? -1) + 1
+                    state.log.append("vocabulary \(number)")
+                }
+            })
     }
 
     private func record(_ entry: String) { state.withLock { $0.log.append(entry) } }
@@ -455,8 +464,16 @@ final class DictationRig {
     let world = World()
     let ax: FakeTargetAX
     let snapshotter: FakeSnapshotter
+    let personalization: PersonalizationSettings
+    /// The glossary and snippets the controller copies at key-down.
+    var appGlossary = AppGlossary.empty
+    var snippetSet = SnippetSet.empty
+    /// The clipboard text a `{clipboard}` snippet reads.
+    var clipboardText: String?
     var announcements: [String] = []
     var scope = ControlScope.full
+    /// Whether the frontmost app is trusted for Halo (the per-target check the context read needs).
+    var trusted = true
     var microphoneAccess = MicrophoneAccess.granted
     var frontmost: FrontmostApp? = DictationRig.notes
     var active = false
@@ -468,13 +485,14 @@ final class DictationRig {
 
     init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         let inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
+            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
         controller = DictationController(
@@ -487,15 +505,19 @@ final class DictationRig {
                 shortcuts: .fixed(chords: [.pauseDictation: Self.pauseChord]),
                 settings: settings,
                 capture: microphone,
-                microphoneAccess: { [unowned self] in microphoneAccess },
-                inputs: { [unowned self] in inputs },
+                microphoneAccess: { [weak self] in self?.microphoneAccess ?? .denied },
+                inputs: { [weak self] in
+                    self?.inputs ?? InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
+                },
                 transcriber: speech.transcriber,
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [unowned self] in scope },
-                trusted: { _ in true },
-                frontmost: { [unowned self] in frontmost },
-                isActive: { [unowned self] in
+                scope: { [weak self] in self?.scope ?? .notGranted },
+                trusted: { [weak self] _ in self?.trusted ?? false },
+                // Weak: a session's tasks can outlive a test that already has its answer.
+                frontmost: { [weak self] in self?.frontmost },
+                isActive: { [weak self] in
+                    guard let self else { return false }
                     handledEvents += 1
                     return active
                 },
@@ -503,8 +525,21 @@ final class DictationRig {
                 announcer: Announcer { [weak self] in self?.announcements.append($0) },
                 clock: clock,
                 timebase: timebase,
-                history: history))
+                history: history,
+                personalization: personalization,
+                commonWords: SpellCheckerCommonWords(
+                    lookup: SpellLookup(
+                        languages: { ["en"] }, isCorrect: { word, _ in Self.commonWords.contains(word) })),
+                glossary: { [weak self] in self?.appGlossary ?? .empty },
+                snippets: { [weak self] in self?.snippetSet ?? .empty },
+                snippetClipboard: { [weak self] in self?.clipboardText }))
     }
+
+    /// The words the fake spell checker knows; every other word is a name.
+    static let commonWords: Set<String> = [
+        "thanks", "sounds", "good", "hello", "there", "send", "it", "to", "the", "line", "one", "two", "re", "plan",
+        "my", "sig", "ask", "about",
+    ]
 
     isolated deinit {
         UserDefaults.standard.removePersistentDomain(forName: suiteName)

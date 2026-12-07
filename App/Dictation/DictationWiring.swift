@@ -21,6 +21,8 @@ final class DictationWiring {
     /// The app's one microphone input, shared with onboarding and the Settings meter (add-capture-hub D1).
     let hub: CaptureHub
     let settings: DictationSettings
+    /// Use names on screen and Learn from my corrections (add-personalization D16).
+    let personalization: PersonalizationSettings
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -53,6 +55,8 @@ final class DictationWiring {
         let settings = DictationSettings(
             defaults: .standard, globe: { [weak monitor] in monitor?.report.globe ?? .doNothing })
         self.settings = settings
+        let personalization = PersonalizationSettings(defaults: .standard)
+        self.personalization = personalization
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -79,7 +83,9 @@ final class DictationWiring {
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
                 announcer: .live,
                 clock: SystemInsertionClock(),
-                history: history))
+                history: history,
+                personalization: personalization,
+                commonWords: SpellCheckerCommonWords()))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
         shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }

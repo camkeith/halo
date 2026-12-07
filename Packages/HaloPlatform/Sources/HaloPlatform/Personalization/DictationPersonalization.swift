@@ -275,3 +275,40 @@ public enum DictationPersonalization {
         }
     }
 }
+
+/// The app's glossary as last published from the store, with the common-word answers for its own term words, so no
+/// dictation pays for them (add-personalization D3, D5).
+public struct AppGlossary: Sendable {
+    public var glossary: Glossary
+    public var termWords: CommonWords
+
+    public init(glossary: Glossary, termWords: CommonWords) {
+        self.glossary = glossary
+        self.termWords = termWords
+    }
+
+    public static let empty = AppGlossary(glossary: .empty, termWords: CommonWords())
+}
+
+/// The personalization numbers of one dictation's done line (D18): counts and flags only.
+public struct PersonalizationCounts: Sendable, Equatable {
+    /// Terms sent in the boost vocabulary.
+    public var boosted = 0
+    public var ctcHits = 0
+    public var snapHits = 0
+    public var snippets = 0
+    public var snippetFallback = false
+    /// The context read was made.
+    public var contextRead = false
+    /// The context read included the field region for learning.
+    public var learnRead = false
+
+    public init() {}
+
+    /// The fields appended to the `dictation done` line.
+    public var doneFields: String {
+        PersonalizationLogLine.doneFields(
+            boosted: boosted, ctcHits: ctcHits, snapHits: snapHits, snippets: snippets,
+            snippetFallback: snippetFallback, contextRead: contextRead, learnRead: learnRead)
+    }
+}
