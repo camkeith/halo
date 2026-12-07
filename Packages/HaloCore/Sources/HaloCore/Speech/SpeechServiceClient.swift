@@ -93,6 +93,12 @@ public actor SpeechServiceClient {
         }
     }
 
+    /// Runs the service's cleanup model on rule-pre-passed text; a model failure is a reply, not a throw.
+    public func cleanup(_ request: CleanupModelRequest) async throws -> CleanupModelReply {
+        let data = try request.jsonData()
+        return try await self.request { service, reply in service.cleanup(data, withReply: reply) }
+    }
+
     /// One way: drops an open session.
     public func cancelSession(sessionID: UUID) {
         proxy()?.cancelSession(sessionID: sessionID.uuidString)

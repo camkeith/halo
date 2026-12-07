@@ -75,8 +75,8 @@ import Testing
         #expect(summary.engine == "parakeetUltra")
         #expect(summary.language == "en")
         try await store.retryDictation(id: id, fields: textFields("violet harbor", engine: "parakeetV2"))
-        #expect(try await store.searchDictations(query: "violet") == [id])
-        #expect(try await store.searchDictations(query: "zebra").isEmpty)
+        #expect(try await store.search(.dictation, query: "violet") == [id])
+        #expect(try await store.search(.dictation, query: "zebra").isEmpty)
         await store.close()
 
         let reopened = fixture.store()
@@ -93,8 +93,8 @@ import Testing
         #expect(restored.cleanedText == "zebra quartz")
         #expect(restored.engine == "parakeetUltra")
         #expect(restored.previousText == "violet harbor")
-        #expect(try await reopened.searchDictations(query: "zebra") == [id])
-        #expect(try await reopened.searchDictations(query: "violet").isEmpty)
+        #expect(try await reopened.search(.dictation, query: "zebra") == [id])
+        #expect(try await reopened.search(.dictation, query: "violet").isEmpty)
 
         try await reopened.deleteDictation(id: id)
         #expect(try await reopened.dictation(id: id) == nil)

@@ -29,6 +29,7 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "fluidaudio", name: "FluidAudio", detail: "Apache License 2.0."),
         Credit(id: "mlx", name: "mlx-swift", detail: "Apache License 2.0."),
         Credit(id: "huggingface", name: "swift-huggingface", detail: "Apache License 2.0."),
+        Credit(id: "llama", name: "llama.cpp and ggml", detail: "MIT license. Included with Halo."),
     ]
 
     public init(version: String, build: String, models: [Credit]) {

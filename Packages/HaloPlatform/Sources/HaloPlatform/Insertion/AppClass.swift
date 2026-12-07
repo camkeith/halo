@@ -1,19 +1,14 @@
+import HaloCore
+
 /// What kind of text target the focused element is (add-dictation design.md D8). It picks the
 /// insertion route: only `native` gets an AX write, `terminal` gets shaped paste only, and
 /// `chromium` apps get their AX tree enabled on activation.
 public enum AppClass: String, Sendable, CaseIterable {
     case native, web, chromium, terminal, other
 
-    /// Terminal apps by bundle id: paste only, never typing, never Return.
-    public static let terminalBundleIDs: Set<String> = [
-        "com.apple.Terminal",
-        "com.googlecode.iterm2",
-        "com.mitchellh.ghostty",
-        "dev.warp.Warp-Stable",
-        "net.kovidgoyal.kitty",
-        "org.alacritty",
-        "com.github.wez.wezterm",
-    ]
+    /// Terminal apps by bundle id: paste only, never typing, never Return. The list lives in `HaloCore` with the
+    /// cleanup route's lists (add-dictation-cleanup D8).
+    public static var terminalBundleIDs: Set<String> { CleanupRouting.terminalBundleIDs }
 
     /// Framework bundle names in `Contents/Frameworks` that mark a Chromium or Electron app.
     public static let chromiumFrameworks: Set<String> = [

@@ -70,7 +70,7 @@ struct TryItStepBody: View {
             Text("Writing")
                 .haloTextStyle(HaloTokens.Typography.label)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-        case .result(let text, let hallmark, let caption):
+        case .result(let text, let hallmark, let caption, let spoken):
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
                 Text(text)
                     .haloTextStyle(HaloTokens.Typography.readingMachine)
@@ -87,6 +87,13 @@ struct TryItStepBody: View {
                         RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
                             .strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
                     }
+                // What cleanup started from, so the difference is visible; never gold.
+                if let spoken {
+                    Text(TryPhase.spokenLine(spoken))
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HallmarkView(text: hallmark)
                 if let caption {
                     Text(caption)

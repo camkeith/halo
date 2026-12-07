@@ -227,7 +227,11 @@ final class RealClockDictationRig {
 
     init(capture: any MicrophoneCapturing) {
         self.capture = capture
-        let settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        // Cleanup is off, so the pair measures capture alone (add-dictation-cleanup).
+        let cleanupSettings = CleanupSettings(defaults: defaults)
+        cleanupSettings.enabled = false
         let ax = FakeTargetAX(world: world)
         ax.setFocus(focus(.native), pid: DictationRig.notes.pid)
         let inserter = TextInserter(
@@ -248,6 +252,9 @@ final class RealClockDictationRig {
                 microphoneAccess: { .granted },
                 inputs: { InputEnvironment(defaultInput: Self.device, devices: [Self.device], lidClosed: false) },
                 transcriber: transcriber.transcriber,
+                cleaner: .passThrough,
+                cleanupSettings: cleanupSettings,
+                lowPower: { false },
                 inserter: inserter,
                 accessibility: ax,
                 scope: { .full },

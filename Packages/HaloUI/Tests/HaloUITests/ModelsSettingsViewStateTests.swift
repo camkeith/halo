@@ -51,7 +51,7 @@ import Testing
         let cleanup = model(
             id: "cleanup", name: "S1-mini", kind: .cleanup, role: "Cleanup", required: "Halo keeps S1-mini.")
         let state = ModelsSettingsViewState.make(input(models: [cleanup]))
-        #expect(state.cleanupRows[0].fit == "Fits this Mac. Cleans up dictation once that step ships.")
+        #expect(state.cleanupRows[0].fit == "Fits this Mac. Cleans up English dictation.")
         #expect(state.speechRows.isEmpty)
     }
 

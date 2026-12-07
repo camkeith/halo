@@ -41,7 +41,7 @@ import Testing
         try Self.roundTrip(
             SpeechServiceStatus(
                 engines: [.ultra: .ready, .parakeetV2: .notInstalled, .appleSpeech: .failed(description: "y")],
-                appleLanguages: [.en, .ja]))
+                appleLanguages: [.en, .ja], cleanup: .failed(description: "z")))
     }
 
     @Test func historyKindRoundTripsAndAMissingKindIsDictation() throws {

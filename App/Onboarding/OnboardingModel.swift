@@ -148,7 +148,10 @@ import Observation
             conditions: { [weak self] in
                 self?.tryItConditions ?? TryItConditions(microphone: .notDetermined, status: nil, wait: .loading)
             },
-            settings: dictation.settings, clock: clock)
+            settings: dictation.settings,
+            cleanup: TryItCleanup(
+                settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
+            clock: clock)
         anywhere = AnywhereStep(
             source: dictation.source, clock: clock, now: now, ownPID: ownPID,
             hotkeyReady: { [weak monitor] in monitor?.report.hotkeyReady ?? false })

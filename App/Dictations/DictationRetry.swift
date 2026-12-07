@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import HaloData
 import HaloPlatform
 
 /// Transcribes stored audio again (add-dictation-history D9): a retry with another installed engine, or the first
@@ -135,5 +136,35 @@ actor DictationRetry {
         case SpeechServiceError.engineFailed: .engineFailed
         default: .connection
         }
+    }
+}
+
+/// Cleans a retried or recovered transcript the way dictation does, with no caret context (add-dictation-cleanup
+/// D11): `DictationCleanup.run` with the user's cleanup settings, for the app the dictation went to.
+@MainActor
+struct DictationRetryCleanup {
+    let settings: CleanupSettings
+    let cleaner: DictationCleaner
+    let lowPower: @MainActor () -> Bool
+    let clock: any InsertionClock
+
+    /// The store fields for a pass's words: the trimmed raw text and, with `cleanup`, the trimmed cleaned text, the
+    /// cleanup model and its milliseconds. Without `cleanup` the cleaned text is the raw text.
+    static func fields(
+        _ transcript: Transcript, bundleID: String?, cleanup: DictationRetryCleanup?
+    ) async -> DictationTextFields {
+        let raw = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fields = DictationTextFields(
+            rawText: raw, engine: transcript.engine.rawValue, language: transcript.language.rawValue,
+            audioMilliseconds: nil, decodeMilliseconds: transcript.decodeMilliseconds)
+        guard let cleanup else { return fields }
+        let cleaned = await DictationCleanup.run(
+            text: raw, language: transcript.language, bundleID: bundleID, context: nil, settings: cleanup.settings,
+            cleaner: cleanup.cleaner, lowPower: cleanup.lowPower(), clock: cleanup.clock)
+        let history = cleaned.historyFields
+        fields.cleanedText = history.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        fields.cleanupModel = history.cleanupModel
+        fields.cleanupMilliseconds = history.cleanupMilliseconds
+        return fields
     }
 }

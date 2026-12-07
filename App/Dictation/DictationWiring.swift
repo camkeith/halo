@@ -21,6 +21,10 @@ final class DictationWiring {
     /// The app's one microphone input, shared with onboarding and the Settings meter (add-capture-hub D1).
     let hub: CaptureHub
     let settings: DictationSettings
+    /// The cleanup settings the controller reads and Settings writes (add-dictation-cleanup D10).
+    let cleanupSettings: CleanupSettings
+    /// The speech service's cleanup model host, shared by the controller, Try it and the Debug transcribe run (D9).
+    let cleaner: DictationCleaner
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -53,6 +57,10 @@ final class DictationWiring {
         let settings = DictationSettings(
             defaults: .standard, globe: { [weak monitor] in monitor?.report.globe ?? .doNothing })
         self.settings = settings
+        let cleanupSettings = CleanupSettings(defaults: .standard)
+        self.cleanupSettings = cleanupSettings
+        let cleaner = DictationCleaner.live(speech)
+        self.cleaner = cleaner
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -70,6 +78,9 @@ final class DictationWiring {
                 microphoneAccess: { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
                 inputs: { InputEnvironment.current() },
                 transcriber: .live(speech),
+                cleaner: cleaner,
+                cleanupSettings: cleanupSettings,
+                lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
                 inserter: inserter,
                 accessibility: accessibility,
                 scope: ControlPermission.liveScope,
@@ -115,6 +126,13 @@ final class DictationWiring {
         healthChanged()
         observeHealth()
         observeMicrophoneSetting()
+    }
+
+    /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
+    var retryCleanup: DictationRetryCleanup {
+        DictationRetryCleanup(
+            settings: cleanupSettings, cleaner: cleaner,
+            lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, clock: SystemInsertionClock())
     }
 
     isolated deinit {

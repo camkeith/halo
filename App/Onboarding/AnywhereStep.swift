@@ -142,13 +142,13 @@ struct AnywhereSource {
             elapsed = 0
             listenedFor = clock.stopwatch()
             startTicking()
-        case .settled(let id, let outcome, let milliseconds, let engine):
+        case .settled(let id, let outcome, let milliseconds, let engine, let cleanupModel):
             if awaiting == id {
                 awaiting = nil
                 tickTask?.cancel()
                 tickTask = nil
             }
-            settle(outcome, milliseconds: milliseconds, engine: engine)
+            settle(outcome, milliseconds: milliseconds, engine: engine, cleanupModel: cleanupModel)
         }
     }
 
@@ -165,8 +165,11 @@ struct AnywhereSource {
     }
 
     /// The settled signal runs after the controller's state already shows the outcome, so the inserted app's name
-    /// comes from the state, with the key-down target as the fallback.
-    private func settle(_ settled: DictationOutcome, milliseconds: Int?, engine: SpeechEngineID?) {
+    /// comes from the state, with the key-down target as the fallback. The hallmark names the cleanup model when its
+    /// output was inserted (add-dictation-cleanup D15).
+    private func settle(
+        _ settled: DictationOutcome, milliseconds: Int?, engine: SpeechEngineID?, cleanupModel: String?
+    ) {
         let target = source.targetApp()
         if target?.pid == ownPID, settled != .cancelled, settled != .discarded {
             outcome = .message(.ownWindow)
@@ -177,8 +180,9 @@ struct AnywhereSource {
             var app = target?.name
             if case .inserted(_, let name?) = source.state() { app = name }
             let seconds = milliseconds.map { Double($0) / 1_000 }
+            let model = cleanupModel.flatMap { id in ModelRegistry.all.first { $0.id == id }?.displayName }
             let hallmark = seconds.flatMap { seconds in
-                engine.map { TryPhase.hallmark(engine: $0.displayName, seconds: seconds) }
+                engine.map { TryPhase.hallmark(engine: $0.displayName, cleanup: model, seconds: seconds) }
             }
             outcome = .typed(app: app ?? "the app", verified: verification == .verified, hallmark: hallmark)
             if case .tested(let fastest?) = result {

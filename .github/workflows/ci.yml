@@ -34,6 +34,7 @@ jobs:
       - run: make docs-check
       - run: make lint
       - run: make test-core
+      - run: make g0-check
       - run: make build
       - run: make smoke
       - run: make test

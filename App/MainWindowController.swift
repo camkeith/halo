@@ -3,85 +3,138 @@ import HaloUI
 import Observation
 import SwiftUI
 
-/// The main window: SwiftUI content in an AppKit-owned window (design.md D4). With a Dictations model the
-/// Dictations section shows its list and detail as the window's content and detail columns
-/// (add-dictation-history D10); `navigation` owns the section so other surfaces can open the window on Dictations.
-final class MainWindowController {
-    let navigation: MainWindowNavigation
-    private let window: NSWindow
-    private let live: LibraryLive
+/// The main window: SwiftUI content in an AppKit-owned window (design.md D4). As the window's delegate it answers the
+/// library's menu commands while the window is in the responder chain, with its own model and its own window's
+/// first responder (add-library-views D14), and it returns focus to where it was when the palette closes (D10).
+/// With a Dictations model, `add-dictation-history`'s list is the Dictations section root and its detail is the
+/// pushed dictation item (D18, `LibraryOwnerViews`).
+@MainActor
+final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidation {
+    let window: NSWindow
+    let model: LibraryWindowModel
+    /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
+    private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
-    private var closeObserver: (any NSObjectProtocol)?
 
-    init(navigation: MainWindowNavigation = MainWindowNavigation(), dictations: DictationsModel? = nil) {
-        let live = LibraryLive()
-        self.live = live
-        self.navigation = navigation
+    /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
+    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
+        self.model = model
         self.dictations = dictations
+        if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         let window = Self.makeHosting(
-            MainWindowHost(live: live, navigation: navigation, dictations: dictations.map(Self.columns)))
+            MainWindowHost(
+                model: model, actions: model.makeActions(),
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
         self.window = window
-        guard let dictations else { return }
-        // Retry's "Undo Retry" goes on the window's own undo stack (D9).
-        dictations.undoManager = window.undoManager
-        // Playback stops when the window closes (D8).
-        closeObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { [weak dictations] _ in
-            MainActor.assumeIsolated { dictations?.stopPlayback() }
-        }
+        super.init()
+        window.delegate = self
+        model.undoManager = { [weak window] in window?.undoManager }
+        // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
+        dictations?.undoManager = window.undoManager
+        observeOverlay()
     }
 
-    isolated deinit {
-        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
-    }
-
-    /// The main window without a saved frame and with an empty library snapshot. The snapshot tool and tests use
-    /// it directly, so they never open the real library (fix-main-window-chrome D4).
-    static func makeWindow() -> NSWindow {
-        makeHosting(MainWindowView())
-    }
-
-    /// The main window on `section`, with fixed Dictations columns when given, for snapshot entries.
-    static func makeWindow(section: LibrarySection, dictations: DictationsColumns? = nil) -> NSWindow {
-        makeWindow(navigation: MainWindowNavigation(section: section), dictations: dictations)
-    }
-
-    /// The main window on Home with a fixed library snapshot, for the Home snapshot entry.
-    static func makeWindow(snapshot: LibrarySnapshot) -> NSWindow {
-        let live = LibraryLive()
-        live.snapshot = snapshot
-        return makeHosting(MainWindowHost(live: live, navigation: MainWindowNavigation(), dictations: nil))
-    }
-
-    /// The main window on `navigation`, so a test can switch sections in an open window.
-    static func makeWindow(navigation: MainWindowNavigation, dictations: DictationsColumns?) -> NSWindow {
-        makeHosting(MainWindowHost(live: LibraryLive(), navigation: navigation, dictations: dictations))
-    }
-
-    /// The live Dictations columns: the list and the selected detail, both drawn from the model's state.
-    static func columns(_ model: DictationsModel) -> DictationsColumns {
-        DictationsColumns {
-            DictationsContentColumn(model: model)
-        } detail: {
-            DictationsDetailColumn(model: model)
-        } whole: {
-            let state = model.state
-            return state.emptyKind.fillsSection
-                ? AnyView(DictationsEmptyStateView(kind: state.emptyKind, actions: model.actions)) : nil
-        }
+    /// The main window without a saved frame, showing `state` and never opening the library. The snapshot tool
+    /// and tests use it directly, so they never open the real library (fix-main-window-chrome D4); the default is
+    /// the empty shipping state. `then` replaces `state` once the window appears, so a change that needs a shown
+    /// window (focusing the toolbar search field, a query drawn in the window's own appearance) happens there.
+    /// `ownerView` supplies fixed owner views (`LibraryOwnerViews.fixed`).
+    static func makeWindow(
+        state: LibraryWindowState = LibraryWindowState(), then: LibraryWindowState? = nil,
+        ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
+    ) -> NSWindow {
+        makeHosting(FixedWindowHost(initial: state, then: then, ownerView: ownerView))
     }
 
     func show() {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Replaces the list the open window shows. An empty snapshot is the state before a store has answered.
-    func apply(_ snapshot: LibrarySnapshot) {
-        live.snapshot = snapshot
+    /// A menu command for this window (D14); the caller has shown it.
+    func perform(_ command: LibraryMenuCommand) {
+        model.perform(command)
+    }
+
+    // MARK: Menu commands (D14)
+
+    private func showAndPerform(_ command: LibraryMenuCommand) {
+        show()
+        perform(command)
+    }
+
+    @objc func showLibrarySection(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let section = LibrarySection(rawValue: raw) else { return }
+        showAndPerform(.section(section))
+    }
+
+    @objc func showLibraryMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
+        showAndPerform(.mode(mode))
+    }
+
+    @objc func libraryBack(_ sender: Any?) {
+        showAndPerform(.back)
+    }
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        showAndPerform(.palette)
+    }
+
+    @objc func searchLibrary(_ sender: Any?) {
+        showAndPerform(.search)
+    }
+
+    @objc func openQuickly(_ sender: Any?) {
+        showAndPerform(.openQuickly)
+    }
+
+    @objc func newLibraryFolder(_ sender: Any?) {
+        showAndPerform(.newFolder)
+    }
+
+    @objc func moveLibraryItemsToTrash(_ sender: Any?) {
+        showAndPerform(.moveToTrash)
+    }
+
+    /// Text being edited in this window or in the key window keeps Command-Delete (D14).
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
+        return model.validate(menuItem, editingText: editing)
+    }
+
+    /// Playback stops when the window closes (add-dictation-history D8).
+    func windowWillClose(_ notification: Notification) {
+        dictations?.stopPlayback()
+    }
+
+    // MARK: Focus around the overlay (D10)
+
+    /// Remembers the first responder as the overlay opens and gives focus back to it after the overlay closes.
+    /// Observation reports before the change, so the responder is read while it still has focus.
+    private func observeOverlay() {
+        let before = model.state.overlay
+        withObservationTracking {
+            _ = model.state.overlay
+        } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                let responder = self?.window.firstResponder
+                Task { @MainActor [weak self] in self?.overlayChanged(from: before, responder: responder) }
+            }
+        }
+    }
+
+    private func overlayChanged(from before: CommandOverlayState.Mode?, responder: NSResponder?) {
+        let after = model.state.overlay
+        if before == nil, after != nil {
+            responderBeforeOverlay = responder
+        } else if before != nil, after == nil, let previous = responderBeforeOverlay {
+            responderBeforeOverlay = nil
+            if (previous as? NSView)?.window === window { window.makeFirstResponder(previous) }
+        }
+        observeOverlay()
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {
@@ -110,42 +163,24 @@ final class MainWindowController {
     }
 }
 
-/// The live window's library snapshot. It starts empty. The app replaces it when a store is open.
-@Observable private final class LibraryLive {
-    var snapshot = LibrarySnapshot.empty
-}
-
 private struct MainWindowHost: View {
-    var live: LibraryLive
-    @Bindable var navigation: MainWindowNavigation
-    var dictations: DictationsColumns?
+    @Bindable var model: LibraryWindowModel
+    let actions: LibraryActions
+    let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        MainWindowView(
-            snapshot: live.snapshot, section: $navigation.section, dictations: dictations,
-            openDictation: { [navigation] id in navigation.showDictations(selecting: id) })
+        MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
     }
 }
 
-/// The Dictations content column over the live model.
-private struct DictationsContentColumn: View {
-    let model: DictationsModel
+/// A window that never opens the library: the empty shipping state, navigable in place.
+private struct FixedWindowHost: View {
+    @State var initial: LibraryWindowState
+    let then: LibraryWindowState?
+    let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        DictationListView(state: model.state, actions: model.actions)
-    }
-}
-
-/// The selected dictation, or the column's ground when nothing is selected.
-private struct DictationsDetailColumn: View {
-    let model: DictationsModel
-
-    var body: some View {
-        if let detail = model.state.detail {
-            DictationDetailView(state: detail, actions: model.actions)
-                .ignoresSafeArea()
-        } else {
-            DictationNoSelectionView()
-        }
+        MainWindowView(state: $initial, ownerView: ownerView)
+            .task { if let then { initial = then } }
     }
 }

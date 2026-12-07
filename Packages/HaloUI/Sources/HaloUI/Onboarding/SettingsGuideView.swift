@@ -74,6 +74,9 @@ public struct AnywhereGuideView: View {
     private let content: AnywherePanelContent
     private let backToHalo: @MainActor () -> Void
 
+    /// The guide's text column: its width inside the padding.
+    private static let column = HaloTokens.Layout.settingsGuideWidth - 2 * HaloTokens.Spacing.xl
+
     public init(content: AnywherePanelContent, backToHalo: @escaping @MainActor () -> Void) {
         self.content = content
         self.backToHalo = backToHalo
@@ -91,9 +94,13 @@ public struct AnywhereGuideView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // The line wraps at the guide's 280 pt column, whatever width the hallmark gives the panel.
+            .frame(maxWidth: Self.column, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             if let hallmark = content.hallmark {
-                // A full hallmark (about 300 pt) is wider than the guide's 280 pt column, so it is set compact.
+                // A full hallmark (about 300 pt) is wider than the guide's 280 pt column, so it is set compact. One
+                // that also names S1-mini (add-dictation-cleanup D15) is still wider, so it widens the panel instead
+                // of running past its edge; the 320 pt width holds for every other phase.
                 HallmarkView(text: hallmark, compact: true)
             }
             HStack {
@@ -103,7 +110,7 @@ public struct AnywhereGuideView: View {
             }
         }
         .padding(HaloTokens.Spacing.xl)
-        .frame(width: HaloTokens.Layout.settingsGuideWidth, alignment: .leading)
+        .frame(minWidth: HaloTokens.Layout.settingsGuideWidth, alignment: .leading)
         .background(
             HaloTokens.Color.surface.color,
             in: RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)

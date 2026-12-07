@@ -3,15 +3,18 @@
     import HaloCore
     import HaloPlatform
 
-    /// Debug only: streams a 16 kHz mono WAV named by `-HaloTranscribeFile` to the speech service and writes the
-    /// transcript to `<path>.txt` (add-speech-service D11). Launch arguments only, never `UserDefaults`.
+    /// Debug only: streams a 16 kHz mono WAV named by `-HaloTranscribeFile` to the speech service, cleans each
+    /// transcript with `DictationCleanup.run` (no caret context, the app's cleanup settings) and writes the cleaned
+    /// text to `<path>.txt` (add-speech-service D11, add-dictation-cleanup D9). Each repetition logs
+    /// `transcribe file cleanup=<route> cleanupReason=<code> cleanupTrip=<code|none> cleanupMs=<n|none>`, codes only.
+    /// Launch arguments only, never `UserDefaults`.
     ///
-    /// With `-HaloTranscribeInsert YES` each repetition's transcript also goes through the live `TextInserter` into
+    /// With `-HaloTranscribeInsert YES` each repetition's cleaned text also goes through the live `TextInserter` into
     /// the frontmost app and logs the D15 `dictation done` line, with `endToInsertMs` from `finishSession` to the
-    /// verified insertion (add-dictation D16). `-HaloTranscribeInsertBundle <bundle id>` names the only app it may
+    /// verified insertion (add-dictation D16); cleanup is then routed for the frontmost app. `-HaloTranscribeInsertBundle <bundle id>` names the only app it may
     /// type into; any other frontmost app, and Halo itself, log `outcome=failed reason=wrongTarget` and get nothing.
     enum SpeechDebugTrigger {
-        static func runIfRequested(client: SpeechServiceClient, dictation: DictationWiring?) async {
+        static func runIfRequested(client: SpeechServiceClient, dictation: DictationWiring) async {
             let arguments = ProcessInfo.processInfo.arguments
             func value(_ name: String) -> String? {
                 guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else {
@@ -28,20 +31,20 @@
                 HaloLog.speech.notice("debug transcribe failed: bad repeat count")
                 return
             }
-            let insert = value("-HaloTranscribeInsert") == "YES" ? dictation : nil
+            let insert = value("-HaloTranscribeInsert") == "YES"
             let insertBundle = value("-HaloTranscribeInsertBundle")
 
-            // Wait for a loading Parakeet model, so the run is not routed past it to a fallback. Each `prepare`
-            // retries a missing model and reports it `.loading` again, so a ready Parakeet model also ends the wait.
-            if language.isUltraLanguage {
-                let parakeet: [SpeechEngineID] = [.ultra, .parakeetV2]
-                let deadline = ContinuousClock.now + .seconds(180)
-                while ContinuousClock.now < deadline, let status = try? await client.prepare(),
-                    !parakeet.contains(where: { status.engines[$0] == .ready }),
-                    parakeet.contains(where: { status.engines[$0] == .loading })
-                {
-                    try? await Task.sleep(for: .seconds(1))
-                }
+            // Wait for a loading Parakeet model, so the run is not routed past it to a fallback, and for a loading
+            // cleanup model, so cleanup is not routed to the rules. Each `prepare` retries a missing model and reports
+            // it `.loading` again, so a ready model also ends the wait.
+            let parakeet: [SpeechEngineID] = [.ultra, .parakeetV2]
+            let deadline = ContinuousClock.now + .seconds(180)
+            while ContinuousClock.now < deadline, let status = try? await client.prepare(),
+                (language.isUltraLanguage && !parakeet.contains(where: { status.engines[$0] == .ready })
+                    && parakeet.contains(where: { status.engines[$0] == .loading }))
+                    || status.cleanup == .loading
+            {
+                try? await Task.sleep(for: .seconds(1))
             }
 
             let samples: [Float]
@@ -68,9 +71,17 @@
                     }
                     let finishStart = ContinuousClock.now
                     let transcript = try await client.finishSession(sessionID: sessionID)
-                    text = transcript.text
-                    if let insert {
-                        await self.insert(transcript, finishStart: finishStart, bundle: insertBundle, through: insert)
+                    let target = insert ? FrontmostApp.current() : nil
+                    let cleaned = await DictationCleanup.run(
+                        text: transcript.text, language: transcript.language, bundleID: target?.bundleID,
+                        context: nil, settings: dictation.cleanupSettings, cleaner: dictation.cleaner,
+                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, clock: SystemInsertionClock())
+                    HaloLog.speech.notice("\(fileLine(cleaned), privacy: .public)")
+                    text = cleaned.text
+                    if insert {
+                        await self.insert(
+                            transcript, cleaned: cleaned, target: target, finishStart: finishStart,
+                            bundle: insertBundle, through: dictation)
                     }
                 } catch {
                     HaloLog.speech.notice(
@@ -86,21 +97,30 @@
             }
         }
 
-        /// Inserts one repetition's transcript into the frontmost app and logs its `dictation done` line.
+        /// The per-repetition cleanup line: codes and milliseconds only, never the text (add-dictation-cleanup D9).
+        static func fileLine(_ cleaned: CleanedTranscript) -> String {
+            "transcribe file cleanup=\(cleaned.route.rawValue) cleanupReason=\(cleaned.reason.rawValue)"
+                + " cleanupTrip=\(cleaned.trip?.rawValue ?? "none")"
+                + " cleanupMs=\(cleaned.milliseconds.map(String.init) ?? "none")"
+        }
+
+        /// Inserts one repetition's cleaned text into the frontmost app read before cleanup, and logs its
+        /// `dictation done` line.
         private static func insert(
-            _ transcript: Transcript, finishStart: ContinuousClock.Instant, bundle: String?,
-            through dictation: DictationWiring
+            _ transcript: Transcript, cleaned: CleanedTranscript, target app: FrontmostApp?,
+            finishStart: ContinuousClock.Instant, bundle: String?, through dictation: DictationWiring
         ) async {
             func log(_ outcome: (outcome: String, reason: String), _ insertion: InsertionResult?, _ end: Int?) {
                 let line = DictationController.doneLine(
                     mode: .pushToTalk, outcome: outcome, insertion: insertion, engine: transcript.engine,
-                    audioMilliseconds: transcript.audioMilliseconds, endToInsertMilliseconds: end, pauses: 0)
+                    audioMilliseconds: transcript.audioMilliseconds, endToInsertMilliseconds: end, pauses: 0,
+                    cleanup: cleaned)
                 HaloLog.app.notice("\(line, privacy: .public)")
             }
-            guard let app = FrontmostApp.current(), app.pid != ProcessInfo.processInfo.processIdentifier,
+            guard let app, app.pid != ProcessInfo.processInfo.processIdentifier,
                 bundle == nil || app.bundleID == bundle
             else { return log(("failed", "wrongTarget"), nil, nil) }
-            let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = cleaned.text
             guard !words.isEmpty else { return log(DictationController.codes(.failed(.nothingHeard)), nil, nil) }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: DictationWiring.typingAllowed(app), accessibility: dictation.accessibility)
@@ -118,7 +138,7 @@
         private struct UnsupportedFormat: Error {}
 
         /// The file's samples; anything but 16 kHz mono is refused.
-        private static func readSamples(path: String) throws -> [Float] {
+        static func readSamples(path: String) throws -> [Float] {
             let file = try AVAudioFile(forReading: URL(filePath: path))
             let format = file.processingFormat
             guard format.sampleRate == Double(SpeechAudioFormat.sampleRate), format.channelCount == 1,

@@ -4,8 +4,9 @@ import Testing
 
 @testable import HaloUI
 
-/// The Dictations seam (add-dictation-history D10, R6): with the section on Dictations and columns given, the window
-/// hosts them; on any other section it does not.
+/// The owner seam as Dictations uses it (add-library-views D3, D18; add-dictation-history D10): the owner's view is
+/// the Dictations section root, the library's search results replace it while a query is active, as in every
+/// section, and a pushed dictation is the owner's item view. Other sections keep the built-in views.
 @Suite @MainActor struct MainWindowSeamTests {
     private struct Marker: NSViewRepresentable {
         let name: String
@@ -19,12 +20,15 @@ import Testing
         func updateNSView(_ view: NSView, context: Context) {}
     }
 
-    private func identifiers(section: LibrarySection, whole: Bool = false) -> Set<String> {
-        let columns = DictationsColumns(
-            content: { Marker(name: "seam-content") }, detail: { Marker(name: "seam-detail") },
-            whole: { whole ? AnyView(Marker(name: "seam-whole")) : nil })
-        let controller = NSHostingController(
-            rootView: MainWindowView(section: .constant(section), dictations: columns))
+    private func identifiers(_ state: LibraryWindowState) -> Set<String> {
+        let owner: @MainActor (LibraryItemRef) -> AnyView? = { ref in
+            switch ref {
+            case .section(.dictations): AnyView(Marker(name: "seam-root"))
+            case .item(.dictation, _): AnyView(Marker(name: "seam-item"))
+            default: nil
+            }
+        }
+        let controller = NSHostingController(rootView: MainWindowView(state: .constant(state), ownerView: owner))
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 1050, height: 680))
@@ -40,17 +44,17 @@ import Testing
         return found
     }
 
-    @Test func dictationsHostsBothColumns() {
-        #expect(identifiers(section: .dictations) == ["seam-content", "seam-detail"])
+    @Test func dictationsRootIsTheOwnersView() {
+        #expect(identifiers(LibraryWindowState(destination: .section(.dictations))) == ["seam-root"])
     }
 
-    /// With no list to show, the section is one view beside the sidebar: no empty detail column.
-    @Test func aWholeSectionStateReplacesBothColumns() {
-        #expect(identifiers(section: .dictations, whole: true) == ["seam-whole"])
+    @Test func searchResultsReplaceTheOwnersRootWhileAQueryIsActive() {
+        var state = LibraryWindowState(destination: .section(.dictations))
+        state.lens.query = "garden"
+        #expect(identifiers(state).isEmpty)
     }
 
-    @Test func otherSectionsHostNeither() {
-        #expect(identifiers(section: .home).isEmpty)
-        #expect(identifiers(section: .notes).isEmpty)
+    @Test func homeKeepsTheBuiltInViews() {
+        #expect(identifiers(LibraryWindowState()).isEmpty)
     }
 }

@@ -332,6 +332,8 @@ final class FakeTargetAX: AccessibilityClient {
         var held = false
         var waiting: [CheckedContinuation<Void, Never>] = []
         var targetReads = 0
+        var caretContext: CaretContext?
+        var caretReads = 0
     }
 
     let world: World
@@ -342,6 +344,10 @@ final class FakeTargetAX: AccessibilityClient {
     func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
     func hold() { state.withLock { $0.held = true } }
     var targetReads: Int { state.withLock { $0.targetReads } }
+    /// Caret context reads so far.
+    var caretReads: Int { state.withLock { $0.caretReads } }
+    /// What the next caret context reads answer; its element token is replaced by the token asked for.
+    func setCaretContext(_ context: CaretContext?) { state.withLock { $0.caretContext = context } }
 
     func release() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -370,6 +376,15 @@ final class FakeTargetAX: AccessibilityClient {
     }
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
+
+    func caretContext(token: ElementToken) async -> CaretContext? {
+        state.withLock { state in
+            state.caretReads += 1
+            return state.caretContext.map {
+                CaretContext(before: $0.before, after: $0.after, elementToken: String(token.rawValue))
+            }
+        }
+    }
 }
 
 /// A focused element: a native text area, a web text field, a password field or a button.
@@ -401,7 +416,12 @@ final class SignalLog {
     }
 
     var settled: [(id: UUID, outcome: DictationOutcome)] {
-        signals.compactMap { if case .settled(let id, let outcome, _, _) = $0 { (id, outcome) } else { nil } }
+        signals.compactMap { if case .settled(let id, let outcome, _, _, _) = $0 { (id, outcome) } else { nil } }
+    }
+
+    /// Each settled signal's cleanup model id.
+    var cleanupModels: [String?] {
+        signals.compactMap { if case .settled(_, _, _, _, let model) = $0 { .some(model) } else { nil } }
     }
 }
 
@@ -426,6 +446,10 @@ final class DictationRig {
 
     let suiteName = "io.github.camkeith.halo.tests.controller.\(UUID().uuidString)"
     let settings: DictationSettings
+    let cleanupSettings: CleanupSettings
+    /// Answers `modelNotReady` (like `DictationCleaner.passThrough`) until a test tells it otherwise.
+    let cleanup = FakeCleaner()
+    var lowPower = false
     let clock = ManualClock()
     let source = FakeKeySource()
     let hotkeys = FakeHotkeys()
@@ -450,13 +474,14 @@ final class DictationRig {
 
     init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
+        cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
-            poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in readScope() },
+            poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.readScope() ?? .full },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
         controller = DictationController(
@@ -469,15 +494,21 @@ final class DictationRig {
                 shortcuts: .fixed(chords: [.pauseDictation: Self.pauseChord]),
                 settings: settings,
                 capture: microphone,
-                microphoneAccess: { [unowned self] in microphoneAccess },
-                inputs: { [unowned self] in inputs },
+                microphoneAccess: { [weak self] in self?.microphoneAccess ?? .granted },
+                inputs: { [weak self] in
+                    self?.inputs ?? InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
+                },
                 transcriber: speech.transcriber,
+                cleaner: cleanup.cleaner,
+                cleanupSettings: cleanupSettings,
+                lowPower: { [weak self] in self?.lowPower ?? false },
                 inserter: inserter,
                 accessibility: ax,
-                scope: { [unowned self] in readScope() },
+                scope: { [weak self] in self?.readScope() ?? .full },
                 trusted: { _ in true },
-                frontmost: { [unowned self] in frontmost },
-                isActive: { [unowned self] in
+                frontmost: { [weak self] in self?.frontmost },
+                isActive: { [weak self] in
+                    guard let self else { return false }
                     handledEvents += 1
                     return active
                 },

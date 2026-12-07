@@ -2,6 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Dispatch
 import Foundation
+import HaloCore
 import HaloPlatform
 import Synchronization
 
@@ -72,6 +73,9 @@ final class World: AccessibilityClient {
         var flagCalls = 0
         var flagCallsAtFirstPost: Int?
         var onModifierPoll: (@Sendable () -> Void)?
+        /// What `caretContext(token:)` answers, and how often it was asked.
+        var caretContext: CaretContext?
+        var caretReads = 0
     }
 
     private struct WriteHold: Sendable {
@@ -178,6 +182,13 @@ final class World: AccessibilityClient {
     }
 
     func readRole(pid: pid_t) async {}
+
+    func caretContext(token: ElementToken) async -> CaretContext? {
+        update { state in
+            state.caretReads += 1
+            return state.caretContext
+        }
+    }
 
     private func applyEvents(_ state: inout State, now: Duration) {
         let pending = state.events.dropFirst(state.applied)

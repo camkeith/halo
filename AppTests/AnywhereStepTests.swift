@@ -35,7 +35,7 @@ import Testing
     /// One whole session: key-down, listening, finalizing, then the settled outcome with the state it leaves.
     private func dictate(
         _ harness: Harness, into app: FrontmostApp, outcome: DictationOutcome, state: DictationState,
-        milliseconds: Int? = 210
+        milliseconds: Int? = 210, cleanupModel: String? = nil
     ) async {
         let id = UUID()
         let dictation = harness.dictation
@@ -53,7 +53,9 @@ import Testing
         dictation.state = state
         #expect(await eventually { harness.model.state.anywherePhase == .writing })
         dictation.send(
-            .settled(sessionID: id, outcome: outcome, endToInsertMilliseconds: milliseconds, engine: .ultra))
+            .settled(
+                sessionID: id, outcome: outcome, endToInsertMilliseconds: milliseconds, engine: .ultra,
+                cleanupModel: cleanupModel))
         #expect(await eventually { harness.model.state.anywherePhase != .writing })
         dictation.state = .idle
     }
@@ -79,6 +81,18 @@ import Testing
         #expect(state.stepIndexLabel == "Step 5 of 5, Any app")
         // Any app runs global dictation: it is never suspended there.
         #expect(!harness.dictation.isSuspended)
+    }
+
+    /// When S1-mini's output was inserted, the hallmark names it (add-dictation-cleanup D15).
+    @Test func cleanedByTheModelNamesS1MiniInTheHallmark() async {
+        let harness = await harness()
+        defer { harness.cleanUp() }
+        await dictate(
+            harness, into: Self.notes, outcome: .inserted(.verified), state: .inserted(.verified, appName: "Notes"),
+            cleanupModel: ModelRegistry.s1MiniQ4KM.id)
+        #expect(
+            harness.model.state.anywherePhase
+                == .typed(app: "Notes", verified: true, hallmark: "on this Mac · Parakeet Ultra · S1-mini · 0.21 s"))
     }
 
     @Test func typedIntoNotesShowsTheHallmarkThenContinue() async throws {

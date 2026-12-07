@@ -46,5 +46,9 @@ public enum DictationOutcome: Sendable, Equatable {
 /// Every `keyDown` is followed by exactly one `settled` for the same session id.
 public enum DictationSignal: Sendable, Equatable {
     case keyDown(sessionID: UUID, uptimeNanoseconds: UInt64)
-    case settled(sessionID: UUID, outcome: DictationOutcome, endToInsertMilliseconds: Int?, engine: SpeechEngineID?)
+    /// `cleanupModel` is the model whose output was inserted (`CleanedTranscript.modelID`), nil for rules or none
+    /// (add-dictation-cleanup D15, the Any app step's hallmark).
+    case settled(
+        sessionID: UUID, outcome: DictationOutcome, endToInsertMilliseconds: Int?, engine: SpeechEngineID?,
+        cleanupModel: String? = nil)
 }

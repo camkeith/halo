@@ -162,7 +162,7 @@ import Testing
                 == [.keepChosenApps]
         )
         #expect(
-            state(.hotkey) { $0.permission = .stale }.doesLine
+            state(.hotkey) { $0.permission = .stale }.caption
                 == "Already turned it on? macOS applies it after Halo reopens."
         )
         #expect(state(.hotkey) { $0.permission = .stale }.inlineButton == .openSystemSettings)
@@ -364,6 +364,10 @@ import Testing
 
     @Test func tryItFormats() {
         #expect(TryPhase.hallmark(engine: "Parakeet Ultra", seconds: 0.05) == "on this Mac · Parakeet Ultra · 0.05 s")
+        #expect(
+            TryPhase.hallmark(engine: "Parakeet Ultra", cleanup: "S1-mini", seconds: 0.18)
+                == "on this Mac · Parakeet Ultra · S1-mini · 0.18 s")
+        #expect(TryPhase.spokenLine("um hello") == "You said: \u{201C}um hello\u{201D}")
         #expect(TryPhase.timerText(2.43) == "0:02.4")
         #expect(TryPhase.timerText(65) == "1:05.0")
         #expect(
@@ -407,6 +411,8 @@ import Testing
         let line = "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
         #expect(state(.hotkey).doesLine == line)
         #expect(state(.hotkey, protectionOverride: true).doesLine == line)
+        #expect(state(.hotkey) { $0.permission = .stale }.doesLine == line)
+        #expect(state(.hotkey, protectionOverride: true) { $0.permission = .stale }.doesLine == line)
         #expect(OnboardingViewState.modifiersOnlyLine == line)
     }
 
@@ -495,6 +501,8 @@ import Testing
         let microphone = state(.anywhere) { $0.anywherePhase = .microphoneNeeded(denied: true) }
         #expect(microphone.permissionName == "Microphone")
         #expect(microphone.permissionValue == "Not allowed")
+        // The Any app step names dictation in other apps, not Try it (acceptance 13.2).
+        #expect(microphone.paragraph == "To type what you say in other apps, Halo needs the microphone.")
     }
 
     /// The guide panel's Any app mode mirrors the phase (add-dictation D12, D14).

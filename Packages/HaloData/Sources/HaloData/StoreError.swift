@@ -12,6 +12,9 @@ public enum StoreError: Error, Equatable, Sendable {
     case invalidPath
     case notOpen
     case invalidJournal
+    case invalidFolder
+    case invalidTag
+    case tagExists
     /// A note not in Trash already has this title under `TitleKey`.
     case titleTaken
 
@@ -29,6 +32,9 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
         case .invalidJournal: "invalidJournal"
+        case .invalidFolder: "invalidFolder"
+        case .invalidTag: "invalidTag"
+        case .tagExists: "tagExists"
         case .titleTaken: "titleTaken"
         }
     }

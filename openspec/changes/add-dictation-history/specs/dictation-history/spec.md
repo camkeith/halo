@@ -145,19 +145,15 @@ Each Dictations row SHALL have a context menu with Copy, Play, Retry, Undo AI Ed
 - **THEN** it offers Copy and Delete, and no Play or Retry
 
 ### Requirement: Dictations search
-A search field SHALL filter the Dictations list through the library's full-text index over the raw and cleaned text. The field SHALL appear only where a query can change what is shown: over the list, or while a query matches nothing.
+The main window's toolbar search field SHALL search Dictations with the library's search (add-library-views D9, D18): while a query is active the library's results for dictations, with its operators, problem lines, marked excerpts and Lens range, replace the Dictations list, and clearing the query returns to the list with its selection.
 
 #### Scenario: Search
-- **WHEN** the user presses ⌘F and types a word from one dictation
-- **THEN** only the dictations containing that word are listed, and a word in none shows the headline "No matches", the sentence "No matches for 'word' in dictations." and Clear Search
+- **WHEN** the user presses ⌘F in the list and types a word from one dictation
+- **THEN** only the dictations containing that word are listed as results, and a word in none shows "No matches for 'word' in dictations."
 
-#### Scenario: Search hides the selected dictation
-- **WHEN** a dictation is selected and the user types a word it does not contain
-- **THEN** the newest match is selected and shown, so the detail never shows a dictation the list does not list
-
-#### Scenario: Search fails
-- **WHEN** the full-text search itself fails
-- **THEN** the list shows the headline "Search failed", the sentence "Halo couldn't search your dictations. Your dictations are unchanged." and Clear Search, not "No matches"
+#### Scenario: Operators in Dictations
+- **WHEN** Dictations is shown and the query is `has:audio`
+- **THEN** only the dictations with a stored recording are listed as results, and no dictation is matched for the literal text "has:audio"
 
 ### Requirement: Localized dates and times
 Day headers, row times, the hallmark and the detail title SHALL follow the user's locale and 12 or 24 hour setting.
@@ -167,7 +163,7 @@ Day headers, row times, the hallmark and the detail title SHALL follow the user'
 - **THEN** row times, the hallmark and the detail title use the 12-hour form
 
 ### Requirement: Dictations keyboard
-The Dictations list SHALL support ↑ and ↓ to move, Return and ⌘C to copy, Space to play or pause, Delete to delete after confirmation and ⌘F to search, while the list has focus. In the detail, Space and Return SHALL press the focused control as macOS does, and neither SHALL act while the reading text has focus.
+The Dictations list SHALL support ↑ and ↓ to move, Return to open the dictation's detail, ⌘C to copy, Space to play or pause, Delete to delete after confirmation and ⌘F to search, while the list has focus. In the detail, Space and Return SHALL press the focused control as macOS does, and neither SHALL act while the reading text has focus.
 
 #### Scenario: Keyboard
 - **WHEN** the list has focus and the user presses ↓ then ⌘C
@@ -178,7 +174,7 @@ The Dictations list SHALL support ↑ and ↓ to move, Return and ⌘C to copy, 
 - **THEN** a confirmation is shown and nothing is deleted until it is confirmed
 
 ### Requirement: Dictations states
-The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked, loading and no search matches. With no list to show (empty, history off, library locked) the state SHALL fill the section beside the sidebar, with no empty column and no search field.
+The Dictations section SHALL show a real state for every condition, with no placeholder and no dead control: empty, history off, library locked and loading (no search matches is the library's no-result state). With no list to show (empty, history off, library locked) the state SHALL fill the section root, with no empty column.
 
 #### Scenario: Empty
 - **WHEN** the library holds no dictations and history is on
@@ -197,19 +193,19 @@ The Dictations section SHALL show a real state for every condition, with no plac
 - **THEN** the section shows "The library is locked." with "Open Diagnostics"
 
 #### Scenario: Hostable
-- **WHEN** another change hosts the list view and the detail view in its own window columns
+- **WHEN** the library window hosts the list view as the Dictations section root and the detail view as a pushed dictation
 - **THEN** both render from the same `DictationsViewState` and actions
 
-### Requirement: Dictations columns follow the window chrome rules
-The Dictations list and detail SHALL be the content and detail columns of the main window's `NavigationSplitView`, so the only divider between them is the system's. Each column SHALL own exactly one scroll view that fills it and paints `ground` under the floating sidebar and the toolbar, with its content inside the safe area and the content inset, and SHALL add no divider, band, toolbar background or blur of its own.
+### Requirement: Dictations views follow the window chrome rules
+The Dictations list SHALL be the root of the main window's navigation stack on Dictations, and the detail SHALL be pushed over it (add-library-views D18). Each SHALL own exactly one scroll view that fills the detail column and paints `ground` under the floating sidebar and the toolbar, with its content inside the safe area and the content inset, and SHALL add no divider, band, toolbar background or blur of its own.
 
 #### Scenario: Whole-window snapshot
 - **WHEN** `make snapshots` renders the Dictations list and detail in light and dark
 - **THEN** the ground runs under the sidebar and the toolbar with no seam or band in every PNG
 
-#### Scenario: Each column has its own toolbar section
-- **WHEN** the main window shows the Dictations section
-- **THEN** its toolbar holds a tracking separator on the divider between the list and the detail as well as the sidebar's, so the toolbar over each column is a section with one scroll view beneath it and the system draws no hard edge across both
+#### Scenario: One scroll view under the toolbar
+- **WHEN** the main window shows the Dictations list or a pushed dictation
+- **THEN** one scroll view lies under the toolbar beside the sidebar, so the system draws its soft edge and no band
 
 #### Scenario: One scroll view in the detail
 - **WHEN** the detail is laid out with a long text
@@ -310,7 +306,7 @@ When a dictation's cleaned text differs from its raw text, the detail SHALL offe
 - **THEN** "um, ship it" is pasted
 
 ### Requirement: Copy from Dictations
-Copy from Dictations (the button, ⌘C, Return and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses, and SHALL confirm it.
+Copy from Dictations (the button, ⌘C and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses, and SHALL confirm it.
 
 #### Scenario: Deliberate copy
 - **WHEN** the user copies a dictation

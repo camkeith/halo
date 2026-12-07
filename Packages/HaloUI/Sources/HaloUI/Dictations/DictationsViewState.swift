@@ -277,8 +277,10 @@ public struct DictationDaySection: Equatable, Sendable, Identifiable {
     public var id: String { title }
     /// "Today", "Yesterday", or the localized weekday and date ("Thursday 3 December").
     public let title: String
-    /// The same title with Foundation's date-field attributes on the date part, so the view sets it in Martian Mono.
-    public let styledTitle: AttributedString
+    /// The library ledger's day header (add-library-views D5): "Today", "Yesterday" or the weekday.
+    public let header: String
+    /// The numeric date beside it, set in Martian Mono ("12/03/2026").
+    public let date: String
     public let rows: [DictationRowState]
 }
 
@@ -353,20 +355,15 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// The list shows, under `DictationsCopy.historyOffLine`.
     case historyOffWithRecovered
     case libraryLocked
-    case noMatches(String)
-    /// The search itself failed; the list is not "no matches".
-    case searchFailed
     case loading
 
-    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics, clearSearch }
+    public enum Action: Equatable, Sendable { case openPrivacySettings, openDiagnostics }
 
     public var title: String? {
         switch self {
         case .empty: "No dictations yet"
         case .historyOff: "History is off"
         case .libraryLocked: "The library is locked."
-        case .noMatches: "No matches"
-        case .searchFailed: "Search failed"
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -382,8 +379,6 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .libraryLocked:
             return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
-        case .noMatches(let query): return "No matches for '\(query)' in dictations."
-        case .searchFailed: return "Halo couldn't search your dictations. Your dictations are unchanged."
         case .none, .loading: return nil
         }
     }
@@ -392,7 +387,6 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch self {
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
         case .libraryLocked: .openDiagnostics
-        case .noMatches, .searchFailed: .clearSearch
         case .none, .loading: nil
         }
     }
@@ -401,7 +395,6 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch action {
         case .openPrivacySettings: "Open Privacy Settings"
         case .openDiagnostics: "Open Diagnostics"
-        case .clearSearch: "Clear Search"
         case nil: nil
         }
     }
@@ -410,14 +403,6 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     public var showsList: Bool {
         switch self {
         case .none, .historyOffWithRecovered: true
-        default: false
-        }
-    }
-
-    /// True when the search field can act: over rows, or while a query matches none of them.
-    public var showsSearch: Bool {
-        switch self {
-        case .none, .historyOffWithRecovered, .noMatches, .searchFailed: true
         default: false
         }
     }
@@ -445,7 +430,6 @@ public enum DictationsCopy {
     public static let deleteTitle = "Delete this dictation?"
     public static let deleteMessage = "Its text, its audio and its search entries are removed from this Mac."
     public static let deleteButton = "Delete"
-    public static let searchPrompt = "Search Dictations"
     public static let playLabel = "Play dictation"
     public static let pauseLabel = "Pause dictation"
     public static let textLabel = "Dictation text"
@@ -483,7 +467,6 @@ public enum DictationsCopy {
 public struct DictationsViewState: Equatable, Sendable {
     public var sections: [DictationDaySection]
     public var selection: String?
-    public var query: String
     public var detail: DictationDetailState?
     public var emptyKind: DictationsEmptyKind
     public var showFineness: Bool
@@ -492,46 +475,39 @@ public struct DictationsViewState: Equatable, Sendable {
     public var orderedIDs: [String] { sections.flatMap { $0.rows.map(\.id) } }
 
     public init(
-        sections: [DictationDaySection] = [], selection: String? = nil, query: String = "",
+        sections: [DictationDaySection] = [], selection: String? = nil,
         detail: DictationDetailState? = nil, emptyKind: DictationsEmptyKind = .none, showFineness: Bool = true
     ) {
         self.sections = sections
         self.selection = selection
-        self.query = query
         self.detail = detail
         self.emptyKind = emptyKind
         self.showFineness = showFineness
     }
 
-    /// Builds the section from plain inputs. `searchResults` are the ids the full-text search matched for a non-empty
-    /// `query`; nil while no search runs. `chord` and `keepWindow` word the empty state.
+    /// Builds the section from plain inputs. `chord` and `keepWindow` word the empty state. Search is the library's,
+    /// whose results replace this root while a query is active (add-library-views D18).
     public static func build(
-        rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?, query: String = "",
-        searchResults: Set<String>? = nil, searchFailed: Bool = false, availability: DictationsAvailability = .ready,
-        chord: String = "Fn", keepWindow: String? = "30 days", showFineness: Bool = true, clock: DictationsClock
+        rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?,
+        availability: DictationsAvailability = .ready, chord: String = "Fn", keepWindow: String? = "30 days",
+        showFineness: Bool = true, clock: DictationsClock
     ) -> DictationsViewState {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let searching = !trimmed.isEmpty && searchResults != nil
-        let visible = searching ? rows.filter { searchResults?.contains($0.id) == true } : rows
         let emptyKind: DictationsEmptyKind
         switch availability {
         case .libraryLocked: emptyKind = .libraryLocked
         case .loading: emptyKind = .loading
         case .historyOff where rows.isEmpty: emptyKind = .historyOff
         case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
-        case _ where searchFailed && !trimmed.isEmpty: emptyKind = .searchFailed
-        case _ where searching && visible.isEmpty: emptyKind = .noMatches(trimmed)
         case .historyOff: emptyKind = .historyOffWithRecovered
         case .ready: emptyKind = .none
         }
-        let sections = emptyKind.showsList ? group(visible, showFineness: showFineness, clock: clock) : []
-        // A selection the search filtered out is not shown, so no control acts on a row the list does not list.
-        let shown = selection.flatMap { id in visible.contains { $0.id == id } ? id : nil }
+        let sections = emptyKind.showsList ? group(rows, showFineness: showFineness, clock: clock) : []
+        let shown = selection.flatMap { id in rows.contains { $0.id == id } ? id : nil }
         let detailState =
             emptyKind.showsList
             ? detail.flatMap { $0.id == shown ? Self.detail($0, showFineness: showFineness, clock: clock) : nil } : nil
         return DictationsViewState(
-            sections: sections, selection: shown, query: query, detail: detailState, emptyKind: emptyKind,
+            sections: sections, selection: shown, detail: detailState, emptyKind: emptyKind,
             showFineness: showFineness)
     }
 
@@ -555,8 +531,11 @@ public struct DictationsViewState: Equatable, Sendable {
         var bucket: [DictationRowState] = []
         func flush() {
             guard let day = currentDay, !bucket.isEmpty else { return }
-            let (title, styled) = dayTitle(day, clock: clock)
-            sections.append(DictationDaySection(title: title, styledTitle: styled, rows: bucket))
+            sections.append(
+                DictationDaySection(
+                    title: dayTitle(day, clock: clock),
+                    header: LibraryFormat.dayHeader(day, calendar: clock.calendar, now: clock.now),
+                    date: LibraryFormat.numericDate(day, calendar: clock.calendar), rows: bucket))
             bucket = []
         }
         for row in sorted {
@@ -628,7 +607,7 @@ public struct DictationsViewState: Equatable, Sendable {
         -> DictationDetailState
     {
         let time = Self.time(input.createdAt, clock: clock)
-        let title = dayTitle(input.createdAt, clock: clock, relative: false).0
+        let title = dayTitle(input.createdAt, clock: clock, relative: false)
         var subtitle: [String] = []
         if let app = input.appName, !app.isEmpty { subtitle.append(app) }
         if let ms = input.audioMilliseconds { subtitle.append(Self.duration(ms)) }
@@ -691,19 +670,19 @@ public struct DictationsViewState: Equatable, Sendable {
     // MARK: Formatting
 
     /// "Today", "Yesterday", or the `EEEEdMMMM` form in the clock's locale.
-    static func dayTitle(_ date: Date, clock: DictationsClock, relative: Bool = true) -> (String, AttributedString) {
+    static func dayTitle(_ date: Date, clock: DictationsClock, relative: Bool = true) -> String {
         if relative {
             let day = clock.calendar.startOfDay(for: date)
             let today = clock.calendar.startOfDay(for: clock.now)
-            if day == today { return ("Today", AttributedString("Today")) }
+            if day == today { return "Today" }
             if let yesterday = clock.calendar.date(byAdding: .day, value: -1, to: today), day == yesterday {
-                return ("Yesterday", AttributedString("Yesterday"))
+                return "Yesterday"
             }
         }
         var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: clock.locale, calendar: clock.calendar)
             .weekday(.wide).day(.defaultDigits).month(.wide)
         style.timeZone = clock.timeZone
-        return (date.formatted(style), date.formatted(style.attributedStyle))
+        return date.formatted(style)
     }
 
     /// The localized short time, honoring the locale's 12 or 24 hour form ("14:02", "2:02 PM").
@@ -752,6 +731,8 @@ public struct DictationsViewState: Equatable, Sendable {
 /// The section's actions. Every closure runs on the main actor; row menu actions name their row.
 public struct DictationsActions: Sendable {
     public var select: @MainActor @Sendable (String?) -> Void
+    /// Opens a dictation's detail: the main window pushes it onto its navigation stack (add-library-views D3, D18).
+    public var open: @MainActor @Sendable (String) -> Void
     public var play: @MainActor @Sendable (String) -> Void
     public var pause: @MainActor @Sendable () -> Void
     /// Row id and engine id.
@@ -761,12 +742,12 @@ public struct DictationsActions: Sendable {
     public var delete: @MainActor @Sendable (String) -> Void
     public var toggleAIEdit: @MainActor @Sendable (String) -> Void
     public var restorePrevious: @MainActor @Sendable (String) -> Void
-    public var search: @MainActor @Sendable (String) -> Void
     public var openPrivacySettings: @MainActor @Sendable () -> Void
     public var openDiagnostics: @MainActor @Sendable () -> Void
 
     public init(
         select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
+        open: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         play: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         pause: @escaping @MainActor @Sendable () -> Void = {},
         retry: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -775,11 +756,11 @@ public struct DictationsActions: Sendable {
         delete: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         toggleAIEdit: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
-        search: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
         openDiagnostics: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.select = select
+        self.open = open
         self.play = play
         self.pause = pause
         self.retry = retry
@@ -788,18 +769,17 @@ public struct DictationsActions: Sendable {
         self.delete = delete
         self.toggleAIEdit = toggleAIEdit
         self.restorePrevious = restorePrevious
-        self.search = search
         self.openPrivacySettings = openPrivacySettings
         self.openDiagnostics = openDiagnostics
     }
 }
 
-/// The keyboard map (D10): ↑ and ↓ move, Return and ⌘C copy, Space plays or pauses, Delete asks first, ⌘F searches.
-/// These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
+/// The keyboard map (D10): ↑ and ↓ move, Return opens the detail (the main window's Open, add-library-views D18), ⌘C
+/// copies, Space plays or pauses, Delete asks first, ⌘F searches. These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
 /// (Return on the fineness line opens its popover); in the reading text, Space pages and ⌘C copies the text view's
 /// own selection, as `NSTextView` does.
 public enum DictationsKeyCommand: Equatable, Sendable {
-    case selectPrevious, selectNext, copy, playPause, confirmDelete, search
+    case selectPrevious, selectNext, open, copy, playPause, confirmDelete, search
 
     public enum Key: Equatable, Sendable {
         case up, down, returnKey, space, delete, commandC, commandF
@@ -816,7 +796,8 @@ public enum DictationsKeyCommand: Equatable, Sendable {
             switch key {
             case .up: return .selectPrevious
             case .down: return .selectNext
-            case .returnKey, .commandC: return .copy
+            case .returnKey: return .open
+            case .commandC: return .copy
             case .space: return .playPause
             case .delete: return .confirmDelete
             case .commandF: return .search

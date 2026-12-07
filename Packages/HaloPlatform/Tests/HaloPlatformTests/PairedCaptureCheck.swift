@@ -237,7 +237,7 @@ final class SettledLog {
     init(_ stream: AsyncStream<DictationSignal>) {
         task = Task { [weak self] in
             for await signal in stream {
-                if case .settled(let id, .inserted, let ms?, _) = signal { self?.endToInsert[id] = ms }
+                if case .settled(let id, .inserted, let ms?, _, _) = signal { self?.endToInsert[id] = ms }
             }
         }
     }

@@ -24,6 +24,15 @@ public struct DictationDetailView: NSViewRepresentable {
     public func updateNSView(_ view: DictationDetailScrollView, context: Context) {
         view.update(state: state, actions: actions)
     }
+
+    /// Takes all the space offered, so the scroll view fills a pushed destination as it fills a column; its
+    /// constraints would otherwise size it to the 680 pt measure plus insets.
+    public func sizeThatFits(
+        _ proposal: ProposedViewSize, nsView: DictationDetailScrollView, context: Context
+    ) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
+    }
 }
 
 /// The detail column with no dictation selected: an empty scroll view that fills the column and paints `ground` under

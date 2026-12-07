@@ -34,7 +34,9 @@ import Testing
         return (try await fixture.reopened(), ids)
     }
 
-    func makeRecovery(_ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory) -> DictationRecovery {
+    func makeRecovery(
+        _ store: LocalStore, speech: ScriptedSpeech, history: DictationHistory, cleanup: DictationRetryCleanup? = nil
+    ) -> DictationRecovery {
         let readiness = readiness
         let retry = DictationRetry(
             speech: speech.transcriber,
@@ -43,7 +45,8 @@ import Testing
                     engines: [.ultra: readiness.ready.withLock { $0 } ? .ready : .loading], appleLanguages: [])
             })
         return DictationRecovery(
-            store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock)
+            store: store, retry: retry, history: history, settings: temporaryHistorySettings(), clock: clock,
+            cleanup: cleanup)
     }
 
     /// The changes posted so far, read up to a sentinel posted now.
@@ -103,6 +106,23 @@ import Testing
         #expect(NSPasteboard.general.changeCount == pasteboard)
         recovery.markSeen()
         #expect(!recovery.hasUnseenRecovered)
+    }
+
+    /// A recovered dictation is cleaned as dictation cleans it (add-dictation-cleanup D11).
+    @Test func aRecoveredDictationIsCleaned() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        readiness.ready.withLock { $0 = true }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = makeRecovery(
+            store, speech: ScriptedSpeech([.success("um first words")]), history: history,
+            cleanup: rulesRetryCleanup())
+        await recovery.run()
+        let record = try #require(try await store.dictation(id: ids[0]))
+        #expect(record.rawText == "um first words")
+        #expect(record.cleanedText == "first words")
+        #expect(record.cleanupModel == "rules")
     }
 
     @Test func aFailureLeavesTheItemUntranscribed() async throws {

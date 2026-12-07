@@ -25,9 +25,9 @@ public struct DictationHistoryStart: Sendable, Equatable {
     }
 }
 
-/// A session's words as history keeps them (D1, D3). `transcript.text` is the trimmed text Halo inserts. The cleanup
-/// fields stay nil until cleanup (synthesis row 11) fills them; nil `cleanedText` means the cleaned text is the raw
-/// text.
+/// A session's words as history keeps them (D1, D3). `transcript.text` is the trimmed raw text; the cleanup fields
+/// come from `CleanedTranscript.historyFields` (add-dictation-cleanup D11), with `cleanedText` the trimmed text Halo
+/// inserts. A nil `cleanedText` means the cleaned text is the raw text.
 public struct DictationHistoryText: Sendable, Equatable {
     public var transcript: Transcript
     public var cleanedText: String?
