@@ -300,6 +300,16 @@ public typealias SourceLinkResolver = @MainActor (Link) -> Bool
         return (span, block.next < text.length ? Entry(start: block.next, state: block.endState) : nil)
     }
 
+    /// A block start at or before `offset` with the scanner state there, from the styled blocks;
+    /// nil before the first styling. Entries past a pending background region may be stale, so
+    /// at or after it the region's own start is used.
+    func scanStart(atOrBefore offset: Int) -> (start: Int, state: BlockScanner.State)? {
+        if let region = dirty, region.start <= offset { return (region.start, region.state) }
+        guard !entries.isEmpty else { return nil }
+        let entry = entries[Self.lastIndex(in: entries, atOrBefore: offset)]
+        return entry.start <= offset ? (entry.start, entry.state) : nil
+    }
+
     static func lastIndex(in entries: [Entry], atOrBefore offset: Int) -> Int {
         var low = 0
         var high = entries.count - 1

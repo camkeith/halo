@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloNotes
 import os
 
 /// An in-process text target for Halo's own dictation (design D8). HaloPlatform declares
@@ -56,6 +57,22 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
     /// Receives a click on a `.link` (the Reading view). A link never falls through to
     /// AppKit, which would open it with `NSWorkspace` (design D12).
     public var linkHandler: (@MainActor (Any) -> Void)?
+
+    /// Link, mention, tag and slash completion (design D11); nil turns it off.
+    public var completionSource: CompletionSource? {
+        didSet {
+            closeCompletion()
+            completion = completionSource.map(CompletionModel.init(source:))
+        }
+    }
+    public internal(set) var completion: CompletionModel?
+    let completionPanel = CompletionPanel()
+    /// Called after a "Create" row inserted its link: the App creates the note (design D9).
+    public var onCreateNote: (@MainActor (String) -> Void)?
+    /// Slash commands the App performs (Insert Template…).
+    public var onSlashCommand: (@MainActor (SlashCommand) -> Void)?
+    /// Follows a link in source mode on ⌘-click or ⌘⏎ (design D5).
+    public var followLink: (@MainActor (Link) -> Void)?
 
     private var contentStorage: NSTextContentStorage?
     private let layoutDelegate = NoteLayoutDelegate()
@@ -343,6 +360,8 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
         case #selector(makeTextLarger(_:)): return readingStyle?.canGrow ?? false
         case #selector(makeTextSmaller(_:)): return readingStyle?.canShrink ?? false
         case #selector(makeTextStandardSize(_:)): return !(readingStyle?.isDefault ?? true)
+        case #selector(formatLink(_:)): return isEditable && selectedRange().length > 0
+        case let action? where Self.formatActions.contains(action): return isEditable
         default: return super.validateUserInterfaceItem(item)
         }
     }
@@ -356,6 +375,91 @@ public final class HaloTextView: NSTextView, OwnTextTarget {
 
     public override func clicked(onLink link: Any, at charIndex: Int) {
         linkHandler?(link)
+    }
+
+    /// In source mode a plain click places the caret; ⌘-click follows a link and a click on a
+    /// task box toggles it (design D5, D11).
+    public override func mouseDown(with event: NSEvent) {
+        if let link = linkToFollow(for: event) {
+            followLink?(link)
+            return
+        }
+        if readingRenderer == nil, isEditable, event.clickCount == 1,
+            event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+            let marker = taskMarker(containing: characterIndex(at: event))
+        {
+            toggleTask(markerAt: marker)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// The character under a mouse event (not the insertion point beside it).
+    func characterIndex(at event: NSEvent) -> Int {
+        let point = convert(event.locationInWindow, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        guard index > 0, let layoutManager = textLayoutManager,
+            let fragment = layoutManager.textLayoutFragment(
+                for: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)),
+            let storage = textContentStorage
+        else { return index }
+        // An insertion point after the glyph the pointer is over belongs to the glyph before it.
+        let start = storage.offset(from: storage.documentRange.location, to: fragment.rangeInElement.location)
+        let caret = firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
+        let screen = window?.convertPoint(toScreen: event.locationInWindow) ?? .zero
+        return index > start && screen.x < caret.minX ? index - 1 : index
+    }
+
+    /// ⌘⏎ with the caret inside a link follows it.
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+            event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+            window?.firstResponder === self, readingRenderer == nil, let followLink,
+            let link = link(at: selectedRange().location, includingEnd: true)
+        {
+            followLink(link)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        updateLinkCursor(commandHeld: event.modifierFlags.contains(.command))
+    }
+
+    public override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        updateLinkCursor(commandHeld: event.modifierFlags.contains(.command))
+    }
+
+    // MARK: Completion keys (design D11)
+
+    public override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        updateCompletion(openNew: true)
+    }
+
+    public override func deleteBackward(_ sender: Any?) {
+        super.deleteBackward(sender)
+        updateCompletion(openNew: false)
+    }
+
+    public override func doCommand(by selector: Selector) {
+        if handleCompletionCommand(selector) { return }
+        super.doCommand(by: selector)
+    }
+
+    public override func setSelectedRanges(
+        _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool
+    ) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if !stillSelectingFlag, completion?.context != nil { updateCompletion(openNew: false) }
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        closeCompletion()
+        return super.resignFirstResponder()
     }
 
     // MARK: Editing hooks
