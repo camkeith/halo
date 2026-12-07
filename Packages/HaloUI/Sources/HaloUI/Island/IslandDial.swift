@@ -217,10 +217,12 @@ public enum NoticeKind: String, Sendable, Equatable, CaseIterable {
 
     public var showsGold: Bool { false }
 
-    /// The no-field notice's words and action (add-dictation-history D13), the bar's copy: Open when the dictation
-    /// was saved to Dictations, Paste when its words were only copied.
+    /// The no-field notice's words and action, from `NoticeCatalog` (D2 when the dictation was saved to
+    /// Dictations, D3 when its words were only copied; improve-notch-island D16).
     public static func noFieldNotice(saved: Bool) -> (title: String, action: String) {
-        (FloatingBarNotice.noTextField(saved: saved).message, saved ? "Open" : "Paste")
+        let notice = saved ? NoticeCatalog.d2() : NoticeCatalog.d3()
+        let words = [notice.title, notice.detail].compactMap { $0 }.joined(separator: " ")
+        return (words, notice.action?.verb ?? "Paste")
     }
 }
 

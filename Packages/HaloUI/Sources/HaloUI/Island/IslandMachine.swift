@@ -429,7 +429,7 @@ public enum IslandAnnouncer {
 
     /// "Recovered 1 dictation." or "Recovered 3 dictations." (add-dictation-history D4).
     public static func recovered(count: Int) -> IslandUtterance {
-        IslandUtterance(text: FloatingBarNotice.recovered(count: count).message)
+        IslandUtterance(text: NoticeCatalog.l1(count: count).title)
     }
 
     public static var listeningUnknown: IslandUtterance {

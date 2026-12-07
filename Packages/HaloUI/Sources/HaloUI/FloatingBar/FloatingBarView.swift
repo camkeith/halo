@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The floating dictation bar. It takes a value state and its actions (Open only acts on a notice that offers it).
+/// The floating dictation bar. It takes a value state and its actions (`open` runs the action of a notice that
+/// offers one).
 /// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
@@ -131,33 +132,49 @@ public struct FloatingBarView: View {
         return true
     }
 
-    private func noticeRow(_ notice: FloatingBarNotice) -> some View {
+    /// The notice card (improve-notch-island D16): the badged ink-3 still mark, the title and detail on up to two
+    /// lines each in a 224 pt column, never truncated, and the action as a 28 pt icon button whose verb is its
+    /// help tag, VoiceOver label and a caption line under the detail.
+    private func noticeRow(_ notice: HaloNotice) -> some View {
         HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
-            StatusGlyph(notice.status)
+            NoticeMarkView(role: notice.role, ring: HaloTokens.Color.barTint)
+                .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                Text(notice.message)
+                Text(notice.title)
                     .haloTextStyle(HaloTokens.Typography.label)
                     .foregroundStyle(HaloTokens.Color.ink.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail = notice.detail {
                     Text(detail)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let action = notice.action {
+                    Text(action.verb)
                         .haloTextStyle(HaloTokens.Typography.caption)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                         .lineLimit(1)
+                        .accessibilityHidden(true)
                 }
             }
-            Spacer(minLength: 0)
-            if let action = notice.actionTitle {
-                Button(action, action: open)
-                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .accessibilityHint("Opens Dictations")
+            .frame(width: FloatingBarFrame.noticeTextColumn, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            ZStack {
+                if let action = notice.action {
+                    iconButton(action.verb, systemName: action.symbol, action: open)
+                        .help(action.verb)
+                }
             }
+            .frame(width: 28, height: 28)
         }
-        // Clear of the bar's rounded ends, so the Open bezel never meets the edge.
-        .padding(.horizontal, HaloTokens.Spacing.md)
-        .accessibilityElement(children: notice.actionTitle == nil ? .combine : .contain)
-        .accessibilityLabel(notice.message)
+        // With the plate's 4 pt, 12 pt from the card's rounded ends.
+        .padding(.horizontal, HaloTokens.Spacing.sm)
+        .padding(.vertical, HaloTokens.Spacing.xs)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(model.accessibilityLabel)
     }
 
     private func iconButton(_ label: String, systemName: String, action: @escaping () -> Void) -> some View {

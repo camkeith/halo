@@ -92,9 +92,10 @@ enum IslandFixtures {
                         ? "Listening, no text field, saving to Dictations"
                         : "Listening, no text field, copying instead"))
             let notice = NoticeKind.noFieldNotice(saved: keep)
-            #expect(notice.title == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
-            #expect(notice.action == (keep ? "Open" : "Paste"))
-            #expect((notice.action == "Open") == keep)
+            #expect(
+                notice.title
+                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press \u{2318}V to paste."))
+            #expect(notice.action == (keep ? "Open in Dictations" : "Paste"))
         }
 
         // add-dictation-history D4: the recovered notice shows from rest only, once, and is announced.
