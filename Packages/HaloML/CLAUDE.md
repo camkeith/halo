@@ -50,7 +50,7 @@ The real-model suite `RealModelTests` is opt-in: `TEST_RUNNER_HALO_MODEL_TESTS=1
 
 - Lint guard 5 (`mlConfinement`, `Scripts/lint-guards.sh`, run by `make lint`): no other `Package.swift` names mlx-swift, ml-explore or FluidAudio; `project.yml` declares no remote package; no Swift file outside `Packages/HaloML` imports `MLX*` or FluidAudio.
 - Smoke check 7 (`metallib-confinement`): MLX's `default.metallib` exists in `HaloLLM.xpc` and nowhere else in the app.
-- Smoke check 12 (`fluidaudio-confinement`): no FluidAudio symbols in the app executable, its Debug dylib or `HaloLLM.xpc`.
+- Smoke check 12 (`ml-confinement`): no FluidAudio symbols in the app executable, its Debug dylib or `HaloLLM.xpc`, and no `MLXLMCommon`, `Tokenizers` or `Jinja` symbols in the app executable, its Debug dylib or `HaloSpeech.xpc`.
 - Smoke check 11: no frameworks embedded inside the services.
 - Pin dependencies by exact version or revision, and record license and source in the change's `design.md`.
 - Models are never bundled. They are installed by `Halo.app` through `HaloModels` into `ModelStoreLocation` install directories (`<root>/<org>/<name>@<revision>/`, pinned by revision and SHA-256 in `HaloCore`'s `ModelRegistry`); the engines load only from those directories and never download (lint guard 6, `hubConfinement`: no `HuggingFace` import outside `Packages/HaloModels`, no `HaloModels` import under `Services/`).
