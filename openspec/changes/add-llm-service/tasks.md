@@ -117,10 +117,10 @@ Conventions for every task:
 
 ## 13. Final checks
 
-- [ ] 13.1 `make lint` exits 0 (including guards 5 and 6 and the catalog lint).
-- [ ] 13.2 `make build` and `make build CONFIG=Release` exit 0.
-- [ ] 13.3 `make smoke` exits 0 with no `FAIL` line (checks 7 and 12 `ok`).
-- [ ] 13.4 `make test` passes by the conventions rule, without `TEST_RUNNER_HALO_LLM_MODEL_TESTS` or `TEST_RUNNER_HALO_GPU_TESTS`; the outcome pipeline prints `1` for `Skipped` for both `LLMRealModelTests` and `NoCopyBufferTests`; `grep -rnE 'HALO_LLM_MODEL_TESTS|HALO_GPU_TESTS' .github/workflows` prints nothing.
-- [ ] 13.5 `make docs-check` exits 0.
-- [ ] 13.6 `openspec validate add-llm-service --strict` prints `Change 'add-llm-service' is valid`.
-- [ ] 13.7 `git status --short` shows only intended paths; commit the remainder.
+- [x] 13.1 `make lint` exits 0 (including guards 5 and 6 and the catalog lint).
+- [x] 13.2 `make build` and `make build CONFIG=Release` exit 0.
+- [x] 13.3 `make smoke` exits 0 with no `FAIL` line (checks 7 and 12 `ok`).
+- [x] 13.4 `make test` passes by the conventions rule, without `TEST_RUNNER_HALO_LLM_MODEL_TESTS` or `TEST_RUNNER_HALO_GPU_TESTS`; the outcome pipeline prints `1` for `Skipped` for both `LLMRealModelTests` and `NoCopyBufferTests`; `grep -rnE 'HALO_LLM_MODEL_TESTS|HALO_GPU_TESTS' .github/workflows` prints nothing.
+- [x] 13.5 `make docs-check` exits 0.
+- [x] 13.6 `openspec validate add-llm-service --strict` prints `Change 'add-llm-service' is valid`.
+- [x] 13.7 `git status --short` shows only intended paths; commit the remainder.
