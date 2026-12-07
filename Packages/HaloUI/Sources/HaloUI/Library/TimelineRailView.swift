@@ -29,9 +29,15 @@ struct LibraryTimelineView: View {
             List(selection: $state.selection) {
                 ForEach(rail.entries) { entry in
                     row(entry, nowLinked: nowLinked)
-                        .onAppear { appeared(entry.id, proxy: proxy) }
+                        .onAppear { appeared(entry.id) }
                         .onDisappear { viewport.visible.remove(entry.id) }
                 }
+            }
+            .background(ScrollViewLocator { viewport.scrollView = $0 })
+            .onScrollGeometryChange(for: CGFloat.self) {
+                $0.contentOffset.y
+            } action: { _, _ in
+                viewport.updatePinnedDay(in: state.timelineRail)
             }
             .opacity(positioned ? 1 : 0)
             .libraryListChrome()
@@ -67,6 +73,8 @@ struct LibraryTimelineView: View {
             .onChange(of: state.selection) { old, new in arrowFromEmpty(old: old, new: new, proxy: proxy) }
             .onAppear { position(proxy, visit: !positioned) }
             .onDisappear { recordTop() }
+            // The rows may report disappearing before the list does, so the top is also recorded as an item opens.
+            .onChange(of: state.path.isEmpty) { _, empty in if !empty { recordTop() } }
             .onChange(of: RailFilter(state: state)) { old, new in
                 reposition(proxy, visit: old.destination != new.destination)
             }
@@ -147,6 +155,7 @@ struct LibraryTimelineView: View {
             let delays = visit && restore == nil ? drawInDelays(rail) : [:]
             drawIn = delays
             positioned = true
+            viewport.updatePinnedDay(in: rail)
             markSeen(rail)
             if restore == nil && rail.containsNow { nowFocused = true }
             if !delays.isEmpty {
@@ -174,24 +183,42 @@ struct LibraryTimelineView: View {
     }
 
     /// Prefetch (D3): an entry within 20 of the page's first appearing after the list is positioned adds the next
-    /// older page, and the entry that was at the top is scrolled back to the top without animation.
-    private func appeared(_ id: String, proxy: ScrollViewProxy) {
+    /// older page. The entry at the top of the readable area keeps its place: as the table takes the new rows (over
+    /// a few frames, its row heights settling) the offset follows that entry's row (K1). `scrollTo` cannot do this,
+    /// as it places a whole row at an edge, and the row at the top is usually partly scrolled away.
+    private func appeared(_ id: String) {
         viewport.visible.insert(id)
         let rail = state.timelineRail
         guard positioned, !viewport.paging, rail.hasOlder,
-            rail.entries.prefix(Self.prefetchDistance).contains(where: { $0.id == id }),
-            let top = viewport.topmost(in: rail)
+            rail.entries.prefix(Self.prefetchDistance).contains(where: { $0.id == id })
         else { return }
         viewport.paging = true
-        withTransaction(Self.still) {
-            state.loadOlderTimeline()
-            proxy.scrollTo(top, anchor: .top)
-        }
-        // The rows of the new page lay out in the next turn; anchor again once they have (K1).
+        let anchor = viewport.readingAnchor(in: rail)
+        withTransaction(Self.still) { state.loadOlderTimeline() }
         Task { @MainActor in
-            withTransaction(Self.still) { proxy.scrollTo(top, anchor: .top) }
-            await Task.yield()
+            if let anchor { await keep(anchor) }
             viewport.paging = false
+        }
+    }
+
+    /// Scrolls so the anchor's row stays `lead` points below the clip's top, until it has held for 60 ms.
+    private func keep(_ anchor: RailViewport.Anchor) async {
+        let clip = anchor.scrollView.contentView
+        var steady = 0
+        for _ in 0..<100 where steady < 15 {
+            try? await Task.sleep(for: .milliseconds(4))
+            let entries = state.timelineRail.entries
+            guard anchor.table.numberOfRows == entries.count,
+                let index = entries.firstIndex(where: { $0.id == anchor.id })
+            else { continue }
+            let target = anchor.table.rect(ofRow: index).minY - anchor.lead
+            guard abs(clip.bounds.minY - target) > 0.5 else {
+                steady += 1
+                continue
+            }
+            steady = 0
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: target))
+            anchor.scrollView.reflectScrolledClipView(clip)
         }
     }
 
@@ -199,6 +226,7 @@ struct LibraryTimelineView: View {
     /// log follows its tail (D2); the rows the user has now seen do not draw in on the next visit (D8).
     private func railChanged(_ proxy: ScrollViewProxy) {
         guard positioned else { return }
+        viewport.updatePinnedDay(in: state.timelineRail)
         markSeen(state.timelineRail)
         guard !viewport.paging, state.timelineRail.containsNow, viewport.visible.contains(RailEntry.nowID),
             let now = viewport.nowFrame, visibleArea.height > nowHeight
@@ -211,7 +239,7 @@ struct LibraryTimelineView: View {
 
     /// Opening an item records the entry at the top, so Back returns there (D2).
     private func recordTop() {
-        guard !state.path.isEmpty, let top = viewport.topmost(in: state.timelineRail) else { return }
+        guard !state.path.isEmpty, let top = viewport.readingAnchor(in: state.timelineRail)?.id else { return }
         state.timelineTopID = top
     }
 
@@ -302,18 +330,96 @@ private struct RailFilter: Equatable {
     }
 }
 
-/// What the Timeline knows about its scroll position, outside the window state. Only the pinned day reads the
-/// visible set in a body, so an entry scrolling in or out redraws the overlay, not the list.
+/// What the Timeline knows about its scroll position, outside the window state. A body reads only the pinned day, so
+/// scrolling redraws the overlay, and only when the day changes.
 @MainActor @Observable final class RailViewport {
-    var visible: Set<String> = []
+    /// The entries the list has laid out, which runs past both edges of the screen.
+    @ObservationIgnored var visible: Set<String> = []
+    /// The day pinned under the Lens bar (D7), set as the list scrolls; the only value a body reads.
+    var pinnedDay: PinnedDay?
+
+    struct PinnedDay: Equatable {
+        let header: String
+        let date: String
+    }
     /// The now line's frame in window coordinates, for follow now (D2).
     @ObservationIgnored var nowFrame: CGRect?
     /// A page is loading: entries appearing meanwhile do not load another.
     @ObservationIgnored var paging = false
+    /// The list's scroll view, for the entry the user is reading (Back, K1).
+    @ObservationIgnored weak var scrollView: NSScrollView?
 
-    /// The topmost visible entry of `rail`.
-    func topmost(in rail: TimelineRail) -> String? {
-        rail.entries.first { visible.contains($0.id) }?.id
+    /// The entry at the top of the readable area (under the top inset) and how far its row starts below the clip's
+    /// top. The list lays out rows past both edges, so the visible set cannot tell which entry that is.
+    struct Anchor {
+        let scrollView: NSScrollView
+        let table: NSTableView
+        let id: String
+        let lead: CGFloat
+    }
+
+    /// The anchor for `rail` as the list is now drawn, or nil before the scroll view is found.
+    func readingAnchor(in rail: TimelineRail) -> Anchor? {
+        guard let scrollView, let table = scrollView.documentView as? NSTableView,
+            table.numberOfRows == rail.entries.count
+        else { return nil }
+        let top = scrollView.contentView.bounds.minY
+        let row = table.row(at: CGPoint(x: table.bounds.midX, y: top + scrollView.contentInsets.top + 1))
+        guard rail.entries.indices.contains(row) else { return nil }
+        return Anchor(
+            scrollView: scrollView, table: table, id: rail.entries[row].id, lead: table.rect(ofRow: row).minY - top)
+    }
+
+    /// Pins the day of the entry at the top of the readable area once its own header has scrolled under the top
+    /// inset (D7). Called from the scroll action, never from a body, and writes only a change.
+    func updatePinnedDay(in rail: TimelineRail) {
+        let day = readingAnchor(in: rail).flatMap { rail.pinnedDay(visible: [$0.id]) }
+        let pinned = day.map { PinnedDay(header: $0.header, date: $0.date) }
+        if pinned != pinnedDay { pinnedDay = pinned }
+    }
+}
+
+/// Finds the list's `NSScrollView`: the one whose table fills the frame this view is given as the list's background.
+/// SwiftUI's `List` scrolls only to a row by id, so keeping the offset when rows are added above takes AppKit (K1).
+private struct ScrollViewLocator: NSViewRepresentable {
+    let found: @MainActor (NSScrollView) -> Void
+
+    func makeNSView(context: Context) -> LocatorView { LocatorView(found: found) }
+
+    func updateNSView(_ view: LocatorView, context: Context) {}
+
+    final class LocatorView: NSView {
+        let found: @MainActor (NSScrollView) -> Void
+
+        init(found: @escaping @MainActor (NSScrollView) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            // The list's table is in the window once this turn's layout has run.
+            DispatchQueue.main.async { [weak self] in self?.locate() }
+        }
+
+        private func locate() {
+            guard let content = window?.contentView else { return }
+            let frame = convert(bounds, to: nil)
+            var views = content.subviews
+            while let view = views.popLast() {
+                if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView,
+                    scrollView.convert(scrollView.bounds, to: nil).intersection(frame).height >= frame.height - 1
+                {
+                    found(scrollView)
+                    return
+                }
+                views += view.subviews
+            }
+        }
     }
 }
 
@@ -524,7 +630,7 @@ private struct PinnedDayOverlay: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        if positioned, let day = rail.pinnedDay(visible: viewport.visible) {
+        if positioned, let day = viewport.pinnedDay {
             DayHeaderLabel(header: day.header, date: day.date)
                 .padding(.horizontal, HaloTokens.Layout.contentInset)
                 .padding(.vertical, HaloTokens.Spacing.sm)
