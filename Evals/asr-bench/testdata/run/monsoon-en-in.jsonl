@@ -1,0 +1,2 @@
+{"id": "m1", "raw": "I will do the needful by tomorrow", "cleaned": "I will do the needful by tomorrow", "route": "none", "reason": "disabled", "trip": null, "cleanupMs": null, "seconds": 4.0, "asrMs": 50, "finalMs": 40, "mode": "batch"}
+{"id": "m2", "raw": "The prize is 10 lakh rupees.", "cleaned": "The prize is 10 lakh rupees.", "route": "model", "reason": null, "trip": null, "cleanupMs": 200, "seconds": 6.0, "asrMs": 70, "finalMs": 60, "mode": "batch"}

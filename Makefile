@@ -30,7 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check bench-data
+	g0 g0-check bench-data bench-golden bench-check bench-publish
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -158,6 +158,26 @@ bench-data:
 	@echo "network: downloads the benchmark sets from huggingface.co"
 	HF_HUB_DISABLE_TELEMETRY=1 BENCH_SETS="$(BENCH_SETS)" uv run --isolated --no-project --python 3.12 \
 		--with pyarrow==26.0.1 --with huggingface_hub==2.5.0 python -I Evals/asr-bench/prep.py
+
+# Regenerates the scorer's parity goldens with the real regex and kaldialign packages (add-asr-benchmarks D6).
+# Owner-run, uses the network for those two packages only, never in CI.
+bench-golden:
+	@command -v uv >/dev/null 2>&1 || { echo "uv not found; install it with brew install uv" >&2; exit 1; }
+	@echo "network: fetches regex 2026.11.30 and kaldialign 0.12.0 from pypi.org through uv"
+	uv run --isolated --no-project --python 3.12 --with regex==2026.11.30 --with kaldialign==0.12.0 \
+		python -I Evals/asr-bench/bench.py golden
+
+# The scorer's offline selftest: normalizer and aligner parity, scoring, comparison and publish refusals on committed
+# fixtures; standard library only, no network, models or datasets (D13). CI runs it.
+bench-check:
+	$(PYTHON) -I Evals/asr-bench/bench.py selftest
+
+# Writes docs/benchmarks/results.json from a complete default run: make bench-publish RUN=<run> [LATENCY=<file>]
+# [WER_ONLY=1] (D8).
+bench-publish:
+	@if [ -z "$(RUN)" ]; then echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [WER_ONLY=1]" >&2; exit 1; fi
+	$(PYTHON) -I Evals/asr-bench/bench.py publish build/bench/runs/$(RUN) $(if $(LATENCY),--latency $(LATENCY)) \
+		$(if $(WER_ONLY),--wer-only)
 
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:

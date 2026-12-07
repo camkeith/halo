@@ -1,0 +1,125 @@
+{
+  "chip": "Test Chip",
+  "model": "Test1,1",
+  "memoryBytes": 51539607552,
+  "macOS": "26.1",
+  "macOSBuild": "25B78",
+  "sets": {
+    "ami-cleaned": {
+      "limit": null,
+      "engine": "ultra",
+      "engineId": "parakeetUltra",
+      "model": {
+        "repo": "test/parakeet-ultra",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "fluidAudio": "0.18.5",
+      "cleanupModel": {
+        "repo": "test/s1-mini",
+        "revision": "1111111111111111111111111111111111111111"
+      },
+      "variant": "default",
+      "commit": "2222222222222222222222222222222222222222",
+      "start": "2026-12-07T10:00:00Z",
+      "end": "2026-12-07T11:00:00Z",
+      "loadStart": [
+        1.5,
+        2.5,
+        3.5
+      ],
+      "loadEnd": [
+        4.5,
+        5.5,
+        6.5
+      ],
+      "power": "AC Power"
+    },
+    "earnings22-chunked": {
+      "limit": null,
+      "engine": "ultra",
+      "engineId": "parakeetUltra",
+      "model": {
+        "repo": "test/parakeet-ultra",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "fluidAudio": "0.18.5",
+      "cleanupModel": {
+        "repo": "test/s1-mini",
+        "revision": "1111111111111111111111111111111111111111"
+      },
+      "variant": "default",
+      "commit": "2222222222222222222222222222222222222222",
+      "start": "2026-12-07T10:00:00Z",
+      "end": "2026-12-07T11:00:00Z",
+      "loadStart": [
+        1.5,
+        2.5,
+        3.5
+      ],
+      "loadEnd": [
+        4.5,
+        5.5,
+        6.5
+      ],
+      "power": "AC Power"
+    },
+    "monsoon-en-in": {
+      "limit": null,
+      "engine": "ultra",
+      "engineId": "parakeetUltra",
+      "model": {
+        "repo": "test/parakeet-ultra",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "fluidAudio": "0.18.5",
+      "cleanupModel": {
+        "repo": "test/s1-mini",
+        "revision": "1111111111111111111111111111111111111111"
+      },
+      "variant": "default",
+      "commit": "2222222222222222222222222222222222222222",
+      "start": "2026-12-07T10:00:00Z",
+      "end": "2026-12-07T11:00:00Z",
+      "loadStart": [
+        1.5,
+        2.5,
+        3.5
+      ],
+      "loadEnd": [
+        4.5,
+        5.5,
+        6.5
+      ],
+      "power": "AC Power"
+    },
+    "voxpopuli-cleaned": {
+      "limit": null,
+      "engine": "ultra",
+      "engineId": "parakeetUltra",
+      "model": {
+        "repo": "test/parakeet-ultra",
+        "revision": "0000000000000000000000000000000000000000"
+      },
+      "fluidAudio": "0.18.5",
+      "cleanupModel": {
+        "repo": "test/s1-mini",
+        "revision": "1111111111111111111111111111111111111111"
+      },
+      "variant": "default",
+      "commit": "2222222222222222222222222222222222222222",
+      "start": "2026-12-07T10:00:00Z",
+      "end": "2026-12-07T11:00:00Z",
+      "loadStart": [
+        1.5,
+        2.5,
+        3.5
+      ],
+      "loadEnd": [
+        4.5,
+        5.5,
+        6.5
+      ],
+      "power": "AC Power"
+    }
+  }
+}
