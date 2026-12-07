@@ -6,7 +6,7 @@ import Testing
 @testable import HaloLLMEngine
 
 /// Blocks callers of `wait()` until `open()`.
-private final class Gate: Sendable {
+final class Gate: Sendable {
     private let state = Mutex<(isOpen: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
 
     func wait() async {
@@ -125,6 +125,58 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
             if order.last != name { order.append(name) }
         }
         #expect(order == ["bg", "interactive", "bg"])
+    }
+
+    @Test func aBackgroundRequestWaitingForMemoryDoesNotBlockInteractiveWork() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(clock: clock)
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        // Room for a short interactive request beside the 1 GiB margin, not for a 50k-token notes prefill.
+        h.memory.free.withLock { $0 = (1 << 30) + 250_000_000 }
+        let manager = h.manager
+        let notes = Task {
+            try await manager.generate(
+                LLMRequest(role: .notes, messages: userMessage(String(repeating: "a", count: 50_000)), maxTokens: 4))
+        }
+        await eventually { clock.sleeperCount >= 1 }
+        let agent = try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        #expect(agent.text == "OK")
+
+        h.memory.free.withLock { $0 = 1 << 40 }
+        clock.advance(by: .seconds(1))
+        #expect(try await notes.value.finish == .stop)
+    }
+
+    @Test func aSelectionDuringASwitchWaitsForTheSwitch() async throws {
+        let h = try await Harness()
+        await h.gate.setGuard(held: true, sequence: 1)
+        let manager = h.manager
+        let first = Task { await manager.activate(ActivateRequest(spec: spec4B, loadNow: true)) }
+        try await Task.sleep(for: .milliseconds(50))
+        // Nothing is resident while the switch waits, but the service is not idle, so this is a switch too.
+        let second = Task { await manager.activate(ActivateRequest(spec: spec9B)) }
+        try await Task.sleep(for: .milliseconds(50))
+        await h.gate.setGuard(held: false, sequence: 2)
+        guard case .ready = await first.value, case .ready = await second.value else {
+            Issue.record("both switches should load")
+            return
+        }
+        #expect(await h.residency() == [spec9B.id: .main])
+        let result = try await manager.generate(LLMRequest(role: .rewrite, messages: userMessage("hi"), maxTokens: 4))
+        #expect(result.stats.modelID == spec9B.id)
+    }
+
+    @Test func aCheckThatEndsEarlyUnloadsItsModel() async throws {
+        let h = try await Harness()
+        h.log.stepSeconds.withLock { $0 = 0.005 }
+        let manager = h.manager
+        let check = Task { try await manager.speedCheck(spec9B) }
+        // The load makes three runners (warm-up and calibration); the speed check's warm-up is the fourth.
+        await eventually { h.log.runnerCount >= 5 }
+        check.cancel()
+        await #expect(throws: (any Error).self) { try await check.value }
+        #expect(await h.residency().isEmpty)
+        #expect(h.transaction.events.all.last == "end")
     }
 
     @Test func aFailedLoadRollsBackToThePreviousModel() async throws {
@@ -282,5 +334,18 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
             id: spec4B.id, repo: spec4B.repo, revision: "main", files: spec4B.files, license: spec4B.license,
             attribution: spec4B.attribution)
         #expect(await h.manager.activate(ActivateRequest(spec: spec, loadNow: true)) == .refused(.malformedSpec))
+        let file = spec4B.files[0]
+        for path in ["../model.safetensors", "/etc/model.safetensors", "a//b", "./model.safetensors"] {
+            let escaping = ModelSpec(
+                id: spec4B.id, repo: spec4B.repo, revision: spec4B.revision,
+                files: [ModelFile(path: path, size: file.size, sha256: file.sha256)], license: spec4B.license,
+                attribution: spec4B.attribution)
+            #expect(
+                await h.manager.activate(ActivateRequest(spec: escaping, loadNow: true)) == .refused(.malformedSpec))
+        }
+        let repo = ModelSpec(
+            id: spec4B.id, repo: "test/../..", revision: spec4B.revision, files: spec4B.files,
+            license: spec4B.license, attribution: spec4B.attribution)
+        #expect(await h.manager.activate(ActivateRequest(spec: repo, loadNow: true)) == .refused(.malformedSpec))
     }
 }

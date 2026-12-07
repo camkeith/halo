@@ -91,7 +91,7 @@ The loader SHALL validate every safetensors header before MLX reads the file, SH
 - **THEN** the load is refused with "needs an MLX conversion"
 
 ### Requirement: One model owner at a time
-Every path that touches a model (generation, switch, unload, the checks, the borrow return and critical pressure) SHALL run under one scheduler token; a path that changes the model SHALL first cancel or preempt the job holding the token and wait for its step boundary.
+Every path that touches a model (generation, switch, unload, the checks, the borrow return and critical pressure) SHALL run under one scheduler token (critical pressure waits for it 300 ms at most, see the shedding ladder); a path that changes the model SHALL first cancel or preempt the job holding the token and wait for its step boundary.
 
 #### Scenario: Unload during a gate wait
 - **WHEN** a background job is parked on a held dictation guard and `unload` and then `activate` arrive
@@ -134,7 +134,7 @@ A second model SHALL stay resident beside the main model only when both fit the 
 
 #### Scenario: Background checks never borrow
 - **WHEN** a downloaded model's quick check is due on a 16 GB Mac and it does not fit beside the resident main model
-- **THEN** the check waits until the main slot has been idle for 5 minutes or is empty, and the main model is not unloaded for it
+- **THEN** the check never borrows the main slot while it is in use: it waits until the main slot has been idle for 5 minutes or is empty, may then unload the idle main model, and that model loads again on the next request
 
 ### Requirement: Interactive work preempts background work
 One job SHALL run on the GPU path at a time. Prefill SHALL run in steps and decode one token per step. An interactive request SHALL preempt a running background job at its next step boundary; the background job SHALL keep its KV cache and resume after interactive work drains. Within a priority class, jobs SHALL run in arrival order.
@@ -151,7 +151,7 @@ Background prefill steps SHALL be `clamp(80 ms / EWMA of ms per token, 16, 512)`
 - **THEN** the next step's token count is half of what the EWMA rule alone would give, and never below 16
 
 ### Requirement: Dictation guard gates GPU work
-While the dictation guard is held, the service SHALL submit no new GPU work: prefill and decode stop at the next step boundary, loads wait between chunks, and the quick and speed checks pause without failing. The service SHALL release a held guard only on a release message, on the connection's invalidation, or after missing two heartbeats (45 s with no guard message), with a log notice.
+While the dictation guard is held, the service SHALL submit no new GPU work: prefill and decode stop at the next step boundary, a load's warm-up and calibration stop before their next step, loads wait between chunks, and the quick and speed checks pause without failing. The service SHALL release a held guard only on a release message, on the connection's invalidation, or after missing two heartbeats (45 s with no guard message), with a log notice.
 
 #### Scenario: Key-down during decode
 - **WHEN** keyDown arrives while a background `notes` job is decoding
@@ -180,7 +180,7 @@ The service SHALL set MLX's cache limit by memory size (256 MiB below 32 GiB, 51
 - **THEN** MLX's cache limit is 1 GiB and its wired limit is 0
 
 ### Requirement: Shedding ladder
-The service SHALL observe normal, warning and critical memory-pressure events. On a warning it SHALL clear MLX's cache and pause background jobs until pressure has been normal for 10 s. On a critical notice it SHALL cancel all work, unload, record the reason, end its transaction, let pending replies drain for 300 ms and exit; the next request SHALL relaunch it.
+The service SHALL observe normal, warning and critical memory-pressure events. On a warning it SHALL clear MLX's cache and pause background jobs until pressure has been normal for 10 s. On a critical notice it SHALL cancel all work, unload (or, when a load that cannot stop still holds the scheduler token after 300 ms, leave the unload to the exit), record the reason, end its transaction, let pending replies drain for 300 ms and exit; the next request SHALL relaunch it.
 
 #### Scenario: Critical pressure
 - **WHEN** the service receives a critical memory-pressure notice with a model resident

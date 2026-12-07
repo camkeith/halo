@@ -239,6 +239,40 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(coordinator.queuedSwitch == nil)
     }
 
+    @Test func aQueuedSwitchRetriesOnceTheServiceWouldAdmitIt() async {
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        defaults.set(Self.model4B, forKey: LanguageModelCoordinator.mainModelKey)
+        // The service counts the resident model the switch unloads: 4.5 GB free after it, 6 GB needed, and the
+        // 1 GiB margin on a 16 GB Mac, so it admits once 2.57 GB more is free here.
+        service.state.withLock { $0.outcome = .queued(neededBytes: 6_000_000_000, freeBytes: 4_500_000_000) }
+        let free = Mutex<Int64>(1_500_000_000)
+        var probes = probes()
+        probes.freeBytes = { free.withLock { $0 } }
+        let clock = clock
+        let coordinator = LanguageModelCoordinator(
+            client: service, installs: installs, probes: probes, defaults: defaults,
+            sleep: { try await clock.sleep(for: $0) })
+        let activations = { self.service.calls.filter { $0 == .activate(Self.model9B) }.count }
+        _ = await coordinator.useAsMainModel(Self.model9B)
+        #expect(activations() == 1)
+
+        free.withLock { $0 = 4_000_000_000 }
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: LanguageModelCoordinator.queuedSwitchPoll)
+        await settle()
+        #expect(activations() == 1)
+
+        // Raw free memory (4.6 GB) is still below the 6 GB the model needs, but the service would admit it.
+        service.state.withLock { $0.outcome = .ready(loadMilliseconds: 900, beside: false) }
+        free.withLock { $0 = 4_600_000_000 }
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: LanguageModelCoordinator.queuedSwitchPoll)
+        #expect(await eventually { coordinator.selectedModelID == Self.model9B })
+        #expect(activations() == 2)
+        #expect(coordinator.queuedSwitch == nil)
+    }
+
     @Test func pressureDelaysADueCheckUntilTenSecondsOfNormal() async {
         let coordinator = makeCoordinator()
         coordinator.start()

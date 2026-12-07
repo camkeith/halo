@@ -333,7 +333,8 @@ public actor ModelManager {
         try await admit(
             peak: kv * Int64(context)
                 + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
-            interactive: interactive)
+            interactive: interactive, id: request.id)
+        guard isResident(target.epoch) else { throw CancellationError() }
 
         let parameters = GenerationParameters(
             maxTokens: request.maxTokens, stopTokens: target.model.stopTokens, role: request.role,
@@ -377,7 +378,7 @@ public actor ModelManager {
         if borrowing { try await returnMainHoldingToken() }
         if let main { return (main, false) }
         guard let selection else { throw LLMServiceError.loadFailed("no main model") }
-        try await admit(peak: predictedBytes(selection, context: 0), interactive: true)
+        try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil)
         await env.gate.waitUntilOpen()
         let loaded = try await load(selection, slot: .main, initiator: .owner)
         main = loaded
@@ -398,7 +399,8 @@ public actor ModelManager {
     }
 
     /// Waits until free plus inactive memory covers `peak` plus the margin; interactive work gives up after 30 s.
-    private func admit(peak: Int64, interactive: Bool) async throws {
+    /// Background work (`id` set) waits without the token, so interactive and control work run meanwhile.
+    private func admit(peak: Int64, interactive: Bool, id: UUID?) async throws {
         let deadline = env.now() + Self.interactiveMemoryWait
         while true {
             let free = env.memory.freeBytes()
@@ -406,7 +408,11 @@ public actor ModelManager {
             if interactive, env.now() >= deadline {
                 throw LLMServiceError.notEnoughMemory(neededBytes: peak, freeBytes: free)
             }
-            try await env.sleep(Self.memoryPoll)
+            if !interactive, let id {
+                try await waitWithoutToken(Self.memoryPoll, id: id)
+            } else {
+                try await env.sleep(Self.memoryPoll)
+            }
             try Task.checkCancellation()
         }
     }
@@ -428,7 +434,9 @@ public actor ModelManager {
         switch request.slot {
         case .main:
             if main?.spec == spec { return .ready(loadMilliseconds: 0, beside: false) }
-            if main == nil, !request.loadNow {
+            // Only an idle service records a selection outside the token: a switch or lazy load in flight has
+            // main == nil too, and would leave a different model resident than the one selected.
+            if main == nil, !request.loadNow, holder == nil, waiters.isEmpty {
                 selection = spec
                 HaloLog.llm.notice("llm selected model=\(spec.id, privacy: .public)")
                 return .selected
@@ -541,10 +549,13 @@ public actor ModelManager {
         }
     }
 
-    /// Time left before a borrow ends; nil when nothing borrows.
+    /// Time left before a borrow ends; nil when nothing borrows. When none is left, the timer returns the main slot
+    /// itself, so it is forgotten here and the return does not cancel its own reload.
     private func borrowReturnWait() -> Duration? {
         guard borrowing else { return nil }
-        return Self.borrowReturn - (env.now() - lastSecondRequest)
+        let wait = Self.borrowReturn - (env.now() - lastSecondRequest)
+        if wait <= .zero { borrowTimer = nil }
+        return wait
     }
 
     /// Unloads the borrowing second model and loads the selected main model again. Holds the token.
@@ -559,7 +570,7 @@ public actor ModelManager {
         borrowTimer = nil
         env.mlx.clearCache()
         updateTransaction()
-        if let selection {
+        if let selection, main == nil {
             await env.gate.waitUntilOpen()
             main = try await load(selection, slot: .main, initiator: .background)
             lastMainActivity = env.now()
@@ -611,9 +622,13 @@ public actor ModelManager {
         do {
             defer { signposter.endInterval("warmUp", warmInterval) }
             let filler = model.fillerTokens(count: Calibration.prefillTokens + 1)
+            guard !filler.isEmpty else { throw LLMServiceError.loadFailed(spec.id) }
+            let gate = env.gate
+            await gate.waitUntilOpen()
             _ = try model.makeRunner(temperature: 0).decode(after: filler[0])
-            _ = try calibration.seed(
-                for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now)
+            _ = try await calibration.seed(
+                for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
+                pause: { await gate.waitUntilOpen() })
         } catch let error as LLMServiceError {
             throw error
         } catch {
@@ -628,13 +643,22 @@ public actor ModelManager {
         return Loaded(model: model, epoch: epochs, loadMilliseconds: elapsed.milliseconds, loadBytesPerSecond: rate)
     }
 
-    /// A 40-character lowercase hex revision and a SHA-256 for every file (D6 step 1).
+    /// A 40-character lowercase hex revision, a SHA-256 for every file (D6 step 1), and a repository and file paths
+    /// that stay inside the install directory: relative, with no empty, `.` or `..` component.
     static func isWellFormed(_ spec: ModelSpec) -> Bool {
         let hex = Set("0123456789abcdef")
         guard spec.revision.count == 40, spec.revision.allSatisfy(hex.contains), !spec.files.isEmpty else {
             return false
         }
-        return spec.files.allSatisfy { $0.sha256.count == 64 && $0.sha256.allSatisfy(hex.contains) }
+        let contained = { (path: String) in
+            path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+                !$0.isEmpty && $0 != "." && $0 != ".."
+            }
+        }
+        guard contained(spec.repo) else { return false }
+        return spec.files.allSatisfy {
+            contained($0.path) && $0.sha256.count == 64 && $0.sha256.allSatisfy(hex.contains)
+        }
     }
 
     // MARK: Background checks
@@ -658,11 +682,11 @@ public actor ModelManager {
         var timer = PausedTimer(gate: env.gate, now: env.now)
         await timer.start()
         let target = try await checkTarget(spec, id: id)
+        defer { endCheck() }
         jobs[id]?.epoch = target.epoch
         stages["B0"] = await timer.lap()
         if let failure = QuickCheck.stageB(tokenizer: target.model.tokenizer, stopTokens: target.model.stopTokens) {
             stages["B"] = await timer.lap()
-            endCheck()
             HaloLog.llm.notice("llm quickCheck model=\(spec.id, privacy: .public) passed=false stage=B")
             return QuickCheckResult(passed: false, failure: failure, stages: stages)
         }
@@ -675,7 +699,6 @@ public actor ModelManager {
         if output.finish == .cancelled { throw CancellationError() }
         let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
         stages["C"] = await timer.lap()
-        endCheck()
         let failure = QuickCheck.stageC(text: text, finish: output.finish, generatedTokens: output.tokens.count)
         HaloLog.llm.notice(
             "llm quickCheck model=\(spec.id, privacy: .public) passed=\(failure == nil, privacy: .public)")
@@ -697,6 +720,7 @@ public actor ModelManager {
         try await acquire(id, .background)
         defer { release(id) }
         let target = try await checkTarget(spec, id: id)
+        defer { endCheck() }
         jobs[id]?.epoch = target.epoch
         let generator = generator(jobID: id, background: true)
         let prompt = target.model.fillerTokens(count: SpeedCheck.promptTokens)
@@ -712,7 +736,6 @@ public actor ModelManager {
             return SpeedCheck.Run(output)
         }
         let peak = env.mlx.peakBytes()
-        endCheck()
         HaloLog.llm.notice(
             "llm speedCheck model=\(spec.id, privacy: .public) runs=\(summary.runs) prefillTokPerSec=\(summary.prefillTokensPerSecond, privacy: .public) decodeTokPerSec=\(summary.decodeTokensPerSecond, privacy: .public) peakBytes=\(peak)"
         )
@@ -785,8 +808,8 @@ public actor ModelManager {
     // MARK: Memory pressure
 
     /// The shedding ladder (D10). A warning clears MLX's cache and pauses background work until 10 s of normal
-    /// pressure. A critical notice cancels all work, unloads, records `lastExit`, ends the transaction, drains for
-    /// 300 ms and exits; the next request relaunches the service.
+    /// pressure. A critical notice cancels all work, unloads (when the token frees within 300 ms), records
+    /// `lastExit`, ends the transaction, drains for 300 ms and exits; the next request relaunches the service.
     public func handlePressure(_ level: LLMPressure) async {
         HaloLog.llm.notice("llm pressure level=\(level.rawValue, privacy: .public)")
         switch level {
@@ -804,9 +827,20 @@ public actor ModelManager {
             }
         case .critical:
             cancelJobs { _ in true }
+            // Cancelled jobs end at their next step boundary. A load reading weights or parked on the guard cannot
+            // stop, so the token is awaited for one drain at most; without it, the exit itself frees the memory.
             let id = UUID()
-            try? await acquire(id, .control)
-            unloadAllHoldingToken()
+            let token = Task { try await acquire(id, .control) }
+            let timeout = Task { [sleep = env.sleep] in
+                try? await sleep(Self.criticalDrain)
+                token.cancel()
+            }
+            if (try? await token.value) != nil {
+                unloadAllHoldingToken()
+            } else {
+                HaloLog.llm.notice("llm critical token busy")
+            }
+            timeout.cancel()
             env.defaults.defaults.set(LLMLastExit.memoryPressure.rawValue, forKey: Self.lastExitKey)
             if transactionOpen {
                 transactionOpen = false

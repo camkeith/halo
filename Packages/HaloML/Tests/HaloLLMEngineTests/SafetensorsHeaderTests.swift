@@ -90,6 +90,15 @@ import Testing
         expectIntegrity(try write(["a": ["dtype": "U8", "shape": [1.5], "data_offsets": [0, 1]]], dataBytes: 2))
     }
 
+    @Test func rejectsOffsetsAndDimensionsThatWouldOverflow() throws {
+        // An end offset of Int64.max passes the shape check and once overflowed the span check.
+        expectIntegrity(
+            try write(["a": ["dtype": "U8", "shape": [Int64.max], "data_offsets": [0, Int64.max]]], dataBytes: 0))
+        // A zero-element tensor with a dimension MLX cannot hold as an Int32.
+        expectIntegrity(
+            try write(["a": ["dtype": "U8", "shape": [0, 5_000_000_000], "data_offsets": [0, 0]]], dataBytes: 0))
+    }
+
     @Test func rejectsTruncatedOrMalformedFiles() throws {
         let short = directory.appending(path: "short.safetensors")
         try Data([1, 2, 3]).write(to: short)

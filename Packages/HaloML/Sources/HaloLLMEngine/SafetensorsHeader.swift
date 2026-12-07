@@ -75,9 +75,10 @@ public struct SafetensorsHeader: Sendable, Equatable {
                 metadata = map
                 continue
             }
+            // MLX holds each dimension as an Int32, so a larger one fails here rather than trapping in MLX.
             guard let entry = value as? [String: Any],
                 let dtype = (entry["dtype"] as? String).flatMap(DType.init(rawValue:)),
-                let shape = integers(entry["shape"]), shape.allSatisfy({ $0 >= 0 }),
+                let shape = integers(entry["shape"]), shape.allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }),
                 let offsets = integers(entry["data_offsets"]), offsets.count == 2,
                 offsets[0] >= 0, offsets[0] <= offsets[1]
             else { throw failure }
@@ -89,7 +90,9 @@ public struct SafetensorsHeader: Sendable, Equatable {
             }
             let begin = Int64(offsets[0])
             let count = Int64(offsets[1]) - begin
-            guard count == expected, dataStart + Int64(offsets[1]) <= fileSize else { throw failure }
+            guard count == expected, dataStart <= fileSize, Int64(offsets[1]) <= fileSize - dataStart else {
+                throw failure
+            }
             tensors[name] = Tensor(dtype: dtype, shape: shape, fileOffset: dataStart + begin, byteCount: count)
         }
         let spans = tensors.values.filter { $0.byteCount > 0 }.sorted { $0.fileOffset < $1.fileOffset }

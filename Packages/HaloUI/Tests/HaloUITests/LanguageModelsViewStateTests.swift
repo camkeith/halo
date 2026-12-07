@@ -108,6 +108,15 @@ import Testing
         #expect(runs.macAddition == "A language model can run now.")
     }
 
+    @Test func eightGigabytesWithTheOfferOffAndNoModelSaysNothing() {
+        let state = S.make(
+            I(
+                offerEnabled: false, memory: .live(freeBytes: 3_000_000_000, neededBytes: 4_800_000_000),
+                models: three(), pickID: small))
+        #expect(state.macAddition == nil)
+        #expect(!state.showsSection)
+    }
+
     @Test func noModelYetOnSixteenGigabytes() {
         let state = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: three(), pickID: small))
         #expect(state.showsSection)

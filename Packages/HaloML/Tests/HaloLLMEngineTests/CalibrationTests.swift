@@ -33,11 +33,11 @@ final class TimedRunner: StepRunner {
     let defaults = UserDefaults(suiteName: "CalibrationTests-\(UUID())")!
     let prompt = (0..<600).map { 97 + $0 % 26 }
 
-    @Test func theWarmUpIsDiscarded() throws {
+    @Test func theWarmUpIsDiscarded() async throws {
         let made = Mutex(0)
         let clock = clock
         let calibration = Calibration(defaults: ServiceDefaults(defaults))
-        let seed = try calibration.seed(
+        let seed = try await calibration.seed(
             for: spec4B,
             makeRunner: {
                 let first = made.withLock {
@@ -54,14 +54,14 @@ final class TimedRunner: StepRunner {
         #expect(abs(seed.decodeMsPerToken - 10) < 0.001)
     }
 
-    @Test func theStoredSeedIsReusedOnTheNextLoad() throws {
+    @Test func theStoredSeedIsReusedOnTheNextLoad() async throws {
         let clock = clock
-        _ = try Calibration(defaults: ServiceDefaults(defaults)).seed(
+        _ = try await Calibration(defaults: ServiceDefaults(defaults)).seed(
             for: spec4B, makeRunner: { TimedRunner(clock: clock, msPerToken: 2, msPerDecode: 20) }, prompt: prompt,
             now: clock.now)
         let made = Mutex(0)
         let again = Calibration(defaults: ServiceDefaults(defaults))
-        let seed = try again.seed(
+        let seed = try await again.seed(
             for: spec4B,
             makeRunner: {
                 made.withLock { $0 += 1 }
@@ -72,9 +72,26 @@ final class TimedRunner: StepRunner {
         #expect(again.seed(for: spec9B) == nil)
     }
 
-    @Test func aNewEngineMeasuresAgain() throws {
+    @Test func everyStepWaitsForTheGuardAndHeldTimeIsNotMeasured() async throws {
         let clock = clock
-        _ = try Calibration(defaults: ServiceDefaults(defaults)).seed(
+        let pauses = Mutex(0)
+        let seed = try await Calibration(defaults: ServiceDefaults(defaults)).seed(
+            for: spec4B, makeRunner: { TimedRunner(clock: clock, msPerToken: 2, msPerDecode: 20) }, prompt: prompt,
+            now: clock.now,
+            pause: {
+                // A guard held for 1 s before every step.
+                pauses.withLock { $0 += 1 }
+                clock.advance(by: .seconds(1))
+            })
+        // Warm-up prefill and decode, the measured prefill, and each measured decode step.
+        #expect(pauses.withLock { $0 } == 3 + Calibration.decodeTokens)
+        #expect(abs(seed.prefillMsPerToken - 2) < 0.001)
+        #expect(abs(seed.decodeMsPerToken - 20) < 0.001)
+    }
+
+    @Test func aNewEngineMeasuresAgain() async throws {
+        let clock = clock
+        _ = try await Calibration(defaults: ServiceDefaults(defaults)).seed(
             for: spec4B, makeRunner: { TimedRunner(clock: clock, msPerToken: 2, msPerDecode: 20) }, prompt: prompt,
             now: clock.now)
         var engine = EngineVersion.current

@@ -1,7 +1,7 @@
 # Tasks: add-llm-service
 
 Conventions for every task:
-- Run every command from the worktree root: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-llm-service`. The branch is `feature/add-llm-service`. Never switch branches, push, rebase or stash, never use `git add -A` or `git add .`; commits stage explicit paths, use Conventional Commits (lowercase, imperative, under 72 characters) and end with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never touch `.claude/settings.local.json`. Commit each finished group.
+- Run every command from the worktree root: `cd` into this change's worktree (`halo-worktrees/add-llm-service`). The branch is `feature/add-llm-service`. Never switch branches, push, rebase or stash, never use `git add -A` or `git add .`; commits stage explicit paths, use Conventional Commits (lowercase, imperative, under 72 characters) and end with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never touch `.claude/settings.local.json`. Commit each finished group.
 - Build, smoke and the full suite only through `make` (`make build`, `make smoke`, `make test`, `make lint`, `make docs-check`, `make test-core`, `make resolve`, `make generate`, `make snapshots`, `make build CONFIG=Release`). `swift test` and `swift build` only for `Packages/HaloCore`, `Packages/HaloModels` and `Packages/HaloUI`, never for `Packages/HaloML` (it contains MLX). Run Python as `/usr/bin/python3 -I`.
 - A `swift test` verify counts only if its output has a line matching `Suite "?<Suite>"? passed` and no failure line: `mkdir -p build && swift test --package-path <pkg> --filter <Suite> 2>&1 | tee build/<Suite>.log; grep -E 'Suite "?<Suite>"? passed' build/<Suite>.log && ! grep -E '(Test|Suite) .* failed' build/<Suite>.log`.
 - A `make test` verify counts only if `xcrun xcresulttool get test-results summary --path build/Test.xcresult` shows `"result" : "Passed"` and `"failedTests" : 0`, and every suite the task names appears in `xcrun xcresulttool get test-results tests --path build/Test.xcresult | grep -c <Suite>` (greater than 0).
@@ -124,3 +124,15 @@ Conventions for every task:
 - [x] 13.5 `make docs-check` exits 0.
 - [x] 13.6 `openspec validate add-llm-service --strict` prints `Change 'add-llm-service' is valid`.
 - [x] 13.7 `git status --short` shows only intended paths; commit the remainder.
+
+## 14. Review fixes
+
+- [x] 14.1 Background admission waits without the scheduler token; verify: `ModelManagerTests.aBackgroundRequestWaitingForMemoryDoesNotBlockInteractiveWork`.
+- [x] 14.2 The quick and speed checks unload their check model on every exit; verify: `ModelManagerTests.aCheckThatEndsEarlyUnloadsItsModel`.
+- [x] 14.3 The load's warm-up and every calibration step wait for the dictation guard, and calibration leaves held time out; verify: `CalibrationTests.everyStepWaitsForTheGuardAndHeldTimeIsNotMeasured`.
+- [x] 14.4 Critical pressure waits for the token 300 ms at most, then exits; verify: `MemoryPressureTests.criticalExitsWhenTheTokenStaysBusy`.
+- [x] 14.5 The app retries a queued switch on the service's own admission condition; verify: `LanguageModelCoordinatorTests.aQueuedSwitchRetriesOnceTheServiceWouldAdmitIt`.
+- [x] 14.6 Only an idle service records `selected` outside the token; verify: `ModelManagerTests.aSelectionDuringASwitchWaitsForTheSwitch`.
+- [x] 14.7 The safetensors header rejects an end offset that would overflow and a dimension above `Int32.max`, and a spec's repository and file paths must stay inside the install directory; verify: `SafetensorsHeaderTests.rejectsOffsetsAndDimensionsThatWouldOverflow`, `ModelManagerTests.aMalformedSpecIsRefused`.
+- [x] 14.8 Below 16 GiB the live memory sentence shows only when a language model is offered or listed; verify: `LanguageModelsViewStateTests.eightGigabytesWithTheOfferOffAndNoModelSaysNothing`.
+- [x] 14.9 Spec scenario "Background checks never borrow", the shedding ladder and the guard requirement match the code; README.md and CLAUDE.md describe launch stamp checks and `HaloLLM.xpc`'s verification rule; verify: `openspec validate add-llm-service --strict` and `make docs-check`.

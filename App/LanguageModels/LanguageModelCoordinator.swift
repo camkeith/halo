@@ -403,15 +403,20 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         return .refused(error)
     }
 
-    /// Retries the queued switch once free plus inactive memory covers it, read locally with no XPC call.
+    /// Retries the queued switch once the service's own admission would pass, read locally with no XPC call: the
+    /// free bytes it reported (which count the main model the switch unloads) plus what has freed here since,
+    /// against the needed bytes plus the margin.
     private func watchQueuedSwitch() {
         queuedSwitchTask?.cancel()
         let sleep = sleep
+        let freeAtQueue = probes.freeBytes()
+        let memoryBytes = probes.memoryBytes ?? 0
         queuedSwitchTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await sleep(Self.queuedSwitchPoll) } catch { return }
                 guard let self, let queued = queuedSwitch else { return }
-                if probes.freeBytes() >= queued.neededBytes {
+                let free = queued.freeBytes + probes.freeBytes() - freeAtQueue
+                if Admission.admits(freeBytes: free, peakBytes: queued.neededBytes, memoryBytes: memoryBytes) {
                     queuedSwitchTask = nil
                     await useAsMainModel(queued.modelID)
                     return
@@ -607,13 +612,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         return ChipProfile.named(family) ?? .m1
     }
 
-    private static let chipName: String = {
-        var size = 0
-        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
-        var chars = [CChar](repeating: 0, count: max(size, 1))
-        sysctlbyname("machdep.cpu.brand_string", &chars, &size, nil, 0)
-        return String(decoding: chars.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }()
+    private static let chipName = MacFacts.chipName()
 
     private static func load<Value: Decodable>(_ key: String, _ defaults: UserDefaults) -> Value? {
         guard let data = defaults.data(forKey: key) else { return nil }

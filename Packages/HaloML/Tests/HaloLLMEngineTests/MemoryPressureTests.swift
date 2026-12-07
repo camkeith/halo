@@ -70,6 +70,28 @@ import Testing
         #expect(await relaunched.status().lastExit == .memoryPressure)
     }
 
+    @Test func criticalExitsWhenTheTokenStaysBusy() async throws {
+        // A holder that cannot stop at a step boundary, as a load reading weights or parked on the guard.
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let latch = Gate()
+        let started = Recorder<Bool>()
+        let manager = h.manager
+        let busy = Task {
+            try await manager.submit(.interactive) {
+                started.append(true)
+                await latch.wait()
+            }
+        }
+        await eventually { !started.all.isEmpty }
+        await h.manager.handlePressure(.critical)
+        #expect(h.exits.all == [0])
+        #expect(h.transaction.events.all.last == "end")
+        #expect(h.defaults.string(forKey: ModelManager.lastExitKey) == LLMLastExit.memoryPressure.rawValue)
+        latch.open()
+        try await busy.value
+    }
+
     @Test func theProductionMaskIncludesNormal() {
         #expect(MemoryPressureMonitor.productionMask.contains(.normal))
         #expect(MemoryPressureMonitor.productionMask.contains(.warning))

@@ -35,25 +35,35 @@ public struct Calibration: Sendable {
     }
 
     /// The stored seed, or a new measurement stored for the next load. `makeRunner` gives a fresh cache each time;
-    /// `prompt` must hold at least 512 tokens.
+    /// `prompt` must hold at least 512 tokens. `pause` runs before every step and returns once the dictation guard
+    /// is open (D9); time spent in it is not measured.
     public func seed(
         for spec: ModelSpec, makeRunner: () -> any StepRunner, prompt: [Int],
-        now: @Sendable () -> ContinuousClock.Instant = { .now }, isolation: isolated (any Actor)? = #isolation
-    ) throws -> Seed {
+        now: @Sendable () -> ContinuousClock.Instant = { .now }, pause: () async -> Void = {},
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Seed {
         if let stored = seed(for: spec) { return stored }
         // Warm-up: compiles kernels and touches the weights; its timing is discarded.
         let warmUp = makeRunner()
+        await pause()
         try warmUp.prefill(prompt.prefix(Self.warmUpTokens))
+        await pause()
         _ = try warmUp.decode(after: prompt[Self.warmUpTokens])
 
         let runner = makeRunner()
+        await pause()
         let prefillStart = now()
         try runner.prefill(prompt.prefix(Self.prefillTokens))
         let prefill = (now() - prefillStart).seconds * 1_000 / Double(Self.prefillTokens)
         var token = prompt[Self.prefillTokens - 1]
-        let decodeStart = now()
-        for _ in 0..<Self.decodeTokens { token = try runner.decode(after: token) }
-        let decode = (now() - decodeStart).seconds * 1_000 / Double(Self.decodeTokens)
+        var decodeTime: Duration = .zero
+        for _ in 0..<Self.decodeTokens {
+            await pause()
+            let stepStart = now()
+            token = try runner.decode(after: token)
+            decodeTime += now() - stepStart
+        }
+        let decode = decodeTime.seconds * 1_000 / Double(Self.decodeTokens)
 
         let seed = Seed(prefillMsPerToken: prefill, decodeMsPerToken: decode)
         defaults.set(try? JSONEncoder().encode(seed), forKey: key(spec))

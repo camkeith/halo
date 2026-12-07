@@ -332,7 +332,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         let showsSection = !rows.isEmpty || pickRow != nil
         let downloads = pickRow != nil || rows.contains { $0.actions.contains(where: Self.downloadActions.contains) }
         return LanguageModelsViewState(
-            macAddition: macAddition(input.memory),
+            macAddition: macAddition(input.memory, offered: input.offerEnabled || !listed.isEmpty),
             showsSection: showsSection,
             rows: rows,
             pickRow: pickRow,
@@ -346,11 +346,14 @@ public struct LanguageModelsViewState: Sendable, Equatable {
 
     // MARK: This Mac
 
-    private static func macAddition(_ memory: LanguageModelsInput.Memory) -> String? {
+    /// The live sentence below 16 GiB asks the owner to close apps, so it shows only when a language model is
+    /// offered or on this Mac.
+    private static func macAddition(_ memory: LanguageModelsInput.Memory, offered: Bool) -> String? {
         switch memory {
         case .budget(let bytes):
             return "Halo can use \(gigabytes(bytes)) for language models."
         case .live(let free, let needed):
+            guard offered else { return nil }
             let missing = needed - free
             guard missing > 0 else { return "A language model can run now." }
             let tenths = (missing + 99_999_999) / 100_000_000
@@ -580,7 +583,8 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             lead: lead,
             useAsMainID: useAsMainID,
             rows: listed.map { bestRow($0, input: input) },
-            moreLine: ranking.moreCount > 0 ? "\(ranking.moreCount) more fit this Mac" : nil,
+            moreLine: ranking.moreCount > 1
+                ? "\(ranking.moreCount) more fit this Mac" : ranking.moreCount == 1 ? "1 more fits this Mac" : nil,
             labLine: ranking.stale ? "Lab results from \(date)." : "Tested in Halo's lab · lab run \(date)"
         )
     }
