@@ -20,6 +20,12 @@ The Halo Markdown profile in pure Swift: parsing notes into plain `Sendable` val
 | `LineTable` | `Sources/HaloNotes/LineTable.swift` | swift-markdown (line, UTF-8 column) to UTF-16 offsets; `\n`, `\r\n` and `\r` line endings |
 | `FrontMatterReader`, `FrontMatterEditor`, `Property`, `PropertyValue`, `PropertyType` | `Sources/HaloNotes/Properties.swift` | the YAML subset (plain and quoted scalars, block and flow lists, `[[links]]`); anything else is an unsupported entry kept verbatim; edits rewrite only the key's lines and create front matter when absent |
 | `NoteFixture` | `Sources/HaloNotes/NoteFixture.swift` | `large(words:seed:)`, the deterministic note for the performance gates |
+| `TextChange` | `Sources/HaloNotes/TextChange.swift` | the result of every Halo edit: the new text and each replacement's original and updated UTF-16 range; nothing outside them changes |
+| `LinkRewriter` | `Sources/HaloNotes/LinkRewriter.swift` | `renaming(from:to:in:)`: wikilinks, embeds and link-valued properties to the old title key, anchors and display text kept, YAML quotes escaped |
+| `TagEditor` | `Sources/HaloNotes/TagEditor.swift` | `adding(path:in:)`, `removing(path:includingDescendants:in:)` (drops a body tag's `#`), `renaming(from:to:in:)`, `isValidPath(_:)`; paths compare level by level through `TitleKey` |
+| `TemplateExpander`, `MomentFormat` | `Sources/HaloNotes/Templates.swift` | `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}`, `{{time:FORMAT}}` with Moment tokens; `Expansion.run(start:end:)` maps a template taint run onto the expansion |
+| `HTMLToMarkdown` | `Sources/HaloNotes/HTMLToMarkdown.swift` | `convert(_:)` with its own tolerant tokenizer; never renders HTML or loads a resource; nesting capped at 128 |
+| `BlockIDs`, `TodayAppend`, `MentionLinker` | `Sources/HaloNotes/SmallEdits.swift` | `ensure(in:blockRange:existing:)` (six base-36 characters, ` ^id`), `line(text:time:)` and `appending(_:to:)` for Today, `link(occurrence:in:title:)` |
 
 ## Rules
 
