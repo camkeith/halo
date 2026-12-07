@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// Where a dictation is in its life. `recording` while the journal is open, `untranscribed` when audio is kept
 /// without text (a failed transcription or a crash), `done` once it has text.
@@ -92,9 +93,13 @@ public struct DictationRecord: Equatable, Sendable {
     public var hasAudio: Bool
     /// True when recovery found a corrupt frame before the last one and kept the file as it was.
     public var audioUnreadable: Bool
+    /// The text saved by Correct… or by a replacement's Undo; it wins over the cleaned and raw text.
+    public var correctedText: String?
+    /// What personalization changed, in ordinal order, undone ones included.
+    public var replacements: [StoredReplacement]
 
-    /// The text the user sees: the cleaned text unless the AI edit was undone.
-    public var shownText: String { aiEditUndone ? rawText : cleanedText }
+    /// The text the user sees: the corrected text, else the cleaned text unless the AI edit was undone.
+    public var shownText: String { correctedText ?? (aiEditUndone ? rawText : cleanedText) }
 
     public init(
         id: String, createdAt: Date, expiresAt: Date, bundleID: String?, rawText: String, cleanedText: String,
@@ -102,7 +107,7 @@ public struct DictationRecord: Equatable, Sendable {
         audioMilliseconds: Int?, decodeMilliseconds: Int?, outcome: DictationOutcomeCode?, cleanupModel: String?,
         cleanupMilliseconds: Int?, aiEditUndone: Bool, recovered: Bool, previousText: String?,
         previousEngine: String?, previousDecodeMilliseconds: Int?, recordingID: String?, audioExpiresAt: Date?,
-        hasAudio: Bool, audioUnreadable: Bool
+        hasAudio: Bool, audioUnreadable: Bool, correctedText: String? = nil, replacements: [StoredReplacement] = []
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -129,6 +134,36 @@ public struct DictationRecord: Equatable, Sendable {
         self.audioExpiresAt = audioExpiresAt
         self.hasAudio = hasAudio
         self.audioUnreadable = audioUnreadable
+        self.correctedText = correctedText
+        self.replacements = replacements
+    }
+}
+
+/// One change personalization made to a dictation's text (add-personalization D10). `occurrence` counts from 0:
+/// which occurrence of `replacement` in the shown text this change is. `ordinal` is the change's position in the
+/// list the dictation was stored with; writers set it by position.
+public struct StoredReplacement: Equatable, Sendable {
+    public internal(set) var ordinal: Int
+    public var original: String
+    public var replacement: String
+    public var occurrence: Int
+    public var kind: Replacement.Kind
+    public var source: Replacement.Source
+    public var note: Replacement.Note?
+    public var undone: Bool
+
+    public init(
+        original: String, replacement: String, occurrence: Int, kind: Replacement.Kind,
+        source: Replacement.Source, note: Replacement.Note? = nil, undone: Bool = false
+    ) {
+        self.ordinal = 0
+        self.original = original
+        self.replacement = replacement
+        self.occurrence = occurrence
+        self.kind = kind
+        self.source = source
+        self.note = note
+        self.undone = undone
     }
 }
 
@@ -143,10 +178,13 @@ public struct DictationTextFields: Equatable, Sendable {
     public var language: String?
     public var audioMilliseconds: Int?
     public var decodeMilliseconds: Int?
+    /// The replacement log stored with this text, replacing any earlier one.
+    public var replacements: [StoredReplacement]
 
     public init(
         rawText: String, cleanedText: String? = nil, cleanupModel: String? = nil, cleanupMilliseconds: Int? = nil,
-        engine: String?, language: String?, audioMilliseconds: Int?, decodeMilliseconds: Int?
+        engine: String?, language: String?, audioMilliseconds: Int?, decodeMilliseconds: Int?,
+        replacements: [StoredReplacement] = []
     ) {
         self.rawText = rawText
         self.cleanedText = cleanedText
@@ -156,6 +194,7 @@ public struct DictationTextFields: Equatable, Sendable {
         self.language = language
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
+        self.replacements = replacements
     }
 }
 

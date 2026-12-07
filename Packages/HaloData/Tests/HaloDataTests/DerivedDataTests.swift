@@ -69,6 +69,51 @@ import Testing
             #expect(!contains(Data(older.utf8), in: try await decryptedPages(store)))
         }
     }
+
+    /// A dictation's derived rows (its recording, its replacement log and its full-text entry) go with its delete and
+    /// with the retention sweep. The personalization tables hold library data, not a dictation's copy, and stay.
+    @Test func dictationDerivedRowsGoWithTheDictation() async throws {
+        try await withStore { store in
+            let derived = ["recording", "dictation_replacement"]
+            let library = [
+                "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
+            ]
+            _ = try await store.addWord(term: "Siobhan", aliases: ["Shivon"])
+            let kept = try await counts(store, library)
+            let token = uniqueToken("haloreplaced")
+            let deleted = try await replacedDictation(store, token: token, at: Date())
+            let created = try at("2026-01-01T00:00:00Z")
+            let expired = try await replacedDictation(store, token: token, at: created)
+            #expect(try await counts(store, derived) == [2, 2])
+            #expect(try await store.searchDictations(query: token).count == 2)
+
+            try await store.deleteDictation(id: deleted)
+            try await store.runRetention(at: created.addingTimeInterval(31 * 86_400))
+            #expect(try await store.dictation(id: expired) == nil)
+            #expect(try await counts(store, derived) == [0, 0])
+            #expect(try await store.searchDictations(query: token).isEmpty)
+            #expect(try await counts(store, library) == kept)
+        }
+    }
+}
+
+/// A finished dictation with audio and one replacement whose original words are `token`.
+private func replacedDictation(_ store: LocalStore, token: String, at date: Date) async throws -> String {
+    let id = UUID()
+    try await beginJournal(store, id: id, at: date)
+    try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+    var fields = textFields("Siobhan \(token)")
+    fields.replacements = [
+        StoredReplacement(original: "Shivon", replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+    ]
+    try await store.finishDictationJournal(id: id, text: fields)
+    return LocalStore.key(id)
+}
+
+private func counts(_ store: LocalStore, _ tables: [String]) async throws -> [Int] {
+    try await store.withDatabase { db in
+        try tables.map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+    }
 }
 
 private final class RecordingHandler: DerivedDataHandler, @unchecked Sendable {

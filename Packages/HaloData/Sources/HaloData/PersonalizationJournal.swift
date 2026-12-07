@@ -1,0 +1,235 @@
+import Foundation
+import GRDB
+
+/// The personalization rows the change journal can restore. The raw value is the `change_field.object_kind` and
+/// the table name.
+enum PersonalizationKind: String, CaseIterable, Sendable {
+    case dictionaryEntry = "dictionary_entry"
+    case dictionaryAlias = "dictionary_alias"
+    case snippet
+    case learnCandidate = "learn_candidate"
+    case vocabularyTombstone = "vocabulary_tombstone"
+
+    var table: String { rawValue }
+}
+
+/// Journaled personalization writes (add-personalization D2, D16): each changed row is one `change_field` row
+/// whose `before_value` and `after_value` hold the whole row as JSON. Undo restores the rows exactly.
+struct PersonalizationJournal {
+    struct Change: Equatable {
+        var kind: PersonalizationKind
+        var id: String
+        var before: String?
+        var after: String?
+    }
+
+    private(set) var changes: [Change] = []
+
+    /// Records the row's value before and after `body` changes it. A row that ends as it began is not recorded.
+    mutating func track(
+        _ db: Database, _ kind: PersonalizationKind, id: String, _ body: () throws -> Void
+    ) throws {
+        let before = try Self.snapshot(db, kind, id: id)
+        try body()
+        let after = try Self.snapshot(db, kind, id: id)
+        if before != after {
+            changes.append(Change(kind: kind, id: id, before: before, after: after))
+        }
+    }
+
+    /// Records and deletes one row. A missing row records nothing.
+    mutating func delete(_ db: Database, _ kind: PersonalizationKind, id: String) throws {
+        try track(db, kind, id: id) {
+            try db.execute(sql: "DELETE FROM \(kind.table) WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// Writes one change set with a field row per recorded change. No change throws `invalidJournal`.
+    func commit(
+        _ db: Database, messageKey: String, author: ChangeAuthor, turnID: String?, createdAt: String
+    ) throws -> String {
+        guard !changes.isEmpty, ChangeMessage.personalizationKeys.contains(messageKey) else {
+            throw StoreError.invalidJournal
+        }
+        let setID = UUID().uuidString.lowercased()
+        let seq = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(seq), 0) + 1 FROM change_set") ?? 1
+        let pin: String? = author == .agent ? try ChangeJournal.pinUntil(createdAt) : nil
+        try db.execute(
+            sql: """
+                INSERT INTO change_set (
+                  id, seq, created_at, author, turn_id, message_key, message_refs, undo_state, pin_until
+                ) VALUES (?, ?, ?, ?, ?, ?, '[]', 'available', ?)
+                """,
+            arguments: [setID, seq, createdAt, author.rawValue, turnID, messageKey, pin]
+        )
+        for change in changes {
+            try db.execute(
+                sql: """
+                    INSERT INTO change_field (
+                      id, change_set_id, object_kind, object_id, field_name, before_value, after_value
+                    ) VALUES (?, ?, ?, ?, 'row', ?, ?)
+                    """,
+                arguments: [
+                    UUID().uuidString.lowercased(), setID, change.kind.rawValue, change.id, change.before,
+                    change.after,
+                ]
+            )
+        }
+        return setID
+    }
+
+    /// True when the set's fields are personalization rows. A set that mixes them with notes is invalid.
+    static func isPersonalization(_ db: Database, changeSetID: String) throws -> Bool {
+        let kinds = try String.fetchSet(
+            db, sql: "SELECT DISTINCT object_kind FROM change_field WHERE change_set_id = ?",
+            arguments: [changeSetID])
+        let known = Set(PersonalizationKind.allCases.map(\.rawValue))
+        let personal = kinds.filter { known.contains($0) }
+        if personal.isEmpty { return false }
+        guard personal.count == kinds.count else { throw StoreError.invalidJournal }
+        return true
+    }
+
+    /// Reverts every field of the set: deletes what was added, writes back before values, inserts what was
+    /// removed. Parents are inserted before their aliases. The caller marks the set undone.
+    static func revert(_ db: Database, changeSetID: String) throws {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT object_kind, object_id, before_value, after_value FROM change_field
+                WHERE change_set_id = ? ORDER BY rowid
+                """,
+            arguments: [changeSetID]
+        )
+        let changes = try rows.map { row -> Change in
+            let raw: String = row["object_kind"]
+            guard let kind = PersonalizationKind(rawValue: raw) else { throw StoreError.invalidJournal }
+            return Change(kind: kind, id: row["object_id"], before: row["before_value"], after: row["after_value"])
+        }
+        let added = changes.filter { $0.before == nil && $0.after != nil }
+        let edited = changes.filter { $0.before != nil && $0.after != nil }
+        let removed = changes.filter { $0.before != nil && $0.after == nil }
+        // Aliases go before their entries; the cascade would take them anyway.
+        for change in added.sorted(by: { rank($0.kind) > rank($1.kind) }) {
+            try db.execute(sql: "DELETE FROM \(change.kind.table) WHERE id = ?", arguments: [change.id])
+        }
+        for change in edited.reversed() {
+            guard let before = change.before else { continue }
+            let values = try decode(before)
+            try requireFreeKey(db, change.kind, values: values, id: change.id)
+            let columns = values.keys.sorted().filter { $0 != "id" }
+            let assignments = columns.map { "\(quote($0)) = ?" }.joined(separator: ", ")
+            var arguments = StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
+            arguments += [change.id]
+            try db.execute(
+                sql: "UPDATE \(change.kind.table) SET \(assignments) WHERE id = ?", arguments: arguments)
+        }
+        for change in removed.sorted(by: { rank($0.kind) < rank($1.kind) }) {
+            guard let before = change.before else { continue }
+            let values = try decode(before)
+            try requireFreeKey(db, change.kind, values: values, id: change.id)
+            let columns = values.keys.sorted()
+            let names = columns.map(quote).joined(separator: ", ")
+            let marks = Array(repeating: "?", count: columns.count).joined(separator: ", ")
+            try db.execute(
+                sql: "INSERT INTO \(change.kind.table) (\(names)) VALUES (\(marks))",
+                arguments: StatementArguments(columns.map { values[$0]?.databaseValue ?? .null })
+            )
+        }
+    }
+
+    /// The whole row as sorted-key JSON, or nil when there is no row.
+    static func snapshot(_ db: Database, _ kind: PersonalizationKind, id: String) throws -> String? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM \(kind.table) WHERE id = ?", arguments: [id])
+        else { return nil }
+        var values: [String: StoredValue] = [:]
+        for (column, value) in row {
+            values[column] = try StoredValue(value)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let text = String(data: try encoder.encode(values), encoding: .utf8) else {
+            throw StoreError.invalidJournal
+        }
+        return text
+    }
+
+    static func decode(_ json: String) throws -> [String: StoredValue] {
+        do {
+            return try JSONDecoder().decode([String: StoredValue].self, from: Data(json.utf8))
+        } catch {
+            throw StoreError.invalidJournal
+        }
+    }
+
+    /// A restored entry or snippet whose key another row now holds would break the unique index. That row's
+    /// term (or trigger) is named, so the caller can say which entry is in the way.
+    private static func requireFreeKey(
+        _ db: Database, _ kind: PersonalizationKind, values: [String: StoredValue], id: String
+    ) throws {
+        let column: String
+        switch kind {
+        case .dictionaryEntry: column = "term"
+        case .snippet: column = "trigger_phrase"
+        default: return
+        }
+        guard case .text(let folded) = values["folded"] else { return }
+        if let existing = try String.fetchOne(
+            db, sql: "SELECT \(column) FROM \(kind.table) WHERE folded = ? AND id != ?", arguments: [folded, id])
+        {
+            throw StoreError.duplicate(existingTerm: existing)
+        }
+    }
+
+    private static func rank(_ kind: PersonalizationKind) -> Int {
+        kind == .dictionaryEntry ? 0 : 1
+    }
+
+    private static func quote(_ column: String) -> String {
+        "\"" + column.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+}
+
+/// One stored column value. Personalization tables hold only text, integers and nulls.
+enum StoredValue: Codable, Equatable, Sendable {
+    case text(String)
+    case integer(Int64)
+    case null
+
+    init(_ value: DatabaseValue) throws {
+        switch value.storage {
+        case .null: self = .null
+        case .int64(let number): self = .integer(number)
+        case .string(let text): self = .text(text)
+        case .double, .blob: throw StoreError.invalidJournal
+        }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let number = try? container.decode(Int64.self) {
+            self = .integer(number)
+        } else {
+            self = .text(try container.decode(String.self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .text(let text): try container.encode(text)
+        case .integer(let number): try container.encode(number)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    var databaseValue: DatabaseValue {
+        switch self {
+        case .text(let text): text.databaseValue
+        case .integer(let number): number.databaseValue
+        case .null: .null
+        }
+    }
+}

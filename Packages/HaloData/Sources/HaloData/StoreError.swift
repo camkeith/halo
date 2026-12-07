@@ -1,5 +1,6 @@
 /// Failures of the local store. The case name is the only text that may be logged.
-public enum StoreError: Error, Equatable, Sendable {
+/// `description` is the case name alone, so `String(describing:)` never carries a duplicate's term.
+public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case fileSystem
     case cipherMismatch
     case wrongKey
@@ -12,6 +13,10 @@ public enum StoreError: Error, Equatable, Sendable {
     case invalidPath
     case notOpen
     case invalidJournal
+    /// A dictionary entry or snippet with the same key exists. The term is for the UI only, never a log.
+    case duplicate(existingTerm: String)
+    /// A term, alias or trigger with no letter or digit, or over its length limit.
+    case invalidText
 
     var reason: String {
         switch self {
@@ -27,6 +32,10 @@ public enum StoreError: Error, Equatable, Sendable {
         case .invalidPath: "invalidPath"
         case .notOpen: "notOpen"
         case .invalidJournal: "invalidJournal"
+        case .duplicate: "duplicate"
+        case .invalidText: "invalidText"
         }
     }
+
+    public var description: String { reason }
 }
