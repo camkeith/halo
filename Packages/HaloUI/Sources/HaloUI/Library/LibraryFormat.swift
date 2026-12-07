@@ -1,0 +1,126 @@
+import Foundation
+
+/// The library's date and time text (design.md D5). Times and numeric dates follow the calendar's locale and hour
+/// cycle; words (weekdays, months in sentences) are English like the rest of Halo's copy, in the order the locale
+/// puts them ("Friday, December 4" in en_US, "Friday 4 December" in en_GB). The calendar carries the time zone and
+/// locale, so tests pin both.
+public enum LibraryFormat {
+    /// The start time in the user's hour cycle with a two-digit hour, so a column of times lines up: "03:42 PM" in
+    /// en_US, "15:42" in en_GB.
+    public static func time(_ date: Date, calendar: Calendar) -> String {
+        var style = Date.FormatStyle().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits)
+        style.locale = calendar.locale ?? .current
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        // ICU puts a narrow no-break space before the day period; labels and Martian Mono read a plain space.
+        return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    /// A fixed-width localized numeric date: "12/04/2026" in en_US, "04/12/2026" in en_GB.
+    public static func numericDate(_ date: Date, calendar: Calendar) -> String {
+        var style = Date.FormatStyle().year(.defaultDigits).month(.twoDigits).day(.twoDigits)
+        style.locale = calendar.locale ?? .current
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
+    }
+
+    /// A day header's date, short and worded: "Fri, Dec 4" in en_US, "Fri 4 Dec" in en_GB, with the year when it is
+    /// not `now`'s year ("Fri, Dec 4, 2025").
+    public static func headerDate(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        return words(day, sameYear ? "EEEdMMM" : "EEEdMMMy", calendar: calendar)
+    }
+
+    /// A row's day in a list ordered by something other than time: "Dec 3" in en_US, "3 Dec" in en_GB, with the year
+    /// when it is not `now`'s year ("Nov 27, 2025").
+    public static func rowDate(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        return words(day, sameYear ? "dMMM" : "dMMMy", calendar: calendar)
+    }
+
+    /// English words in the field order the calendar's locale gives `template` (a `DateFormatter` template such as
+    /// "EEEEdMMMM").
+    static func words(_ date: Date, _ template: String, calendar: Calendar) -> String {
+        english(date, pattern(template, calendar: calendar), calendar: calendar)
+    }
+
+    private static func pattern(_ template: String, calendar: Calendar) -> String {
+        DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: calendar.locale ?? .current) ?? template
+    }
+
+    /// True when the locale writes the month before the day ("December 4").
+    private static func monthFirst(_ calendar: Calendar) -> Bool {
+        let format = pattern("dMMMM", calendar: calendar)
+        guard let month = format.firstIndex(of: "M"), let day = format.firstIndex(of: "d") else { return false }
+        return month < day
+    }
+
+    /// `pattern` as an exact `DateFormatter` pattern, in English, in the calendar's time zone.
+    static func english(_ date: Date, _ pattern: String, calendar: Calendar) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
+
+    /// A Timeline day header: "Today", "Yesterday", otherwise the weekday ("Friday").
+    public static func dayHeader(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.startOfDay(for: day)
+        if start == today { return "Today" }
+        if start == calendar.date(byAdding: .day, value: -1, to: today) { return "Yesterday" }
+        return english(start, "EEEE", calendar: calendar)
+    }
+
+    /// The day as a sentence names it: "Friday, December 4" (en_US) or "Friday 4 December" (en_GB), with the year
+    /// when it is not `now`'s year.
+    public static func dayPhrase(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        return words(day, sameYear ? "EEEEdMMMM" : "EEEEdMMMMyyyy", calendar: calendar)
+    }
+
+    /// The day as a VoiceOver label names it: "Friday, December 4" (en_US) or "Friday 4 December" (en_GB).
+    public static func dayLabel(_ day: Date, calendar: Calendar) -> String {
+        words(day, "EEEEdMMMM", calendar: calendar)
+    }
+
+    /// A range as a sentence names it, after "Nothing" or "No matches ... ", in the locale's order: "on Friday,
+    /// December 4", "from December 1 to 7", "from November 30 to December 6" or "from December 30, 2026 to
+    /// January 2, 2027" in en_US; "from 1 to 7 December" and "from 30 November to 6 December" in en_GB.
+    public static func rangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
+        let first = calendar.startOfDay(for: range.start)
+        let last = calendar.startOfDay(for: max(range.start, range.end.addingTimeInterval(-1)))
+        if first == last { return "on " + dayPhrase(first, calendar: calendar, now: now) }
+        let firstYear = calendar.component(.year, from: first)
+        let lastYear = calendar.component(.year, from: last)
+        let nowYear = calendar.component(.year, from: now)
+        if firstYear != lastYear {
+            return "from \(words(first, "dMMMMyyyy", calendar: calendar)) to "
+                + words(last, "dMMMMyyyy", calendar: calendar)
+        }
+        let year = lastYear == nowYear ? "" : "yyyy"
+        if calendar.component(.month, from: first) == calendar.component(.month, from: last) {
+            if monthFirst(calendar) {
+                let day = english(last, "d", calendar: calendar)
+                let end = year.isEmpty ? day : day + ", " + english(last, "yyyy", calendar: calendar)
+                return "from \(words(first, "dMMMM", calendar: calendar)) to " + end
+            }
+            return "from \(english(first, "d", calendar: calendar)) to "
+                + words(last, "dMMMM" + year, calendar: calendar)
+        }
+        return "from \(words(first, "dMMMM", calendar: calendar)) to "
+            + words(last, "dMMMM" + year, calendar: calendar)
+    }
+
+    /// A range relative to now when it is one of the range menu's presets ("today", "this week", "this month"),
+    /// otherwise `rangePhrase`.
+    public static func relativeRangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
+        for option in [LensRangeOption.today, .thisWeek, .thisMonth] {
+            if option.interval(now: now, calendar: calendar) == range { return option.title.lowercased() }
+        }
+        return rangePhrase(range, calendar: calendar, now: now)
+    }
+}

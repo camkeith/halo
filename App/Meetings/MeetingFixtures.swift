@@ -17,8 +17,14 @@
             case consent, notRequested, waiting, granted, skipped, calendar, models
         }
 
+        /// The main window on Meetings with the page pushed, as the library opens a meeting (D16).
         static func window(_ page: Page, dialog: MeetingViewDialog? = nil) -> NSWindow {
-            MeetingWindowController.makeWindow(state: MeetingViewState.make(input(page)), dialog: dialog)
+            var state = LibraryFixtures.shipped(.section(.meetings))
+            state.path = [.item(.meeting, input(page).id)]
+            return LibraryFixtures.window(
+                state,
+                ownerView: LibraryOwnerViews.fixed(
+                    DictationsFixtures.state(.list), meeting: MeetingViewState.make(input(page)), dialog: dialog))
         }
 
         static func window(_ step: Step) -> NSWindow {

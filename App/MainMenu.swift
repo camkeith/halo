@@ -1,8 +1,11 @@
 import AppKit
+import HaloUI
 
-/// The main menu (design.md D4). Every command is nil-targeted, so it travels the responder chain.
+/// The main menu (design.md D4). Every command is nil-targeted, so it travels the responder chain. The library's
+/// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
+/// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make() -> NSMenu {
+    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
         let windowMenu = menu(
             "Window",
             [
@@ -23,7 +26,9 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        for submenu in [appMenu(), editMenu(), viewMenu(), windowMenu, helpMenu] {
+        // The File menu holds only note commands, so it exists only when Notes ship.
+        let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
+        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -59,22 +64,68 @@ enum MainMenu {
                 item("Copy", #selector(NSText.copy(_:)), "c"),
                 item("Paste", #selector(NSText.paste(_:)), "v"),
                 item("Select All", #selector(NSText.selectAll(_:)), "a"),
+                .separator(),
+                chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary),
             ])
     }
 
-    private static func viewMenu() -> NSMenu {
+    private static func fileMenu() -> NSMenu {
         menu(
-            "View",
+            "File",
             [
-                item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
-                item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+                chordItem("Open Quickly…", #selector(AppDelegate.openQuickly(_:)), LibraryShortcuts.openQuickly),
+                item("New Folder…", #selector(AppDelegate.newLibraryFolder(_:))),
+                .separator(),
+                chordItem(
+                    "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
             ])
+    }
+
+    /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and
+    /// the palette, then the window items.
+    private static func viewMenu(registry: LibrarySectionRegistry) -> NSMenu {
+        var items: [NSMenuItem] = []
+        for section in registry.visibleSections(in: .primary) {
+            guard let digit = registry.primaryShortcutDigit(for: section) else { continue }
+            let item = chordItem(
+                section.title, #selector(AppDelegate.showLibrarySection(_:)), LibraryShortcuts.section(digit: digit))
+            item.representedObject = section.rawValue
+            items.append(item)
+        }
+        items.append(.separator())
+        let offered = Set(registry.visibleSections.flatMap(LibraryViewMode.modes(for:)))
+        for mode in LibraryViewMode.allCases where offered.contains(mode) {
+            let item = chordItem(
+                "as \(mode.title)", #selector(AppDelegate.showLibraryMode(_:)), LibraryShortcuts.viewMode(mode))
+            item.representedObject = mode.rawValue
+            items.append(item)
+        }
+        items += [
+            chordItem("Back", #selector(AppDelegate.libraryBack(_:)), LibraryShortcuts.back),
+            .separator(),
+            chordItem(
+                "Command Palette…", #selector(AppDelegate.showCommandPalette(_:)), LibraryShortcuts.commandPalette),
+            .separator(),
+            item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ]
+        return menu("View", items)
     }
 
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
         let menu = NSMenu(title: title)
         items.forEach(menu.addItem)
         return menu
+    }
+
+    /// A nil-targeted item with a chord from the library's shortcut table.
+    private static func chordItem(_ title: String, _ action: Selector, _ chord: KeyChord) -> NSMenuItem {
+        var modifiers: NSEvent.ModifierFlags = []
+        if chord.modifiers.contains(.control) { modifiers.insert(.control) }
+        if chord.modifiers.contains(.option) { modifiers.insert(.option) }
+        if chord.modifiers.contains(.shift) { modifiers.insert(.shift) }
+        if chord.modifiers.contains(.command) { modifiers.insert(.command) }
+        return item(title, action, chord.key, modifiers)
     }
 
     /// A nil-targeted item, so AppKit sends the action to the first responder that handles it.

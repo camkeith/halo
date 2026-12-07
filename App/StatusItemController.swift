@@ -8,9 +8,10 @@ import HaloUI
 /// Halo's place, because onboarding replaces the main window (D12); after it, "Halo Needs Attention" leads while a
 /// check needs the user and stands in for Diagnostics…, which it opens, so Open Halo stays
 /// (add-permissions-onboarding D11). The dictation items follow the lead: Start or Stop, Pause or Resume, the last
-/// outcome's notice, Paste and Copy Last Transcript with their recorded chords, and the engine line. While a meeting is
-/// open the menu leads with a disabled "Recording 0:12:04" or "Paused 0:12:04" line, and the button carries the
-/// capture dot while it records (add-meeting-capture D18).
+/// outcome's notice, Paste and Copy Last Transcript with their recorded chords and their Option alternates that use the
+/// words as spoken (add-dictation-cleanup D9), and the engine line. While a meeting is open the menu leads with a
+/// disabled "Recording 0:12:04" or "Paused 0:12:04" line, and the button carries the capture dot while it records
+/// (add-meeting-capture D18).
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Which items the menu shows, above the separator and Quit Halo.
     struct Layout: Equatable {
@@ -167,6 +168,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var togglePause: () -> Void
         var pasteLast: () -> Void
         var copyLast: () -> Void
+        /// The Option alternates: the raw words, before cleanup (`LastTranscript.rawText`).
+        var pasteLastAsSpoken: () -> Void = {}
+        var copyLastAsSpoken: () -> Void = {}
         /// Record Meeting or Stop Recording Meeting, the island dial's Record a meeting, and Option-Cmd-R.
         var recordMeeting: () -> Void = {}
         var toggleMeetingPause: () -> Void = {}
@@ -191,6 +195,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
+        let pasteSpokenItem = NSMenuItem(
+            title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
+        let copySpokenItem = NSMenuItem(
+            title: "Copy Last Transcript as Spoken", action: #selector(copyLastAsSpoken), keyEquivalent: "")
         /// Disabled text in Martian Mono: no action.
         let meetingHeaderItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let offerItem = NSMenuItem(title: "", action: #selector(recordOffer), keyEquivalent: "")
@@ -223,9 +232,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         override init() {
             super.init()
             let dictationItems = [
-                dictationItem, pauseItem, noticeItem, pasteItem, copyItem, offerItem, recordItem, meetingPauseItem,
-                openMeetingItem, modeItem, hideItem, insertItem, cancelItem, engineItem,
+                dictationItem, pauseItem, noticeItem, pasteItem, pasteSpokenItem, copyItem, copySpokenItem, offerItem,
+                recordItem, meetingPauseItem, openMeetingItem, modeItem, hideItem, insertItem, cancelItem, engineItem,
             ]
+            for item in [pasteSpokenItem, copySpokenItem] {
+                item.isAlternate = true
+                item.keyEquivalentModifierMask = .option
+                item.setAccessibilityLabel(item.title)
+            }
             meetingHeaderItem.isEnabled = false
             modeItem.setAccessibilityLabel(modeItem.title)
             hideItem.setAccessibilityLabel(hideItem.title)
@@ -261,8 +275,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
             noticeItem.title = content.notice ?? ""
             noticeItem.isHidden = !dictation || content.notice == nil
-            pasteItem.isHidden = !dictation
-            copyItem.isHidden = !dictation
+            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem] { item.isHidden = !dictation }
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
@@ -271,6 +284,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             updateMeeting(content, available: dictation, shortcuts: shortcuts)
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            for (alternate, primary) in [(pasteSpokenItem, pasteItem), (copySpokenItem, copyItem)] {
+                alternate.keyEquivalent = primary.keyEquivalent
+                alternate.keyEquivalentModifierMask = Self.alternateMask(primary.keyEquivalentModifierMask)
+            }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
         }
@@ -308,9 +325,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return title
         }
 
+        /// An alternate shares its primary's key and adds Option, so AppKit pairs them. AppKit folds the pair only
+        /// when the masks differ, so a chord that already holds Option adds the first modifier it lacks instead.
+        static func alternateMask(_ primary: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+            let extra = [NSEvent.ModifierFlags.option, .shift, .control, .command].first { !primary.contains($0) }
+            return primary.union(extra ?? .option)
+        }
+
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             switch menuItem {
-            case pasteItem, copyItem: content.hasTranscript && actions != nil
+            case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem: actions != nil
             case meetingHeaderItem: false
             default: true
@@ -325,6 +349,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { actions?.copyLast() }
+        @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
+        @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
         @objc private func recordMeeting() { actions?.recordMeeting() }
         @objc private func toggleMeetingPause() { actions?.toggleMeetingPause() }
         @objc private func openMeeting() { actions?.openMeeting() }

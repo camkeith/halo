@@ -195,7 +195,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
             let index = max(0, timeline.index(at: ticks(uptimeNanoseconds: uptimeNanoseconds)))
             dictation = (id, index)
             mutes.append(Mute(start: index, end: nil))
-        case .settled(let id, _, _, _):
+        case .settled(let id, _, _, _, _):
             guard let open = dictation, open.id == id else { return }
             closeDictation(at: max(open.start, timeline.index(at: dependencies.now())))
         }

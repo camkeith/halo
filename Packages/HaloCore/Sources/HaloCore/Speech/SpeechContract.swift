@@ -54,10 +54,16 @@ public enum SpeechEngineState: Codable, Sendable, Equatable {
 public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var engines: [SpeechEngineID: SpeechEngineState]
     public var appleLanguages: [DictationLanguage]
+    /// The s1-mini cleanup model's load in the service (add-dictation-cleanup D2, D7).
+    public var cleanup: SpeechEngineState
 
-    public init(engines: [SpeechEngineID: SpeechEngineState], appleLanguages: [DictationLanguage]) {
+    public init(
+        engines: [SpeechEngineID: SpeechEngineState], appleLanguages: [DictationLanguage],
+        cleanup: SpeechEngineState = .notInstalled
+    ) {
         self.engines = engines
         self.appleLanguages = appleLanguages
+        self.cleanup = cleanup
     }
 
     /// Which engine serves a language, evaluated once at `beginSession` (add-speech-service D4). There is no
@@ -372,4 +378,6 @@ extension MeetingTranscriptOutcome: SpeechJSONMessage {}
     /// Ends a meeting session and replies `MeetingTranscriptOutcome`: a repass's final segments, or a live session's
     /// remaining window.
     func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// `request` is a `CleanupModelRequest`; replies `CleanupModelReply` (add-dictation-cleanup D2).
+    func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
 }

@@ -11,7 +11,6 @@ protocol DictationsStore: Sendable {
     func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary]
     func dictationSummary(id: String) async throws -> DictationSummary?
     func dictation(id: String) async throws -> DictationRecord?
-    func searchDictations(query: String) async throws -> [String]
     func readSamples(recordingID: String) async throws -> [Float]
     func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool
     func retryDictation(id: String, fields: DictationTextFields) async throws
@@ -23,8 +22,8 @@ protocol DictationsStore: Sendable {
 
 extension LocalStore: DictationsStore {}
 
-/// The live Dictations section (add-dictation-history D7 to D10, D14): loads every stored summary (in pages of 200;
-/// search filters the loaded rows, so the whole list is in memory) and the selected record, and maps them to
+/// The live Dictations section (add-dictation-history D7 to D10, D14): loads every stored summary (in pages of 200,
+/// so the whole list is in memory) and the selected record, and maps them to
 /// `DictationsViewState`. A change to one dictation re-reads that row only; a full reload runs on attach, Delete All
 /// and retention sweeps. It performs the section's actions against the store, the player, the retry engine and the
 /// pasteboard. Fineness is measured off the main actor. Nothing here logs text.
@@ -53,10 +52,6 @@ extension LocalStore: DictationsStore {}
     private(set) var summaries: [DictationSummary] = []
     private(set) var selection: String?
     private(set) var record: DictationRecord?
-    private(set) var query = ""
-    private(set) var searchResults: Set<String>?
-    /// True when the last search failed, so the list does not claim "No matches".
-    private(set) var searchFailed = false
     /// The dictation whose Copy reads "Copied" for a moment.
     private(set) var copiedID: String?
     /// The dictation whose last delete failed.
@@ -82,6 +77,8 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let pasteboard: any PasteboardWriting
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
+    /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
+    @ObservationIgnored private let cleanup: DictationRetryCleanup?
     @ObservationIgnored private var changes: Task<Void, Never>?
     /// Bumped by each load, so an older load that ends late does not overwrite a newer one.
     @ObservationIgnored private var loadGeneration = 0
@@ -89,7 +86,8 @@ extension LocalStore: DictationsStore {}
 
     init(
         retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
-        settings: DictationHistorySettings, environment: Environment = Environment()
+        settings: DictationHistorySettings, environment: Environment = Environment(),
+        cleanup: DictationRetryCleanup? = nil
     ) {
         self.retry = retry
         self.player = player
@@ -97,6 +95,7 @@ extension LocalStore: DictationsStore {}
         self.pasteboard = pasteboard
         self.settings = settings
         self.environment = environment
+        self.cleanup = cleanup
     }
 
     isolated deinit {
@@ -180,7 +179,6 @@ extension LocalStore: DictationsStore {}
         // The detail column is never blank while rows exist: the newest is selected when nothing (or a deleted
         // row) was.
         if selection.map({ id in !all.contains { $0.id == id } }) ?? true { selection = all.first?.id }
-        if let query = query.isEmpty ? nil : query { await runSearch(query) }
         await loadRecord()
     }
 
@@ -221,8 +219,6 @@ extension LocalStore: DictationsStore {}
             summaries.insert(summary, at: index)
         }
         if selection.map({ id in !summaries.contains { $0.id == id } }) ?? true { selection = summaries.first?.id }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { await runSearch(trimmed) }
         await loadRecord()
     }
 
@@ -242,6 +238,14 @@ extension LocalStore: DictationsStore {}
 
     // MARK: State
 
+    /// What the library window draws from this model (add-library-views): each row's fineness and whether fineness
+    /// shows, so Home words a dictation as this list does, and the creation instants of the rows this list shows
+    /// (nil before the first load), so the toolbar counts them.
+    var libraryInputs: (fineness: [String: DictationFineness], showFineness: Bool, rowDates: [Date]?) {
+        let rowDates: [Date]? = !loaded ? nil : store == nil ? [] : summaries.map(\.createdAt)
+        return (rowFineness, settings.showFineness, rowDates)
+    }
+
     /// The section, ready to draw.
     var state: DictationsViewState {
         let clock = environment.clock()
@@ -251,8 +255,7 @@ extension LocalStore: DictationsStore {}
             } else { .ready }
         let rows = summaries.map(rowInput)
         return DictationsViewState.build(
-            rows: rows, selection: selection, detail: record.map(detailInput), query: query,
-            searchResults: searchResults, searchFailed: searchFailed, availability: availability,
+            rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
             chord: environment.chord(),
             keepWindow: settings.keep.seconds == nil ? nil : settings.keep.title,
             showFineness: settings.showFineness, clock: clock)
@@ -270,7 +273,6 @@ extension LocalStore: DictationsStore {}
             delete: { [weak self] id in Task { await self?.delete(id: id) } },
             toggleAIEdit: { [weak self] id in Task { await self?.toggleAIEdit(id: id) } },
             restorePrevious: { [weak self] id in Task { await self?.restorePrevious(id: id) } },
-            search: { [weak self] query in Task { await self?.search(query) } },
             openPrivacySettings: { [weak self] in self?.environment.openPrivacySettings() },
             openDiagnostics: { [weak self] in self?.environment.openDiagnostics() })
     }
@@ -458,17 +460,6 @@ extension LocalStore: DictationsStore {}
         registerSwap(id: id, actionName: "Restore Previous Transcript")
     }
 
-    func search(_ text: String) async {
-        query = text
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            searchResults = nil
-            searchFailed = false
-            return
-        }
-        await runSearch(trimmed)
-    }
-
     // MARK: Internals
 
     private func loadRecord() async {
@@ -502,25 +493,6 @@ extension LocalStore: DictationsStore {}
         detailFineness = fineness
     }
 
-    private func runSearch(_ text: String) async {
-        guard let store else { return }
-        do {
-            let ids = try await store.searchDictations(query: Self.ftsQuery(text))
-            guard query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-            let matches = Set(ids)
-            searchResults = matches
-            searchFailed = false
-            // The detail follows the filter: a selection the search hides gives way to the newest match.
-            if let selection, !matches.contains(selection) {
-                await select(id: summaries.first { matches.contains($0.id) }?.id)
-            }
-        } catch {
-            HaloLog.app.notice("history search failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            searchResults = []
-            searchFailed = true
-        }
-    }
-
     private func runTranscription(id: String, engine: SpeechEngineID?) async {
         // Marked running before the first await, so a second request for this item is refused at once.
         guard let store, !isRunning(id) else { return }
@@ -549,10 +521,7 @@ extension LocalStore: DictationsStore {}
             await loadRecord()
             return
         }
-        let fields = DictationTextFields(
-            rawText: transcript.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            engine: transcript.engine.rawValue, language: transcript.language.rawValue, audioMilliseconds: nil,
-            decodeMilliseconds: transcript.decodeMilliseconds)
+        let fields = await DictationRetryCleanup.fields(transcript, bundleID: found.bundleID, cleanup: cleanup)
         do {
             if found.state == .done {
                 try await store.retryDictation(id: id, fields: fields)
@@ -620,13 +589,6 @@ extension LocalStore: DictationsStore {}
                     perMille: $0.perMille, line: $0.line, compactLine: $0.compactLine, popover: $0.popover)
             }
         }.value
-    }
-
-    /// The user's words as an FTS5 query: each word quoted, so punctuation is never syntax, and prefix-matched.
-    nonisolated static func ftsQuery(_ text: String) -> String {
-        text.split(whereSeparator: \.isWhitespace).map { word in
-            "\"" + word.replacingOccurrences(of: "\"", with: "\"\"") + "\"*"
-        }.joined(separator: " ")
     }
 
     nonisolated static func outcome(_ code: DictationOutcomeCode) -> DictationItemOutcome {

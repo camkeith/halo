@@ -330,4 +330,60 @@ struct RealModelTests {
         )
         #expect(output.count == mic.count)
     }
+
+    /// s1-mini through the real pipeline (add-dictation-cleanup task 4.3): the model card's example takes the model
+    /// route, applies the correction, and leaves the CPU as the only ggml device.
+    @Test func cleanupSmoke() async throws {
+        let engine = CleanupEngine()
+        let start = ContinuousClock.now
+        let state = await engine.load(root: ModelStoreLocation.defaultRoot())
+        print("RealModelTests: s1-mini loaded in \(ContinuousClock.now - start)")
+        guard state == .ready else {
+            throw Failure(
+                description: "s1-mini is not ready: \(state); install it with -HaloInstallOnboardingModels YES")
+        }
+        let outcome = await CleanupPipeline.run(
+            transcript: "so um i need to like send the the report by uh friday no wait make that thursday",
+            language: .en, route: .model, reason: .none,
+            control: CleanupControl(style: .standard, lists: false, email: false), terminal: false,
+            generate: { request in
+                // The first request on a cold engine can pass the production deadline on a busy Mac; the
+                // deadline itself is checked in `cleanupDeadlineAborts`.
+                var request = request
+                request.deadlineMilliseconds = 10_000
+                return await engine.generate(request)
+            })
+        print(
+            "RealModelTests: cleanup route=\(outcome.route) reason=\(outcome.reason) ms=\(outcome.modelMilliseconds ?? -1)"
+        )
+        #expect(outcome.route == .model)
+        #expect(!outcome.text.lowercased().contains("friday"))
+        #expect(outcome.text.contains("Thursday"))
+        let devices = LlamaRuntime.backendDevices()
+        #expect(devices.count == 1)
+        #expect(devices.first?.isCPU == true)
+        #expect(!devices.contains { $0.name.contains("Metal") || $0.name.contains("MTL") })
+        let spec = HaloCore.ModelRegistry.s1MiniQ4KM
+        try ModelVerifier.verify(
+            spec, in: ModelStoreLocation.installDirectory(for: spec, root: ModelStoreLocation.defaultRoot()))
+    }
+
+    /// The service-side deadline (spec "Deadline"): a 1 ms deadline stops decoding and replies `deadline` with no
+    /// time, and the next request on the same engine still gets text, so the prefix cache survives the abort.
+    @Test func cleanupDeadlineAborts() async throws {
+        let engine = CleanupEngine()
+        guard await engine.load(root: ModelStoreLocation.defaultRoot()) == .ready else {
+            throw Failure(description: "s1-mini is not ready; install it with -HaloInstallOnboardingModels YES")
+        }
+        let control = CleanupControl(style: .standard, lists: false, email: false)
+        let text = "so i need to send the report by friday no wait make that thursday"
+        let aborted = await engine.generate(CleanupModelRequest(text: text, control: control, deadlineMilliseconds: 1))
+        #expect(aborted.failure == .deadline)
+        #expect(aborted.text == nil)
+        #expect(aborted.modelMilliseconds == nil)
+        let next = await engine.generate(
+            CleanupModelRequest(text: text, control: control, deadlineMilliseconds: 10_000))
+        #expect(next.failure == nil)
+        #expect(next.text?.contains("Thursday") == true)
+    }
 }

@@ -159,6 +159,168 @@ import Testing
             #expect(try await fieldText(store).contains(token) == false)
         }
     }
+
+    @Test func trashRowsAreNewestTrashFirst() async throws {
+        try await withStore { store in
+            let created = try at("2026-11-01T00:00:00Z")
+            let first = try await store.insertNote(title: "First", body: "a", createdAt: created)
+            let second = try await store.insertNote(title: "  ", body: "b", createdAt: created)
+            let third = try await store.insertNote(title: "Third", body: "c", createdAt: created)
+            _ = try await store.insertNote(title: "Kept", body: "d", createdAt: created)
+            try await store.trashNote(id: second, at: try at("2026-11-02T00:00:00Z"))
+            try await store.trashNote(id: first, at: try at("2026-11-03T00:00:00Z"))
+            try await store.trashNote(id: third, at: try at("2026-11-01T12:00:00Z"))
+
+            let rows = try await store.trashRows()
+            #expect(rows.map(\.id) == [first, second, third])
+            #expect(rows.map(\.title) == ["First", "Note", "Third"])
+            #expect(rows[0].trashedAt == (try at("2026-11-03T00:00:00Z")))
+        }
+    }
+
+    @Test func eraseDayIsThirtyDaysAfterTrash() async throws {
+        try await withStore { store in
+            let note = try await store.insertNote(
+                title: "Q1 planning", body: "x", createdAt: try at("2026-11-01T00:00:00Z"))
+            try await store.trashNote(id: note, at: try at("2026-11-20T12:00:00Z"))
+            let row = try #require(try await store.trashRows().first)
+            #expect(row.eraseAt == (try at("2026-12-20T12:00:00Z")))
+        }
+    }
+
+    @Test func restoreAfterATopLevelFolderWasDeletedLandsAtTheTopLevel() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            let clients = try await folder(store, "Clients", parent: nil, at: when)
+            let note = try await store.insertNote(title: "a", body: "a", createdAt: when)
+            try await store.fileNotes(ids: [note], folderID: clients, at: when)
+            try await store.trashNote(id: note, at: when)
+            try await store.deleteFolder(id: clients, at: when)
+
+            try await store.restoreNote(id: note, at: when)
+            #expect(try await folderOf(store, note) == nil)
+            #expect(try await trashedAt(store, note) == nil)
+            #expect(try await store.trashRows().isEmpty)
+        }
+    }
+
+    @Test func restoreAfterANestedFolderWasDeletedLandsInItsParent() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            let work = try await folder(store, "Work", parent: nil, at: when)
+            let clients = try await folder(store, "Clients", parent: work, at: when)
+            let note = try await store.insertNote(title: "a", body: "a", createdAt: when)
+            try await store.fileNotes(ids: [note], folderID: clients, at: when)
+            try await store.trashNote(id: note, at: when)
+            try await store.deleteFolder(id: clients, at: when)
+
+            try await store.restoreNote(id: note, at: when)
+            #expect(try await folderOf(store, note) == work)
+            #expect(try await trashedAt(store, note) == nil)
+        }
+    }
+
+    @Test func emptyTrashPurgesEveryTrashedNoteAndReturns() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            var trashed: [String] = []
+            for index in 0..<4 {
+                let note = try await store.insertNote(title: "n\(index)", body: "b\(index)", createdAt: when)
+                try await store.trashNote(id: note, at: when)
+                trashed.append(note)
+            }
+            let kept = try await store.insertNote(title: "kept", body: "kept", createdAt: when)
+
+            let finished = Flag()
+            let work = Task {
+                try await store.emptyTrash()
+                await finished.set()
+            }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await !finished.value, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            guard await finished.value else {
+                Issue.record("emptyTrash did not return within 5 s")
+                return
+            }
+            try await work.value
+
+            #expect(try await store.trashRows().isEmpty)
+            for note in trashed {
+                #expect(try await store.noteBody(id: note) == nil)
+            }
+            let rows = try await store.withDatabase { db in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM note") ?? 0
+            }
+            #expect(rows == 1)
+            #expect(try await store.noteBody(id: kept) == "kept")
+            let counts = try await store.walTruncateCounts()
+            #expect(counts.walFrameCount == 0)
+        }
+    }
+
+    @Test func undoAndRedoOfTrash() async throws {
+        try await withStore { store in
+            let when = try at("2026-11-01T00:00:00Z")
+            let note = try await store.insertNote(title: "a", body: "a", createdAt: when)
+            let trash = try await store.trashNote(id: note, at: when)
+
+            let undo = try await store.undoChangeSet(id: trash, at: when)
+            #expect(undo.state == .undone)
+            #expect(try await trashedAt(store, note) == nil)
+
+            let redoID = try #require(undo.recordedChangeSetID)
+            let redo = try await store.undoChangeSet(id: redoID, at: when)
+            #expect(redo.state == .undone)
+            #expect(try await trashedAt(store, note) == StoreTime.string(from: when))
+            #expect(try await store.trashRows().map(\.id) == [note])
+        }
+    }
+
+    @Test func undoAndRedoOfRestore() async throws {
+        try await withStore { store in
+            let trashedWhen = try at("2026-11-01T00:00:00Z")
+            let restoredWhen = try at("2026-11-02T00:00:00Z")
+            let note = try await store.insertNote(title: "a", body: "a", createdAt: trashedWhen)
+            try await store.trashNote(id: note, at: trashedWhen)
+            let restore = try await store.restoreNote(id: note, at: restoredWhen)
+
+            let undo = try await store.undoChangeSet(id: restore, at: restoredWhen)
+            #expect(undo.state == .undone)
+            #expect(try await trashedAt(store, note) == StoreTime.string(from: trashedWhen))
+            #expect(try await store.trashRows().map(\.id) == [note])
+
+            let redoID = try #require(undo.recordedChangeSetID)
+            let redo = try await store.undoChangeSet(id: redoID, at: restoredWhen)
+            #expect(redo.state == .undone)
+            #expect(try await trashedAt(store, note) == nil)
+            #expect(try await store.trashRows().isEmpty)
+        }
+    }
+}
+
+private actor Flag {
+    private(set) var value = false
+    func set() { value = true }
+}
+
+private func folder(_ store: LocalStore, _ name: String, parent: String?, at time: Date) async throws -> String {
+    try await store.createFolder(name: name, parentID: parent, at: time)
+    let match = try await store.folders().first { $0.name == name && $0.parentID == parent }
+    return try #require(match).id
+}
+
+private func folderOf(_ store: LocalStore, _ noteID: String) async throws -> String? {
+    try await store.withDatabase { db in
+        try String.fetchOne(db, sql: "SELECT folder_id FROM note WHERE id = ?", arguments: [noteID])
+    }
+}
+
+private func trashedAt(_ store: LocalStore, _ noteID: String) async throws -> String? {
+    try await store.withDatabase { db in
+        try String.fetchOne(db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [noteID])
+    }
 }
 
 private func at(_ text: String) throws -> Date {

@@ -421,7 +421,7 @@ import Testing
         #expect(rig.notices.isEmpty)
         #expect(rig.coordinator.offer != nil)
         rig.coordinator.dictationSignal(
-            .settled(sessionID: session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+            .settled(sessionID: session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
         #expect(rig.notices == [.offer(appName: "Zoom")])
     }
 

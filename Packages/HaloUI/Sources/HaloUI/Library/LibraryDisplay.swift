@@ -1,0 +1,372 @@
+import Foundation
+
+/// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
+/// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
+/// it are SF Pro.
+public struct TrashRowState: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    /// The trash date alone ("12/03/2026").
+    public let trashedDate: String
+    public let erasedText: String
+    public let kind: ItemKind
+
+    public init(
+        id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
+        kind: ItemKind = .note
+    ) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
+        let remaining = eraseAt.timeIntervalSince(now)
+        if remaining < 24 * 3600 {
+            erasedText = "Erased today"
+        } else {
+            let days = Int((remaining / (24 * 3600)).rounded(.up))
+            erasedText = "Erased in \(days) days"
+        }
+    }
+
+    /// "Trashed 12/03/2026".
+    public var trashedText: String { "Trashed " + trashedDate }
+
+    public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
+}
+
+/// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with
+/// U+E000 and U+E001.
+public struct SearchHitValue: Equatable, Sendable {
+    public let id: String
+    public let kind: ItemKind
+    public let title: String
+    public let createdAt: Date
+    public let excerpt: String?
+
+    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.createdAt = createdAt
+        self.excerpt = excerpt
+    }
+}
+
+/// The hits of one kind and how many matched in all (mirrors `HaloData.SearchGroup`).
+public struct SearchGroupValue: Equatable, Sendable {
+    public let kind: ItemKind
+    public let hits: [SearchHitValue]
+    public let total: Int
+
+    public init(kind: ItemKind, hits: [SearchHitValue], total: Int) {
+        self.kind = kind
+        self.hits = hits
+        self.total = total
+    }
+}
+
+/// A piece of an excerpt; matched runs are drawn semibold ink, never gold (D9).
+public struct ExcerptRun: Equatable, Sendable {
+    public let text: String
+    public let isMatch: Bool
+}
+
+/// Excerpt markers from `snippet()`.
+public enum Excerpt {
+    public static let matchStart: Character = "\u{E000}"
+    public static let matchEnd: Character = "\u{E001}"
+
+    /// Splits an excerpt on the markers. An unclosed match runs to the end.
+    public static func runs(_ excerpt: String) -> [ExcerptRun] {
+        var runs: [ExcerptRun] = []
+        var text = ""
+        var inMatch = false
+        func flush() {
+            if !text.isEmpty { runs.append(ExcerptRun(text: text, isMatch: inMatch)) }
+            text = ""
+        }
+        for character in excerpt {
+            if character == matchStart || character == matchEnd {
+                flush()
+                inMatch = character == matchStart
+            } else {
+                text.append(character)
+            }
+        }
+        flush()
+        return runs
+    }
+}
+
+/// One result row: title, time and the excerpt (nil for a filters-only query, which has none).
+public struct SearchResultRow: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let itemID: String
+    public let kind: ItemKind
+    public let title: String
+    public let createdAt: Date
+    public let time: String
+    public let excerpt: [ExcerptRun]?
+    public let accessibilityLabel: String
+}
+
+/// The results of one kind, best match first, with "showing 200 of 1,204" when the total is over the limit.
+public struct SearchResultGroup: Equatable, Sendable, Identifiable {
+    /// The grouped results' order, named on the group's header.
+    public static let orderTitle = "Best matches"
+
+    public let kind: ItemKind
+    public let title: String
+    public let rows: [SearchResultRow]
+    public let cappedText: String?
+
+    public var id: ItemKind { kind }
+}
+
+/// The no-result sentence and at most one action (D9).
+public struct SearchNoResult: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        /// Clears the Lens range.
+        case searchAllTime
+        /// Searches Home's wider scope.
+        case searchEverything
+
+        public var title: String {
+            switch self {
+            case .searchAllTime: "Search All Time"
+            case .searchEverything: "Search Everything"
+            }
+        }
+    }
+
+    public let sentence: String
+    public let action: Action?
+}
+
+/// What the results view draws for one query (D9): groups by kind, the problem lines, or the no-result state.
+public struct SearchResultsState: Equatable, Sendable {
+    public let query: String
+    public let groups: [SearchResultGroup]
+    public let problems: [String]
+    public let noResult: SearchNoResult?
+    /// Every match the query found, capped groups counted in full ("1,204").
+    public let total: Int
+
+    /// `kinds` is the scope the query ran over; `range` the Lens range it was limited to.
+    public init(
+        query: String, groups: [SearchGroupValue], problems: [String], section: LibrarySection,
+        registry: LibrarySectionRegistry, kinds: Set<ItemKind>, range: DateInterval?, calendar: Calendar, now: Date
+    ) {
+        self.query = query
+        self.problems = problems
+        total = groups.reduce(0) { $0 + $1.total }
+        let locale = calendar.locale ?? .current
+        self.groups = groups.filter { !$0.hits.isEmpty }.sorted { $0.kind < $1.kind }
+            .map { group in
+                let rows = group.hits.map { hit in
+                    let time = LibraryFormat.time(hit.createdAt, calendar: calendar)
+                    return SearchResultRow(
+                        id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
+                        createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
+                        accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
+                }
+                let capped =
+                    group.total > group.hits.count
+                    ? "showing \(group.hits.count.formatted(.number.locale(locale))) of "
+                        + group.total.formatted(.number.locale(locale))
+                    : nil
+                return SearchResultGroup(
+                    kind: group.kind, title: group.kind.section.title, rows: rows, cappedText: capped)
+            }
+        guard self.groups.isEmpty else {
+            noResult = nil
+            return
+        }
+        let scope = kinds.sorted().map(\.plural).joined(separator: " or ")
+        var sentence = "No matches for '\(query)' in \(scope)"
+        let action: SearchNoResult.Action?
+        if let range {
+            sentence += " " + LibraryFormat.relativeRangePhrase(range, calendar: calendar, now: now)
+            action = .searchAllTime
+        } else if section != .home && registry.widerScopeAddsKinds(from: section) {
+            action = .searchEverything
+        } else {
+            action = nil
+        }
+        noResult = SearchNoResult(sentence: sentence + ".", action: action)
+    }
+
+    /// The hits in Timeline's day buckets, newest first; each row's second line is its excerpt (D5).
+    public func days(calendar: Calendar, now: Date) -> [SearchResultDay] {
+        let rows = groups.flatMap(\.rows).sorted { lhs, rhs in
+            lhs.createdAt != rhs.createdAt ? lhs.createdAt > rhs.createdAt : lhs.id > rhs.id
+        }
+        var days: [SearchResultDay] = []
+        for row in rows {
+            let day = calendar.startOfDay(for: row.createdAt)
+            if days.last?.id == day {
+                days[days.count - 1].rows.append(row)
+            } else {
+                days.append(
+                    SearchResultDay(
+                        id: day, header: LibraryFormat.dayHeader(day, calendar: calendar, now: now),
+                        date: LibraryFormat.headerDate(day, calendar: calendar, now: now), rows: [row]))
+            }
+        }
+        return days
+    }
+}
+
+/// One day of search hits in Timeline.
+public struct SearchResultDay: Equatable, Sendable, Identifiable {
+    public let id: Date
+    public let header: String
+    public let date: String
+    public internal(set) var rows: [SearchResultRow]
+}
+
+/// Whether the library has answered (D20).
+public enum LibraryLoadState: Equatable, Sendable {
+    case loading
+    case ready
+    case unavailable
+
+    /// Nothing is drawn for the first 300 ms of a load; skeleton rows after that, never a spinner.
+    public static let skeletonDelay: TimeInterval = 0.3
+
+    public func showsSkeleton(elapsed: TimeInterval) -> Bool {
+        self == .loading && elapsed >= Self.skeletonDelay
+    }
+}
+
+/// An empty or error state in the Touchstone form: an Archivo 24 headline, one sentence, at most one action.
+public struct EmptyStateCopy: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        /// Opens Settings on the Dictation tab, where the key is chosen and tested.
+        case dictationSettings
+        /// Opens the store again and reloads.
+        case tryAgain
+        /// Starts a meeting, as Option-Cmd-R does (add-meeting-capture D16).
+        case recordMeeting
+
+        public var title: String {
+            switch self {
+            case .dictationSettings: "Dictation Settings…"
+            case .tryAgain: "Try Again"
+            case .recordMeeting: "Record Now"
+            }
+        }
+    }
+
+    public let title: String
+    public let sentence: String
+    public let action: Action?
+
+    /// A section with no items at all. `keyName` is the configured dictation key ("Fn", "Right Option").
+    public static func section(_ section: LibrarySection, registry: LibrarySectionRegistry, keyName: String)
+        -> EmptyStateCopy
+    {
+        let dictationAction: Action? = registry.visibleKinds.contains(.dictation) ? .dictationSettings : nil
+        switch section {
+        case .dictations:
+            return dictations(keyName: keyName)
+        case .meetings:
+            return EmptyStateCopy(
+                title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.",
+                action: .recordMeeting)
+        case .notes:
+            return EmptyStateCopy(
+                title: "No notes yet", sentence: "Notes you keep on this Mac appear here.", action: nil)
+        case .trash:
+            let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
+            let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
+            return EmptyStateCopy(
+                title: "Trash is empty",
+                sentence: names.prefix(1).uppercased() + names.dropFirst()
+                    + " you delete stay here for 30 days, then Halo erases them.",
+                action: nil)
+        default:
+            // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.
+            if registry.visibleKinds == [.dictation] { return dictations(keyName: keyName) }
+            let kinds = registry.visibleKinds.sorted()
+            let verb = kinds == [.meeting] ? "record" : kinds.contains(.meeting) ? "make or record" : "make"
+            let names = list(kinds.map(\.plural))
+            return EmptyStateCopy(
+                title: "Nothing here yet",
+                sentence: names.prefix(1).uppercased() + names.dropFirst() + " you \(verb) on this Mac appear here.",
+                action: dictationAction)
+        }
+    }
+
+    /// No dictations: how to make one, with the key that starts it.
+    static func dictations(keyName: String) -> EmptyStateCopy {
+        EmptyStateCopy(
+            title: "No dictations yet", sentence: "Hold \(keyName) in any app and speak.", action: .dictationSettings)
+    }
+
+    /// A folder with no notes.
+    public static func folder(named name: String) -> EmptyStateCopy {
+        EmptyStateCopy(title: "This folder is empty", sentence: "Notes you move to \(name) appear here.", action: nil)
+    }
+
+    /// A tag with no notes.
+    public static func tag(_ path: String) -> EmptyStateCopy {
+        EmptyStateCopy(title: "Nothing tagged #\(path)", sentence: "Notes you tag #\(path) appear here.", action: nil)
+    }
+
+    /// The library could not be opened or read (D20). Named from the visible kinds.
+    public static func unavailable(registry: LibrarySectionRegistry) -> EmptyStateCopy {
+        let kinds = registry.visibleKinds.sorted().map(\.plural)
+        let names = kinds.isEmpty ? "notes" : list(kinds)
+        return EmptyStateCopy(
+            title: "Couldn't open your library", sentence: "Your \(names) are still on this Mac.", action: .tryAgain)
+    }
+
+    /// "a", "a and b", "a, b and c".
+    static func list(_ words: [String]) -> String {
+        guard words.count > 1 else { return words.first ?? "" }
+        return words.dropLast().joined(separator: ", ") + " and " + words.last!
+    }
+}
+
+/// What a collection's column draws, from the load state and the collection's content (D20). The library-empty
+/// copy appears only after a load that succeeded with no items.
+public enum LibraryBody: Equatable, Sendable {
+    /// The first 300 ms of a load: nothing.
+    case blank
+    case skeleton
+    case unavailable(EmptyStateCopy)
+    case empty(EmptyStateCopy)
+    case filteredEmpty(FilteredEmpty)
+    case items
+
+    public static func resolve(
+        load: LibraryLoadState, elapsed: TimeInterval, content: CollectionContent, empty: EmptyStateCopy,
+        registry: LibrarySectionRegistry
+    ) -> LibraryBody {
+        switch load {
+        case .loading: return load.showsSkeleton(elapsed: elapsed) ? .skeleton : .blank
+        case .unavailable: return .unavailable(.unavailable(registry: registry))
+        case .ready:
+            switch content {
+            case .items: return .items
+            case .libraryEmpty: return .empty(empty)
+            case .filteredEmpty(let filtered): return .filteredEmpty(filtered)
+            }
+        }
+    }
+}
+
+extension CalendarDay {
+    /// "Friday 4 December, 3 dictations" (D21); several kinds are listed in sidebar order.
+    public func accessibilityLabel(calendar: Calendar) -> String {
+        let counts = kindCounts.keys.sorted().map { $0.count(kindCounts[$0]!) }
+        let items = counts.isEmpty ? "nothing" : counts.joined(separator: ", ")
+        return LibraryFormat.dayLabel(date, calendar: calendar) + ", " + items
+    }
+
+    /// "2 more on Friday 4 December", or nil when every item is listed.
+    public func overflowLabel(calendar: Calendar) -> String? {
+        overflow > 0 ? "\(overflow) more on \(LibraryFormat.dayLabel(date, calendar: calendar))" : nil
+    }
+}

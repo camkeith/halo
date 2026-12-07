@@ -125,7 +125,8 @@ public struct MeetingView: View {
             guard let latest = state.latestCaption else { return }
             AccessibilityNotification.Announcement(latest).post()
         }
-        .navigationTitle(state.title)
+        // The kind, as the library's other item views do; the meeting's own title is the page's header.
+        .navigationTitle(ItemKind.meeting.title)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

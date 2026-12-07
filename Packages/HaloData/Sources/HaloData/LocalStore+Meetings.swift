@@ -222,10 +222,11 @@ extension LocalStore {
         }
     }
 
-    /// Returns a trashed meeting with its transcript. Its audio is gone.
-    public func restoreMeeting(id: String, at time: Date) async throws {
+    /// Returns a trashed meeting with its transcript and returns the change set id. Its audio is gone.
+    @discardableResult
+    public func restoreMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await exclusive {
+        return try await exclusive {
             try await self.write { db in
                 try MeetingJournal.restore(db, meetingID: id, createdAt: stamp)
             }

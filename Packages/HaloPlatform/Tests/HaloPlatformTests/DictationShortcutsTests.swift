@@ -27,6 +27,32 @@ struct DictationShortcutsTests {
                 == "Halo already uses this shortcut for Copy last transcript.")
     }
 
+    @Test func defaultsAreTheGlobalChords() {
+        let controlShiftSpace = SessionHotkey(
+            keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
+        #expect(
+            DictationShortcuts.defaultChords == [
+                .pauseDictation: controlShiftSpace, .pasteLastTranscript: Self.controlCommandV,
+                .copyLastTranscript: Self.controlCommandC,
+            ])
+        #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
+    }
+
+    @Test func inAppChordIsRefusedWithItsMeaning() {
+        let commandK = SessionHotkey(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(cmdKey))
+        #expect(
+            DictationShortcuts.refusal(
+                for: commandK, action: .toggleDictation, others: others, inApp: [commandK: "Command Palette"])
+                == "Halo uses this shortcut for Command Palette.")
+        #expect(DictationShortcuts.refusal(for: commandK, action: .toggleDictation, others: others) == nil)
+        // Another dictation action's refusal wins and keeps its copy.
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.controlCommandV, action: .toggleDictation, others: others,
+                inApp: [Self.controlCommandV: "Something"])
+                == "Halo already uses this shortcut for Paste last transcript.")
+    }
+
     @Test func freeChordIsAccepted() {
         #expect(DictationShortcuts.refusal(for: Self.controlOptionD, action: .toggleDictation, others: others) == nil)
     }

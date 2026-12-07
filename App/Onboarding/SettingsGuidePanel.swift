@@ -174,6 +174,8 @@ private struct GuideContent: View {
                 SettingsGuideView(title: title, lines: lines, phase: phase, backToHalo: backToHalo, close: close)
             }
         }
+        // One shadow from the flattened card, so the hallmark chip and buttons inside cast none of their own.
+        .compositingGroup()
         .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 8)
         .padding(HaloTokens.Spacing.xl2)
     }

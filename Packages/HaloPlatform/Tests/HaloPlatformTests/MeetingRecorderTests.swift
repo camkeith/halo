@@ -184,7 +184,7 @@ final class FixtureMic: MeetingMicSource {
         let id = UUID()
         rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: keyDown))
         rig.setNow(14)
-        rig.recorder.dictation(.settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        rig.recorder.dictation(.settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
         rig.setNow(20)
         rig.recorder.process(through: rig.at(20))
         await rig.recorder.stop()

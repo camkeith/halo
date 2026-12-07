@@ -147,7 +147,7 @@ import Testing
         #expect(feed.notice == nil)
         #expect(feed.choice(dictationIdle: false, hideState: .shown) == .dictation)
         rig.coordinator.dictationSignal(
-            .settled(sessionID: Self.session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+            .settled(sessionID: Self.session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
         #expect(feed.notice == .offer(appName: "Zoom"))
         #expect(feed.choice(dictationIdle: true, hideState: .shown) == .notice(.offer(appName: "Zoom")))
     }

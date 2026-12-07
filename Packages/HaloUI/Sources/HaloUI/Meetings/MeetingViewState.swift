@@ -341,13 +341,23 @@ public struct MeetingViewState: Equatable, Sendable {
         isLive && !items.contains { if case .row = $0 { true } else { false } } ? Self.nothingSaid : nil
     }
 
+    /// The start as "2026-12-04 15:42" in the meeting's time zone, in Martian Mono like every hallmark figure.
+    static func timestamp(_ date: Date, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
     public static func make(_ input: MeetingViewInput) -> MeetingViewState {
         let others = input.othersLabel.flatMap { $0.isEmpty ? nil : $0 } ?? othersLabelDefault
         let me = input.inPerson ? inTheRoomLabel : meLabel
         let isLive = input.phase == .recording || input.phase == .paused
         let title = input.title.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? defaultTitle
         let meta =
-            "\(LibraryViewState.timestamp(input.startedAt, timeZone: input.timeZone)) \u{00B7} "
+            "\(timestamp(input.startedAt, timeZone: input.timeZone)) \u{00B7} "
             + TimerFormat.meeting(input.durationMilliseconds / 1_000)
         let controls: MeetingRecordControls =
             switch input.phase {

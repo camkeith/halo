@@ -36,13 +36,15 @@ enum MeetingJournal {
             createdAt: createdAt)
     }
 
-    /// Clears `trashed_at` through the journal. A purged meeting is not recreated.
-    static func restore(_ db: Database, meetingID: String, createdAt: String) throws {
+    /// Clears `trashed_at` through the journal and returns the change set id. A purged meeting is not recreated.
+    static func restore(_ db: Database, meetingID: String, createdAt: String) throws -> String {
         let trashed = try currentValue(db, meetingID: meetingID, field: "trashed_at")
-        guard trashed != nil else { throw StoreError.invalidJournal }
-        _ = try set(
-            db, meetingID: meetingID, field: "trashed_at", value: nil, messageKey: "meeting.restore",
-            createdAt: createdAt)
+        guard trashed != nil,
+            let set = try set(
+                db, meetingID: meetingID, field: "trashed_at", value: nil, messageKey: "meeting.restore",
+                createdAt: createdAt)
+        else { throw StoreError.invalidJournal }
+        return set
     }
 
     /// Deletes the meeting's recordings and the meeting through the registered meeting handlers, and returns the

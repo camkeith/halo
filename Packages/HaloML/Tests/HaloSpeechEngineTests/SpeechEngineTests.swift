@@ -21,8 +21,13 @@ import Testing
         FakeLoader(runners: [.ultra: ultra, .parakeetV2: v2], failing: failing, gate: gate)
     }
 
-    private func makeEngine(_ loader: FakeLoader) -> SpeechEngine {
-        SpeechEngine(
+    private func makeEngine(_ loader: FakeLoader, cleanup: FakeCleanupLoader? = nil) -> SpeechEngine {
+        if let cleanup {
+            return SpeechEngine(
+                loader: loader.load, apple: apple, clock: clock.read, root: store.root, specs: store.specs,
+                keepAlive: keepAlive.hook, cleanup: CleanupEngine(spec: store.cleanupSpec, loader: cleanup.load))
+        }
+        return SpeechEngine(
             loader: loader.load, apple: apple, clock: clock.read, root: store.root, specs: store.specs,
             keepAlive: keepAlive.hook)
     }
@@ -207,6 +212,69 @@ import Testing
         let priority = ultra.calls.withLock { $0.prewarmPriorities.last }
         #expect(priority.map { $0 >= .userInitiated } == true)
         await session.cancel()
+    }
+
+    // MARK: Cleanup model load (add-dictation-cleanup D7)
+
+    @Test func cleanupLoadsOnlyAfterTheParakeetLoadsFinish() async throws {
+        defer { store.remove() }
+        try store.install(.ultra)
+        try store.installCleanup()
+        let gate = Gate()
+        let cleanup = FakeCleanupLoader()
+        let engine = makeEngine(makeLoader(gate: gate), cleanup: cleanup)
+        let status = await engine.prepare()
+        #expect(status.cleanup == .loading)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(cleanup.calls.withLock { $0 } == 0)
+        #expect(await state(engine, .ultra) == .loading)
+
+        gate.open()
+        await eventually("cleanup ready") { await engine.status.cleanup == .ready }
+        #expect(await state(engine, .ultra) == .ready)
+        #expect(cleanup.calls.withLock { $0 } == 1)
+        let control = CleanupControl(style: .standard, lists: false, email: false)
+        let reply = await engine.cleanup.generate(
+            CleanupModelRequest(text: "send it", control: control, deadlineMilliseconds: 250))
+        #expect(reply.text == "SEND IT")
+    }
+
+    @Test func failedCleanupLoadIsRetriedByTheNextPrepare() async throws {
+        defer { store.remove() }
+        try store.installCleanup()
+        let cleanup = FakeCleanupLoader(failing: true)
+        let engine = makeEngine(makeLoader(), cleanup: cleanup)
+        _ = await engine.prepare()
+        await eventually("cleanup failed") {
+            if case .failed = await engine.status.cleanup { return true }
+            return false
+        }
+        #expect(cleanup.calls.withLock { $0 } == 1)
+
+        cleanup.failing.withLock { $0 = false }
+        _ = await engine.prepare()
+        await eventually("cleanup ready") { await engine.status.cleanup == .ready }
+        #expect(cleanup.calls.withLock { $0 } == 2)
+        _ = await engine.prepare()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(cleanup.calls.withLock { $0 } == 2)
+    }
+
+    @Test func cleanupStatusFollowsTheEngine() async throws {
+        defer { store.remove() }
+        let cleanup = FakeCleanupLoader()
+        let engine = makeEngine(makeLoader(), cleanup: cleanup)
+        #expect(await engine.status.cleanup == .notInstalled)
+        _ = await engine.prepare()
+        await eventually("cleanup checked") { await engine.status.cleanup == .notInstalled }
+        #expect(cleanup.calls.withLock { $0 } == 0)
+        #expect(await engine.cleanup.state == .notInstalled)
+
+        try store.installCleanup()
+        _ = await engine.prepare()
+        await eventually("cleanup ready") { await engine.status.cleanup == .ready }
+        #expect(await engine.cleanup.state == .ready)
+        #expect(keepAlive.count.withLock { $0 } == 1)
     }
 
     @Test func historySessionFinalRunsAsAHistoryPass() async throws {

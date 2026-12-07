@@ -95,6 +95,9 @@ targets:
     sources:
       - path: Services/HaloSpeech
         type: syncedFolder
+      # llama.cpp's MIT notice ships with the service that links it (review finding 3; smoke check 17).
+      - path: Packages/HaloML/Vendor/LlamaCPU/LICENSE
+        buildPhase: resources
     dependencies:
       - package: HaloCore
       - package: HaloML

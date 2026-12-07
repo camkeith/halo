@@ -1,9 +1,10 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloSpeechEngine
 import Synchronization
 import Testing
+
+@testable import HaloSpeechEngine
 
 /// Blocks callers of `wait()` until `open()`.
 final class Gate: Sendable {
@@ -268,20 +269,22 @@ final class FakeLoader: Sendable {
     }
 }
 
-/// A temporary model store with two few-byte test models standing in for Ultra and v2, verified by the real
+/// A temporary model store with few-byte test models standing in for Ultra, v2 and s1-mini, verified by the real
 /// `ModelVerifier` (add-speech-service D12).
 struct FakeStore {
     let root: URL
     let specs: [SpeechEngineID: ModelSpec]
+    let cleanupSpec: ModelSpec
 
     private static let contents = ["Encoder.mlmodelc/model.mil": "encoder", "parakeet_vocab.json": "{}"]
+    private static let cleanupContents = ["s1.gguf": "gguf"]
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appending(path: "halo-speech-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        func spec(_ name: String) -> ModelSpec {
-            let files = Self.contents.keys.sorted().map { path in
-                let data = Data(Self.contents[path]!.utf8)
+        func spec(_ name: String, _ contents: [String: String] = Self.contents) -> ModelSpec {
+            let files = contents.keys.sorted().map { path in
+                let data = Data(contents[path]!.utf8)
                 let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                 return ModelFile(path: path, size: Int64(data.count), sha256: digest)
             }
@@ -292,6 +295,7 @@ struct FakeStore {
         specs = [.ultra: spec("ultra"), .parakeetV2: spec("v2")]
         voiceSpec = spec("silero")
         echoSpec = spec("localvqe")
+        cleanupSpec = spec("s1", Self.cleanupContents)
     }
 
     /// Stand-ins for the Silero VAD and LocalVQE pins.
@@ -319,6 +323,15 @@ struct FakeStore {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url)
+        }
+    }
+
+    /// Writes the cleanup model's file into its install directory.
+    func installCleanup() throws {
+        let directory = ModelStoreLocation.installDirectory(for: cleanupSpec, root: root)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (path, text) in Self.cleanupContents {
+            try Data(text.utf8).write(to: directory.appending(path: path))
         }
     }
 
@@ -365,6 +378,33 @@ final class FakeVoice: VoiceActivityDetector {
             #expect(window.count == 4_096)
             detector.counts.withLock { $0.windows += 1 }
             return detector.speech(window)
+        }
+    }
+}
+
+/// Counts cleanup loads; `gate` holds them, `failing` makes them throw. A loaded runner echoes the request upper-cased.
+final class FakeCleanupLoader: Sendable {
+    struct Runner: CleanupRunner {
+        func generate(_ request: CleanupModelRequest, arrival: ContinuousClock.Instant) async -> CleanupModelReply {
+            CleanupModelReply(text: request.text.uppercased(), failure: nil, modelMilliseconds: 5)
+        }
+    }
+
+    let calls = Mutex(0)
+    let failing: Mutex<Bool>
+    let gate: Gate?
+
+    init(failing: Bool = false, gate: Gate? = nil) {
+        self.failing = Mutex(failing)
+        self.gate = gate
+    }
+
+    var load: CleanupLoader {
+        { _, _ in
+            self.calls.withLock { $0 += 1 }
+            await self.gate?.wait()
+            if self.failing.withLock({ $0 }) { throw FakeError() }
+            return Runner()
         }
     }
 }
@@ -436,5 +476,21 @@ final class MeetingModelLoader<Model: Sendable>: Sendable {
             self.directories.withLock { $0.append(directory) }
             return self.model
         }
+        }
+    }
+}
+
+/// A `CleanupModel` with a fixed reply that records each request.
+final class FakeCleanupModel: CleanupModel {
+    let reply: CleanupModelReply
+    let requests = Mutex<[CleanupModelRequest]>([])
+
+    init(reply: CleanupModelReply) {
+        self.reply = reply
+    }
+
+    func generate(_ request: CleanupModelRequest) async -> CleanupModelReply {
+        requests.withLock { $0.append(request) }
+        return reply
     }
 }

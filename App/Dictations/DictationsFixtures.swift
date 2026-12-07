@@ -1,41 +1,92 @@
 #if DEBUG
     import AppKit
     import HaloCore
+    import HaloPlatform
     import HaloUI
     import SwiftUI
 
     /// Fixed Dictations windows for `make snapshots` (add-dictation-history D11): each state comes from fixed inputs
-    /// passed through `DictationsViewState.build`, with no store and no-op actions, shown in the main window on
-    /// Dictations. The text is invented sample prose, never user data.
+    /// passed through `DictationsViewState.build`, with no store and no-op actions, shown in the library's main
+    /// window on Dictations through the owner seam (add-library-views D18): the list as the section root, a sample
+    /// about one dictation with its detail pushed, and the library's search results, which replace the root while a
+    /// query is active. The text is invented sample prose, never user data.
     @MainActor enum DictationsFixtures {
         enum Sample {
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
-            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, noMatches
-            case searchFailed
+            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
+            case noMatches
         }
 
-        static func window(_ sample: Sample) -> NSWindow {
-            let state = state(sample)
-            return MainWindowController.makeWindow(
-                section: .dictations,
-                dictations: DictationsColumns {
-                    DictationListView(state: state, actions: DictationsActions())
-                } detail: {
-                    FixtureDetail(detail: state.detail)
-                } whole: {
-                    state.emptyKind.fillsSection
-                        ? AnyView(DictationsEmptyStateView(kind: state.emptyKind, actions: DictationsActions())) : nil
-                })
+        /// The window around `sample`; List draws the library's table of the same dictations.
+        static func window(_ sample: Sample, mode: LibraryViewMode = .timeline) -> NSWindow {
+            var window = windowState(sample)
+            window.modes[.dictations] = mode
+            return LibraryFixtures.window(window, ownerView: LibraryOwnerViews.fixed(state(sample)))
         }
 
-        /// Home with the same sample dictations, as the live window lists them: each preview, or "Audio only".
-        static func homeWindow() -> NSWindow {
-            let dictations = items.map { item in
-                LibraryItem(
-                    id: item.id, title: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
-                    createdAt: item.createdAt)
+        /// The library window around a sample: on Dictations, its detail pushed when the sample is about one
+        /// dictation, the load state the section is in, or the library's search for the two search samples.
+        static func windowState(_ sample: Sample) -> LibraryWindowState {
+            switch sample {
+            case .searchResults: return searching("call")
+            case .noMatches: return searching("passport")
+            default: break
             }
-            return MainWindowController.makeWindow(snapshot: LibrarySnapshot(dictations: dictations))
+            let state = state(sample)
+            var window = LibraryFixtures.shipped(.section(.dictations))
+            window.ownedSections = LibraryOwnerViews.sections
+            // The library holds what the list shows, and the list reports its rows, as the live window does.
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(listed(sample)))
+            window.ownerRowDates = [.dictations: state.sections.flatMap { $0.rows.map(\.createdAt) }]
+            window.fixedNow = clock.now
+            window.calendar.timeZone = timeZone
+            switch sample {
+            case .loading: window.load = .loading
+            case .locked: window.load = .unavailable
+            case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
+                .retrying, .retryFailed:
+                if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
+            case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
+            }
+            return window
+        }
+
+        /// The library's results for `text` on Dictations, over the owned list.
+        private static func searching(_ text: String) -> LibraryWindowState {
+            var window = LibraryFixtures.searching(text, destination: .section(.dictations))
+            window.ownedSections = LibraryOwnerViews.sections
+            return window
+        }
+
+        /// Home with the same sample dictations, as the live window lists them.
+        static func homeWindow() -> NSWindow {
+            var window = LibraryFixtures.shipped()
+            window.snapshot = LibrarySnapshot(dictations: libraryItems(items))
+            window.fixedNow = clock.now
+            window.calendar.timeZone = timeZone
+            return LibraryFixtures.window(window)
+        }
+
+        /// The dictations a sample's list shows: none in the empty, history-off, locked and loading states, only the
+        /// recovered one while history is off.
+        static func listed(_ sample: Sample) -> [DictationDetailInput] {
+            switch sample {
+            case .empty, .historyOff, .locked, .loading: []
+            case .historyOffRecovered: [recoveredItem]
+            default: items
+            }
+        }
+
+        /// Dictations as library rows: each preview, or "Audio only" before it is transcribed, with the fineness the
+        /// list shows.
+        private static func libraryItems(_ items: [DictationDetailInput]) -> [HaloUI.LibraryItem] {
+            items.map { item in
+                HaloUI.LibraryItem(
+                    id: item.id, title: "Dictation", createdAt: item.createdAt, kind: .dictation,
+                    preview: item.status == .done ? item.shownText : DictationsCopy.audioOnly,
+                    appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
+                    outcome: item.outcome, recovered: item.recovered, fineness: item.fineness)
+            }
         }
 
         /// The fineness popover's content on its own, since a popover is a separate window that opens on a click.
@@ -63,7 +114,7 @@
                 build(rows: [row(recoveredItem)], selection: recoveredItem.id, availability: .historyOff)
             case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
             case .loading: build(rows: [], selection: nil, availability: .loading)
-            case .list: build(selection: notes.id)
+            case .list, .searchResults, .noMatches: build(selection: notes.id)
             case .detail: build(selection: mail.id)
             case .detailCleaned: build(selection: cleaned.id)
             case .playing:
@@ -84,14 +135,6 @@
                 build(selection: mail.id) { $0.transcription = .running }
             case .retryFailed:
                 build(selection: mail.id) { $0.transcription = .failed(engine: SpeechEngineID.parakeetV2.displayName) }
-            case .noMatches:
-                DictationsViewState.build(
-                    rows: items.map(row), selection: notes.id, detail: notes, query: "planning review agenda",
-                    searchResults: [], chord: "Fn", keepWindow: "30 days", clock: clock)
-            case .searchFailed:
-                DictationsViewState.build(
-                    rows: items.map(row), selection: notes.id, detail: notes, query: "garden",
-                    searchResults: [], searchFailed: true, chord: "Fn", keepWindow: "30 days", clock: clock)
             }
         }
 
@@ -187,12 +230,18 @@
             "fixture-messages", day: 2, hour: 17, minute: 30, app: "Messages", seconds: 4,
             text: "Running ten minutes late, start without me.")
 
+        /// A model-route cleanup, handed to history through `historyFields` as the controller does
+        /// (add-dictation-cleanup D11, task 11.2).
+        private static let cleanedTranscript = CleanedTranscript(
+            transcript: "um I think we should move the launch to Monday. The release notes are gonna need another "
+                + "pass, and the screenshots show the old icon.",
+            text: "I think we should move the launch to Monday. The release notes are going to need another pass, "
+                + "and the screenshots show the old icon.",
+            route: .model, reason: .none, trip: nil, modelID: ModelRegistry.s1MiniQ4KM.id, milliseconds: 180)
+
         private static let cleaned = item(
             "fixture-cleaned", day: 2, hour: 10, minute: 5, app: "TextEdit", seconds: 9,
-            text: "um I think we should move the launch to Monday. The release notes are gonna need another pass, "
-                + "and the screenshots show the old icon.",
-            cleaned: "I think we should move the launch to Monday. The release notes are going to need another "
-                + "pass, and the screenshots show the old icon.")
+            text: cleanedTranscript.transcript, cleaned: cleanedTranscript.historyFields.cleanedText)
 
         private static let recoveredItem = item(
             "fixture-recovered", day: 1, hour: 16, minute: 20, app: "Notes", seconds: 22, outcome: .recovered,
@@ -207,17 +256,4 @@
         private static let items = [notes, mail, browser, messages, cleaned, recoveredItem, untranscribed]
     }
 
-    /// The selected dictation, or the column's ground when nothing is selected, as the live window draws it.
-    private struct FixtureDetail: View {
-        let detail: DictationDetailState?
-
-        var body: some View {
-            if let detail {
-                DictationDetailView(state: detail, actions: DictationsActions())
-                    .ignoresSafeArea()
-            } else {
-                DictationNoSelectionView()
-            }
-        }
-    }
 #endif
