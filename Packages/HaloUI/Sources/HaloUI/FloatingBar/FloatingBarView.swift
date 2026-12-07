@@ -11,7 +11,6 @@ public struct FloatingBarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
     @State private var hovering = false
 
     public init(
@@ -106,14 +105,10 @@ public struct FloatingBarView: View {
         .animation(badgeAnimation, value: showsBadge)
     }
 
-    @ViewBuilder private var mark: some View {
-        if motionReduced {
-            ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
-        } else {
-            HourglassMark(model: model, level: level)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-        }
+    private var mark: some View {
+        LiveMarkView(model: model, level: level)
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
     }
 
     private var showsBadge: Bool {
@@ -184,59 +179,6 @@ public struct FloatingBarView: View {
                     .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
                     in: shape)
         }
-    }
-}
-
-/// Reduce Motion stills. Listening, writing, ready and paused crossfade over 120 ms.
-/// The panel's show and hide are not the only opacity.
-private struct ReducedMotionMark: View {
-    var kind: FloatingBarKind
-    var dark: Bool
-
-    var body: some View {
-        let token = Self.token(kind, dark: dark)
-        ZStack {
-            if let image = FloatingBarGlyph.image(for: kind, dark: dark) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 28, height: 28)
-                    .id(token)
-                    .transition(.opacity)
-            }
-        }
-        .frame(width: 28, height: 28)
-        .animation(.easeOut(duration: FloatingBarMotion.reduceMotion), value: token)
-        .accessibilityHidden(true)
-    }
-
-    private static func token(_ kind: FloatingBarKind, dark: Bool) -> String {
-        let appearance = dark ? "dark" : "light"
-        switch kind {
-        case .listening(let labeled): return "listening-\(labeled)-\(appearance)"
-        case .writing(let labeled): return "writing-\(labeled)-\(appearance)"
-        case .ready(let labeled): return "ready-\(labeled)-\(appearance)"
-        case .paused(let labeled): return "paused-\(labeled)-\(appearance)"
-        case .notice: return "notice-\(appearance)"
-        case .hidden: return "hidden-\(appearance)"
-        }
-    }
-}
-
-struct HourglassMark: NSViewRepresentable {
-    var model: FloatingBarModel
-    var level: @MainActor () -> Double
-
-    func makeNSView(context: Context) -> HourglassMarkView {
-        let view = HourglassMarkView(frame: .zero)
-        view.level = level
-        view.apply(model)
-        return view
-    }
-
-    func updateNSView(_ view: HourglassMarkView, context: Context) {
-        view.level = level
-        view.apply(model)
     }
 }
 

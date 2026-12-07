@@ -1,0 +1,334 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+import Testing
+
+@testable import HaloUI
+
+/// The shared live mark at the plate's ribbon height: scaling, the failed still, the Reduce Motion stills,
+/// sampling only while listening, plate alignment and the forced colour scheme.
+@Suite @MainActor struct LiveMarkTests {
+    private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let plate = HaloBrand.plateMarkRibbonHeight
+
+    // MARK: Ribbon height (task 2.1)
+
+    @Test func plateBoxIsCentred() {
+        let view = plateView()
+        #expect(close(view.host.frame, CGRect(x: 10.5, y: 10.5, width: 75, height: 75)))
+    }
+
+    @Test func ribbonPathScales() throws {
+        let view = plateView()
+        let path = try #require(view.ink.path)
+        let expected = 75 * HourglassPath.metrics().ribbonHeight / 18
+        #expect(abs(path.boundingBoxOfPath.height - expected) < 0.5)
+    }
+
+    @Test func listeningMaskSpansThePlateRibbon() {
+        let view = plateView(level: -12)
+        view.apply(model(.listening(labeled: false), level: -12))
+        #expect(view.levelMask.bounds.width == 75)
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-12) * 75) < 0.01)
+    }
+
+    @Test func streakWidthsScale() {
+        let view = plateView()
+        view.apply(FloatingBarModel(kind: .writing(labeled: false), showStreak: true, startedAt: t0))
+        let k: CGFloat = 75 / 18
+        let expected = [2.4 * k, 1.4 * k, 0.7 * k]
+        let widths = view.streaks.map(\.lineWidth)
+        #expect(widths.count == 3)
+        for (width, want) in zip(widths, expected) {
+            #expect(abs(width - want) < 0.0001)
+        }
+    }
+
+    @Test func defaultHeightKeepsTheBarsNumbers() throws {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        view.level = { -12 }
+        #expect(view.ribbonHeight == 18)
+        #expect(try #require(view.ink.path).boundingBox == HourglassPath.ribbon().boundingBox)
+        view.apply(model(.listening(labeled: true), level: -12))
+        #expect(close(view.host.frame, CGRect(x: 5, y: 5, width: 18, height: 18)))
+        #expect(view.levelMask.bounds.width == 18)
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-12) * 18) < 0.0001)
+        view.apply(FloatingBarModel(kind: .writing(labeled: true), showStreak: true, startedAt: t0))
+        #expect(view.streaks.map(\.lineWidth) == [2.4, 1.4, 0.7])
+    }
+
+    // MARK: The failed still (task 2.2)
+
+    @Test func failedAttemptShowsNoGold() {
+        let view = plateView(level: -12)
+        view.apply(model(.listening(labeled: false), level: -12))
+        view.apply(FloatingBarModel(kind: .notice(.transcriptionFailed)))
+        #expect(view.ghost.opacity == 0)
+        #expect(view.gold.opacity == 0)
+        #expect(view.ink.opacity == 1)
+        #expect(view.streaks.allSatisfy { $0.animation(forKey: "dash") == nil })
+        #expect(view.isSampling == false)
+    }
+
+    // MARK: Reduce Motion and the one-turn rule (task 2.3)
+
+    @Test func reducedListeningStepsWithoutAnimation() {
+        let level = LevelBox(-24)
+        let view = plateView(level: level)
+        view.apply(model(.listening(labeled: false), level: -24, reduceMotion: true))
+        view.layout()
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
+        level.value = -8
+        view.layout()
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-8) * 75) < 0.01)
+        #expect((view.levelMask.animationKeys() ?? []).isEmpty)
+        #expect(view.isSampling)
+    }
+
+    @Test func reducedFinalizingHoldsTheSampledFill() {
+        let level = LevelBox(-24)
+        let view = plateView(level: level)
+        var listening = model(.listening(labeled: false), level: -24, reduceMotion: true)
+        view.apply(listening)
+        view.layout()
+        level.value = FloatingBarMotion.stoppedLevelDBFS
+        listening.finalizingSince = t0
+        view.apply(listening)
+        view.layout()
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
+    }
+
+    @Test func reducedWritingIsTheGoldRibbon() {
+        let view = plateView(level: -12)
+        view.apply(model(.listening(labeled: false), level: -12, reduceMotion: true))
+        view.apply(FloatingBarModel(kind: .writing(labeled: false), reduceMotion: true, startedAt: t0))
+        #expect(view.gold.opacity == 1)
+        #expect(view.levelMask.bounds.height == 75)
+        #expect(view.ghost.opacity == 0)
+        #expect(view.ink.opacity == 0)
+        #expect(view.streaks.allSatisfy { $0.animation(forKey: "dash") == nil })
+        #expect(view.isSampling == false)
+    }
+
+    @Test func reducedWritingDiffersFromFailed() {
+        let writing = plateView()
+        writing.apply(FloatingBarModel(kind: .writing(labeled: false), reduceMotion: true, startedAt: t0))
+        let failed = plateView()
+        failed.apply(FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: true))
+        #expect(writing.gold.opacity == 1)
+        #expect(failed.gold.opacity == 0)
+    }
+
+    @Test func reducedReadyDoesNotTurn() {
+        let view = plateView(level: -12)
+        view.apply(model(.listening(labeled: false), level: -12, reduceMotion: true))
+        view.apply(
+            FloatingBarModel(
+                kind: .ready(labeled: false), fill: FloatingBarMotion.lowerLobeFraction, reduceMotion: true,
+                startedAt: t0))
+        #expect(layers(in: view).allSatisfy { $0.animation(forKey: "turn") == nil })
+        #expect(layers(in: view).allSatisfy { CATransform3DIsIdentity($0.transform) })
+        #expect(abs(view.levelMask.bounds.height - FloatingBarMotion.lowerLobeFraction * 75) < 0.01)
+    }
+
+    @Test func reducedPausedHasNoFade() {
+        let view = plateView(level: -18)
+        view.apply(model(.listening(labeled: false), level: -18, reduceMotion: true))
+        view.apply(FloatingBarModel(kind: .paused(labeled: false), reduceMotion: true, startedAt: t0))
+        for gradient in [view.ghost, view.gold] {
+            #expect(gradient.animation(forKey: "colors") == nil)
+            #expect(gradient.animation(forKey: "opacity") == nil)
+        }
+        let ink = inkColor(for: view)
+        #expect((view.gold.colors as? [CGColor]) == [ink, ink])
+        #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-18) * 75) < 0.01)
+    }
+
+    @Test(arguments: [false, true])
+    func onlyListeningSamples(reduceMotion: Bool) {
+        let others: [FloatingBarModel] = [
+            FloatingBarModel(
+                kind: .writing(labeled: false), showStreak: true, reduceMotion: reduceMotion, startedAt: t0),
+            FloatingBarModel(
+                kind: .ready(labeled: false), fill: FloatingBarMotion.lowerLobeFraction, reduceMotion: reduceMotion,
+                startedAt: t0),
+            FloatingBarModel(kind: .paused(labeled: false), reduceMotion: reduceMotion, startedAt: t0),
+            FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: reduceMotion),
+        ]
+        for other in others {
+            let view = plateView(level: -12)
+            view.apply(model(.listening(labeled: false), level: -12, reduceMotion: reduceMotion))
+            #expect(view.isSampling)
+            view.apply(other)
+            #expect(view.isSampling == false, "\(other.kind)")
+        }
+    }
+
+    @Test func readyTwiceTurnsOnce() throws {
+        let view = plateView(level: -12)
+        let ready = FloatingBarModel(
+            kind: .ready(labeled: false), fill: FloatingBarMotion.lowerLobeFraction, startedAt: t0)
+        view.apply(ready)
+        let first = try #require(view.turn.animation(forKey: "turn"))
+        view.apply(ready)
+        let second = try #require(view.turn.animation(forKey: "turn"))
+        #expect(first === second)
+        #expect((view.turn.animationKeys() ?? []).filter { $0 == "turn" }.count == 1)
+    }
+
+    // MARK: Plate alignment (task 2.4)
+
+    @Test func liveRibbonCoversTheGlossyRibbon() throws {
+        let glossy = try #require(glossyInkBox())
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 96, height: 96), styleMask: [.borderless], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 96, height: 96))
+        window.contentView = container
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 96, height: 96))
+        view.ribbonHeight = plate
+        container.addSubview(view)
+        container.layoutSubtreeIfNeeded()
+        view.layout()
+        let root = try #require(view.layer)
+        let path = try #require(view.ink.path)
+        let box = view.ink.convert(path.boundingBoxOfPath, to: root)
+        let live = CGRect(x: box.minX, y: root.bounds.height - box.maxY, width: box.width, height: box.height)
+        #expect(abs(live.minX - glossy.minX) <= 1, "left \(live.minX) vs \(glossy.minX)")
+        #expect(abs(live.maxX - glossy.maxX) <= 1, "right \(live.maxX) vs \(glossy.maxX)")
+        #expect(abs(live.minY - glossy.minY) <= 1, "top \(live.minY) vs \(glossy.minY)")
+        #expect(abs(live.maxY - glossy.maxY) <= 1, "bottom \(live.maxY) vs \(glossy.maxY)")
+    }
+
+    // MARK: Rendition and colour scheme (task 2.5)
+
+    @Test func renditionChoosesByHeight() {
+        #expect(LiveMarkView.rendition(ribbonHeight: 18, reduceMotion: true) == .glyphStills)
+        #expect(LiveMarkView.rendition(ribbonHeight: 24, reduceMotion: true) == .reduced)
+        #expect(LiveMarkView.rendition(ribbonHeight: 75, reduceMotion: true) == .reduced)
+        for height: CGFloat in [18, 24, 75] {
+            #expect(LiveMarkView.rendition(ribbonHeight: height, reduceMotion: false) == .live)
+        }
+    }
+
+    @Test func forcedDarkUsesLyditeColours() throws {
+        let writing = FloatingBarModel(kind: .writing(labeled: false), showStreak: true, startedAt: t0)
+        let hosting = NSHostingView(
+            rootView: LiveMarkView(
+                model: writing, level: { FloatingBarMotion.stoppedLevelDBFS }, ribbonHeight: plate
+            )
+            .frame(width: 96, height: 96)
+            .environment(\.colorScheme, .dark))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 96, height: 96), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = hosting
+        hosting.frame = NSRect(x: 0, y: 0, width: 96, height: 96)
+        hosting.layoutSubtreeIfNeeded()
+        let mark = try #require(find(HourglassMarkView.self, in: hosting))
+        let dark = resolved(HaloTokens.Color.ink3, in: .darkAqua)
+        let light = resolved(HaloTokens.Color.ink3, in: .aqua)
+        #expect(dark != light)
+        #expect(mark.ink.fillColor == dark)
+    }
+
+    // MARK: Helpers
+
+    private func plateView(level: Double = -12) -> HourglassMarkView {
+        plateView(level: LevelBox(level))
+    }
+
+    private func plateView(level: LevelBox) -> HourglassMarkView {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 96, height: 96))
+        view.ribbonHeight = plate
+        view.level = { level.value }
+        return view
+    }
+
+    private func model(
+        _ kind: FloatingBarInput.Kind, level: Double, reduceMotion: Bool = false
+    ) -> FloatingBarModel {
+        FloatingBarReducer.step(
+            .hidden, FloatingBarInput(kind: kind, levelDBFS: level, reduceMotion: reduceMotion, at: t0))
+    }
+
+    private func close(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.width - b.width) < 0.001
+            && abs(a.height - b.height) < 0.001
+    }
+
+    private func inkColor(for view: NSView) -> CGColor {
+        var color = HaloTokens.Color.ink3.nsColor.cgColor
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            color = HaloTokens.Color.ink3.nsColor.cgColor
+        }
+        return color
+    }
+
+    private func resolved(_ token: ColorToken, in name: NSAppearance.Name) -> CGColor? {
+        guard let appearance = NSAppearance(named: name) else { return nil }
+        var color: CGColor?
+        appearance.performAsCurrentDrawingAppearance {
+            color = token.nsColor.cgColor
+        }
+        return color
+    }
+
+    private func layers(in view: NSView) -> [CALayer] {
+        var found: [CALayer] = []
+        func walk(_ layer: CALayer) {
+            found.append(layer)
+            layer.sublayers?.forEach(walk)
+        }
+        if let root = view.layer { walk(root) }
+        return found
+    }
+
+    private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for child in view.subviews {
+            if let match = find(type, in: child) { return match }
+        }
+        return nil
+    }
+
+    /// The glossy mark's ink box in a 96 pt frame drawn at 4x, top-left origin, in points.
+    private func glossyInkBox() -> CGRect? {
+        guard let image = HaloBrand.glossyMark,
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 384, pixelsHigh: 384, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        rep.size = NSSize(width: 96, height: 96)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: 96, height: 96))
+        NSGraphicsContext.restoreGraphicsState()
+        var minX = Int.max
+        var minY = Int.max
+        var maxX = -1
+        var maxY = -1
+        for y in 0..<384 {
+            for x in 0..<384 where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= 0 else { return nil }
+        return CGRect(
+            x: CGFloat(minX) / 4, y: CGFloat(minY) / 4, width: CGFloat(maxX - minX + 1) / 4,
+            height: CGFloat(maxY - minY + 1) / 4)
+    }
+}
+
+@MainActor private final class LevelBox {
+    var value: Double
+    init(_ value: Double) { self.value = value }
+}
