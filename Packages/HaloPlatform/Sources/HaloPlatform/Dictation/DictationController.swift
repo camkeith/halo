@@ -270,6 +270,9 @@ public struct InputEnvironment: Sendable, Equatable {
         var pauses = 0
         /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
         var cancelled = false
+        /// Its target was a password field: nothing is kept, and a late Esc does not relabel it
+        /// (fix-secure-field-history D1).
+        var refusedSecure = false
         /// Where the session is in its history hand-off (add-dictation-history D3).
         var journal = JournalPhase.none
         /// Samples handed to `history.audio` while recording.
@@ -908,6 +911,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
                 let start = await session.targetRead?.value
+                // A key-down read that found a password field after Esc keeps nothing (fix-secure-field-history D1).
+                guard start?.isSecure != true else { return historyEnded(session, keepingAudio: false) }
                 let cleaned = await clean(transcript, session: session, bundleID: start?.app.bundleID, context: nil)
                 historyTranscribed(session, transcript, words: words, cleaned: cleaned)
                 keep(cleaned, language: transcript.language, session: session, cancelled: true)
@@ -966,7 +971,9 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
-    /// Inserts, copies or holds a finished session's words, then settles it and logs its done line.
+    /// Inserts, copies or holds a finished session's words, then settles it and logs its done line. A password field
+    /// at key-down or at release refuses the words first, before caret context, cleanup, history text and Paste Last
+    /// (fix-secure-field-history D1).
     private func deliver(_ session: Session, holding: HoldReason?, result: SessionResult) async {
         defer { sessions[session.number] = nil }
         var insertion: InsertionResult?
@@ -989,57 +996,74 @@ public struct InputEnvironment: Sendable, Equatable {
                     now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                 }
-                let context = await caretContext(of: session, insertingInto: now)
-                var cleaned = await clean(
-                    transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
-                // A model request can take the deadline and its grace, so the target is read again after it. When
-                // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
-                // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
-                // rebuilt in the same window is the same target and is not cleaned twice.
-                if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
-                    let app = frontmost() ?? start?.app
-                {
-                    let fresh = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-                    if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
-                        now = fresh
-                        if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
-                            cleaned = await clean(
-                                transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
+                // A password field at either read refuses the words before anything sees them, and wins over the
+                // hands-free focus rule and a late Esc. The key-down read counts too: it can return after release,
+                // when the machine no longer cancels for it (fix-secure-field-history D1, D2).
+                if start?.isSecure == true || now?.isSecure == true {
+                    outcome = refuseSecure(session, now ?? start)
+                } else {
+                    let context = await caretContext(of: session, insertingInto: now)
+                    var cleaned = await clean(
+                        transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
+                    // A model request can take the deadline and its grace, so the target is read again after it.
+                    // When the focus moved meanwhile, the words go to the new target: the hands-free focus rule
+                    // below sees it, and push-to-talk cleans again for the new app without the old element's caret
+                    // context. A web leaf rebuilt in the same window is the same target and is not cleaned twice. A
+                    // password field at this read (another element, or the same one turned secure in place)
+                    // refuses the words (D1).
+                    var refusal: DictationOutcome?
+                    if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
+                        let app = frontmost() ?? start?.app
+                    {
+                        let fresh = await InsertionTarget.capture(
+                            app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        if fresh.isSecure {
+                            refusal = refuseSecure(session, fresh)
+                        } else if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
+                            now = fresh
+                            if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
+                                cleaned = await clean(
+                                    transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
+                            }
                         }
                     }
-                }
-                // History gets the raw and cleaned words just after cleanup, before insertion and every cancelled,
-                // holding or focus check (add-dictation-cleanup D11).
-                historyTranscribed(session, transcript, words: words, cleaned: cleaned)
-                let text = cleaned.text
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    // A filler-only dictation: nothing to insert; history keeps the raw words.
-                    outcome = .failed(.nothingHeard)
-                } else if session.cancelled {
-                    keep(cleaned, language: transcript.language, session: session, cancelled: true)
-                    outcome = .cancelled
-                } else {
-                    keep(cleaned, language: transcript.language, session: session, cancelled: false)
-                    if let holding {
-                        outcome = .failed(.notInserted(holding, appName: start?.app.name))
-                    } else if let now {
-                        if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
-                            outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
-                        } else {
-                            session.appName = now.app.name
-                            insertionTiming.pasteDispatchHostTime = mach_absolute_time()
-                            insertionTiming.insertedText = text
-                            let allowed = session.insertionAllowed
-                            let inserted = await inserter.insert(
-                                text, into: now, snapshot: session.snapshot,
-                                onLanded: { landed(session, outcome: $0) },
-                                proceed: { allowed.withLock { $0 } })
-                            insertion = inserted
-                            outcome = inserted.outcome
-                        }
+                    if let refusal {
+                        outcome = refusal
                     } else {
-                        outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                        // History gets the raw and cleaned words just after cleanup, before insertion and every
+                        // cancelled, holding or focus check (add-dictation-cleanup D11); a password field was refused
+                        // above, so it never gets them (fix-secure-field-history D1).
+                        historyTranscribed(session, transcript, words: words, cleaned: cleaned)
+                        let text = cleaned.text
+                        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            // A filler-only dictation: nothing to insert; history keeps the raw words.
+                            outcome = .failed(.nothingHeard)
+                        } else if session.cancelled {
+                            keep(cleaned, language: transcript.language, session: session, cancelled: true)
+                            outcome = .cancelled
+                        } else {
+                            keep(cleaned, language: transcript.language, session: session, cancelled: false)
+                            if let holding {
+                                outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                            } else if let now {
+                                if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
+                                    outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
+                                } else {
+                                    session.appName = now.app.name
+                                    insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                                    insertionTiming.insertedText = text
+                                    let allowed = session.insertionAllowed
+                                    let inserted = await inserter.insert(
+                                        text, into: now, snapshot: session.snapshot,
+                                        onLanded: { landed(session, outcome: $0) },
+                                        proceed: { allowed.withLock { $0 } })
+                                    insertion = inserted
+                                    outcome = inserted.outcome
+                                }
+                            } else {
+                                outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                            }
+                        }
                     }
                 }
             }
@@ -1053,7 +1077,8 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             insertedWords = false
         }
-        if session.cancelled, !insertedWords {
+        // A refusal at a password field wins over a late Esc: the previous transcript stays as it was (D1, D4).
+        if session.cancelled, !insertedWords, !session.refusedSecure {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
                     text: current.text, rawText: current.rawText, language: current.language, time: current.time,
@@ -1064,6 +1089,14 @@ public struct InputEnvironment: Sendable, Equatable {
         historySettled(session, outcome)
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
+    }
+
+    /// Refuses a dictation whose target is a password field (fix-secure-field-history D1): history gets `discarded`,
+    /// never the words, and the last transcript stays as it was.
+    private func refuseSecure(_ session: Session, _ target: InsertionTarget?) -> DictationOutcome {
+        session.refusedSecure = true
+        historyEnded(session, keepingAudio: false)
+        return .failed(.notInserted(.secureField, appName: target?.app.name))
     }
 
     /// Whether cleanup sent a model request, the only step long enough for the focus to move before insertion.
