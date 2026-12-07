@@ -106,7 +106,7 @@ extension LocalStore {
 
     /// Renames an entry and, when `aliases` is given, makes its aliases exactly that list: an alias with a key already
     /// on the entry keeps its row (and how it was learned) with the new spelling; the others are removed or added as
-    /// manual. The saved sounds-like spellings lift their tombstones, as in `addWord`.
+    /// manual. Saving the word with its sounds-like spellings lifts their tombstones, as in `addWord`.
     public func editWord(
         id: String, term: String, aliases: [String]? = nil, author: ChangeAuthor = .owner, turnID: String? = nil,
         at time: Date = Date()
@@ -140,7 +140,7 @@ extension LocalStore {
                             sql: "UPDATE dictionary_alias SET text = ? WHERE id = ?", arguments: [alias, aliasID])
                     }
                 }
-                try Self.liftTombstones(db, &journal, spans: aliases, term: term)
+                try Self.liftTombstones(db, &journal, spans: [term] + aliases, term: term)
             }
             return try Self.commitIfChanged(db, journal, "edited-word", author, turnID, stamp)
         }
