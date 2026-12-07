@@ -7,7 +7,7 @@ Defines how Halo's own code is licensed, how that is stated in the repository (`
 ## ADDED Requirements
 
 ### Requirement: License file
-The repository root SHALL contain `LICENSE` whose first 4,389 bytes are the official plain text of PolyForm Small Business License 1.0.0 as served at `https://polyformproject.org/licenses/small-business/1.0.0.txt`, unmodified (SHA-256 `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6`), followed by one empty line and the line `Required Notice: Copyright 2026 CSK Venture Holdings, Inc. (https://github.com/camkeith/halo)`. The file SHALL NOT contain a personal name, email or postal address.
+The repository root SHALL contain `LICENSE`: the unmodified official text of PolyForm Small Business License 1.0.0 (`https://polyformproject.org/licenses/small-business/1.0.0.txt`, first 4,389 bytes, SHA-256 `2f81e317d36f83a199c9fa10bcb250775fd90510303eaeb15aac2d8f0c1fc2d6`), one empty line, then the Required Notice line naming CSK Venture Holdings, Inc. It SHALL NOT contain a personal name, email or postal address.
 
 #### Scenario: License text is the official text
 - **WHEN** a reviewer hashes the first 4,389 bytes of `LICENSE`
@@ -22,7 +22,7 @@ The repository root SHALL contain `LICENSING.md` that states in plain words that
 
 #### Scenario: Commercial license request
 - **WHEN** a company that does not qualify wants to use Halo
-- **THEN** LICENSING.md tells it to open an issue titled "Commercial license request" on the Halo issues page that says only "please contact me", with no company name, size, revenue or other details, says the owner replies there with a private way to continue, and says this holds until the owner publishes a contact address
+- **THEN** LICENSING.md tells it to open an issue titled "Commercial license request" on the Halo issues page that says only "please contact me", with no company name, size, revenue or other details, says CSK Venture Holdings, Inc. replies there with a private way to continue, and says this holds until the owner publishes a contact address
 
 ### Requirement: Licensing page quotes the license
 LICENSING.md SHALL quote the license's small business thresholds and its "Your company" definition exactly as the license states them, and SHALL answer the common cases in plain words.
