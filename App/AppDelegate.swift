@@ -416,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .fn: "Fn"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        case .controlOption: "Control and Option"
         }
     }
 

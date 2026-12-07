@@ -532,6 +532,22 @@ final class DictationRig {
         key(down: true, code: 54, bits: CGEventFlags(rawValue: 0x10 | CGEventFlags.maskCommand.rawValue))
     }
 
+    /// Left Control and left Option with their device bits.
+    private static let controlBits = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x1)
+    private static let optionBits = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20)
+
+    /// Left Control, then left Option.
+    func controlOptionDown() {
+        key(down: true, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
+        key(down: true, code: CGKeyCode(kVK_Option), bits: Self.optionBits)
+    }
+
+    /// Option released first, then Control.
+    func controlOptionUp() {
+        key(down: false, code: CGKeyCode(kVK_Option), bits: Self.optionBits)
+        key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
+    }
+
     func otherKey(_ code: CGKeyCode = CGKeyCode(kVK_LeftArrow)) {
         tick += 1_000
         source.send(.keyDown(keyCode: code, flags: source.flags, isRepeat: false, machTime: tick))

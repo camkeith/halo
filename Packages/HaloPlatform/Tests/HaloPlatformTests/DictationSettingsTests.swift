@@ -111,6 +111,54 @@ struct DictationSettingsTests {
         #expect(suite.defaults.string(forKey: DictationSettings.Key.microphone) == "automatic")
     }
 
+    // MARK: Control and Option as the key (add-onboarding-shortcuts D2, D20)
+
+    @Test func controlOptionKeyRoundTrips() {
+        let first = settings()
+        #expect(!first.hasStoredKey)
+        first.key = .controlOption
+        #expect(first.hasStoredKey)
+        #expect(suite.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+        let second = settings()
+        #expect(second.key == .controlOption)
+        #expect(second.hasStoredKey)
+    }
+
+    @Test func unknownStoredKeyReadsFnButCountsAsStored() {
+        suite.defaults.set("leftShift", forKey: DictationSettings.Key.key)
+        let settings = settings()
+        #expect(settings.key == .fn)
+        #expect(settings.hasStoredKey)
+    }
+
+    @Test func controlOptionReadsTrueForTheKeyAndKeepsTheStoredChoice() {
+        let settings = settings(globe: .doNothing)
+        settings.controlOption = false
+        settings.key = .controlOption
+        #expect(settings.controlOption)
+        #expect(!settings.keySpace)
+        #expect(suite.defaults.object(forKey: DictationSettings.Key.controlOption) as? Bool == false)
+        settings.key = .rightOption
+        #expect(!settings.controlOption)
+        settings.controlOption = true
+        settings.key = .rightCommand
+        #expect(settings.controlOption)
+    }
+
+    @Test func instructedKey() {
+        let acting = settings(globe: .emojiAndSymbols)
+        #expect(acting.instructedKey(globeActs: true) == .controlOption)
+        acting.controlOption = false
+        #expect(acting.instructedKey(globeActs: true) == .fn)
+        acting.controlOption = true
+        #expect(acting.instructedKey(globeActs: false) == .fn)
+        for key in [DictationKey.rightOption, .rightCommand, .controlOption] {
+            acting.key = key
+            #expect(acting.instructedKey(globeActs: true) == key)
+            #expect(acting.instructedKey(globeActs: false) == key)
+        }
+    }
+
     @Test func unknownStoredValuesFallBackToTheDefaults() {
         let defaults = suite.defaults
         defaults.set("xx", forKey: DictationSettings.Key.language)

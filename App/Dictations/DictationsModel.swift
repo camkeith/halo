@@ -618,6 +618,7 @@ extension LocalStore: DictationsStore {}
         case .fn: globeFree ? "Fn" : "Control and Option"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        case .controlOption: "Control and Option"
         }
     }
 }

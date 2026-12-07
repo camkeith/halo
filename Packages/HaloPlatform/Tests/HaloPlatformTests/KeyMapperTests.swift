@@ -160,6 +160,63 @@ struct KeyMapperTests {
         #expect(mapper.reconcile(flags: .maskControl, at: 9) == [.keyUp(at: 9)])
     }
 
+    // MARK: Control and Option as the key (add-onboarding-shortcuts D2)
+
+    @Test func controlOptionKeyHeldIsAChordSession() {
+        var mapper = KeyMapper(key: .controlOption)
+        #expect(mapper.map(flags(Self.control, .maskControl, 0)) == .none)
+        #expect(
+            mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 1))
+                == .input(.keyDown(at: 1, chord: true)))
+        #expect(!mapper.keyHeld)
+        #expect(mapper.chordHeld)
+        // 800 ms of mach ticks (24 MHz) later, Option is released first.
+        #expect(mapper.map(flags(Self.leftOption, .maskControl, 19_200_001)) == .input(.keyUp(at: 19_200_001)))
+        #expect(mapper.map(flags(Self.control, [], 19_200_002)) == .none)
+        #expect(!mapper.isHeld)
+    }
+
+    @Test func fnIgnoredWhenControlOptionIsTheKey() {
+        var mapper = KeyMapper(key: .controlOption)
+        #expect(mapper.map(flags(Self.fn, .maskSecondaryFn, 1)) == .none)
+        #expect(!mapper.isHeld)
+        #expect(mapper.map(flags(Self.fn, [], 2)) == .none)
+    }
+
+    @Test func controlOptionKeyIgnoredWithVoiceOver() {
+        var mapper = KeyMapper(key: .controlOption, voiceOverRunning: true)
+        #expect(mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 1)) == .none)
+        #expect(!mapper.isHeld)
+    }
+
+    @Test func reconcileReleasesTheControlOptionKey() {
+        var mapper = KeyMapper(key: .controlOption)
+        _ = mapper.map(flags(Self.leftOption, [.maskControl, .maskAlternate], 0))
+        #expect(mapper.reconcile(flags: [.maskControl, .maskAlternate], at: 5).isEmpty)
+        #expect(mapper.reconcile(flags: .maskAlternate, at: 9) == [.keyUp(at: 9)])
+        #expect(!mapper.isHeld)
+    }
+
+    @Test func isDownReadsEachKey() {
+        #expect(DictationKey.fn.isDown(in: .maskSecondaryFn))
+        #expect(!DictationKey.fn.isDown(in: [.maskControl, .maskAlternate]))
+        #expect(DictationKey.rightOption.isDown(in: Self.rightOptionFlags))
+        #expect(!DictationKey.rightOption.isDown(in: Self.leftOptionFlags))
+        #expect(DictationKey.rightCommand.isDown(in: Self.rightCommandFlags))
+        let leftCommandFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08)
+        #expect(!DictationKey.rightCommand.isDown(in: leftCommandFlags))
+        #expect(DictationKey.controlOption.isDown(in: [.maskControl, .maskAlternate]))
+        #expect(DictationKey.controlOption.isDown(in: [.maskControl, .maskAlternate, .maskShift]))
+        #expect(!DictationKey.controlOption.isDown(in: .maskControl))
+        #expect(!DictationKey.controlOption.isDown(in: Self.leftOptionFlags))
+        #expect(!DictationKey.controlOption.isDown(in: .maskSecondaryFn))
+    }
+
+    @Test func controlOptionDisplayName() {
+        #expect(DictationKey.controlOption.displayName == "Control and Option")
+        #expect(DictationKey(rawValue: "controlOption") == .controlOption)
+    }
+
     @Test func keyChangeAppliesToTheNextEvent() {
         var mapper = KeyMapper()
         mapper.key = .rightCommand

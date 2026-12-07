@@ -910,6 +910,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .fn: "Fn"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        case .controlOption: "Control and Option"
         }
     }
 
