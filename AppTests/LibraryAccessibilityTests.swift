@@ -37,11 +37,12 @@ import Testing
                 #expect(row.inner.count == 1, "row speaks more than one element: \(row.inner)")
             }
         }
-        // Every spoken label is one the state draws.
+        // Every spoken label is one the state draws; the rail's rows carry the same labels as the List's.
+        let labels = Dictionary(uniqueKeysWithValues: state.listRows.map { ($0.id, $0.accessibilityLabel) })
         let expected = Set(
             mode == .list
                 ? state.listRows.map(\.accessibilityLabel)
-                : state.timelineDays.flatMap { $0.rows.map(\.accessibilityLabel) })
+                : state.timelineRail.rowIDs.compactMap { labels[$0] })
         let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
         #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
         assertButtonsHaveTitles(elements)

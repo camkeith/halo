@@ -14,9 +14,11 @@ struct LibraryTimelineView: View {
             if let header = state.homeHeader {
                 HomeHeaderRow(header: header)
             }
-            ForEach(state.timelineDays) { day in
-                DayHeaderRow(header: day.header, date: day.date)
-                ForEach(day.rows) { row in
+            ForEach(state.timelineRail.entries) { entry in
+                switch entry.kind {
+                case .day(let header, let date, _):
+                    DayHeaderRow(header: header, date: date)
+                case .row(let row, _):
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
@@ -26,6 +28,8 @@ struct LibraryTimelineView: View {
                     .ledgerRow(selected: state.selection.contains(row.id))
                     .tag(row.id)
                     .draggable(row.id)
+                case .gap, .now, .runway:
+                    EmptyView()
                 }
             }
         }
