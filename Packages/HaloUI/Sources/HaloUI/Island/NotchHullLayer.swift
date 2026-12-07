@@ -1,0 +1,212 @@
+import AppKit
+import QuartzCore
+
+/// The island's hull on Core Animation (improve-notch-island D5, D9): one black `CAShapeLayer` in a plain
+/// sublayer that fills the panel, and the content mask built by the same call. Every path comes from
+/// `SilhouettePath.make` through one transform, `translate(Pw/2, 0)`, which the hit test, the overlay and the
+/// snapshots use too, so no second path can disagree with the drawn one.
+///
+/// `root` goes into the panel's flipped content view (y down from the screen's top edge); its backing layer is
+/// never flipped by hand. `mask` is the content `NSHostingView`'s layer mask.
+@MainActor
+public final class NotchHullLayer {
+    /// Fills the panel; holds the shadow, the hull and the strokes.
+    public let root = CALayer()
+    public let hull = CAShapeLayer()
+    /// The content's mask: the same path as the hull.
+    public let mask = CAShapeLayer()
+    /// The static popover shadow below T, shown once an expanded shape settles.
+    public let shadow = CAShapeLayer()
+    /// Increase Contrast: a 1 pt `border-hc` keyline along the outline below T.
+    public let keyline = CAShapeLayer()
+    /// Aware's (and the compact hover acknowledgement's) 1 pt `border` lower edge when T = H (D10).
+    public let lowerEdge = CAShapeLayer()
+
+    public private(set) var metrics: NotchMetrics
+    public private(set) var panelSize: CGSize
+    /// The shape the hull is at or moving to.
+    public var target: NotchShape { movement.target }
+    private var movement: NotchShapeMovement
+    private let keylineClip = CAShapeLayer()
+    private let edgeClip = CAShapeLayer()
+
+    public init(metrics: NotchMetrics, panelSize: CGSize? = nil, at time: TimeInterval = CACurrentMediaTime()) {
+        self.metrics = metrics
+        self.panelSize = panelSize ?? IslandPanelSpec.panelSize(metrics: metrics)
+        movement = NotchShapeMovement(at: NotchLayout.target(.rest, metrics: metrics), time: time)
+        build()
+        layout()
+    }
+
+    /// The one transform from shape-local coordinates (origin on the notch axis at the screen's top, y down)
+    /// to the panel: `translate(Pw/2, 0)`.
+    public nonisolated static func transform(metrics: NotchMetrics, panelSize: CGSize) -> CGAffineTransform {
+        CGAffineTransform(translationX: panelSize.width / 2, y: 0)
+    }
+
+    /// The silhouette for `shape` in panel coordinates.
+    public nonisolated static func path(_ shape: NotchShape, metrics: NotchMetrics, panelSize: CGSize) -> CGPath {
+        let local = SilhouettePath.make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+        var transform = transform(metrics: metrics, panelSize: panelSize)
+        return local.copy(using: &transform) ?? local
+    }
+
+    /// New metrics (screen parameters, wake, Space): resizes the layers and jumps to the current target.
+    public func update(metrics: NotchMetrics, panelSize: CGSize? = nil, at time: TimeInterval = CACurrentMediaTime()) {
+        self.metrics = metrics
+        self.panelSize = panelSize ?? IslandPanelSpec.panelSize(metrics: metrics)
+        layout()
+        jump(to: movement.target, at: time)
+    }
+
+    /// Moves the hull to `target` on `spring` from its current shape and velocity (D9). The model paths are set
+    /// to the target first, then a keyframe animation that ends on that same value is added, so nothing jumps
+    /// when it is removed. A nil spring (Reduce Motion, or a jump) sets the target at once.
+    public func apply(_ target: NotchShape, spring: IslandSpring?, at time: TimeInterval = CACurrentMediaTime()) {
+        guard let spring else {
+            jump(to: target, at: time)
+            return
+        }
+        movement.retarget(to: target, spring: spring, at: time)
+        let keyframes = KeyframeSampler.sampleTransition(movement, metrics: metrics)
+        var transform = Self.transform(metrics: metrics, panelSize: panelSize)
+        let paths = keyframes.paths.map { $0.copy(using: &transform) ?? $0 }
+        let final = Self.path(target, metrics: metrics, panelSize: panelSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hideShadow()
+        for layer in shapedLayers {
+            layer.removeAnimation(forKey: "path")
+            layer.path = final
+            let animation = CAKeyframeAnimation(keyPath: "path")
+            animation.calculationMode = .linear
+            animation.values = paths
+            animation.keyTimes = Self.keyTimes(keyframes.times)
+            animation.duration = keyframes.duration
+            layer.add(animation, forKey: "path")
+        }
+        CATransaction.commit()
+    }
+
+    /// Called when the transition has settled: an expanded shape's static shadow below T fades in over `quick`.
+    public func settle() {
+        let shape = movement.target
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if shape.d > metrics.t + 1 {
+            let below = CGRect(x: 0, y: metrics.t, width: panelSize.width, height: panelSize.height)
+            shadow.shadowPath = Self.path(shape, metrics: metrics, panelSize: panelSize).intersection(
+                CGPath(rect: below, transform: nil))
+            shadow.isHidden = false
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = HaloTokens.Motion.quick
+            shadow.add(fade, forKey: "fade")
+        } else {
+            hideShadow()
+        }
+        CATransaction.commit()
+    }
+
+    /// Increase Contrast's keyline (D10, report 17 §6.1).
+    public func setIncreaseContrast(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        keyline.isHidden = !on
+        CATransaction.commit()
+    }
+
+    /// Aware's lower edge: only when T = H, where the shape's lower edge would otherwise sit on black (D10).
+    public func setLowerEdge(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lowerEdge.isHidden = !on
+        CATransaction.commit()
+    }
+
+    // MARK: Building
+
+    private var shapedLayers: [CAShapeLayer] { [hull, mask, keyline, lowerEdge] }
+
+    private func build() {
+        root.masksToBounds = false
+        hull.fillColor = HaloTokens.Color.islandHull.nsColor.cgColor
+        hull.strokeColor = nil
+        hull.shadowOpacity = 0
+        mask.fillColor = NSColor.black.cgColor
+        shadow.fillColor = nil
+        shadow.shadowColor = NSColor.black.cgColor
+        shadow.shadowOpacity = 0.3
+        shadow.shadowRadius = 12
+        shadow.shadowOffset = CGSize(width: 0, height: 6)
+        shadow.isHidden = true
+        keyline.fillColor = nil
+        keyline.lineWidth = 1
+        keyline.isHidden = true
+        keyline.mask = keylineClip
+        keylineClip.fillColor = NSColor.black.cgColor
+        lowerEdge.fillColor = nil
+        lowerEdge.lineWidth = 1
+        lowerEdge.isHidden = true
+        lowerEdge.mask = edgeClip
+        edgeClip.fillColor = NSColor.black.cgColor
+        applyStrokeColors()
+        root.addSublayer(shadow)
+        root.addSublayer(hull)
+        root.addSublayer(keyline)
+        root.addSublayer(lowerEdge)
+    }
+
+    private func applyStrokeColors() {
+        let dark = NSAppearance(named: .darkAqua)
+        var high = NSColor.black.cgColor
+        var plain = NSColor.black.cgColor
+        dark?.performAsCurrentDrawingAppearance {
+            high = HaloTokens.Color.border.highContrast.nsColor.cgColor
+            plain = HaloTokens.Color.border.nsColor.cgColor
+        }
+        keyline.strokeColor = high
+        lowerEdge.strokeColor = plain
+    }
+
+    private func layout() {
+        let bounds = CGRect(origin: .zero, size: panelSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [root, shadow, hull, mask, keyline, lowerEdge, keylineClip, edgeClip] {
+            layer.bounds = bounds
+            layer.anchorPoint = .zero
+            layer.position = .zero
+            layer.contentsScale = metrics.scale
+        }
+        // The keyline draws only below T; the lower edge only below the housing (nothing inside it).
+        keylineClip.path = CGPath(
+            rect: CGRect(x: 0, y: metrics.t, width: panelSize.width, height: panelSize.height), transform: nil)
+        edgeClip.path = CGPath(
+            rect: CGRect(x: 0, y: metrics.h, width: panelSize.width, height: panelSize.height), transform: nil)
+        CATransaction.commit()
+    }
+
+    private func jump(to target: NotchShape, at time: TimeInterval) {
+        movement = NotchShapeMovement(at: target, time: time)
+        let path = Self.path(target, metrics: metrics, panelSize: panelSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in shapedLayers {
+            layer.removeAnimation(forKey: "path")
+            layer.path = path
+        }
+        CATransaction.commit()
+    }
+
+    private func hideShadow() {
+        shadow.isHidden = true
+        shadow.shadowPath = nil
+    }
+
+    private static func keyTimes(_ times: [Double]) -> [NSNumber] {
+        guard let last = times.last, last > 0 else { return times.map { _ in NSNumber(value: 0) } }
+        return times.map { NSNumber(value: $0 / last) }
+    }
+}

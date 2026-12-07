@@ -189,7 +189,7 @@ public struct FloatingBarView: View {
 
 /// Reduce Motion stills. Listening, writing, ready and paused crossfade over 120 ms.
 /// The panel's show and hide are not the only opacity.
-private struct ReducedMotionMark: View {
+struct ReducedMotionMark: View {
     var kind: FloatingBarKind
     var dark: Bool
 
@@ -226,16 +226,19 @@ private struct ReducedMotionMark: View {
 struct HourglassMark: NSViewRepresentable {
     var model: FloatingBarModel
     var level: @MainActor () -> Double
+    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
         view.level = level
+        view.ghostOpacity = ghostOpacity
         view.apply(model)
         return view
     }
 
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.level = level
+        view.ghostOpacity = ghostOpacity
         view.apply(model)
     }
 }

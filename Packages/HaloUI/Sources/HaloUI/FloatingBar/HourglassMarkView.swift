@@ -6,6 +6,19 @@ import QuartzCore
 /// upright. Paused freezes the mask and fades to ink-3. No shadow and no filter: gold is the ribbon, not a glow.
 final class HourglassMarkView: NSView {
     var level: (@MainActor () -> Double)?
+    /// The undrawn ribbon's opacity while gold: the bar's token, or `island.ghostOpacity` on black
+    /// (improve-notch-island D11).
+    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity {
+        didSet {
+            guard ghostOpacity != oldValue, ghost.animation(forKey: "opacity") == nil else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if ghost.opacity > 0 { ghost.opacity = Float(ghostOpacity) }
+            CATransaction.commit()
+        }
+    }
+    /// The ghost layer's current model opacity, for tests.
+    var ghostLayerOpacity: Float { ghost.opacity }
     private var kind: FloatingBarKind?
     /// True while finalizing is still showing the listening ribbon, before the streak.
     private var holdingFill = false
@@ -134,7 +147,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
@@ -173,7 +186,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+        ghost.opacity = Float(ghostOpacity)
         gold.opacity = 1
         ink.opacity = 0
         goldWindow.isHidden = false
@@ -325,7 +338,7 @@ final class HourglassMarkView: NSView {
     private func fadeFillsToInk() {
         let inkColor = resolve(HaloTokens.Color.ink3)
         colorsAreGold = false
-        fade(ghost, color: inkColor, opacity: Float(FloatingBarMotion.ghostOpacity))
+        fade(ghost, color: inkColor, opacity: Float(ghostOpacity))
         fade(gold, color: inkColor, opacity: 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

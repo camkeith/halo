@@ -1,0 +1,567 @@
+import AppKit
+import SwiftUI
+
+/// Everything the island draws inside its shape, as one value (improve-notch-island D10 to D16, report 17 §3).
+/// The App builds it; `NotchContentView` only renders it. Coordinates come from `NotchMetrics` and
+/// `NotchLayout`, the same inputs the hull uses, so the content sits where the shape is.
+public struct NotchContentState: Sendable, Equatable {
+    /// The leading wing.
+    public enum Leading: Sendable, Equatable {
+        /// A dictation: the bar's live mark over the island's ghost (D11).
+        case live(FloatingBarModel)
+        /// The ink-3 still mark: the idle mark of an open dial, or a notice's mark with its role badge.
+        case still(badge: HaloNotice.Role?)
+    }
+
+    /// The one reading in the right wing.
+    public enum Trailing: Sendable, Equatable {
+        /// A timer or the latency figure, Martian Mono 11.
+        case text(String)
+        /// A 16 pt glyph.
+        case symbol(String)
+    }
+
+    /// The dial's meta row when no control is hovered or focused.
+    public enum Meta: Sendable, Equatable {
+        case text(String)
+        /// Once ever, the first time the dial opens (D8).
+        case presentingHint(chord: String)
+        /// For 4 s after Undo AI Edit or Redo AI Edit (D13).
+        case aiEdit(undone: Bool)
+
+        public var text: String {
+            switch self {
+            case .text(let text): text
+            case .presentingHint(let chord): "Presenting? \(chord) hides Halo"
+            case .aiEdit(let undone): DialCatalog.aiEditConfirmation(undone: undone)
+            }
+        }
+    }
+
+    public struct Hallmark: Sendable, Equatable {
+        /// "on this Mac · Parakeet Ultra · 0.38 s".
+        public var text: String
+        /// The same line with the cleanup model, for the help tag and VoiceOver.
+        public var help: String
+
+        public init(text: String, help: String) {
+            self.text = text
+            self.help = help
+        }
+    }
+
+    public struct Dial: Sendable, Equatable {
+        /// Eight entries from `DialCatalog.slots(for:)`.
+        public var slots: [DialSlot?]
+        public var meta: Meta
+        /// The last dictation's full words (S10), or nil for the short layouts (S11, S12).
+        public var text: String?
+        public var hallmark: Hallmark?
+        /// The hub's rows (S13), empty while the hub is closed.
+        public var shelf: [NotchShelf.Item]
+        /// The one item in the band right of the housing (D12).
+        public var statusFigure: StatusFigure?
+
+        public init(
+            slots: [DialSlot?], meta: Meta, text: String? = nil, hallmark: Hallmark? = nil,
+            shelf: [NotchShelf.Item] = [], statusFigure: StatusFigure? = nil
+        ) {
+            self.slots = slots
+            self.meta = meta
+            self.text = text
+            self.hallmark = hallmark
+            self.shelf = shelf
+            self.statusFigure = statusFigure
+        }
+    }
+
+    public enum Body: Sendable, Equatable {
+        case none
+        case notice(HaloNotice)
+        case dial(Dial)
+    }
+
+    public var metrics: NotchMetrics
+    /// The shape this content belongs to; the body column is its width.
+    public var shape: NotchShapeState
+    public var leading: Leading?
+    public var trailing: Trailing?
+    /// Compact capture under the pointer: the reading lifts from ink-2 to ink (D10).
+    public var trailingLifted: Bool
+    public var body: Body
+    /// From the panel's tracking area, never a SwiftUI hover handler (D10).
+    public var hoveredControl: DialControlID?
+    public var hoveredRow: String?
+    /// The pinned dial's keyboard focus (D17).
+    public var focus: PinnedFocus.Position?
+    public var increaseContrast: Bool
+    /// False while the body leaves (`contentOut`); true brings it in, in two groups.
+    public var contentShown: Bool
+
+    public init(
+        metrics: NotchMetrics, shape: NotchShapeState, leading: Leading? = nil, trailing: Trailing? = nil,
+        trailingLifted: Bool = false, body: Body = .none, hoveredControl: DialControlID? = nil,
+        hoveredRow: String? = nil, focus: PinnedFocus.Position? = nil, increaseContrast: Bool = false,
+        contentShown: Bool = true
+    ) {
+        self.metrics = metrics
+        self.shape = shape
+        self.leading = leading
+        self.trailing = trailing
+        self.trailingLifted = trailingLifted
+        self.body = body
+        self.hoveredControl = hoveredControl
+        self.hoveredRow = hoveredRow
+        self.focus = focus
+        self.increaseContrast = increaseContrast
+        self.contentShown = contentShown
+    }
+
+    /// The panel the content fills (D5).
+    public var panelSize: CGSize { IslandPanelSpec.panelSize(metrics: metrics) }
+
+    /// The body column's leading x in panel coordinates and its width (the shape's wall-to-wall less two 12 pt
+    /// insets): 296 for the dial, more for a wide notice.
+    public var column: (x: CGFloat, width: CGFloat) {
+        let w = NotchLayout.target(shape, metrics: metrics).w
+        return (panelSize.width / 2 - w + Self.inset, 2 * w - 2 * Self.inset)
+    }
+
+    /// The notice body's slots: the action in slot 7 and Close in slot 8 (D12).
+    public var noticeSlots: [DialSlot?] {
+        guard case .notice(let notice) = body else { return [] }
+        return DialCatalog.slots(for: DialInputs(layout: .notice(notice)))
+    }
+
+    /// The slot whose caption replaces the meta row: the hovered one, else the focused one.
+    public var captionSlot: DialSlot? {
+        guard case .dial(let dial) = body else { return nil }
+        if let hoveredControl, let slot = dial.slots.compactMap({ $0 }).first(where: { $0.id == hoveredControl }) {
+            return slot
+        }
+        if case .slot(let index) = focus, dial.slots.indices.contains(index) { return dial.slots[index] }
+        return nil
+    }
+
+    static let inset: CGFloat = 12
+    /// The controls row's top: T + 8 in every layout (report 17 §3.3).
+    static let rowTop: CGFloat = 8
+    /// Gaps from the controls row's top: meta at 36, text at 54, hallmark at 98, shelf at 138.
+    static let metaTop: CGFloat = 36
+    static let textTop: CGFloat = 54
+    static let hallmarkTop: CGFloat = 98
+    static let shelfTop: CGFloat = NotchLayout.hubBase - rowTop
+    /// The leading mark's right edge and the trailing reading's left edge sit 6 pt from the housing.
+    static let wingGap: CGFloat = 6
+}
+
+/// What the island's controls do. The App routes each to the same backend as its status menu item.
+public struct NotchContentActions {
+    public var perform: (DialAction) -> Void
+    /// A click on a shelf row's body opens that dictation in Dictations.
+    public var openRow: (String) -> Void
+    public var copyRow: (String) -> Void
+
+    public init(
+        perform: @escaping (DialAction) -> Void = { _ in }, openRow: @escaping (String) -> Void = { _ in },
+        copyRow: @escaping (String) -> Void = { _ in }
+    ) {
+        self.perform = perform
+        self.openRow = openRow
+        self.copyRow = copyRow
+    }
+}
+
+/// The island's content (improve-notch-island D12 to D16): the wings' mark and reading, and the expanded body
+/// (the dial's icon tools, meta row or hover caption, the last dictation's words, the condensed hallmark, the
+/// shelf; or a notice's text, action and Close). It fills the panel and is masked by the hull's path, so it
+/// draws only inside the shape. Dark in both appearances: the island is black.
+public struct NotchContentView: View {
+    private let state: NotchContentState
+    private let level: @MainActor () -> Double
+    private let actions: NotchContentActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        state: NotchContentState, level: @escaping @MainActor () -> Double = { -100 },
+        actions: NotchContentActions = NotchContentActions()
+    ) {
+        self.state = state
+        self.level = level
+        self.actions = actions
+    }
+
+    private var metrics: NotchMetrics { state.metrics }
+    private var center: CGFloat { state.panelSize.width / 2 }
+
+    public var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            leadingWing
+            trailingWing
+            bodyContent
+        }
+        .frame(width: state.panelSize.width, height: state.panelSize.height, alignment: .topLeading)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Halo")
+    }
+
+    // MARK: Wings
+
+    @ViewBuilder private var leadingWing: some View {
+        if let leading = state.leading {
+            let side: CGFloat = 28
+            Group {
+                switch leading {
+                case .live(let model):
+                    NotchWingMark(
+                        model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity)
+                case .still(let badge):
+                    NoticeMarkView(role: badge)
+                }
+            }
+            .frame(width: side, height: side)
+            // The 18 pt ribbon's right edge 6 pt from the housing, centred in the band.
+            .offset(
+                x: center - metrics.n / 2 - NotchContentState.wingGap - 9 - side / 2,
+                y: metrics.h / 2 - side / 2)
+        }
+    }
+
+    @ViewBuilder private var trailingWing: some View {
+        let x = center + metrics.n / 2 + NotchContentState.wingGap
+        if case .dial(let dial) = state.body, let figure = dial.statusFigure {
+            statusFigure(figure)
+                .frame(height: metrics.h)
+                .offset(x: x, y: 0)
+        } else if let trailing = state.trailing {
+            ZStack(alignment: .leading) { reading(trailing) }
+                .frame(height: metrics.h)
+                .offset(x: x, y: 0)
+                .animation(.easeOut(duration: HaloTokens.Motion.contentOut), value: state.trailingLifted)
+                .animation(.easeOut(duration: HaloTokens.Motion.quick), value: trailing)
+        }
+    }
+
+    @ViewBuilder private func reading(_ trailing: NotchContentState.Trailing) -> some View {
+        let tint = state.trailingLifted ? HaloTokens.Color.ink : HaloTokens.Color.ink2
+        switch trailing {
+        case .text(let text):
+            Text(text)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(tint.color)
+                .fixedSize()
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 16, height: 16)
+                .foregroundStyle(tint.color)
+                .id(name)
+                .transition(.opacity)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func statusFigure(_ figure: StatusFigure) -> some View {
+        Button {
+            actions.perform(.showPendingNotice)
+        } label: {
+            Group {
+                if let text = figure.figure {
+                    Text(text)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .fixedSize()
+                } else {
+                    Image(systemName: figure.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(statusTint(figure).color)
+                        .frame(width: 16, height: 16)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(figure.figure != nil)
+        .help(figure.label)
+        .accessibilityLabel(figure.label)
+    }
+
+    private func statusTint(_ figure: StatusFigure) -> ColorToken {
+        if case .notice(let notice) = figure { return NoticeMarkView.tint(notice.role) }
+        return HaloTokens.Color.ink2
+    }
+
+    // MARK: Body
+
+    @ViewBuilder private var bodyContent: some View {
+        let column = state.column
+        let top = metrics.t + NotchContentState.rowTop
+        switch state.body {
+        case .none:
+            EmptyView()
+        case .notice(let notice):
+            noticeBody(notice, width: column.width)
+                .offset(x: column.x, y: top)
+        case .dial(let dial):
+            dialBody(dial, width: column.width)
+                .offset(x: column.x, y: top)
+        }
+    }
+
+    private func dialBody(_ dial: NotchContentState.Dial, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            controlsRow(dial.slots)
+                .arriving(state.contentShown, group: 1, reduceMotion: reduceMotion)
+            Group {
+                metaRow(dial.meta)
+                    .offset(y: NotchContentState.metaTop)
+                if let text = dial.text {
+                    words(text, width: width)
+                        .offset(y: NotchContentState.textTop)
+                }
+                if let hallmark = dial.hallmark {
+                    HallmarkView(text: hallmark.text, style: .condensed, help: hallmark.help)
+                        .offset(y: NotchContentState.hallmarkTop)
+                }
+                if !dial.shelf.isEmpty {
+                    shelf(dial.shelf, width: width)
+                        .offset(y: NotchContentState.shelfTop)
+                }
+            }
+            .arriving(state.contentShown, group: 2, reduceMotion: reduceMotion)
+        }
+        .frame(width: width, alignment: .topLeading)
+    }
+
+    private func controlsRow(_ slots: [DialSlot?]) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
+                if let slot {
+                    iconButton(slot, focused: state.focus == .slot(index))
+                        .offset(x: DialCatalog.slotFrame(index).x)
+                }
+            }
+        }
+        .frame(height: 28, alignment: .topLeading)
+    }
+
+    /// The meta row, or the hovered (or focused) control's caption in its place.
+    @ViewBuilder private func metaRow(_ meta: NotchContentState.Meta) -> some View {
+        Group {
+            if let slot = state.captionSlot {
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    Text(slot.label)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                    if slot.enabled, let chord = slot.chord {
+                        Text(chord).haloTextStyle(HaloTokens.Typography.monoMeta)
+                    }
+                }
+            } else {
+                Text(meta.text)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+            }
+        }
+        .foregroundStyle(HaloTokens.Color.ink2.color)
+        .lineLimit(1)
+        .fixedSize()
+        .frame(height: 16)
+    }
+
+    /// Two lines of SF 13/18, cut at a word boundary; the full words are the help tag and the VoiceOver label.
+    private func words(_ text: String, width: CGFloat) -> some View {
+        Text(WordCut.cut(text, lines: 2, width: width, measure: NotchShelf.measure))
+            .font(.system(size: 13))
+            .lineHeight(.exact(points: 18))
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .lineLimit(2)
+            .frame(width: width, height: 36, alignment: .topLeading)
+            .help(text)
+            .accessibilityLabel(text)
+    }
+
+    private func shelf(_ items: [NotchShelf.Item], width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let focused = state.focus == .shelfRow(index)
+                shelfRow(item, lit: focused || state.hoveredRow == item.id, focused: focused, width: width)
+            }
+        }
+    }
+
+    private func shelfRow(_ item: NotchShelf.Item, lit: Bool, focused: Bool, width: CGFloat) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            if !item.time.isEmpty {
+                Text(item.time)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: 40, alignment: .leading)
+            }
+            Text(item.text)
+                .font(.system(size: 13))
+                .foregroundStyle((item.style == .words ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if item.showsCopy {
+                Button {
+                    actions.copyRow(item.id)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(HaloTokens.Color.sunken.color))
+                }
+                .buttonStyle(.plain)
+                .help("Copy")
+                .accessibilityLabel("Copy")
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.xs)
+        .frame(width: width, height: HaloTokens.Island.shelfRow)
+        .background {
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
+                .fill(lit ? HaloTokens.Color.sidebarSelection.color : .clear)
+        }
+        .overlay {
+            if focused { focusRing(cornerRadius: HaloTokens.Radius.lg) }
+        }
+        .animation(.easeOut(duration: HaloTokens.Motion.contentOut), value: lit)
+        .contentShape(Rectangle())
+        .onTapGesture { actions.openRow(item.id) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.accessibilityLabel)
+        .accessibilityAddTraits(.isButton)
+        .modifier(CopyAction(enabled: item.accessibilityActions.contains("Copy")) { actions.copyRow(item.id) })
+    }
+
+    private func noticeBody(_ notice: HaloNotice, width: CGFloat) -> some View {
+        let slots = state.noticeSlots
+        let textWidth = width - 60 - HaloTokens.Spacing.sm
+        return ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+                    .frame(height: 16, alignment: .leading)
+                if let detail = notice.detail {
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .lineLimit(1)
+                        .frame(height: 16, alignment: .leading)
+                }
+            }
+            .frame(width: textWidth, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
+                if let slot {
+                    iconButton(slot, focused: state.focus == .slot(index))
+                        .offset(x: width - (index == 6 ? 60 : 28))
+                }
+            }
+        }
+        .frame(width: width, alignment: .topLeading)
+        .arriving(state.contentShown, group: 1, reduceMotion: reduceMotion)
+    }
+
+    // MARK: Controls
+
+    private func iconButton(_ slot: DialSlot, focused: Bool) -> some View {
+        let hovered = state.hoveredControl == slot.id
+        return Button {
+            let option = NSEvent.modifierFlags.contains(.option)
+            actions.perform(option ? (slot.alternate ?? slot.action) : slot.action)
+        } label: {
+            Image(systemName: slot.symbol)
+                .font(.system(size: 13, weight: .semibold))
+        }
+        .buttonStyle(
+            NotchIconButtonStyle(
+                primary: slot.primary, hovered: hovered, latched: slot.pressed, enabled: slot.enabled,
+                increaseContrast: state.increaseContrast)
+        )
+        .disabled(!slot.enabled)
+        .overlay {
+            if focused { focusRing(cornerRadius: HaloTokens.Radius.lg + 2).padding(-2) }
+        }
+        .help(slot.label)
+        .accessibilityLabel(slot.label)
+    }
+
+    private func focusRing(cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(HaloTokens.Color.border.highContrast.color, lineWidth: 2)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The notch's icon button (D10, D12): 28 × 28 (40 × 28 for the primary), radius 8. Glyph ink-2 on `sunken`,
+/// hovered ink on `sidebar-selection`; the primary on graphite with an `on-graphite` glyph; pressed (or
+/// latched, Recent while the hub is open) `control-pressed`; disabled ink-3. No scale, glow or gold.
+struct NotchIconButtonStyle: ButtonStyle {
+    var primary: Bool
+    var hovered: Bool
+    var latched: Bool
+    var enabled: Bool
+    var increaseContrast: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed || latched
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
+        return configuration.label
+            .foregroundStyle(glyph(pressed: pressed).color)
+            .frame(width: primary ? 40 : 28, height: 28)
+            .background(shape.fill(well(pressed: pressed).color))
+            .overlay {
+                if increaseContrast {
+                    shape.strokeBorder(HaloTokens.Color.border.highContrast.color, lineWidth: 1)
+                }
+            }
+            .contentShape(shape)
+            .animation(.easeOut(duration: HaloTokens.Motion.contentOut), value: hovered)
+    }
+
+    private func glyph(pressed: Bool) -> ColorToken {
+        guard enabled else { return HaloTokens.Color.ink3 }
+        if primary { return HaloTokens.Color.onGraphite }
+        return hovered || pressed ? HaloTokens.Color.ink : HaloTokens.Color.ink2
+    }
+
+    private func well(pressed: Bool) -> ColorToken {
+        if pressed, enabled { return HaloTokens.Color.controlPressed }
+        if primary, enabled { return hovered ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite }
+        return hovered && enabled ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken
+    }
+}
+
+/// A shelf row's "Copy" accessibility action, so hover is never the only path (D15).
+private struct CopyAction: ViewModifier {
+    let enabled: Bool
+    let copy: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled { content.accessibilityAction(named: "Copy", copy) } else { content }
+    }
+}
+
+extension View {
+    /// Content arriving in an expanded shape (D9): group 1 at `lead` (60 ms), group 2 at 100 ms, each over
+    /// `quick` (140 ms) with a 2 pt rise; leaving is `contentOut` (100 ms) at once. Reduce Motion fades only.
+    fileprivate func arriving(_ shown: Bool, group: Int, reduceMotion: Bool) -> some View {
+        let delay = group == 1 ? HaloTokens.Motion.lead : 0.1
+        let animation: Animation =
+            shown
+            ? .easeOut(duration: HaloTokens.Motion.quick).delay(delay)
+            : .easeOut(duration: HaloTokens.Motion.contentOut)
+        return opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : HaloTokens.Island.contentRise)
+            .allowsHitTesting(shown)
+            .animation(animation, value: shown)
+    }
+}

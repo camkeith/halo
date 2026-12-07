@@ -168,18 +168,34 @@ public enum MenuWindowGuard {
 
 // MARK: - Panels and drag
 
+/// The one notch panel and its sensor (improve-notch-island D5, D6). Pure numbers; the App's `NotchPanel`
+/// applies them.
 public struct IslandPanelSpec: Sendable, Equatable {
+    /// `NSWindow.Level.mainMenu + 3`: above the menu bar (24) and status items (25), below pop-up menus (101).
     public static let level = 27
     public static let sensorAlpha: CGFloat = 0.01
     public static let canBecomeKey = false
     public static let canBecomeMain = false
-    public static let canvasIgnoresMouse = true
+    /// Room for the static popover shadow around the widest and deepest shape.
+    public static let shadowMargin: CGFloat = 24
 
-    /// Housing at rest. Once peeking, height is min(H + 4, M*). Until F1, wings do not widen the sensor.
-    public static func sensorRect(geometry: NotchGeometry, peeking: Bool, wingsOut: Bool) -> CGRect {
-        let height = (peeking || wingsOut) ? min(geometry.h + 4, geometry.mStar) : geometry.h
-        return CGRect(x: geometry.housing.minX, y: 0, width: geometry.housing.width, height: height)
+    /// Pw = 2 · (expandedMaxWidth / 2 + earOpen) + 2 · 24 = 458; Ph = min(dcap, T + 146 + 3 · 28) + 24 (288 on
+    /// this Mac). Set once per metrics change.
+    public static func panelSize(metrics: NotchMetrics) -> CGSize {
+        let width = 2 * (HaloTokens.Island.expandedMaxWidth / 2 + HaloTokens.Island.earOpen) + 2 * shadowMargin
+        let deepest = metrics.t + NotchLayout.hubBase + HaloTokens.Island.shelfRow * CGFloat(NotchLayout.maxShelfRows)
+        return CGSize(width: width, height: min(metrics.dcap, deepest) + shadowMargin)
     }
+
+    /// The panel's global frame: centred on the notch axis, hanging from the screen's top edge
+    /// ((634.5, 829) here, so the origin lands on a device pixel).
+    public static func panelFrame(metrics: NotchMetrics) -> CGRect {
+        let size = panelSize(metrics: metrics)
+        return CGRect(x: metrics.cx - size.width / 2, y: metrics.top - size.height, width: size.width, height: size.height)
+    }
+
+    /// The sensor at rest: exactly the housing, N × H, in global coordinates.
+    public static func sensorRect(metrics: NotchMetrics) -> CGRect { metrics.housing }
 }
 
 /// When an expanded body takes clicks (improve-notch-island D9): from 242 ms after an open starts (the
