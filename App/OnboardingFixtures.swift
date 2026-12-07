@@ -42,7 +42,7 @@
         static func report(
             major: Int = 26, minor: Int = 1, microphone: MicrophoneAccess = .notDetermined,
             device: InputDevice? = builtIn, trusted: Bool = false, allApps: Bool = true, inputMonitoring: Bool = false,
-            fnUsage: Int? = 0
+            fnUsage: Int? = 0, secureInputHolder: String? = nil
         ) -> HealthReport {
             let protectionOverride = major > 27 || (major == 27 && minor >= 3)
             return HealthReport.check(
@@ -50,7 +50,8 @@
                     microphone: { microphone }, inputDevice: { device }, accessibilityTrusted: { trusted },
                     allAppsTrusted: { protectionOverride ? allApps : nil }, listenAccess: { inputMonitoring },
                     listenPreflight: { false }, postPreflight: { false }, fnUsage: { fnUsage },
-                    secureInput: { false }, pasteboard: { .default }),
+                    secureInput: { secureInputHolder != nil }, pasteboard: { .default },
+                    secureInputHolder: { secureInputHolder }),
                 facts: SystemFacts(
                     osVersion: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0),
                     signature: .certificate))
@@ -378,7 +379,7 @@
         /// Microphone denied, typing off, Fn off, the Globe key on its default, S1-mini failed and Ultra loading.
         static var diagnosticsAttention: DiagnosticsInputs {
             DiagnosticsInputs(
-                report: report(microphone: .denied, fnUsage: nil),
+                report: report(microphone: .denied, fnUsage: nil, secureInputHolder: "1Password"),
                 readiness: [
                     ultra.id: .ready(storeFolder), s1Mini.id: .failed(.download(description: "offline")),
                 ],
