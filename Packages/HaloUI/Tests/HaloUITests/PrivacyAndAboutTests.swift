@@ -42,6 +42,9 @@ import Testing
         #expect(line.contains("fewer than 100"))
         #expect(line.contains("1,000,000 USD (2019)"))
         #expect(line.contains("commercial license"))
+        // Personal use comes from the Terms of Service, not from the PolyForm license.
+        #expect(line.contains("Terms of Service also allow personal use"))
+        #expect(!line.contains("free for personal use"))
         #expect(AboutSettingsView.licenseTitle == "License text on GitHub")
         #expect(AboutSettingsView.licensingTitle == "Free use and commercial licenses on GitHub")
 
@@ -52,7 +55,8 @@ import Testing
         #expect(detail("GRDB")?.hasPrefix("MIT") == true)
         #expect(detail("SQLCipher")?.hasPrefix("BSD 3-Clause") == true)
         #expect(detail("swift-crypto")?.hasPrefix("Apache License 2.0") == true)
-        #expect(detail("swift-asn1")?.hasPrefix("Apache License 2.0") == true)
+        // swift-asn1 is resolved only for swift-crypto's CryptoExtras, which no Halo target links.
+        #expect(detail("swift-asn1") == nil)
         #expect(detail("EventSource")?.hasPrefix("MIT") == true)
         #expect(detail("Swift Numerics")?.hasPrefix("Apache License 2.0") == true)
         #expect(Set(software.map(\.id)).count == software.count)

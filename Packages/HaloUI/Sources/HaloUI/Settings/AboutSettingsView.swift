@@ -34,7 +34,6 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "grdb", name: "GRDB", detail: "MIT license."),
         Credit(id: "sqlcipher", name: "SQLCipher", detail: "BSD 3-Clause license."),
         Credit(id: "crypto", name: "swift-crypto", detail: "Apache License 2.0."),
-        Credit(id: "asn1", name: "swift-asn1", detail: "Apache License 2.0."),
         Credit(id: "eventsource", name: "EventSource", detail: "MIT license."),
         Credit(id: "numerics", name: "Swift Numerics", detail: "Apache License 2.0."),
     ]
@@ -81,9 +80,9 @@ public struct AboutSettingsView: View {
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
     public static let licenseLine =
-        "Halo is licensed under the PolyForm Small Business License 1.0.0. It is free for personal use and for "
-        + "organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax "
-        + "year. Larger organizations need a commercial license."
+        "Halo is licensed under the PolyForm Small Business License 1.0.0. It is free for organizations with "
+        + "fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms "
+        + "of Service also allow personal use. Larger organizations need a commercial license."
     public static let licenseTitle = "License text on GitHub"
     public static let licensingTitle = "Free use and commercial licenses on GitHub"
 

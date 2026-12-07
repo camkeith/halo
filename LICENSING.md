@@ -51,7 +51,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 | swift-huggingface | 1.0.1 (`84ced3d4`) | Halo.app | Apache-2.0 | `LICENSE` in [huggingface/swift-huggingface](https://github.com/huggingface/swift-huggingface) |
 | EventSource | 1.6.1 (`c3c9534a`) | Halo.app (through swift-huggingface) | MIT | `LICENSE.md` in [mattt/EventSource](https://github.com/mattt/EventSource) |
 | swift-crypto | 4.5.2 (`da9d28d6`) | Halo.app (through swift-huggingface) | Apache-2.0 | `LICENSE.txt` in [apple/swift-crypto](https://github.com/apple/swift-crypto) |
-| swift-asn1 | 1.7.6 (`811e7af3`) | Halo.app (through swift-crypto) | Apache-2.0 | `LICENSE.txt` in [apple/swift-asn1](https://github.com/apple/swift-asn1) |
+| swift-asn1 | 1.7.6 (`811e7af3`) | not linked (resolved only for swift-crypto's `CryptoExtras`, which Halo does not use) | Apache-2.0 | `LICENSE.txt` in [apple/swift-asn1](https://github.com/apple/swift-asn1) |
 | KeyboardShortcuts | 3.1.0 (`772133d9`) | Halo.app | MIT | `license` in [sindresorhus/KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) |
 | GRDB (vendored fork) | v7.12.1 (`ba709ef3`) | Halo.app | MIT | [Packages/HaloData/Vendor/GRDB/LICENSE](Packages/HaloData/Vendor/GRDB/LICENSE) |
 | SQLCipher (vendored) | v4.20.0 (`355d4db9`) | Halo.app | BSD-3-Clause | [Packages/HaloData/Vendor/SQLCipher/LICENSE.txt](Packages/HaloData/Vendor/SQLCipher/LICENSE.txt) |
@@ -63,7 +63,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Website: astro 7.4.13, @astrojs/react 7.1.9, @astrojs/markdown-remark 7.3.10, @astrojs/check 0.9.12, motion 14.14.0, react 19.3.1, react-dom 19.3.1, @types/react 19.3.3, @types/react-dom 19.3.0 | `website/package-lock.json` | React and Motion ship in the site's interactive demonstrations; the rest is build only | MIT | each package's `LICENSE` in `website/node_modules/` |
 | Website: typescript 6.0.3 | `website/package-lock.json` | build only | Apache-2.0 | `website/node_modules/typescript/LICENSE.txt` |
 
-The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.0 17, ISC 14, MPL-2.0 12, LGPL-3.0-or-later 10, BSD-2-Clause 9, BSD-3-Clause 7, Apache-2.0 AND LGPL-3.0-or-later 3, BlueOak-1.0.0 3, CC0-1.0 2, Apache-2.0 AND LGPL-3.0-or-later AND MIT 1, 0BSD 1. The LGPL and MPL entries are the image and CSS build tools' platform binaries, used only to build the site and never shipped. The full list is in `website/package-lock.json`.
+The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.0 17, ISC 14, MPL-2.0 12, LGPL-3.0-or-later 10, BSD-2-Clause 9, BSD-3-Clause 7, Apache-2.0 AND LGPL-3.0-or-later 3, BlueOak-1.0.0 3, CC0-1.0 2, Apache-2.0 AND LGPL-3.0-or-later AND MIT 1, 0BSD 1. The LGPL entries are the image tool's (sharp's) libvips platform binaries and the MPL entries are the CSS tool lightningcss and its platform binaries; both are used only to build the site and never shipped. The full list is in `website/package-lock.json`.
 
 Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) and one consolidated set of third-party notices come with the release pipeline change.
 
