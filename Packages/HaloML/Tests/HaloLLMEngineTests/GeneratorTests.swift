@@ -109,7 +109,7 @@ import Testing
         let yields = Mutex(0)
         let output = try await Generator(
             gate: gate,
-            yieldIfPreempted: {
+            yieldIfPreempted: { _ in
                 yields.withLock { count in
                     count += 1
                     return count == 2

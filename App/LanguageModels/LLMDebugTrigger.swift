@@ -30,13 +30,17 @@
                 if case .ready = installs.readiness[$0.id] { return true }
                 return false
             }
+            var pressure: LLMPressure?
             if let level = value("-HaloLLMPressure") {
-                guard let pressure = LLMPressure(rawValue: level), pressure != .normal else {
+                guard let parsed = LLMPressure(rawValue: level), parsed != .normal else {
                     HaloLog.llm.notice("llm debug failed: unknown pressure level")
                     return
                 }
-                await client.simulatePressure(pressure)
-                HaloLog.llm.notice("llm debug pressure sent level=\(pressure.rawValue, privacy: .public)")
+                pressure = parsed
+            }
+            // Alone, the pressure goes to this instance's service; with the demo it lands mid-request (task 9.6).
+            if let pressure, value("-HaloLLMDemo") == nil {
+                await sendPressure(pressure, client: client)
                 return
             }
             let tierDefault = HardwareModelTiers.recommend(memoryBytes: ProcessInfo.processInfo.physicalMemory)
@@ -54,7 +58,11 @@
                 }
                 NSApp.terminate(nil)
             } else if value("-HaloLLMDemo") == "preemption" {
-                if let spec { await runPreemptionDemo(spec: spec, client: client) } else { fail("no installed model") }
+                if let spec {
+                    await runPreemptionDemo(spec: spec, pressure: pressure, client: client)
+                } else {
+                    fail("no installed model")
+                }
                 NSApp.terminate(nil)
             } else if let condition = value("-HaloLLMLoad") {
                 await runLoad(condition, spec: spec, installed: installed, client: client)
@@ -94,6 +102,9 @@
             HaloLog.llm.notice(
                 "llm prompt model=\(stats.modelID, privacy: .public) loadMs=\(stats.loadMilliseconds) prefillTokPerSec=\(stats.prefillTokensPerSecond, privacy: .public) decodeTokPerSec=\(stats.decodeTokensPerSecond, privacy: .public) peakBytes=\(stats.peakBytes) ttftMs=\(stats.timeToFirstTokenMilliseconds) finish=\(result.finish.rawValue, privacy: .public)"
             )
+            if let status = try? await client.status() {
+                HaloLog.llm.notice("llm prompt status lastExit=\(status.lastExit.rawValue, privacy: .public)")
+            }
             guard let output else { return }
             do {
                 let encoder = JSONEncoder()
@@ -111,10 +122,24 @@
                 maxTokens: 64)
         }
 
-        private static func runPreemptionDemo(spec: ModelSpec, client: LLMServiceClient) async {
+        private static func sendPressure(_ pressure: LLMPressure, client: LLMServiceClient) async {
+            await client.simulatePressure(pressure)
+            HaloLog.llm.notice("llm debug pressure sent level=\(pressure.rawValue, privacy: .public)")
+        }
+
+        /// With `pressure`, it is sent 1 s into the interactive request, while the background request still runs.
+        private static func runPreemptionDemo(spec: ModelSpec, pressure: LLMPressure?, client: LLMServiceClient)
+            async
+        {
             guard await activate(spec, loadNow: true, client: client) else { return }
             async let background = client.generate(backgroundRequest())
             try? await Task.sleep(for: .seconds(1))
+            if let pressure {
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    await sendPressure(pressure, client: client)
+                }
+            }
             let interactive = LLMRequest(
                 role: .agent, messages: [LLMMessage(role: .user, content: "Reply with exactly the word OK")],
                 maxTokens: 16)

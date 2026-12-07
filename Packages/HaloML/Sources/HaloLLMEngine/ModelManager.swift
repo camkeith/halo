@@ -196,11 +196,11 @@ public actor ModelManager {
 
     /// Called by a running job at each step boundary. A background job yields the token while higher-priority work
     /// waits or background work is paused, then waits for it again; it is cancelled if its model was unloaded.
-    private func yieldIfPreempted(jobID: UUID, background: Bool) async throws -> Bool {
+    private func yieldIfPreempted(jobID: UUID, background: Bool, step: Int) async throws -> Bool {
         guard background, backgroundPaused || waiters.contains(where: { $0.priority > .background }) else {
             return false
         }
-        HaloLog.llm.notice("llm preempted background")
+        HaloLog.llm.notice("llm preempted background step=\(step)")
         release(jobID)
         try await acquire(jobID, .background, front: true)
         guard let epoch = jobs[jobID]?.epoch, isResident(epoch) else { throw CancellationError() }
@@ -346,8 +346,8 @@ public actor ModelManager {
     private func generator(jobID: UUID, background: Bool) -> Generator {
         Generator(
             gate: env.gate,
-            yieldIfPreempted: { [weak self] in
-                try await self?.yieldIfPreempted(jobID: jobID, background: background) ?? false
+            yieldIfPreempted: { [weak self] step in
+                try await self?.yieldIfPreempted(jobID: jobID, background: background, step: step) ?? false
             }, now: env.now, thermalState: env.thermalState)
     }
 
@@ -796,7 +796,9 @@ public actor ModelManager {
                 transactionOpen = false
                 env.transaction.end()
             }
+            HaloLog.llm.notice("llm critical drain ms=\(Self.criticalDrain.milliseconds)")
             try? await env.sleep(Self.criticalDrain)
+            HaloLog.llm.notice("llm exit reason=memoryPressure")
             env.exit(0)
             release(id)
         }

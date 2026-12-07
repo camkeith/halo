@@ -67,14 +67,14 @@ public struct Generator: Sendable {
     public static let defaultSeedMsPerToken = 1.0
 
     public var gate: GPUGate
-    /// Called at each boundary once the gate is open; yields the scheduler while preempted and returns true when it
-    /// did. Throws to cancel.
-    public var yieldIfPreempted: @Sendable () async throws -> Bool
+    /// Called at each boundary once the gate is open, with the number of steps already run; yields the scheduler
+    /// while preempted and returns true when it did. Throws to cancel.
+    public var yieldIfPreempted: @Sendable (Int) async throws -> Bool
     public var now: @Sendable () -> ContinuousClock.Instant
     public var thermalState: @Sendable () -> ProcessInfo.ThermalState
 
     public init(
-        gate: GPUGate, yieldIfPreempted: @escaping @Sendable () async throws -> Bool = { false },
+        gate: GPUGate, yieldIfPreempted: @escaping @Sendable (Int) async throws -> Bool = { _ in false },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
     ) {
@@ -154,7 +154,7 @@ public struct Generator: Sendable {
                 continue
             }
             do {
-                if try await yieldIfPreempted() {
+                if try await yieldIfPreempted(output.prefillSteps.count + output.tokens.count) {
                     output.preemptions += 1
                     continue
                 }
