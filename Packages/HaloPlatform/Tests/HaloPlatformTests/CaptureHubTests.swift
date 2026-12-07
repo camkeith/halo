@@ -317,8 +317,10 @@ import Testing
         // Never more than the two live windows (no paused audio leaks in). A slow runner can start the
         // resume a few 512-frame cycles late, and those cycles are correctly dropped, so the lower
         // bound allows three cycles (about 171 samples each at 16 kHz).
-        #expect(samples.count <= 2 * 1_707 + 60)
-        #expect(samples.count >= 2 * 1_707 - 3 * 171 - 60)
+        let expected: Int = 2 * 1_707
+        let lateCycles: Int = 3 * 171
+        #expect(samples.count <= expected + 60)
+        #expect(samples.count >= expected - lateCycles - 60)
         #expect(samples.last.map { Double($0) * 1_000_000 > 198 * 512 } == true)
     }
 
