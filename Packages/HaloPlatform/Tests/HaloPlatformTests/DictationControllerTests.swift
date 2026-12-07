@@ -410,6 +410,24 @@ struct DictationControllerTests {
         }
     }
 
+    @Test func finishEndsTheRecordingThroughTheReleaseInstantBeforeTheTranscript() async {
+        rig.microphone.holdFinish = true
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { rig.microphone.finishedThrough.count == 1 })
+        let release = controller.insertionTiming.keyReleaseHostTime
+        #expect(release != nil)
+        #expect(rig.microphone.finishedThrough == [release ?? 0])
+        // The stream is still open, so the transcript is not requested and the capture is not released.
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(rig.speech.count("finishStart") == 0)
+        #expect(rig.microphone.stops == 0)
+        rig.microphone.releaseFinish()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(rig.speech.count("finishStart") == 1)
+        #expect(await eventually { rig.microphone.stops == 1 })
+    }
+
     @Test func backToBackSessionsInsertInOrder() async {
         rig.speech.setText("first", forSession: 1)
         rig.speech.setText("second", forSession: 2)

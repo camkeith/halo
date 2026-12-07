@@ -56,8 +56,8 @@ Conventions for every task:
 
 ## 6. Dictation on the hub
 
-- [ ] 6.1 `DictationController` (D7): remove `Dependencies.captureTail` and its stored property; `stopCapture(_:tail: true)` awaits `capture.finishRecording(through: insertionTiming.keyReleaseHostTime ?? mach_absolute_time())` (the instant `finish` records) before `releaseCapture()`, keeping the rule that a later session that took the capture over is left alone. Update `DictationFakes.swift` (drop `captureTail: .zero`). Verify: `cd $R && PT --filter DictationControllerTests` passes, including a new test that `finish` calls `finishRecording(through:)` with the recorded release instant and that the transcript is requested only after the stream ended.
-- [ ] 6.2 Run the whole package. Verify: `cd $R && PT 2>&1 | tail -3` passes with the baseline count from 1.1 plus the new tests.
+- [x] 6.1 `DictationController` (D7): remove `Dependencies.captureTail` and its stored property; `stopCapture(_:tail: true)` awaits `capture.finishRecording(through: insertionTiming.keyReleaseHostTime ?? mach_absolute_time())` (the instant `finish` records) before `releaseCapture()`, keeping the rule that a later session that took the capture over is left alone. Update `DictationFakes.swift` (drop `captureTail: .zero`). Verify: `cd $R && PT --filter DictationControllerTests` passes, including a new test that `finish` calls `finishRecording(through:)` with the recorded release instant and that the transcript is requested only after the stream ended.
+- [x] 6.2 Run the whole package. Verify: `cd $R && PT 2>&1 | tail -3` passes with the baseline count from 1.1 plus the new tests.
 
 ## 7. App wiring
 

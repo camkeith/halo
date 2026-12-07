@@ -119,9 +119,6 @@ public struct InputEnvironment: Sendable, Equatable {
         public var announcer: Announcer
         public var clock: any InsertionClock
         public var timebase: MachTimebase
-        /// How long capture keeps running after a stop, so the audio the tap has not delivered yet (up to one
-        /// 100 ms buffer, task 5.4) reaches the session.
-        public var captureTail: Duration
 
         public init(
             source: any KeyEventSource,
@@ -141,8 +138,7 @@ public struct InputEnvironment: Sendable, Equatable {
             voiceOverRunning: @escaping @MainActor () -> Bool,
             announcer: Announcer,
             clock: any InsertionClock,
-            timebase: MachTimebase = .live,
-            captureTail: Duration = .milliseconds(100)
+            timebase: MachTimebase = .live
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -162,7 +158,6 @@ public struct InputEnvironment: Sendable, Equatable {
             self.announcer = announcer
             self.clock = clock
             self.timebase = timebase
-            self.captureTail = captureTail
         }
     }
 
@@ -295,7 +290,6 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let announcer: Announcer
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
-    @ObservationIgnored private let captureTail: Duration
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -347,7 +341,6 @@ public struct InputEnvironment: Sendable, Equatable {
         announcer = dependencies.announcer
         clock = dependencies.clock
         timebase = dependencies.timebase
-        captureTail = dependencies.captureTail
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -787,14 +780,16 @@ public struct InputEnvironment: Sendable, Equatable {
         if read.isSecure { feed(.secureFieldDetected(session.number)) }
     }
 
-    /// Stops capture for `session`, after the tail when `tail` (a stop that keeps the audio), then prepares it again
-    /// off the hotkey path. A later session that took the capture over is left alone.
+    /// Stops capture for `session`, then prepares it again off the hotkey path. With `tail` (a stop that keeps the
+    /// audio) the recording first ends once it holds the audio up to the key release (add-capture-hub D7). A later
+    /// session that took the capture over is left alone.
     private func stopCapture(_ session: Session, tail: Bool) {
         guard capturing == session.number else { return }
-        guard tail, captureTail > .zero else { return releaseCapture() }
+        guard tail else { return releaseCapture() }
         let number = session.number
-        Task { [weak self, clock, captureTail] in
-            await clock.sleep(for: captureTail)
+        let instant = insertionTiming.keyReleaseHostTime ?? mach_absolute_time()
+        Task { [weak self, capture] in
+            await capture.finishRecording(through: instant)
             guard let self, capturing == number else { return }
             releaseCapture()
         }
