@@ -198,6 +198,12 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         cancelled?.cancel()
     }
 
+    /// Word boosting lands in add-personalization task 5.3; until then the vocabulary is ignored.
+    public func setVocabulary(_ request: Data) {}
+
+    /// Word boosting lands in add-personalization task 5.3; until then nothing loads.
+    public func prepareBoosting(enabled: Bool) {}
+
     private static func send(_ message: some SpeechJSONMessage, to reply: @Sendable (Data) -> Void) {
         reply((try? message.jsonData()) ?? Data())
     }

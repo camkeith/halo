@@ -11,6 +11,8 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var prewarms: [String] = []
         var chunkFirstSamples: [Float] = []
         var cancelled: [String] = []
+        var vocabularies: [Data] = []
+        var boostingPrepares: [Bool] = []
     }
 
     static let transcript = Transcript(
@@ -58,6 +60,14 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     func cancelSession(sessionID: String) {
         record.withLock { $0.cancelled.append(sessionID) }
     }
+
+    func setVocabulary(_ request: Data) {
+        record.withLock { $0.vocabularies.append(request) }
+    }
+
+    func prepareBoosting(enabled: Bool) {
+        record.withLock { $0.boostingPrepares.append(enabled) }
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SpeechServiceClientTests {
@@ -86,6 +96,30 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let record = responder.record.withLock { $0 }
         #expect(record.prewarms == ["de"])
         #expect(record.cancelled == [session.uuidString])
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func boostCallsArriveOneWay() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let session = UUID()
+        let request = BoostVocabularyRequest(
+            sessionID: session, terms: [BoostTerm(text: "pgvector", aliases: ["pee gee vector"])])
+
+        await client.prepareBoosting(enabled: true)
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en))
+        await client.setVocabulary(request)
+        // A later round trip on the same connection is delivered after the one-way messages.
+        _ = try await client.finishSession(sessionID: session)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.boostingPrepares == [true])
+        #expect(record.vocabularies.count == 1)
+        let received = try record.vocabularies.first.map(BoostVocabularyRequest.init(jsonData:))
+        #expect(received == request)
+        #expect(received?.terms == request.terms)
         withExtendedLifetime(delegate) {}
     }
 

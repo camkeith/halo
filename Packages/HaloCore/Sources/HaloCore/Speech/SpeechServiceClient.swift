@@ -98,6 +98,18 @@ public actor SpeechServiceClient {
         proxy()?.cancelSession(sessionID: sessionID.uuidString)
     }
 
+    /// One way: the open session's boost terms (add-personalization D6). Send it after `beginSession` replied and
+    /// before `finishSession`; terms are never logged. A request that does not encode is dropped.
+    public func setVocabulary(_ request: BoostVocabularyRequest) {
+        guard let data = try? request.jsonData() else { return }
+        proxy()?.setVocabulary(data)
+    }
+
+    /// One way: loads the boosting model while the user has a boostable dictionary term, unloads it otherwise.
+    public func prepareBoosting(enabled: Bool) {
+        proxy()?.prepareBoosting(enabled: enabled)
+    }
+
     /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption").
     func connectionInterrupted() {
         HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
