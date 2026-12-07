@@ -104,7 +104,7 @@ Speech and cleanup start checked on every Mac. Assistant models are not a checkb
 | 32 GB | Parakeet Ultra | s1-mini | Qwen3.5-9B |
 | 48 GB or more | Parakeet Ultra | s1-mini | Qwen3.6-35B-A3B |
 
-Models download on first run and are never bundled with the app. About lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
+Models download on first run and are never bundled with the app. About names Halo's own license and lists each model's license and attribution, including "S1-mini by Superwhisper" (Apache-2.0 with its naming term).
 
 Halo › Settings… has General, Dictation, Models, Privacy, Advanced and About. Models lists the speech and cleanup models on this Mac. A model that is not downloaded yet is a checkbox row. Recommended speech and cleanup start checked, with "Recommended for this Mac." until a check changes, and the button under the list names the checked download. An installed model shows its size, revision and a SHA-256 hallmark once the files check out. Privacy Policy and Terms open inside Halo. A button that leaves the Mac, such as View source on GitHub, opens in your browser and says so. Welcome says that continuing agrees to the Terms.
 
@@ -265,6 +265,8 @@ It needs Node 22 (the version in `website/.nvmrc`); npm installs exactly what `w
 - [Design system (Touchstone)](DESIGN.md)
 - [Developer and agent guide](CLAUDE.md)
 - [Privacy Policy](docs/legal/privacy.md) and [Terms of Service](docs/legal/terms.md)
+- [Licensing](LICENSING.md): who may use Halo free and how to ask for a commercial license; the license text is [LICENSE](LICENSE)
+- [Contributing](CONTRIBUTING.md)
 - OpenSpec changes: [`openspec/changes/`](openspec/changes/)
 
 ### Research reports
@@ -292,4 +294,4 @@ Follow-up studies (`docs/research/gap-*.md`) cover macOS 27.3 permissions, the c
 
 ## License
 
-No license has been chosen yet, so all rights are reserved for now. Third-party fonts (Archivo, Martian Mono) are under the SIL Open Font License.
+Halo's own code is licensed under the [PolyForm Small Business License 1.0.0](LICENSE): it is free for personal use and for organizations with fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year. Larger organizations need a commercial license, requested as described in [Licensing](LICENSING.md). Halo is source-available, not open source, and pull requests need a contributor license agreement (see [Contributing](CONTRIBUTING.md)). Third-party components keep their own licenses (see [Licensing](LICENSING.md#third-party-components)).
