@@ -384,3 +384,8 @@ Applied with a different choice than the finding suggested (reason recorded):
 - 2026-12-06: Failed download "Try Again": the button is the existing Resume, which already means "continue from kept bytes" on the speech rows (D12).
 
 Rejected: none.
+
+Implementation notes:
+
+- 2026-12-06 (task 2.4): smoke check 12's module pattern now needs a digit after the module name (`(11MLXLMCommon|10Tokenizers|5Jinja)[0-9]`). `EngineVersion`'s memberwise init mangles its `swiftJinja` label by word substitution as `0H5JinjaAC...`, which the old pattern read as a Jinja reference in HaloSpeech and `Halo.debug.dylib`. A real module reference is always followed by the next identifier's length; the tightened pattern still matches 21,820 symbols in `HaloLLM` and none elsewhere.
+- 2026-12-06 (task 2.2): the registry keeps the task's names `qwen35_4B`, `qwen35_9B` and `qwen36_35BA3B` with a `swift-format-ignore: AlwaysUseLowerCamelCase` line on each, so later tasks and docs that name them stay correct.

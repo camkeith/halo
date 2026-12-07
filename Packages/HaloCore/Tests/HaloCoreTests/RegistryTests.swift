@@ -6,7 +6,7 @@ import Testing
         value.count == hexLength && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    @Test(arguments: ModelRegistry.all) func entryIsFullyPinned(_ spec: ModelSpec) {
+    @Test(arguments: ModelRegistry.all + ModelRegistry.languageModels) func entryIsFullyPinned(_ spec: ModelSpec) {
         #expect(Self.matches(spec.revision, hexLength: 40))
         #expect(!spec.license.isEmpty)
         #expect(!spec.attribution.isEmpty)
@@ -73,6 +73,36 @@ import Testing
                 ],
             ])
         #expect(ModelRegistry.onboarding.map(\.totalBytes) == [632_162_964, 484_232_348])
+    }
+
+    @Test func languageModelTotalsAndPins() {
+        let models = ModelRegistry.languageModels
+        #expect(models.map(\.files.count) == [6, 7, 10])
+        #expect(models.map(\.totalBytes) == [3_054_404_243, 5_970_346_233, 20_422_442_065])
+        #expect(
+            models.map(\.id) == [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B, HardwareModelTiers.qwen35B])
+        #expect(models.map(\.id) == models.map(\.repo))
+        #expect(
+            models.map(\.revision) == [
+                "32f3e8ecf65426fc3306969496342d504bfa13f3", "8b2b98c00a6b4d291155e4890773ca8f769aee53",
+                "38740b847e4cb78f352aba30aa41c76e08e6eb46",
+            ])
+        for spec in models {
+            #expect(Self.matches(spec.revision, hexLength: 40))
+            #expect(spec.license == "Apache-2.0")
+            #expect(spec.attribution.contains("Qwen team, Alibaba Cloud"))
+            #expect(spec.attribution.contains("mlx-community"))
+        }
+        let weights = ModelRegistry.qwen36_35BA3B.files.first { $0.path == "model-00004-of-00004.safetensors" }
+        #expect(weights?.sha256 == "a5d0cf03519c26f8b506df6b0ba60526e5c08c8cea22d0c21ce92950e58a5422")
+    }
+
+    @Test func languageModelsStayOutOfOnboardingAndAll() {
+        #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
+        let allIDs = Set(ModelRegistry.all.map(\.id))
+        #expect(ModelRegistry.languageModels.allSatisfy { !allIDs.contains($0.id) })
+        let ids = (ModelRegistry.all + ModelRegistry.languageModels).map(\.id)
+        #expect(Set(ids).count == ids.count)
     }
 
     @Test func orgAndNameSplitTheRepository() {

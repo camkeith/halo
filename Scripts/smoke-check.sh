@@ -138,9 +138,11 @@ report 11 no-embedded-frameworks "$p"
 
 # 12. FluidAudio stays in HaloSpeech, and the language model modules (mlx-swift-lm's MLXLMCommon,
 # swift-transformers' Tokenizers, swift-jinja) stay in HaloLLM (add-llm-service D2), matched by their
-# Swift mangled module prefixes. Debug builds keep the app's code in Halo.debug.dylib.
+# Swift mangled module prefixes. A module reference is followed by the length of the next identifier, so the
+# trailing digit keeps word-substituted identifiers (HaloCore's EngineVersion init `...0H5JinjaAC...`) out.
+# Debug builds keep the app's code in Halo.debug.dylib.
 p=""
-LM_SYMBOLS='(^|[^0-9])(11MLXLMCommon|10Tokenizers|5Jinja)'
+LM_SYMBOLS='(^|[^0-9])(11MLXLMCommon|10Tokenizers|5Jinja)[0-9]'
 bins=("$(executable "$APP")" "$(executable "$LLM")" "$(executable "$SPEECH")")
 [ -f "$APP/Contents/MacOS/Halo.debug.dylib" ] && bins+=("$APP/Contents/MacOS/Halo.debug.dylib")
 for b in "${bins[@]}"; do
