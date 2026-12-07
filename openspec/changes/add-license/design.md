@@ -24,10 +24,10 @@ Source: `https://polyformproject.org/licenses/small-business/1.0.0.txt`, the "Of
 `LICENSE` = those 4,389 bytes, then one empty line, then exactly:
 
 ```
-Required Notice: Copyright 2026 camkeith (https://github.com/camkeith)
+Required Notice: Copyright 2026 CSK Venture Holdings, Inc. (https://github.com/camkeith/halo)
 ```
 
-followed by a newline. The license's Notices section defines plain-text lines beginning `Required Notice:` that the licensor provides with the software and that redistributors must pass on; its example is `Required Notice: Copyright Yoyodyne, Inc. (http://example.com)`. The licensor is named by the public GitHub account, with no personal name, email or address (owner instruction; the Terms already publish as "the Halo project" with no personal details). Appending after the text, not before, keeps the license bytes a verifiable prefix: `head -c 4389 LICENSE | shasum -a 256` must print the pinned hash. The implementer downloads the file; nobody types the license from memory.
+followed by a newline. The license's Notices section defines plain-text lines beginning `Required Notice:` that the licensor provides with the software and that redistributors must pass on; its example is `Required Notice: Copyright Yoyodyne, Inc. (http://example.com)`. The licensor is CSK Venture Holdings, Inc. (owner decision 2026-12-07, verbatim: "CSK Venture Holdings, Inc. should be the owner"); the URL is the repository, and no address, state of incorporation or email is stated. Appending after the text, not before, keeps the license bytes a verifiable prefix: `head -c 4389 LICENSE | shasum -a 256` must print the pinned hash. The implementer downloads the file; nobody types the license from memory.
 
 Rejected: the Markdown file from the GitHub repository (it carries Markdown link syntax and different wrapping; the `.txt` is the one the project labels official plain text); a separate NOTICE file (one more file for one line; the license allows the line anywhere it is "provided with the software").
 
@@ -129,7 +129,7 @@ Sibling worktrees may also edit README.md, CLAUDE.md (status lines, snapshot cou
 ## Risks
 
 - **Personal use relies on the Terms (D5), not the license.** If counsel reads it differently, LICENSING.md and the Terms change together; the LICENSE does not. Mitigation: O1.
-- **Licensor named by a GitHub handle.** A copyright notice normally names a legal person; "camkeith" is what the owner allowed. Counsel may want a legal name later (O3).
+- **Entity details unconfirmed.** The licensor is a legal person, CSK Venture Holdings, Inc., but its state of incorporation is unconfirmed and no address is published; contact stays the GitHub issues page.
 - **Links to `develop`.** A future branch rename breaks them; they are four constants (About two, site one, Terms text) plus README relative links. Change 24 revisits.
 - **Commercial requests through public issues.** An issue that says only "please contact me" leaks nothing, but the owner must then offer a private channel by hand. O3's contact address removes the step.
 - **Third-party drift.** A new dependency could ship without a LICENSING.md row. Mitigation: the CLAUDE.md dependency rule (D10) and reviewers; full notices are change 24.
@@ -139,7 +139,7 @@ Sibling worktrees may also edit README.md, CLAUDE.md (status lines, snapshot cou
 
 - O1 (owner and counsel): keep personal use in the Terms (default adopted), or also offer PolyForm Noncommercial 1.0.0 as an alternative license, which names personal and noncommercial-organization uses in the license itself?
 - O2 (owner): should LICENSING.md say the license grants no rights to the Halo name, mark and brand assets? The repository does not address brand licensing today, so this change says nothing (default).
-- O3 (owner and counsel): name a legal entity or person as licensor instead of the GitHub account, and set a contact address for commercial licenses.
+- O3 (owner): RESOLVED 2026-12-07 for the licensor: CSK Venture Holdings, Inc. Still open: a contact address for commercial licenses and the entity's state of incorporation.
 - O4 (owner): the contributor license agreement text and where contributors sign it.
 
 ## Review decisions

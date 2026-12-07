@@ -80,7 +80,7 @@ public struct AboutSettingsView: View {
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
     public static let licenseLine =
-        "Halo is licensed under the PolyForm Small Business License 1.0.0. It is free for organizations with "
+        "Halo is licensed by CSK Venture Holdings, Inc. under the PolyForm Small Business License 1.0.0. It is free for organizations with "
         + "fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms "
         + "of Service also allow personal use. Organizations at or over either limit need a commercial license."
     public static let licenseTitle = "License text on GitHub"

@@ -4,7 +4,7 @@ This page explains, in plain words, who may use Halo for free and who needs a co
 
 ## Halo's license
 
-Halo's own code is licensed under the [PolyForm Small Business License 1.0.0](LICENSE). That covers everything in this repository that Halo's authors wrote: the app, its services and packages, the scripts, the documentation and the website sources. Components from other projects keep their own licenses (see [Third-party components](#third-party-components)).
+Halo's own code is owned by CSK Venture Holdings, Inc., the licensor, and licensed under the [PolyForm Small Business License 1.0.0](LICENSE). That covers everything in this repository that Halo's authors wrote: the app, its services and packages, the scripts, the documentation and the website sources. Components from other projects keep their own licenses (see [Third-party components](#third-party-components)).
 
 Halo is source-available: you can read, build and change the code under the license. It is not open source, because the license limits who may use it for free.
 
@@ -33,7 +33,7 @@ These answers are part of the draft for counsel review, and the quoted license t
 
 A company that does not qualify as a small business needs a commercial license before it uses Halo for its benefit.
 
-To ask for one, open an issue on the [Halo issues page](https://github.com/camkeith/halo/issues) titled "Commercial license request" that says only "please contact me". Issues are public, so do not include a company name, size, revenue or any other details. The owner replies there with a private way to continue. This holds until the owner publishes a contact address.
+To ask for one, open an issue on the [Halo issues page](https://github.com/camkeith/halo/issues) titled "Commercial license request" that says only "please contact me". Issues are public, so do not include a company name, size, revenue or any other details. CSK Venture Holdings, Inc., which grants commercial licenses, replies there with a private way to continue. This holds until the owner publishes a contact address.
 
 ## Contributions
 
