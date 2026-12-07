@@ -125,11 +125,17 @@ extension LocalStore {
         var sql = """
             SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
               ai_edit_undone,
+              (corrected_text IS NOT NULL) AS corrected,
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
               substr(
-                CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END,
+                COALESCE(
+                  corrected_text,
+                  CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END),
                 1, 200) AS preview,
-              (ai_edit_undone = 1 OR cleaned_text IS NULL OR cleaned_text = raw_text) AS shown_equals_raw,
+              (COALESCE(
+                corrected_text,
+                CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END
+              ) = raw_text) AS shown_equals_raw,
               EXISTS (
                 SELECT 1 FROM recording
                 WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0
@@ -158,12 +164,14 @@ extension LocalStore {
             let audio: Int = row["has_audio"]
             let differs: Int = row["cleaned_differs"]
             let undone: Int = row["ai_edit_undone"]
+            let corrected: Int = row["corrected"]
             return DictationSummary(
                 id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
                 audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
-                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1)
+                hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
+                corrected: corrected == 1)
         }
     }
 
@@ -184,7 +192,7 @@ extension LocalStore {
                 ).map {
                     RecordingInfo(id: $0["id"], audioExpiresAt: $0["audio_expires_at"], frameCount: $0["frame_count"])
                 }
-                return try Self.record(row, recording: recording)
+                return try Self.record(row, recording: recording, replacements: Self.replacements(db, id: id))
             }
         }
     }
@@ -299,12 +307,13 @@ extension LocalStore {
                         UPDATE dictation SET
                           raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
-                          decode_ms = ?, state = 'done',
+                          decode_ms = ?, state = 'done', corrected_text = NULL,
                           outcome = CASE WHEN recovered = 1 THEN 'recovered' ELSE outcome END
                         WHERE id = ? AND state = 'untranscribed'
                         """,
                     arguments: Self.textArguments(fields) + [id])
                 guard db.changesCount > 0 else { return false }
+                try Self.storeReplacements(db, id: id, fields.replacements)
                 try db.execute(
                     sql:
                         "UPDATE recording SET audio_expires_at = ? WHERE subject_kind = 'dictation' AND subject_id = ?",
@@ -318,7 +327,8 @@ extension LocalStore {
     }
 
     /// Replaces the text with a retry's, keeping the current raw text, engine and decode time as the previous
-    /// transcript so the retry never destroys words.
+    /// transcript so the retry never destroys words. The corrected text is cleared and the retry's replacement log
+    /// replaces the old one (add-personalization D23).
     public func retryDictation(id: String, fields: DictationTextFields) async throws {
         try await exclusive {
             try await self.write { db in
@@ -328,16 +338,18 @@ extension LocalStore {
                           previous_text = raw_text, previous_engine = engine, previous_decode_ms = decode_ms,
                           raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
-                          decode_ms = ?
+                          decode_ms = ?, corrected_text = NULL
                         WHERE id = ? AND state = 'done'
                         """,
                     arguments: Self.textArguments(fields) + [id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                try Self.storeReplacements(db, id: id, fields.replacements)
             }
         }
     }
 
-    /// Swaps the current and previous transcripts. False when there is no previous transcript.
+    /// Swaps the current and previous transcripts, clearing the corrected text and the replacement log (the previous
+    /// text has none). False when there is no previous transcript.
     @discardableResult
     public func restorePreviousTranscript(id: String) async throws -> Bool {
         try await exclusive {
@@ -349,11 +361,13 @@ extension LocalStore {
                           raw_text = previous_text, previous_text = raw_text, cleaned_text = previous_text,
                           engine = previous_engine, previous_engine = engine,
                           decode_ms = previous_decode_ms, previous_decode_ms = decode_ms,
-                          cleanup_model = NULL, cleanup_ms = NULL, ai_edit_undone = 0
+                          cleanup_model = NULL, cleanup_ms = NULL, ai_edit_undone = 0, corrected_text = NULL
                         WHERE id = ? AND previous_text IS NOT NULL
                         """,
                     arguments: [id])
-                return db.changesCount > 0
+                guard db.changesCount > 0 else { return false }
+                try db.execute(sql: "DELETE FROM dictation_replacement WHERE dictation_id = ?", arguments: [id])
+                return true
             }
         }
     }
@@ -365,6 +379,146 @@ extension LocalStore {
                     sql: "UPDATE dictation SET ai_edit_undone = ? WHERE id = ?", arguments: [undone ? 1 : 0, id])
             }
         }
+    }
+
+    /// Stores the text saved by Correct… (add-personalization D11). It becomes the shown text; nil puts back the text
+    /// without a correction (Edit › Undo of the first Correct…).
+    public func setCorrectedText(id: String, text: String?) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: "UPDATE dictation SET corrected_text = ? WHERE id = ? AND state = 'done'",
+                    arguments: [text, id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+            }
+        }
+    }
+
+    /// Undoes one live replacement in the kept text (D10), in one transaction: that occurrence of the replacement in
+    /// the shown text becomes the original words, the row is marked undone, later live rows with the same
+    /// replacement move back one occurrence, the pair is tombstoned (not for a snippet) and the new shown text is
+    /// stored as the corrected text. Returns the new shown text, or nil when there is no live row.
+    public func undoReplacement(dictationID: String, ordinal: Int, at time: Date = Date()) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db -> String? in
+                guard
+                    let dictation = try Row.fetchOne(
+                        db, sql: "SELECT * FROM dictation WHERE id = ? AND state = 'done'", arguments: [dictationID])
+                else { return nil }
+                let replacements = try Self.replacements(db, id: dictationID)
+                guard let target = replacements.first(where: { $0.ordinal == ordinal }), !target.undone else {
+                    return nil
+                }
+                let shown = try Self.record(dictation, recording: nil, replacements: replacements).shownText
+                let text = Self.replacing(
+                    occurrence: target.occurrence, of: target.replacement, in: shown, with: target.original)
+                try db.execute(
+                    sql: "UPDATE dictation_replacement SET undone = 1 WHERE dictation_id = ? AND ordinal = ?",
+                    arguments: [dictationID, ordinal])
+                try db.execute(
+                    sql: """
+                        UPDATE dictation_replacement SET occurrence = occurrence - 1
+                        WHERE dictation_id = ? AND undone = 0 AND replacement = ? AND occurrence > ?
+                        """,
+                    arguments: [dictationID, target.replacement, target.occurrence])
+                if target.kind != .snippet {
+                    try Self.insertTombstone(db, span: target.original, term: target.replacement, stamp: stamp)
+                }
+                if text != shown {
+                    try db.execute(
+                        sql: "UPDATE dictation SET corrected_text = ? WHERE id = ?", arguments: [text, dictationID])
+                }
+                return text
+            }
+        }
+    }
+
+    /// A dictation's replacement state before a replacement Undo, so Edit › Undo can put it back (D10): the corrected
+    /// text, each row's undone flag and occurrence, and which of its pairs were already tombstoned.
+    public struct ReplacementMark: Sendable, Equatable {
+        struct Row: Sendable, Equatable {
+            let undone: Bool
+            let occurrence: Int
+        }
+
+        public let dictationID: String
+        let correctedText: String?
+        /// By ordinal.
+        let rows: [Int: Row]
+        let tombstoned: Set<TombstonePair>
+    }
+
+    /// Reads the mark `restoreReplacements` puts back; nil for a missing or unfinished dictation.
+    public func replacementMark(dictationID: String) async throws -> ReplacementMark? {
+        try await withDatabase { db -> ReplacementMark? in
+            guard
+                let dictation = try Row.fetchOne(
+                    db, sql: "SELECT corrected_text FROM dictation WHERE id = ? AND state = 'done'",
+                    arguments: [dictationID])
+            else { return nil }
+            let replacements = try Self.replacements(db, id: dictationID)
+            var tombstoned: Set<TombstonePair> = []
+            for pair in Self.tombstonePairs(replacements) where try Self.isTombstoned(db, pair) {
+                tombstoned.insert(pair)
+            }
+            return ReplacementMark(
+                dictationID: dictationID, correctedText: dictation["corrected_text"],
+                rows: Dictionary(
+                    uniqueKeysWithValues: replacements.map {
+                        ($0.ordinal, ReplacementMark.Row(undone: $0.undone, occurrence: $0.occurrence))
+                    }),
+                tombstoned: tombstoned)
+        }
+    }
+
+    /// Puts a dictation's replacements back as `mark` read them, in one transaction: the corrected text, each row's
+    /// undone flag and occurrence, and no tombstone for its pairs that was not there then. Returns the shown text, or
+    /// nil when the dictation is gone.
+    public func restoreReplacements(_ mark: ReplacementMark) async throws -> String? {
+        try await exclusive {
+            try await self.write { db -> String? in
+                try db.execute(
+                    sql: "UPDATE dictation SET corrected_text = ? WHERE id = ? AND state = 'done'",
+                    arguments: [mark.correctedText, mark.dictationID])
+                guard db.changesCount > 0 else { return nil }
+                for (ordinal, row) in mark.rows {
+                    try db.execute(
+                        sql: """
+                            UPDATE dictation_replacement SET undone = ?, occurrence = ?
+                            WHERE dictation_id = ? AND ordinal = ?
+                            """,
+                        arguments: [row.undone ? 1 : 0, row.occurrence, mark.dictationID, ordinal])
+                }
+                let replacements = try Self.replacements(db, id: mark.dictationID)
+                for pair in Self.tombstonePairs(replacements) where !mark.tombstoned.contains(pair) {
+                    try db.execute(
+                        sql: "DELETE FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?",
+                        arguments: [pair.spanFold, pair.termFold])
+                }
+                guard
+                    let dictation = try Row.fetchOne(
+                        db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [mark.dictationID])
+                else { return nil }
+                return try Self.record(dictation, recording: nil, replacements: replacements).shownText
+            }
+        }
+    }
+
+    /// The tombstone pairs a replacement Undo writes for these rows: every kind but a snippet (D10).
+    private static func tombstonePairs(_ replacements: [StoredReplacement]) -> Set<TombstonePair> {
+        Set(
+            replacements.filter { $0.kind != .snippet }.compactMap { row in
+                let pair = TombstonePair(spanFold: TermFold.key(row.original), termFold: TermFold.key(row.replacement))
+                return pair.spanFold.isEmpty || pair.termFold.isEmpty ? nil : pair
+            })
+    }
+
+    private static func isTombstoned(_ db: Database, _ pair: TombstonePair) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS (SELECT 1 FROM vocabulary_tombstone WHERE span_folded = ? AND term_folded = ?)",
+            arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
     /// Deletes every dictation and its audio except a live `recording` journal.
@@ -486,6 +640,7 @@ extension LocalStore {
             fields.audioMilliseconds = Self.milliseconds(samples)
         }
         let arguments = Self.textArguments(fields) + [id]
+        let finished = fields
         try await durableWrite { db in
             try Self.storeEnd(db, end)
             try db.execute(
@@ -497,6 +652,7 @@ extension LocalStore {
                     WHERE id = ?
                     """,
                 arguments: arguments)
+            try Self.storeReplacements(db, id: id, finished.replacements)
         }
         try await settleNoAudio(end)
         if case .audio(_, let frames, _, _, _) = end {
@@ -725,6 +881,55 @@ extension LocalStore {
 
     static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
 
+    /// Replaces the dictation's replacement log with `replacements`, numbered by position.
+    private static func storeReplacements(_ db: Database, id: String, _ replacements: [StoredReplacement]) throws {
+        try db.execute(sql: "DELETE FROM dictation_replacement WHERE dictation_id = ?", arguments: [id])
+        for (ordinal, item) in replacements.enumerated() {
+            try db.execute(
+                sql: """
+                    INSERT INTO dictation_replacement (
+                      dictation_id, ordinal, original, replacement, occurrence, kind, source, note, undone
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    id, ordinal, item.original, item.replacement, item.occurrence, item.kind.rawValue,
+                    item.source.rawValue, item.note?.rawValue, item.undone ? 1 : 0,
+                ])
+        }
+    }
+
+    private static func replacements(_ db: Database, id: String) throws -> [StoredReplacement] {
+        try Row.fetchAll(
+            db, sql: "SELECT * FROM dictation_replacement WHERE dictation_id = ? ORDER BY ordinal", arguments: [id]
+        ).map { row in
+            let note: String? = row["note"]
+            let undone: Int = row["undone"]
+            guard let kind = Replacement.Kind(rawValue: row["kind"]),
+                let source = Replacement.Source(rawValue: row["source"])
+            else { throw StoreError.invalidJournal }
+            var item = StoredReplacement(
+                original: row["original"], replacement: row["replacement"], occurrence: row["occurrence"],
+                kind: kind, source: source, note: note.flatMap(Replacement.Note.init(rawValue:)), undone: undone != 0)
+            item.ordinal = row["ordinal"]
+            return item
+        }
+    }
+
+    /// `text` with its `occurrence`-th (from 0) literal match of `target` replaced; unchanged when there is none.
+    static func replacing(occurrence: Int, of target: String, in text: String, with original: String) -> String {
+        guard !target.isEmpty, occurrence >= 0 else { return text }
+        var searchStart = text.startIndex
+        var seen = 0
+        while let range = text.range(of: target, range: searchStart..<text.endIndex) {
+            if seen == occurrence {
+                return text.replacingCharacters(in: range, with: original)
+            }
+            seen += 1
+            searchStart = range.upperBound
+        }
+        return text
+    }
+
     private static func milliseconds(_ samples: Int) -> Int {
         samples * 1000 / SpeechAudioFormat.sampleRate
     }
@@ -737,7 +942,9 @@ extension LocalStore {
         ]
     }
 
-    private static func record(_ row: Row, recording: RecordingInfo?) throws -> DictationRecord {
+    private static func record(_ row: Row, recording: RecordingInfo?, replacements: [StoredReplacement]) throws
+        -> DictationRecord
+    {
         let created: String = row["created_at"]
         let expires: String = row["expires_at"]
         guard let createdAt = StoreTime.date(from: created), let expiresAt = StoreTime.date(from: expires) else {
@@ -761,7 +968,8 @@ extension LocalStore {
             recovered: recovered == 1, previousText: row["previous_text"], previousEngine: row["previous_engine"],
             previousDecodeMilliseconds: row["previous_decode_ms"], recordingID: recording?.id,
             audioExpiresAt: audioExpires, hasAudio: frames > 0,
-            audioUnreadable: recording != nil && frames == 0 && state != .recording)
+            audioUnreadable: recording != nil && frames == 0 && state != .recording,
+            correctedText: row["corrected_text"], replacements: replacements)
     }
 }
 

@@ -1,0 +1,236 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloModels
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// The Dictionary pane's model over a temporary library (add-personalization task 8.3): each edit is one change set
+/// that one Undo reverses, named for Edit › Undo; suggestions are added or dismissed; a duplicate selects the entry
+/// it matches and writes nothing; import is confirmed before it writes.
+@Suite(.serialized) @MainActor struct DictionaryPaneTests {
+    /// Small words are common; names are not.
+    private static let spelling = SpellCheckerCommonWords(
+        lookup: SpellLookup(languages: { ["en"] }, isCorrect: { word, _ in ["sequel", "the"].contains(word) }))
+
+    @MainActor private struct Rig {
+        let library: TemporaryStore
+        let store: PersonalizationStore
+        let model: DictionaryPaneModel
+        let undo: UndoManager
+
+        func entries() async throws -> [DictionaryEntryRecord] { try await library.store.dictionaryEntries() }
+
+        /// Edit › Undo, then waits for the journal's Undo and the reload.
+        func undoLast() async {
+            undo.undo()
+            await model.undoWork?.value
+        }
+    }
+
+    private func rig(boosting: DictionarySettingsViewState.Boosting = .ready) async throws -> Rig {
+        let library = try await TemporaryStore()
+        let store = PersonalizationStore(
+            backend: library.store,
+            hooks: PersonalizationStore.Hooks(publish: { _ in }, prepareBoosting: { _ in }, log: { _ in }))
+        let model = DictionaryPaneModel(
+            environment: DictionaryPaneModel.Environment(
+                store: { store }, commonWords: Self.spelling, language: { .en }, boosting: { boosting },
+                downloadBoosting: {}, chooseFile: { nil }))
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        await model.reload()
+        return Rig(library: library, store: store, model: model, undo: undo)
+    }
+
+    @Test func addIsOneUndoableChangeSet() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(rig.model.state.isEmpty)
+
+        #expect(await rig.model.add("Siobhan", aliases: ["Shivon"]))
+        #expect(rig.undo.undoActionName == "Add Word")
+        #expect(rig.model.state.rows.map(\.word) == ["Siobhan"])
+        #expect(rig.model.state.rows.first?.aliases == ["Shivon"])
+        #expect(rig.model.state.rows.first?.searchKeys == ["siobhan", "shivon"])
+
+        await rig.undoLast()
+        #expect(try await rig.entries().isEmpty)
+        #expect(try await rig.library.store.aliases().isEmpty)
+        #expect(rig.model.state.isEmpty)
+    }
+
+    @Test func editStarAndRemoveEachUndo() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("Siobhan", aliases: ["Shivon"]))
+        let id = try #require(rig.model.state.rows.first?.id)
+
+        #expect(await rig.model.edit(id, word: "Siobhán", aliases: ["Shivon", "Shevaun"]))
+        #expect(rig.undo.undoActionName == "Edit Word")
+        #expect(rig.model.state.rows.first?.word == "Siobhán")
+        #expect(Set(rig.model.state.rows.first?.aliases ?? []) == ["Shivon", "Shevaun"])
+        await rig.undoLast()
+        #expect(rig.model.state.rows.first?.word == "Siobhan")
+        #expect(rig.model.state.rows.first?.aliases == ["Shivon"])
+
+        await rig.model.setStarred(id, true)
+        #expect(rig.undo.undoActionName == "Star Word")
+        #expect(rig.model.state.rows.first?.starred == true)
+        await rig.undoLast()
+        #expect(rig.model.state.rows.first?.starred == false)
+
+        await rig.model.remove([id])
+        #expect(rig.undo.undoActionName == "Remove Word")
+        #expect(try await rig.entries().isEmpty)
+        await rig.undoLast()
+        #expect(try await rig.entries().map(\.term) == ["Siobhan"])
+        #expect(try await rig.library.store.aliases().map(\.text) == ["Shivon"])
+    }
+
+    @Test func importIsConfirmedThenOneUndoableChangeSet() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("pgvector", aliases: []))
+
+        rig.model.importData(Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8))
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 2 words.")
+        #expect(summary.message == "1 is already in your dictionary.")
+        // Nothing is written before the confirmation.
+        #expect(try await rig.entries().count == 1)
+
+        await rig.model.confirmImport()
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(rig.undo.undoActionName == "Import Words")
+        let imported = try await rig.entries().filter { $0.source == .imported }.map(\.term)
+        #expect(Set(imported) == ["Siobhan", "calendly.com/call/30-mins"])
+        #expect(try await rig.library.store.aliases().map(\.text) == ["c thirty"])
+
+        await rig.undoLast()
+        #expect(try await rig.entries().map(\.term) == ["pgvector"])
+    }
+
+    @Test func aRefusedFileSaysWhichFormatsWork() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
+        rig.model.importData(plist)
+        #expect(rig.model.state.importRefusal == "Halo can import plain text, CSV or TSV files.")
+        #expect(rig.model.state.pendingImport == nil)
+        rig.model.cancelImport()
+        #expect(rig.model.state.importRefusal == nil)
+    }
+
+    @Test func aSuggestionIsAddedOrDismissed() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        _ = try await rig.library.store.recordCandidate(wrong: "Shivon", right: "Siobhan")
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+        await rig.model.reload()
+        rig.model.filter = .learned
+        #expect(rig.model.state.visibleSuggestions.count == 2)
+
+        let shivon = try #require(rig.model.state.suggestions.first { $0.wrong == "Shivon" })
+        #expect(shivon.title == "Shivon → Siobhan, seen once")
+        await rig.model.addSuggestion(shivon.id)
+        #expect(rig.undo.undoActionName == "Learn Words")
+        let entry = try #require(try await rig.entries().first)
+        #expect(entry.term == "Siobhan")
+        #expect(entry.source == .learned)
+        #expect(try await rig.library.store.aliases().first?.learnedVia == .field)
+        #expect(rig.model.state.suggestions.map(\.wrong) == ["Nieve"])
+        #expect(rig.model.state.visibleRows.map(\.word) == ["Siobhan"])
+        #expect(rig.model.state.addedText(rig.model.state.visibleRows[0]).hasSuffix("from the same field"))
+
+        let nieve = try #require(rig.model.state.suggestions.first)
+        await rig.model.dismissSuggestion(nieve.id)
+        #expect(rig.model.state.suggestions.isEmpty)
+        let candidates = try await rig.library.store.learnCandidates()
+        #expect(candidates.map(\.dismissed) == [true])
+        // A dismissed pair is never counted again.
+        #expect(try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh") == 0)
+    }
+
+    @Test func aDuplicateSelectsTheEntryAndWritesNothing() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("pgvector", aliases: []))
+        let existing = try #require(rig.model.state.rows.first)
+
+        #expect(await rig.model.add("PG Vector", aliases: []) == false)
+        #expect(rig.model.state.duplicateMessage == "Already in your dictionary as “pgvector”.")
+        #expect(rig.model.state.duplicate?.id == existing.id)
+        #expect(try await rig.entries().map(\.term) == ["pgvector"])
+        #expect(rig.undo.undoActionName == "Add Word")
+        rig.model.actions.clearDuplicate()
+        #expect(rig.model.state.duplicateMessage == nil)
+    }
+
+    @Test func aCommonManualAliasGetsItsNote() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("SQL", aliases: ["sequel"]))
+        #expect(await rig.model.add("Siobhan", aliases: ["Shivon"]))
+        let rows = rig.model.state.rows
+        #expect(
+            rows.first { $0.word == "SQL" }?.commonAliasNote == "Halo will write “SQL” every time you say “sequel”.")
+        #expect(rows.first { $0.word == "Siobhan" }?.commonAliasNote == nil)
+    }
+
+    @Test func clearLearnedAndDeleteAllUndoExactly() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("pgvector", aliases: []))
+        _ = try await rig.library.store.learn(
+            pairs: [LearnedPair(wrong: "Shivon", right: "Siobhan")], via: .correction, author: .owner, turnID: nil)
+        _ = try await rig.library.store.recordCandidate(wrong: "Nieve", right: "Niamh")
+        await rig.model.reload()
+
+        await rig.model.clearLearned()
+        #expect(rig.undo.undoActionName == "Clear Learned Words")
+        #expect(try await rig.entries().map(\.term) == ["pgvector"])
+        #expect(try await rig.library.store.learnCandidates().isEmpty)
+        await rig.undoLast()
+        #expect(Set(try await rig.entries().map(\.term)) == ["pgvector", "Siobhan"])
+        #expect(try await rig.library.store.learnCandidates().count == 1)
+
+        await rig.model.deleteAll()
+        #expect(rig.undo.undoActionName == "Delete All Words")
+        #expect(try await rig.entries().isEmpty)
+        await rig.undoLast()
+        #expect(try await rig.entries().count == 2)
+    }
+
+    @Test func boostingFollowsTheStoreAndTheService() {
+        typealias M = DictionaryPaneModel
+        #expect(M.boosting(readiness: nil, service: nil) == .missing)
+        #expect(M.boosting(readiness: .missing, service: .notInstalled) == .missing)
+        #expect(
+            M.boosting(readiness: .downloading(completedBytes: 42, totalBytes: 100), service: nil)
+                == .downloading(percent: 42))
+        #expect(M.boosting(readiness: .verifying, service: nil) == .checking)
+        #expect(M.boosting(readiness: .failed(.download(description: "x")), service: nil) == .downloadFailed(.network))
+        #expect(
+            M.boosting(readiness: .failed(.insufficientSpace(requiredBytes: 2, availableBytes: 1)), service: nil)
+                == .downloadFailed(.space))
+        let url = URL(filePath: "/tmp/ctc")
+        #expect(M.boosting(readiness: .ready(url), service: .loading) == .starting)
+        #expect(M.boosting(readiness: .ready(url), service: .ready) == .ready)
+        #expect(M.boosting(readiness: .ready(url), service: .failed(description: "x")) == .serviceFailed)
+    }
+
+    @Test func aLockedLibrarySaysSo() async {
+        let model = DictionaryPaneModel(
+            environment: DictionaryPaneModel.Environment(
+                store: { nil }, commonWords: Self.spelling, language: { .en }, boosting: { .missing },
+                downloadBoosting: {}, chooseFile: { nil }))
+        #expect(await model.add("Siobhan", aliases: []) == false)
+        #expect(model.state.failure == DictionaryPaneModel.lockedFailure)
+    }
+}

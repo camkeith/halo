@@ -122,4 +122,30 @@ import Testing
         #expect(
             ModelsSettingsViewState.leavesMac == "Downloads leave this Mac: huggingface.co and its download network.")
     }
+
+    /// The word-boosting row (add-personalization D16): labelled for what it does, an unchecked checkbox row while
+    /// it is not downloaded, outside the recommendation; once installed, size, revision and hallmark like the others.
+    @Test func theBoostingRowStartsUncheckedOutsideTheRecommendation() {
+        let ultra = model(id: "parakeet-ultra-coreml", required: nil, inUse: false, phase: .missing, recommended: true)
+        let boosting = model(
+            id: "parakeet-ctc-110m-coreml", name: ModelsSettingsViewState.boostingName,
+            role: ModelsSettingsViewState.boostingRole, bytes: 102_802_455, required: nil, inUse: false,
+            phase: .missing, recommended: false, checked: false)
+        let state = ModelsSettingsViewState.make(input(models: [ultra, boosting]))
+        let row = state.speechRows[1]
+        #expect(row.name == "Word boosting (Parakeet CTC 110M)")
+        #expect(row.showsCheckbox)
+        #expect(!row.checked)
+        #expect(row.checkDetail == "Dictionary words · 102.8 MB")
+        #expect(row.removeEnabled)
+        #expect(state.recommendationLine == "Recommended for this Mac.")
+        #expect(state.downloadTitle == "Download 1 model (632.0 MB)")
+
+        var installed = boosting
+        installed.phase = .ready
+        let ready = ModelsSettingsViewState.make(input(models: [installed])).speechRows[0]
+        #expect(!ready.showsCheckbox)
+        #expect(ready.hallmark == "on this Mac · SHA-256 315ba01f")
+        #expect(ready.revision == "95eaa59a39d4")
+    }
 }

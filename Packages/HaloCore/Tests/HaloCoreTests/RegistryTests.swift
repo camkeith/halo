@@ -6,7 +6,7 @@ import Testing
         value.count == hexLength && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    @Test(arguments: ModelRegistry.all + ModelRegistry.languageModels) func entryIsFullyPinned(_ spec: ModelSpec) {
+    @Test(arguments: ModelRegistry.all) func entryIsFullyPinned(_ spec: ModelSpec) {
         #expect(Self.matches(spec.revision, hexLength: 40))
         #expect(!spec.license.isEmpty)
         #expect(!spec.attribution.isEmpty)
@@ -62,7 +62,10 @@ import Testing
 
     @Test func onboardingSetOrder() {
         #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
-        #expect(ModelRegistry.all.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km", "parakeet-tdt-v2-coreml"])
+        #expect(
+            ModelRegistry.all.map(\.id) == [
+                "parakeet-ultra-coreml", "s1-mini-q4km", "parakeet-tdt-v2-coreml", "parakeet-ctc-110m-coreml",
+            ])
         let pins = ModelRegistry.onboarding.map { [$0.repo, $0.revision, $0.license] }
         #expect(
             pins == [
@@ -73,6 +76,37 @@ import Testing
                 ],
             ])
         #expect(ModelRegistry.onboarding.map(\.totalBytes) == [632_162_964, 484_232_348])
+    }
+
+    @Test func parakeetCtc110mTotalsAndPins() {
+        let ctc = ModelRegistry.parakeetCtc110m
+        #expect(ctc.files.count == 12)
+        #expect(ctc.totalBytes == 102_802_455)
+        #expect(
+            [ctc.id, ctc.repo, ctc.revision, ctc.license] == [
+                "parakeet-ctc-110m-coreml", "FluidInference/parakeet-ctc-110m-coreml",
+                "accdafd8cf8a2ff1cabe3c11e54416b405d409aa", "CC-BY-4.0",
+            ])
+        #expect(!ctc.files.contains { $0.path.hasPrefix("CtcHead") })
+        let encoder = ctc.files.first { $0.path == "AudioEncoder.mlmodelc/weights/weight.bin" }
+        #expect(encoder?.size == 100_778_304)
+        #expect(encoder?.sha256 == "af0734b4a5d7465ad9e8bb170f0c53c5e6b91ebb75a9bdf88d3f59ae4ad6aebd")
+        #expect(
+            ctc.attribution
+                == "Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML conversion by FluidInference. CC BY 4.0."
+        )
+    }
+
+    @Test func boostingModelIsPersonalizationOnly() {
+        #expect(ModelRegistry.personalization.map(\.id) == [ModelRegistry.parakeetCtc110m.id])
+        #expect(ModelRegistry.all.last?.id == ModelRegistry.parakeetCtc110m.id)
+        #expect(!ModelRegistry.onboarding.contains { $0.id == ModelRegistry.parakeetCtc110m.id })
+        let downloadable = ModelRegistry.all.map(\.id)
+        for gigabytes: UInt64 in [8, 16, 32, 64] {
+            let selection = HardwareModelTiers.defaultSelection(
+                memoryBytes: gigabytes << 30, downloadableIDs: downloadable)
+            #expect(!selection.contains(ModelRegistry.parakeetCtc110m.id), "\(gigabytes) GB")
+        }
     }
 
     @Test func languageModelTotalsAndPins() {

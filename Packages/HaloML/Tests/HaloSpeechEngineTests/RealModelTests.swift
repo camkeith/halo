@@ -72,7 +72,7 @@ struct RealModelTests {
 
     /// Appends in 100 ms chunks, as the app will.
     func transcribe(_ samples: [Float], on session: any TranscriptionSession) async throws -> (
-        text: String, mode: TranscriptionMode
+        text: String, mode: TranscriptionMode, boost: BoostOutcome?
     ) {
         var start = 0
         while start < samples.count {
