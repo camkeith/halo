@@ -229,15 +229,22 @@ An `AVAudioEngineConfigurationChange` that moves the device or its format SHALL 
 - **THEN** the reader's stream stays open, its samples remain 16 kHz, and every client receives `deviceChanged`
 
 ### Requirement: Service restarts and stalls
-`kAudioHardwarePropertyServiceRestarted` SHALL rebuild the input. While running, no IO cycle for the stall timeout (500 ms) SHALL rebuild the input once; a second stall within the repeat window (2 s) of that rebuild SHALL stop the input and emit `noInputDevice`. These durations and the start retry's delay SHALL come from one internal timing value that tests can shorten.
+`kAudioHardwarePropertyServiceRestarted` SHALL rebuild the input. While running, after the current start's first IO cycle, no IO cycle for the stall timeout (500 ms) SHALL rebuild the input once. A second stall within the repeat window (2 s) of that rebuild, or a rebuilt input that delivers no cycle for the first-cycle timeout, SHALL stop the input and emit `noInputDevice`. These durations and the start retry's delay SHALL come from one internal timing value that tests can shorten.
 
 #### Scenario: Stall
 - **WHEN** a synthetic input stops delivering cycles for longer than the stall timeout while running
 - **THEN** the hub rebuilds the input once and logs `capture rebuild reason=stalled`
 
 #### Scenario: Stall persists
-- **WHEN** the rebuilt input also delivers nothing for the stall timeout
+- **WHEN** the rebuilt input also delivers nothing for the stall timeout after its first cycle, or delivers no cycle for the first-cycle timeout
 - **THEN** the input stops and every client receives `noInputDevice`; a recording dictation marks the session `captureLost`, ends as `microphoneUnavailable` if it captured no samples, and otherwise transcribes what it had
+
+### Requirement: Slow start is not a stall
+Until a start delivers its first IO cycle, only no cycle for the first-cycle timeout (2 s) SHALL count as a stall, so an input that is slow to start (a Bluetooth input) is never rebuilt for it.
+
+#### Scenario: Slow first cycle
+- **WHEN** a started input delivers its first cycle 700 ms after the start, with the standard timing
+- **THEN** the hub does not rebuild, no client receives `noInputDevice`, and the recording receives audio
 
 ### Requirement: Start retry off the caller
 A start that fails with any error other than `noInputDevice` SHALL be logged with its code, and the drain thread SHALL retry it once on a fresh build after 250 ms. The caller's `start()` SHALL return at once with its demand in place, so the hotkey path never waits. If the retry fails too, the input SHALL stop and every client SHALL receive `noInputDevice`.
@@ -341,8 +348,15 @@ Hub log lines SHALL carry codes and numbers only: `capture state=<off|prepared|r
 - **THEN** no capture line contains a device name or UID
 
 ### Requirement: Tests never open the microphone
-Hub tests SHALL inject a synthetic `CaptureInput` that calls the same receiver path the sink block uses, and SHALL NOT start `AVAudioEngine`, touch the input node, or request Microphone access. Correctness tests SHALL step the synthetic input deterministically and pass shortened hub timing values; their timing assertions SHALL be ordering and lower bounds, with any upper bound at 1 s or more. Only `PairedCaptureCheck` paces the input in real time or counts cycles per second.
+Hub tests SHALL inject a synthetic `CaptureInput` that calls the same receiver path the sink block uses, and SHALL NOT start `AVAudioEngine`, touch the input node, or request Microphone access. Correctness tests SHALL step the synthetic input deterministically and pass shortened hub timing values; their timing assertions SHALL be ordering and lower bounds, with any upper bound at 1 s or more.
 
 #### Scenario: Suite runs without a microphone
 - **WHEN** `swift test --package-path Packages/HaloPlatform` runs on a Mac with no input device
 - **THEN** every hub test passes
+
+### Requirement: Real-time pacing is opt-in or named
+Only `PairedCaptureCheck` SHALL count cycles per second. Only it, the synthetic input's paced-mode test and the hub's slow-start test SHALL pace the synthetic input in real time.
+
+#### Scenario: A correctness test steps its input
+- **WHEN** a hub correctness test other than the slow-start test feeds audio
+- **THEN** it steps the synthetic input and asserts no cycle rate

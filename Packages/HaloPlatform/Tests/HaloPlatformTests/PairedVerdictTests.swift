@@ -44,6 +44,12 @@ import Testing
         #expect(verdict.jsonLine().hasSuffix("\"verdict\":\"pass\"}"))
     }
 
+    @Test func aSyntheticRunWithoutWarmSamplesFails() {
+        let cold = Self.passing().filter { $0.key.condition == .cold }
+        #expect(PairedVerdict(cold, mode: .synthetic).failures == ["warm.missing"])
+        #expect(PairedVerdict(cold, mode: .realApp).passed)
+    }
+
     @Test func aHubEndToInsertP50AboveTheOldFails() {
         var set = Self.passing()
         set[Key(.hub, .cold, .endToInsertMs)] = Self.samples(p50: 111, p95: 115)

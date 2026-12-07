@@ -82,6 +82,10 @@ package struct PairedVerdict: Sendable {
 
         let conditions = Condition.allCases.filter { c in Metric.allCases.contains { s[Key(.hub, c, $0)] != nil } }
         if conditions.isEmpty { return ["noSamples"] }
+        // The synthetic run measures both conditions, so a run without one of them cannot pass.
+        if mode == .synthetic {
+            for c in Condition.allCases where !conditions.contains(c) { failed.append("\(c.rawValue).missing") }
+        }
         let compared: [Metric] =
             switch mode {
             case .synthetic: [.keyToAudioMs, .keyToDeliveredMs, .endToInsertMs]

@@ -617,11 +617,14 @@ import Testing
         let meter = rig.hub.client()
         let events = EventLog(meter.events)
         try meter.start()
+        // A stepped input delivers nothing between steps: after this cycle it stalls.
+        await rig.step(1)
         #expect(await eventually { rig.hub.diagnostics.rebuilds.first == .stalled })
+        #expect(rig.input.isRunning)
         meter.stop()
         await rig.hub.settle()
-        #expect(rig.input.builds.count >= 2)
-        #expect(Set(rig.hub.diagnostics.rebuilds) == [.stalled])
+        #expect(rig.input.builds.count == 2)
+        #expect(rig.hub.diagnostics.rebuilds == [.stalled])
         #expect(await events.settled().isEmpty)
     }
 
@@ -634,11 +637,53 @@ import Testing
         let events = EventLog(dictation.events)
         try dictation.start()
         let recording = Recording(dictation.beginRecording())
+        // A stepped input delivers nothing between steps, so each step is followed by a stall.
+        await rig.step(1)
+        #expect(await eventually { rig.hub.diagnostics.rebuilds == [.stalled] })
+        await rig.step(1)
         #expect(await eventually { events.all == [.noInputDevice] })
         #expect(rig.hub.diagnostics.rebuilds == [.stalled])
         #expect(!rig.input.isRunning)
         #expect(!recording.ended)
         dictation.stop()
+    }
+
+    /// An input that never delivers is rebuilt once after the first-cycle timeout and stopped after the next, even
+    /// when the repeat window has passed, so a dead device is reported instead of rebuilt forever.
+    @Test func aRebuiltInputThatNeverDeliversStopsTheInput() async throws {
+        var timing = CaptureTiming.test
+        timing.stallTimeout = .milliseconds(30)
+        timing.firstCycleTimeout = .milliseconds(30)
+        timing.stallRepeatWindow = .zero
+        let rig = HubRig(timing: timing)
+        let dictation = rig.hub.client(role: .dictation)
+        let events = EventLog(dictation.events)
+        try dictation.start()
+        #expect(await eventually { events.all == [.noInputDevice] })
+        #expect(rig.hub.diagnostics.rebuilds == [.stalled])
+        #expect(rig.input.starts == 2)
+        #expect(!rig.input.isRunning)
+        dictation.stop()
+    }
+
+    /// A start whose first cycle comes later than the stall timeout (a Bluetooth input) is a slow start, not a
+    /// stall: no rebuild, no `noInputDevice`, and the recording gets audio. Paced in real time (standard timing,
+    /// 700 ms to the first frame), as the review's probe was.
+    @Test func aSlowFirstCycleIsNotAStall() async throws {
+        let pacing = SyntheticInput.Pacing(framesPerCycle: 512, startDelay: .milliseconds(700))
+        let input = SyntheticInput(pacing: pacing, signal: { _ in 0.5 })
+        let hub = CaptureHub(input: input, timing: .standard, devices: HubRig.devices)
+        let dictation = hub.client(role: .dictation)
+        let events = EventLog(dictation.events)
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        #expect(await eventually { recording.samples.count >= MicrophoneCapture.chunkSize })
+        #expect(hub.diagnostics.rebuilds.isEmpty)
+        #expect(input.starts == 1)
+        #expect(hub.isRunningInput)
+        #expect(await events.settled().isEmpty)
+        dictation.stop()
+        _ = await recording.all()
     }
 
     /// The retry runs on the drain after the delay, so the caller (the hotkey path) returns at once.

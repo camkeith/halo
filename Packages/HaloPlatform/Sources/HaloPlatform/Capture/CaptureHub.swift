@@ -18,8 +18,11 @@ public enum CaptureRole: Sendable, Equatable {
 struct CaptureTiming: Sendable {
     /// A finish that sees no cycle ends with what it has after this.
     var finishDeadline: Duration = .milliseconds(50)
-    /// No IO cycle for this long while running is a stall.
+    /// No IO cycle for this long while running is a stall, once the current start has delivered its first cycle.
     var stallTimeout: Duration = .milliseconds(500)
+    /// No first IO cycle for this long after a start is a stall: a Bluetooth input can take over a second to
+    /// deliver its first cycle, and that is a slow start, not a stall.
+    var firstCycleTimeout: Duration = .seconds(2)
     /// A second stall within this window of a stall rebuild stops the input.
     var stallRepeatWindow: Duration = .seconds(2)
     /// Wait before the one retry of a failed start, which the drain runs (never the caller).
@@ -151,6 +154,9 @@ public final class CaptureHub: Sendable {
         var lastCycleEnd: UInt64 = 0
         /// Machine time of the last drained cycle or start, for the stall watchdog.
         var lastActivity: UInt64 = 0
+        /// The input started and has not delivered a cycle since, so the watchdog waits the first-cycle timeout.
+        var awaitingFirstCycle = false
+        /// When the watchdog last rebuilt the input in this run; nil once the input stops.
         var lastStallRebuild: UInt64?
         /// When the drain retries a start that failed (D9); nil when none is pending.
         var retryAt: UInt64?
@@ -238,7 +244,7 @@ public final class CaptureHub: Sendable {
     /// Builds the input on the selected device without starting it, so the microphone indicator stays off.
     /// Rebuilds when the built device is no longer the one the selection resolves to; does nothing while
     /// running or asleep. Throws `noInputDevice` when there is no usable input.
-    public func prepare() throws {
+    func prepare() throws {
         var effects = Effects()
         defer { run(effects) }
         try state.withLock { state in try prepare(&state, effects: &effects) }
@@ -507,10 +513,10 @@ public final class CaptureHub: Sendable {
         thread.start()
     }
 
-    /// The time left to a pending start retry, else the stall timeout while running; nil (wait without a
-    /// timeout) otherwise.
+    /// The time left to a pending start retry, else the stall or first-cycle timeout while running; nil (wait
+    /// without a timeout) otherwise.
     private var waitTimeout: mach_timespec_t? {
-        let (running, retryAt) = state.withLock { ($0.running, $0.retryAt) }
+        let (running, retryAt, awaiting) = state.withLock { ($0.running, $0.retryAt, $0.awaitingFirstCycle) }
         if let retryAt {
             let now = mach_absolute_time()
             let ticks = Double(retryAt > now ? retryAt - now : 0)
@@ -518,7 +524,7 @@ public final class CaptureHub: Sendable {
             return timespec(seconds: nanoseconds / 1e9)
         }
         guard running else { return nil }
-        return timespec(seconds: seconds(timing.stallTimeout))
+        return timespec(seconds: seconds(awaiting ? timing.firstCycleTimeout : timing.stallTimeout))
     }
 
     private func timespec(seconds: Double) -> mach_timespec_t {
@@ -533,16 +539,17 @@ public final class CaptureHub: Sendable {
         state.withLock { state in
             if let retryAt = state.retryAt, mach_absolute_time() >= retryAt { retryStart(&state, effects: &effects) }
             if state.live != nil, state.phase != .asleep {
+                // A restart posts configuration changes too; its one rebuild covers them.
                 if changes & CaptureInputChange.serviceRestarted.bit != 0 {
                     rebuild(&state, reason: .serviceRestarted, effects: &effects)
-                }
-                if changes & CaptureInputChange.configuration.bit != 0 {
+                } else if changes & CaptureInputChange.configuration.bit != 0 {
                     rebuild(&state, reason: .deviceChanged, effects: &effects)
                 }
             }
             let cycles = drainRing(&state, effects: &effects)
             let now = mach_absolute_time()
-            if state.running, cycles == 0, now >= state.lastActivity + ticks(timing.stallTimeout) {
+            let timeout = state.awaitingFirstCycle ? timing.firstCycleTimeout : timing.stallTimeout
+            if state.running, cycles == 0, now >= state.lastActivity + ticks(timeout) {
                 stalled(&state, at: now, effects: &effects)
             }
             if state.running, !demanded(state) { release(&state, effects: &effects) }
@@ -564,6 +571,7 @@ public final class CaptureHub: Sendable {
         if cycles > 0 {
             process(batch, format: live.format, converter: live.converter, in: &state, effects: &effects)
             state.lastActivity = mach_absolute_time()
+            state.awaitingFirstCycle = false
         }
         swap(&batch, &state.batch)
         countOverruns(live.ring, in: &state, effects: &effects)
@@ -790,6 +798,7 @@ public final class CaptureHub: Sendable {
         state.running = true
         state.phase = .running
         state.lastActivity = mach_absolute_time()
+        state.awaitingFirstCycle = true
         effects.logs.append(.state(.running))
         // Wake the drain so it waits with the stall timeout from now on.
         signal.signal()
@@ -798,14 +807,8 @@ public final class CaptureHub: Sendable {
     /// Stops the input: drains what is staged, flushes the converter to the readers, completes finishes
     /// and zeroes every buffer (D5). The input stays built (Prepared) unless `tearDown` is set.
     private func stopInput(_ state: inout State, tearDown: Bool, effects: inout Effects) {
-        if state.running { input.stop() }
-        drainRing(&state, effects: &effects)
-        if let live = state.live {
-            state.history.append(MicrophoneCapture.flush(live.converter), anchors: [])
-            live.converter.reset()
-        }
-        deliver(&state, final: true, effects: &effects)
-        state.running = false
+        halt(&state, final: true, effects: &effects)
+        state.lastStallRebuild = nil
         if tearDown {
             discardLive(&state)
         } else {
@@ -823,6 +826,18 @@ public final class CaptureHub: Sendable {
         for id in state.clients.keys where state.clients[id]?.reader != nil {
             state.clients[id]?.reader?.nextIndex = 0
         }
+    }
+
+    /// Stops the IO, drains what is staged and flushes the converter to the readers; `final` completes finishes.
+    private func halt(_ state: inout State, final: Bool, effects: inout Effects) {
+        if state.running { input.stop() }
+        drainRing(&state, effects: &effects)
+        if let live = state.live {
+            state.history.append(MicrophoneCapture.flush(live.converter), anchors: [])
+            live.converter.reset()
+        }
+        deliver(&state, final: final, effects: &effects)
+        state.running = false
     }
 
     /// Tears the input down and zeroes its staging ring before dropping it (D5). The input no longer calls
@@ -846,6 +861,11 @@ public final class CaptureHub: Sendable {
         stopInput(&state, tearDown: true, effects: &effects)
         state.phase = .off
         effects.logs.append(.state(.off))
+        dropDemands(&state)
+    }
+
+    /// Drops every demand, pauses every reader (its stream stays open) and tells every client the device is gone.
+    private func dropDemands(_ state: inout State) {
         for id in state.clients.keys {
             state.clients[id]?.demanding = false
             state.clients[id]?.reader?.suspended = true
@@ -857,16 +877,7 @@ public final class CaptureHub: Sendable {
     private func rebuild(_ state: inout State, reason: RebuildReason, effects: inout Effects) {
         let wasRunning = state.running
         let oldFormat = state.live?.format
-        if wasRunning {
-            input.stop()
-            drainRing(&state, effects: &effects)
-            if let live = state.live {
-                state.history.append(MicrophoneCapture.flush(live.converter), anchors: [])
-                live.converter.reset()
-            }
-            deliver(&state, final: false, effects: &effects)
-            state.running = false
-        }
+        if wasRunning { halt(&state, final: false, effects: &effects) }
         discardLive(&state)
         let newFormat: CaptureFormat?
         do {
@@ -887,19 +898,17 @@ public final class CaptureHub: Sendable {
         }
     }
 
-    /// No IO cycle for the stall timeout: rebuild once; a second stall within the repeat window stops
-    /// the input and reports the device as gone (D9).
+    /// No IO cycle for the stall timeout (or no first cycle for the first-cycle timeout): rebuild once. A second
+    /// stall within the repeat window, or a rebuilt input that never delivers a cycle, stops the input and
+    /// reports the device as gone (D9).
     private func stalled(_ state: inout State, at now: UInt64, effects: inout Effects) {
-        if let last = state.lastStallRebuild, now < last + ticks(timing.stallRepeatWindow) {
-            state.lastStallRebuild = nil
+        if let last = state.lastStallRebuild,
+            state.awaitingFirstCycle || now < last + ticks(timing.stallRepeatWindow)
+        {
             stopInput(&state, tearDown: false, effects: &effects)
             state.phase = .prepared
             effects.logs.append(.state(.prepared))
-            for id in state.clients.keys {
-                state.clients[id]?.demanding = false
-                state.clients[id]?.reader?.suspended = true
-                state.clients[id]?.events.yield(.noInputDevice)
-            }
+            dropDemands(&state)
             return
         }
         state.lastStallRebuild = now

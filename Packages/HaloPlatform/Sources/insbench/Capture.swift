@@ -426,7 +426,7 @@ final class PairedCaptureRun {
     init(runs: Int, device: HubCaptureRun.Device) {
         self.runs = runs
         self.device = device
-        hubRun = HubCaptureRun(runs: runs, device: device, pause: true)
+        hubRun = HubCaptureRun(runs: runs, device: device, pause: false)
     }
 
     func run() async {

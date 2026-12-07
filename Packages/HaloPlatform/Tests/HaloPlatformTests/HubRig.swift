@@ -7,8 +7,8 @@ import Synchronization
 extension CaptureTiming {
     /// Waits for hub tests: finishes complete by cycles (the deadline is far), no stall unless a test asks.
     static let test = CaptureTiming(
-        finishDeadline: .seconds(2), stallTimeout: .seconds(60), stallRepeatWindow: .seconds(2),
-        startRetryDelay: .milliseconds(5))
+        finishDeadline: .seconds(2), stallTimeout: .seconds(60), firstCycleTimeout: .seconds(60),
+        stallRepeatWindow: .seconds(2), startRetryDelay: .milliseconds(5))
 }
 
 /// A hub over a stepped `SyntheticInput` with fixed devices: "A" is 1, "B" is 2, the default input is 9.

@@ -76,8 +76,9 @@ struct PairedCaptureCheck {
         #expect(recall, "a hub session lost its first or last burst")
     }
 
-    /// The paced input's cycle rate: 512-frame cycles at 48 kHz arrive 93.75 times a second, so a one-second
-    /// window from the first arrival holds 93 or 94 of them (K9: only this opt-in check counts cycles per second).
+    /// The paced input's cycle rate: 512-frame cycles at 48 kHz arrive 93.75 times a second. The rate is taken
+    /// over the whole run, first to last arrival, so one late arrival under load moves it by a fraction of a cycle
+    /// instead of adding or dropping a cycle in a fixed window (K9: only this opt-in check counts cycles per second).
     @Test func thePacedInputRunsAtTheDeviceRate() async throws {
         let arrivals = Locked<[UInt64]>([])
         let input = SyntheticInput(pacing: SyntheticInput.Pacing())
@@ -92,9 +93,10 @@ struct PairedCaptureCheck {
         input.tearDown()
         let times = arrivals.value
         let first = try #require(times.first)
-        let window = SyntheticInput.ticks(seconds: 1)
-        let count = times.filter { $0 - first < window }.count
-        #expect((93...94).contains(count), "\(count) cycles in one second")
+        let last = try #require(times.last)
+        try #require(times.count > 100)
+        let rate = Double(times.count - 1) / (milliseconds(from: first, to: last) / 1_000)
+        #expect(abs(rate - 93.75) <= 1, "\(rate) cycles per second")
     }
 
     // MARK: One session
