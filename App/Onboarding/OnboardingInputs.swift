@@ -23,6 +23,8 @@ struct OnboardingInputs: Equatable {
     var captureFailed = false
     /// The live input level in dBFS.
     var level = MicrophoneCapture.floor
+    /// The Microphone step's level verdict, nil before one exists (onboarding-live-mark D6).
+    var levelVerdict: LevelVerdict?
     var tryPhase: TryPhase = .ready
     /// Try it's language, the stored dictation language (add-dictation D12).
     var language: DictationLanguage = .en
@@ -69,6 +71,7 @@ extension OnboardingModel {
             deviceName: device?.name,
             bluetoothInput: device?.isBluetooth ?? false,
             level: inputs.level,
+            levelVerdict: inputs.levelVerdict,
             tryPhase: tryPhase(inputs),
             languages: TryItSession.languages.map { LanguageOption(id: $0.language.rawValue, name: $0.name) },
             language: inputs.language.rawValue,

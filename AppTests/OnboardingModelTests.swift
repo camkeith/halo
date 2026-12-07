@@ -775,6 +775,93 @@ import Testing
         #expect(harness.capture.stops >= 1)
     }
 
+    // MARK: Level verdict (onboarding-live-mark D6)
+
+    private static let tooQuiet = "Too quiet. Move closer or speak up."
+    private static let tooLoud = "Too loud. Move back a little."
+
+    /// The status row follows the capture: nothing at -80 dBFS, too quiet at -45, good at -24, and too quiet after
+    /// 4 s of a quiet microphone at -55.
+    @Test func levelLineFollowsTheCapture() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -80
+        #expect(await run(clock) { clock.now.offset >= .seconds(1) })
+        #expect(harness.model.state.microphoneStatus == nil)
+        harness.capture.level = -45
+        #expect(await run(clock) { harness.model.state.microphoneStatus?.text == Self.tooQuiet })
+        harness.capture.level = -24
+        #expect(await run(clock) { harness.model.state.microphoneStatus?.text == "Sounds good." })
+        #expect(harness.model.state.microphonePhase == .listening)
+
+        let quietClock = TestClock()
+        let quiet = Harness(step: .microphone, testClock: quietClock)
+        defer { quiet.cleanUp() }
+        quiet.capture.level = -55
+        #expect(await run(quietClock) { quietClock.now.offset >= .seconds(2) })
+        #expect(quiet.model.state.microphoneStatus == nil)
+        #expect(await run(quietClock) { quiet.model.state.microphoneStatus?.text == Self.tooQuiet })
+        #expect(quietClock.now.offset >= .seconds(3))
+        #expect(quietClock.now.offset <= .seconds(4))
+    }
+
+    /// A -8 dBFS capture reaches "Heard you" but the row says Too loud and the step waits; Continue still advances.
+    @Test func tooLoudHoldsTheAdvance() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooLoud)
+        #expect(harness.model.state.microphoneStatus?.glyph == .attention)
+        let heardAt = clock.now.offset
+        #expect(await run(clock) { clock.now.offset >= heardAt + .seconds(2) })
+        #expect(harness.model.state.currentStep == .microphone)
+        harness.model.actions.primary()
+        #expect(harness.model.state.currentStep == .typing)
+    }
+
+    /// The same start, then a good level: the verdict leaves too loud once the loud samples are a second old, and
+    /// the step advances once `advanceDelay` later.
+    @Test func tooLoudReleasesTheAdvance() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        harness.capture.level = -24
+        let releasedAt = clock.now.offset
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+        #expect(clock.now.offset >= releasedAt + .seconds(1) + .milliseconds(10))
+    }
+
+    /// A good level keeps the existing path: "Heard you", then the step advances.
+    @Test func goodLevelStillAdvances() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -24
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+    }
+
+    /// A device change after "Heard you" clears the verdict; the check stays heard.
+    @Test func verdictResetsOnDeviceChangeAfterHeard() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.levelVerdict == .tooLoud)
+        harness.capture.level = -80
+        harness.capture.emit(.deviceChanged)
+        #expect(await eventually { harness.model.state.levelVerdict == nil })
+        #expect(harness.model.state.microphonePhase == .heard)
+        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+    }
+
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.
     @Test func noSoundAfterFiveSecondsThenDeviceChangeRestartsTheCheck() async {
         let clock = TestClock()
