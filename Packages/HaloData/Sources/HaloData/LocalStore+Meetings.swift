@@ -278,6 +278,24 @@ extension LocalStore {
 
     // MARK: Reads
 
+    /// The ids of meetings in `states`, oldest first, trashed ones excluded: launch recovery finds the meetings that
+    /// still wait for their final pass (`interrupted`, `processing`).
+    public func meetingIDs(in states: [MeetingState]) async throws -> [String] {
+        guard !states.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: states.count).joined(separator: ", ")
+        return try await exclusive {
+            try await self.read { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id FROM meeting WHERE state IN (\(marks)) AND trashed_at IS NULL
+                        ORDER BY created_at, id
+                        """,
+                    arguments: StatementArguments(states.map(\.rawValue)))
+            }
+        }
+    }
+
     /// One meeting with its recordings and spans, or nil. A trashed meeting still reads.
     public func meeting(id: String) async throws -> MeetingRecord? {
         try await exclusive {

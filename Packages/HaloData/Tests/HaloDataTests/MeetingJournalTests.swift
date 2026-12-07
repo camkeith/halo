@@ -307,6 +307,27 @@ import Testing
         }
         #expect(!(try await store.recoverMeeting(id: id)))
     }
+
+    /// Launch recovery's list: meetings still waiting for a final pass, oldest first, never trashed ones.
+    @Test func meetingIDsByStateSkipTrashedMeetings() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = Date()
+        let interrupted = try await startMeeting(store, at: start)
+        let processing = try await startMeeting(store, at: start.addingTimeInterval(1))
+        let done = try await startMeeting(store, at: start.addingTimeInterval(2))
+        let trashed = try await startMeeting(store, at: start.addingTimeInterval(3))
+        try await store.setMeetingState(id: interrupted, .interrupted)
+        try await store.setMeetingState(id: processing, .processing)
+        try await store.setMeetingState(id: done, .done)
+        try await store.setMeetingState(id: trashed, .processing)
+        try await store.trashMeeting(id: trashed, at: start)
+
+        #expect(try await store.meetingIDs(in: [.interrupted, .processing]) == [interrupted, processing])
+        #expect(try await store.meetingIDs(in: []) == [])
+    }
 }
 
 /// The open staging file of each track of a meeting.

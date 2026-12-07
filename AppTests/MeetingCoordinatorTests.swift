@@ -1,0 +1,735 @@
+import AppKit
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import Observation
+import Testing
+
+@testable import Halo
+
+/// Records every value `activity` takes, in order, from the main actor.
+@MainActor final class ActivityLog {
+    private(set) var values: [MeetingActivity] = []
+    private let coordinator: MeetingCoordinator
+
+    init(_ coordinator: MeetingCoordinator) {
+        self.coordinator = coordinator
+        observe()
+    }
+
+    private func observe() {
+        let value = withObservationTracking {
+            coordinator.activity
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observe() }
+        }
+        if values.last != value { values.append(value) }
+    }
+}
+
+/// The meeting coordinator on fakes for every seam and a temporary store (add-meeting-capture D22): the scenarios of
+/// the meeting-capture and meeting-detection requirements it owns.
+@MainActor @Suite(.serialized) struct MeetingCoordinatorTests {
+    // MARK: Helpers
+
+    /// Starts a call meeting from Zoom's offer and returns its id.
+    private func startCall(_ rig: MeetingRig, output: Bool = true) async throws -> String {
+        rig.coordinator.callActivityChanged(MeetingRig.zoom(output: output))
+        await rig.coordinator.perform(.record)
+        return try #require(rig.coordinator.currentMeetingID)
+    }
+
+    /// Starts a manual meeting (in person when no other process runs input) and returns its id.
+    private func startManual(_ rig: MeetingRig) async throws -> String {
+        await rig.coordinator.toggle()
+        return try #require(rig.coordinator.currentMeetingID)
+    }
+
+    private func stopAndSettle(_ rig: MeetingRig, _ id: String) async {
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    private func spans(_ rig: MeetingRig, _ id: String) async throws -> [MeetingSpan] {
+        try #require(try await rig.meeting(id)).spans
+    }
+
+    // MARK: Two tracks, in person, Meeting audio
+
+    @Test func recordingStartsWithBothTracks() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        #expect(rig.mics.count == 1)
+        #expect(rig.systems.count == 1)
+        #expect(rig.systems.first?.starts == 1)
+        #expect(
+            await rig.until {
+                Set((try? await rig.meeting(id))?.recordings.map(\.track) ?? []) == [.me, .others]
+            })
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.state == .recording)
+        #expect(record.othersCaptured == .yes)
+        #expect(record.sourceApp == "Zoom")
+        #expect(!record.inPerson)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func skippedMeetingAudioRecordsMyTrackOnly() async throws {
+        let rig = try await MeetingRig(probe: .notGranted)
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        #expect(rig.systems.isEmpty)
+        await rig.tick(2)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.othersCaptured == .no)
+        #expect(record.recordings.map(\.track) == [.me])
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func aManualStartInARoomIsInPerson() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        #expect(rig.systems.isEmpty)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.inPerson)
+        #expect(record.othersCaptured == .no)
+        #expect(record.sourceApp == nil)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func aManualStartDuringACallStartsTheTap() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        let id = try await startManual(rig)
+        #expect(rig.systems.count == 1)
+        let record = try #require(try await rig.meeting(id))
+        #expect(!record.inPerson)
+        #expect(record.sourceApp == "Zoom")
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func meetingAudioGrantedLaterJoinsWithAnUnavailableSpan() async throws {
+        let rig = try await MeetingRig(consentShown: false, probe: nil)
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        await rig.coordinator.perform(.record)
+        #expect(rig.firstUses == 1)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).isEmpty)
+        await rig.coordinator.consentContinued()
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(rig.settings.consentShown)
+        #expect(rig.systems.isEmpty)
+        #expect(!rig.notices.contains(.consentReminder))
+        await rig.tick(3)
+        rig.coordinator.othersGranted()
+        #expect(rig.systems.count == 1)
+        await rig.tick(2)
+        await stopAndSettle(rig, id)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.othersCaptured == .yes)
+        let unavailable = try #require(record.spans.first { $0.reason == .othersUnavailable })
+        #expect(unavailable.track == .others)
+        #expect(unavailable.startMs == 0)
+        #expect(unavailable.endMs == 3_000)
+    }
+
+    // MARK: Silent call audio and tap resilience
+
+    /// Yields one second of exact zeros on the Others track per tick while Zoom plays and Me has speech.
+    private func zeroSeconds(_ rig: MeetingRig, _ seconds: Int, from start: UInt64) async throws {
+        let system = try #require(rig.systems.first)
+        for second in 0..<seconds {
+            system.yield(
+                TimedChunk(
+                    samples: [Float](repeating: 0, count: 16_000),
+                    hostTime: start + UInt64(second) * MeetingRig.ticksPerSecond))
+            await rig.tick()
+        }
+    }
+
+    @Test func zerosWhileACallPlaysAndAProbeThatReadsZerosShowOthersSilentOnce() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { $0.meSpeech = [true] }
+        let start = rig.host.value
+        let id = try await startCall(rig)
+        try await zeroSeconds(rig, 64, from: start)
+        #expect(await rig.until { rig.notices.contains(.othersSilent) })
+        #expect(rig.notices.filter { $0 == .othersSilent }.count == 1)
+        #expect(MeetingNotice.othersSilent.message == "Halo can't hear the call.")
+        #expect(MeetingNotice.othersSilent.actions == [.openSettings])
+        #expect(rig.probe.count == 1)
+        #expect(rig.settings.lastProbe == .notGranted)
+        #expect(await rig.until { (try? await rig.meeting(id))?.othersCaptured == .no })
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func aProbeConfirmedGrantIsKept() async throws {
+        let rig = try await MeetingRig(probeNonZero: true)
+        defer { rig.remove() }
+        rig.speech.script { $0.meSpeech = [true] }
+        let start = rig.host.value
+        let id = try await startCall(rig)
+        try await zeroSeconds(rig, 64, from: start)
+        #expect(await rig.until { rig.probe.count == 1 })
+        #expect(!rig.notices.contains(.othersSilent))
+        #expect(try await rig.meeting(id)?.othersCaptured == .yes)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func losingTheCallAudioShowsOthersUnavailable() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        rig.systems.first?.post(.unavailable)
+        #expect(await rig.until { rig.notices.contains(.othersUnavailable) })
+        #expect(MeetingNotice.othersUnavailable.message == "Halo lost the call audio. Your side is still recording.")
+        #expect(rig.coordinator.currentMeetingID == id)
+        await stopAndSettle(rig, id)
+    }
+
+    // MARK: Auto-stop and Resume
+
+    @Test func theCallEndingStopsTheMeetingAfterTenSeconds() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        rig.coordinator.callActivityChanged(.idle)
+        await rig.tick(9)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await rig.tick(2)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let notice = try #require(rig.notices.last)
+        #expect(notice.message == "Recording stopped: the call ended.")
+        #expect(notice.actions == [.resume])
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.autoStopReason == "callEnded")
+        #expect(
+            rig.announcements.contains {
+                $0.text == "Recording stopped: the call ended. Resume is available for 2 minutes."
+                    && $0.priority == .high
+            })
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func silenceStopsAfterFifteenMinutesAndSaysNoOneSpoke() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.tick(3)
+        _ = await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) >= 1 }
+        await rig.tick(1, dateStep: 15 * 60)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let notice = try #require(rig.notices.last)
+        #expect(notice == .stopped(.silence, nobodySpoke: true))
+        #expect(notice.message == "Recording stopped: no one spoke.")
+        #expect(notice.actions == [.resume, .delete])
+        // Nothing is discarded automatically; Delete is the owner's.
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.trashedAt == nil)
+        await rig.coordinator.perform(.delete)
+        #expect(try await rig.meeting(id)?.trashedAt != nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func silenceAfterSpeechSaysFifteenMinutes() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { $0.meSpeech = [true] }
+        _ = try await startManual(rig)
+        await rig.tick(3)
+        _ = await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) >= 2 }
+        rig.speech.script { $0.meSpeech = [false] }
+        // A second with no speech, so no late speech flag lands after the jump.
+        await rig.tick()
+        _ = await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) >= 3 }
+        await rig.tick(1, dateStep: 15 * 60 + 5)
+        let notice = try #require(rig.notices.last)
+        #expect(notice.message == "Recording stopped: 15 minutes without speech.")
+        #expect(notice.actions == [.resume])
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func silenceSettingOffKeepsRecording() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.settings.autoStopSilence = false
+        let id = try await startManual(rig)
+        await rig.tick(3)
+        await rig.tick(1, dateStep: 20 * 60)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func withoutTheVoiceDetectorSilenceNeverStops() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { $0.speech = [] }
+        let id = try await startManual(rig)
+        await rig.tick(3)
+        await rig.tick(1, dateStep: 20 * 60)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func theCalendarEventEndingStopsTheMeeting() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = CalendarEvent(
+            title: "Weekly sync", seriesKey: "series-1", occurrenceDate: now.addingTimeInterval(-300),
+            start: now.addingTimeInterval(-300), end: now.addingTimeInterval(600), isAllDay: false,
+            url: URL(string: "https://meet.google.com/abc-defg-hij"), location: nil, notes: nil)
+        let rig = try await MeetingRig(calendar: CalendarLinkTests.FakeCalendar(access: true, events: [event]))
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.title == "Weekly sync")
+        #expect(record.calendarSeriesKey == "series-1")
+        await rig.tick(2)
+        await rig.tick(1, dateStep: 600)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await rig.tick(1, dateStep: 130)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let notice = try #require(rig.notices.last)
+        #expect(notice.message == "Recording stopped: the calendar event ended.")
+        #expect(notice.actions == [.resume])
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func resumeWithinTwoMinutesContinuesTheSameMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        rig.coordinator.callActivityChanged(.idle)
+        await rig.tick(12)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let stopped = try #require(try await rig.meeting(id))
+        let duration = try #require(stopped.durationMs)
+        rig.advanceDate(60)
+        await rig.coordinator.perform(.resume)
+        #expect(rig.coordinator.currentMeetingID == id)
+        #expect(rig.coordinator.activity == .recording(id))
+        #expect(
+            await rig.until {
+                (try? await rig.meeting(id))?.recordings.contains { $0.startOffsetMs == duration + 60_000 } == true
+            })
+        let spans = try await spans(rig, id)
+        #expect(spans.contains(MeetingSpan(track: nil, startMs: duration, endMs: duration + 60_000, reason: .paused)))
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func resumeAfterTwoMinutesDoesNothing() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        rig.coordinator.callActivityChanged(.idle)
+        await rig.tick(12)
+        rig.advanceDate(121)
+        await rig.coordinator.perform(.resume)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+        #expect(try await rig.meeting(id)?.state == .done)
+    }
+
+    @Test func everyStopNoticeHasItsTextAndActions() {
+        let cases: [(MeetingNotice, String, [MeetingNoticeAction])] = [
+            (.stopped(.callEnded, nobodySpoke: false), "Recording stopped: the call ended.", [.resume]),
+            (.stopped(.calendarEnded, nobodySpoke: false), "Recording stopped: the calendar event ended.", [.resume]),
+            (.stopped(.silence, nobodySpoke: false), "Recording stopped: 15 minutes without speech.", [.resume]),
+            (.stopped(.silence, nobodySpoke: true), "Recording stopped: no one spoke.", [.resume, .delete]),
+            (.stopped(.sleep, nobodySpoke: false), "Recording stopped: your Mac went to sleep.", [.resume]),
+            (.stopped(.diskFull, nobodySpoke: false), "Recording stopped: your Mac is almost out of space.", [.open]),
+        ]
+        for (notice, text, actions) in cases {
+            #expect(notice.message == text)
+            #expect(notice.actions == actions)
+        }
+    }
+
+    // MARK: Offers
+
+    @Test func recordFromTheOfferNamesTheApp() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        let notice = try #require(rig.notices.last)
+        #expect(notice == .offer(appName: "Zoom"))
+        #expect(notice.message == "Zoom is using your mic.")
+        #expect(notice.actions == [.record, .notNow])
+        #expect(rig.coordinator.offer?.name == "Zoom")
+        #expect(
+            rig.announcements.contains {
+                $0.text == "Zoom is using your mic. Record from the Halo menu or press Option-Command-R."
+                    && $0.priority == .medium
+            })
+        await rig.coordinator.perform(.record)
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(try await rig.meeting(id)?.sourceApp == "Zoom")
+        #expect(rig.coordinator.offer == nil)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func anIgnoredOfferRecordsNothing() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.mics.isEmpty)
+        #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).isEmpty)
+        #expect(rig.temporary.audioFiles().isEmpty)
+        // The menu item lasts while the call does.
+        #expect(rig.coordinator.offer != nil)
+        rig.coordinator.callActivityChanged(.idle)
+        #expect(rig.coordinator.offer == nil)
+    }
+
+    @Test func noOfferWhenTheSettingIsOff() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.settings.askWhenCallStarts = false
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.notices.isEmpty)
+        #expect(rig.coordinator.offer == nil)
+    }
+
+    @Test func notNowSilencesTheAppUntilItStopsUsingTheMic() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        await rig.coordinator.perform(.notNow)
+        #expect(rig.coordinator.offer == nil)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.notices.count == 1)
+        rig.coordinator.callActivityChanged(.idle)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.notices.count == 2)
+    }
+
+    @Test func anOfferDuringADictationWaitsForItToSettle() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let session = UUID()
+        rig.coordinator.dictationSignal(.keyDown(sessionID: session, uptimeNanoseconds: 1))
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.notices.isEmpty)
+        #expect(rig.coordinator.offer != nil)
+        rig.coordinator.dictationSignal(
+            .settled(sessionID: session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        #expect(rig.notices == [.offer(appName: "Zoom")])
+    }
+
+    @Test func whilePresentingOnlyTheMenuOffers() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.hide = .hiddenWhilePresenting
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(rig.notices.isEmpty)
+        #expect(rig.coordinator.offer?.name == "Zoom")
+    }
+
+    // MARK: Power, sleep and disk
+
+    @Test func thePowerAssertionFollowsRecording() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startManual(rig)
+        await rig.coordinator.pause()
+        #expect(rig.coordinator.activity == .paused(first))
+        await rig.coordinator.resume()
+        await stopAndSettle(rig, first)
+        _ = try await startManual(rig)
+        rig.coordinator.applicationWillTerminate()
+        #expect(rig.power.calls == ["create", "release", "create", "release", "create", "release"])
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func aLidCloseSavesBeforeAcknowledgingAndOffersResumeAfterWake() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        rig.sleep.sleep()
+        #expect(await rig.until { rig.sleep.acknowledgements == 1 })
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.state == .processing)
+        #expect(record.autoStopReason == "sleep")
+        #expect(record.recordings.count == 2)
+        #expect(record.recordings.allSatisfy { $0.frameCount > 0 })
+        #expect(!rig.notices.contains { if case .stopped = $0 { true } else { false } })
+        rig.sleep.wake()
+        #expect(await rig.until { rig.notices.contains(.stopped(.sleep, nobodySpoke: false)) })
+        #expect(MeetingNotice.stopped(.sleep, nobodySpoke: false).actions == [.resume])
+        rig.speech.releaseRepass()
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+        rig.advanceDate(60)
+        await rig.coordinator.perform(.resume)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func aSaveCutOffBySleepIsRecoveredAtWake() async throws {
+        let rig = try await MeetingRig(gateFinishes: true)
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        let gated = try #require(rig.gated)
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        gated.holdFinishes()
+        rig.sleep.sleep()
+        #expect(await rig.until { gated.heldFinishes == 2 })
+        // The save is stuck; the acknowledgement goes at the deadline.
+        // The tick loop's sleep and the acknowledgement deadline.
+        _ = await eventually { rig.clock.sleepers >= 2 }
+        rig.clock.advance(by: MeetingCoordinator.sleepAcknowledgeDeadline)
+        #expect(await rig.until { rig.sleep.acknowledgements == 1 })
+        #expect(try await rig.meeting(id)?.state == .recording)
+        rig.sleep.wake()
+        #expect(await rig.state(id, is: .interrupted))
+        #expect(await rig.until { rig.notices.contains(.stopped(.sleep, nobodySpoke: false)) })
+        gated.releaseFinishes()
+        rig.speech.releaseRepass()
+        #expect(await rig.state(id, is: .done))
+        #expect(rig.speech.snapshot.begins.contains { $0.kind == .meetingRepass })
+    }
+
+    @Test func lowDiskAtStartWarnsAndRecords() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.free = 1_500_000_000
+        let id = try await startManual(rig)
+        let notice = try #require(rig.notices.first)
+        #expect(notice.message == "Only 1.5 GB free. Halo stops recording at 1 GB.")
+        rig.free = 800_000_000
+        await rig.tick(1, dateStep: 61)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let stopped = try #require(rig.notices.last)
+        #expect(stopped.message == "Recording stopped: your Mac is almost out of space.")
+        #expect(stopped.actions == [.open])
+        await rig.coordinator.perform(.open)
+        #expect(rig.opened == [id])
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func tooLittleDiskRefusesTheStart() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.free = 800_000_000
+        await rig.coordinator.toggle()
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.notices == [.diskTooLow])
+        #expect(MeetingNotice.diskTooLow.message == "Not enough space to record. Free up space and try again.")
+        #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).isEmpty)
+    }
+
+    // MARK: Consent reminder, presenting hint, calendar
+
+    @Test func theConsentReminderShowsAtEachStartAndCopiesTheMessage() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        #expect(rig.notices.contains(.consentReminder))
+        #expect(MeetingNotice.consentReminder.message == "Let everyone know you're recording.")
+        #expect(MeetingNotice.consentReminder.actions == [.copyMessage])
+        await rig.coordinator.perform(.copyMessage)
+        #expect(rig.pasteboard.string(forType: .string) == "I'm recording this call on my Mac for my notes.")
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func reminderOffGoesStraightToRecording() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.settings.consentReminder = false
+        let id = try await startManual(rig)
+        #expect(!rig.notices.contains(.consentReminder))
+        #expect(rig.coordinator.activity == .recording(id))
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func thePresentingHintShowsOnce() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let first = try await startCall(rig)
+        #expect(rig.notices.contains(.presentingHint(chord: nil)))
+        #expect(MeetingNotice.presentingHint(chord: nil).message == "Presenting? Hide this bar from the Halo menu.")
+        #expect(MeetingNotice.presentingHint(chord: "⌥⌘H").message == "Presenting? ⌥⌘H hides this bar.")
+        await stopAndSettle(rig, first)
+        rig.coordinator.callActivityChanged(.idle)
+        let second = try await startCall(rig)
+        #expect(rig.notices.filter { $0 == .presentingHint(chord: nil) }.count == 1)
+        await stopAndSettle(rig, second)
+    }
+
+    @Test func withoutCalendarAccessNothingIsReadOrAsked() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.title == nil)
+        #expect(record.calendarSeriesKey == nil)
+        #expect(record.occurrenceDate == nil)
+        #expect(rig.calendar.queries == 0)
+        #expect(rig.calendar.requests == 0)
+        await stopAndSettle(rig, id)
+    }
+
+    // MARK: Captions, bleed and language
+
+    @Test func echoOnSpeakersTurnsTheGateOnOnce() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        let first = "we should ship the new roadmap on friday"
+        let second = "and then review the budget with the team"
+        rig.speech.script { state in
+            state.live[.others] = [
+                1: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 4_000, text: first)],
+                2: [LiveTranscriptSegment(startMilliseconds: 4_000, endMilliseconds: 8_000, text: second)],
+            ]
+            state.live[.me] = [
+                6: [LiveTranscriptSegment(startMilliseconds: 500, endMilliseconds: 4_500, text: first)],
+                7: [LiveTranscriptSegment(startMilliseconds: 4_200, endMilliseconds: 8_200, text: second)],
+            ]
+        }
+        let id = try await startCall(rig)
+        await rig.tick(10)
+        #expect(await rig.until { rig.speech.snapshot.gates.count == 1 })
+        let gate = try #require(rig.speech.snapshot.gates.first)
+        #expect(gate.track == .me)
+        #expect(gate.on)
+        await rig.tick(2)
+        #expect(rig.speech.snapshot.gates.count == 1)
+        await stopAndSettle(rig, id)
+        let spans = try await spans(rig, id)
+        #expect(spans.contains { $0.reason == .bleedGate && $0.track == .me })
+        #expect(spans.contains { $0.reason == .speakers && $0.startMs == 0 })
+        // Captions are never announced one by one.
+        #expect(!rig.announcements.contains { $0.text.contains("roadmap") })
+    }
+
+    @Test func onHeadphonesNothingIsGated() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let text = "we should ship the new roadmap on friday"
+        rig.speech.script { state in
+            state.live[.others] = [1: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 4_000, text: text)]]
+            state.live[.me] = [
+                4: [LiveTranscriptSegment(startMilliseconds: 500, endMilliseconds: 4_500, text: text)],
+                5: [LiveTranscriptSegment(startMilliseconds: 600, endMilliseconds: 4_600, text: text)],
+            ]
+        }
+        let id = try await startCall(rig)
+        await rig.tick(8)
+        await stopAndSettle(rig, id)
+        #expect(rig.speech.snapshot.gates.isEmpty)
+    }
+
+    @Test func liveCaptionsAreStoredOnTheMeetingTimeline() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        rig.speech.script { state in
+            state.live[.others] = [
+                2: [LiveTranscriptSegment(startMilliseconds: 100, endMilliseconds: 900, text: "hello from the call")]
+            ]
+        }
+        let id = try await startCall(rig)
+        await rig.tick(4)
+        await rig.coordinator.stop(reason: .owner)
+        let segments = try await rig.temporary.store.meetingSegments(id: id)
+        #expect(segments.map(\.text) == ["hello from the call"])
+        #expect(segments.first?.pass == .live)
+        #expect(segments.first?.track == .others)
+        rig.speech.releaseRepass()
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func changingTheLanguageReopensBothLiveSessions() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        await rig.tick(3)
+        #expect(await rig.until { rig.speech.liveBegins(.me).map(\.language) == [.en] })
+        await rig.coordinator.setLanguage(.de, meetingID: id)
+        await rig.tick(2)
+        #expect(await rig.until { rig.speech.liveBegins(.others).map(\.language) == [.en, .de] })
+        #expect(await rig.until { rig.speech.liveBegins(.me).map(\.language) == [.en, .de] })
+        #expect(rig.speech.snapshot.finished.filter { $0.kind == .meetingLive }.count == 2)
+        #expect(try await rig.meeting(id)?.language == "de")
+        await stopAndSettle(rig, id)
+    }
+
+    @Test func japaneseHasNoCaptionsButFlagsAndAnAppleFinalPass() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.language = .ja
+        let id = try await startCall(rig)
+        await rig.tick(3)
+        #expect(await rig.until { rig.speech.liveBegins(.me).first?.language == .ja })
+        await stopAndSettle(rig, id)
+        let repass = rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }
+        #expect(repass.map(\.language) == [.ja, .ja])
+        #expect(try await rig.meeting(id)?.state == .done)
+    }
+
+    @Test func aLanguageWithNoEngineKeepsTheAudio() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.language = .ja
+        rig.speech.script { $0.noEngine = [.ja] }
+        let id = try await startCall(rig)
+        await rig.tick(3)
+        await stopAndSettle(rig, id)
+        let record = try #require(try await rig.meeting(id))
+        #expect(record.state == .failed)
+        #expect(record.hasAudio)
+        #expect(try await rig.temporary.store.meetingSegments(id: id).isEmpty)
+    }
+
+    // MARK: Final pass
+
+    @Test func aFailedFinalPassKeepsLiveTextAndRetrySucceeds() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { state in
+            state.live[.me] = [
+                2: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 800, text: "live words")]
+            ]
+            state.repass[.me] = .failure(
+                MeetingPassFailure(error: .engineFailed(description: "crashed"), stoppedMilliseconds: 1_000))
+        }
+        let id = try await startCall(rig)
+        await rig.tick(4)
+        await stopAndSettle(rig, id)
+        let failed = try #require(try await rig.meeting(id))
+        #expect(failed.state == .failed)
+        #expect(failed.finalStoppedMs == 1_000)
+        #expect(try await rig.temporary.store.meetingSegments(id: id).map(\.pass) == [.live])
+        rig.speech.script { $0.repass[.me] = nil }
+        await rig.coordinator.redoFinalTranscript(meetingID: id)
+        #expect(await rig.state(id, is: .done))
+        let segments = try await rig.temporary.store.meetingSegments(id: id)
+        #expect(!segments.isEmpty)
+        #expect(segments.allSatisfy { $0.pass == .final })
+    }
+
+    @Test func activityGoesRecordingProcessingIdle() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let log = ActivityLog(rig.coordinator)
+        let id = try await startManual(rig)
+        await rig.tick()
+        await rig.coordinator.stop(reason: .owner)
+        #expect(await rig.until { rig.coordinator.activity == .idle })
+        #expect(log.values == [.idle, .recording(id), .processing(id), .idle])
+        #expect(rig.announcements.first.map { $0.text == "Recording started" && $0.priority == .medium } == true)
+    }
+}

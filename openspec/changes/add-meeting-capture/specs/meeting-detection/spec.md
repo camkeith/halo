@@ -78,7 +78,7 @@ After an automatic stop, Resume SHALL be available for 2 minutes and SHALL conti
 
 #### Scenario: Resume within two minutes
 - **WHEN** the owner clicks Resume 60 s after an auto-stop
-- **THEN** the same meeting records again, its new recordings start at the previous duration, and a `paused` span covers the 60 s
+- **THEN** the same meeting records again, a `paused` span covers the 60 s from the previous duration, and its new recordings start after it (at the previous duration plus 60 s)
 
 ### Requirement: Stop notice text
 After an automatic stop the bar SHALL show the reason's notice: "Recording stopped: the call ended.", "Recording stopped: the calendar event ended.", "Recording stopped: 15 minutes without speech.", "Recording stopped: no one spoke." (silence with no speech flag in the whole meeting, with Resume and Delete), "Recording stopped: your Mac went to sleep." (after wake), or "Recording stopped: your Mac is almost out of space." (with Open, no Resume).

@@ -1,0 +1,765 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import Observation
+import Synchronization
+
+/// What a meeting is doing, for the bar, the status menu, the library refresh and, later, always-on (D19).
+enum MeetingActivity: Sendable, Equatable {
+    case idle
+    case recording(String)
+    case paused(String)
+    case processing(String)
+}
+
+/// How a meeting was started: the shortcut, the menu or the dial, or Record on an offer.
+enum MeetingStartSource: Sendable, Equatable {
+    case manual
+    case offer(CallCandidate)
+}
+
+/// Runs meetings (add-meeting-capture D1, D5, D9 to D15, D19): starts and stops them, the first-use gate, in-person
+/// starts, the power assertion and forced sleep, the free-space floor, the record offer, auto-stop and Resume, the
+/// calendar link, live captions and bleed gating, the post-meeting pass, the notices and the announcements. Every
+/// outside effect goes through `Dependencies`, so tests run it on fakes and a temporary store.
+@MainActor @Observable final class MeetingCoordinator {
+    struct Dependencies {
+        var store: any MeetingStore
+        var speech: any MeetingSpeech
+        var makeMic: @MainActor () -> any MeetingMicSource
+        var makeSystemAudio: @MainActor () -> any SystemAudioSource
+        var probe: any TapProbeRunner
+        var calendar: CalendarLink
+        var settings: MeetingSettings
+        /// The dictation language a meeting starts in (D9).
+        var language: @MainActor () -> DictationLanguage
+        var power: any PowerAssertion
+        var sleep: any SleepNotifier
+        /// Free bytes on the store's volume, or nil when unknown.
+        var freeBytes: @MainActor () -> Int64?
+        var route: @MainActor () -> OutputRoute
+        var hideState: @MainActor () -> CaptureHideState
+        /// The Hide while presenting chord's name, or nil when none is set.
+        var presentingChord: @MainActor () -> String?
+        var pasteboard: any PasteboardWriting
+        var announcer: MeetingAnnouncer
+        var clock: any Clock<Duration>
+        var now: @MainActor () -> Date
+        var hostNow: @Sendable () -> UInt64
+        var timebase: MachTimebase
+    }
+
+    /// A stopped meeting that Resume can continue for 2 minutes (D12).
+    private struct Resumable {
+        var id: String
+        var stoppedAt: Date
+        var durationMs: Int
+    }
+
+    /// The meeting being recorded.
+    private final class Live {
+        let id: String
+        let recorder: MeetingRecorder
+        let captions: LiveCaptions
+        let offsetMs: Int
+        var inPerson: Bool
+        var candidate: CallCandidate?
+        var calendarEnd: Date?
+        var lastSpeech: Date
+        var anySpeech = false
+        var vadRuns = false
+        var candidateGoneSince: Date?
+        var route: OutputRoute
+        var speakersSince: Int?
+        var bleed: BleedDetector
+        var gateSince: Int?
+        var lastDiskCheck: Date
+        var othersLostShown = false
+        var paused = false
+
+        init(
+            id: String, recorder: MeetingRecorder, captions: LiveCaptions, offsetMs: Int, inPerson: Bool,
+            route: OutputRoute, now: Date
+        ) {
+            self.id = id
+            self.recorder = recorder
+            self.captions = captions
+            self.offsetMs = offsetMs
+            self.inPerson = inPerson
+            self.route = route
+            bleed = BleedDetector(route: route)
+            lastSpeech = now
+            lastDiskCheck = now
+        }
+
+        /// Where the recording is now on the meeting timeline.
+        var milliseconds: Int { offsetMs + recorder.recordedMilliseconds }
+    }
+
+    static let callEndedSeconds: TimeInterval = 10
+    static let calendarGraceSeconds: TimeInterval = 120
+    static let quietBeforeCalendarStopSeconds: TimeInterval = 60
+    static let silenceSeconds: TimeInterval = 15 * 60
+    static let resumeSeconds: TimeInterval = 120
+    static let diskCheckSeconds: TimeInterval = 60
+    static let sleepAcknowledgeDeadline = Duration.seconds(20)
+    static let refuseBelowBytes: Int64 = 1_000_000_000
+    static let warnBelowBytes: Int64 = 2_000_000_000
+
+    private(set) var activity: MeetingActivity = .idle
+    /// The recording's length on the meeting timeline, for the bar and the status menu timer.
+    private(set) var elapsedMilliseconds = 0
+    /// The call the status menu offers to record ("Record Zoom call"), while it lasts.
+    private(set) var offer: CallCandidate?
+    /// Ticks handled, so tests can wait for one.
+    private(set) var ticks = 0
+
+    /// Shows a notice on the bar.
+    @ObservationIgnored var onNotice: (@MainActor (MeetingNotice) -> Void)?
+    /// Opens the first-use window (D14); its Continue calls `consentContinued()`.
+    @ObservationIgnored var onFirstUse: (@MainActor () -> Void)?
+    @ObservationIgnored var onOpenMeeting: (@MainActor (String) -> Void)?
+    @ObservationIgnored var onOpenSettings: (@MainActor () -> Void)?
+    @ObservationIgnored let postPass: MeetingPostPass
+
+    @ObservationIgnored private let dependencies: Dependencies
+    @ObservationIgnored private var live: Live?
+    @ObservationIgnored private var starting = false
+    @ObservationIgnored private var pendingStart: MeetingStartSource?
+    @ObservationIgnored private var resumable: Resumable?
+    @ObservationIgnored private var noticeMeetingID: String?
+    @ObservationIgnored private var latestActivity = CallActivity.idle
+    @ObservationIgnored private var offered: Set<pid_t> = []
+    @ObservationIgnored private var suppressed: Set<pid_t> = []
+    @ObservationIgnored private var dictationActive = false
+    @ObservationIgnored private var pendingOffer: CallCandidate?
+    /// The recording a forced sleep stopped, until the wake.
+    @ObservationIgnored private var slept: Live?
+    /// Recordings whose cut-off save the wake path recovered; their own stop writes nothing more.
+    @ObservationIgnored private var wakeRecovered: Set<ObjectIdentifier> = []
+    @ObservationIgnored private var writes: Task<Void, Never>?
+
+    init(_ dependencies: Dependencies) {
+        self.dependencies = dependencies
+        postPass = MeetingPostPass(store: dependencies.store, speech: dependencies.speech)
+        postPass.onFinished = { [weak self] id, _ in
+            guard let self, self.activity == .processing(id) else { return }
+            self.activity = .idle
+        }
+    }
+
+    /// Starts listening for forced sleep and wake (D5).
+    func activate() {
+        dependencies.sleep.start(
+            willSleep: { [weak self] acknowledge in
+                Task { @MainActor in
+                    guard let self else { return acknowledge() }
+                    self.systemWillSleep(acknowledge)
+                }
+            },
+            didWake: { [weak self] in
+                Task { @MainActor in await self?.systemDidWake() }
+            })
+    }
+
+    /// The app is quitting: the assertion goes; an open journal is recovered at the next launch.
+    func applicationWillTerminate() {
+        dependencies.power.release()
+        dependencies.sleep.stop()
+    }
+
+    /// The meeting being recorded or paused.
+    var currentMeetingID: String? { live?.id }
+
+    /// The louder track's smoothed level for the bar.
+    var level: Double { live?.recorder.level ?? MicrophoneCapture.floor }
+
+    // MARK: Commands
+
+    /// Option-Cmd-R, the status menu and the dial: stops the meeting, or starts one.
+    func toggle() async {
+        if live != nil {
+            await stop(reason: .owner)
+        } else {
+            await start(source: .manual)
+        }
+    }
+
+    /// Starts a meeting. The first start opens the first-use window instead and waits for its Continue (D14).
+    func start(source: MeetingStartSource) async {
+        guard live == nil, !starting, pendingStart == nil else { return }
+        guard dependencies.settings.consentShown else {
+            pendingStart = source
+            onFirstUse?()
+            return
+        }
+        await begin(source, firstUse: false)
+    }
+
+    /// The first-use window's Continue: consent is given and the meeting starts at once with the Me track.
+    func consentContinued() async {
+        dependencies.settings.consentShown = true
+        guard let source = pendingStart else { return }
+        pendingStart = nil
+        await begin(source, firstUse: true)
+    }
+
+    /// The first-use window closed without Continue: nothing records.
+    func firstUseCancelled() {
+        pendingStart = nil
+    }
+
+    /// The first-use window's probe read non-zero samples: the Others track joins the meeting already recording.
+    func othersGranted() {
+        dependencies.settings.lastProbe = .granted
+        guard let live, !live.inPerson, !live.recorder.othersRecording else { return }
+        live.recorder.startOthers(dependencies.makeSystemAudio())
+        let id = live.id
+        write { store in try await store.setOthersCaptured(id: id, .yes) }
+        HaloLog.app.notice("meeting others=yes")
+    }
+
+    /// Not Now on the Meeting audio row: this meeting records the Me track only.
+    func othersSkipped() {
+        guard let live, !live.recorder.othersRecording else { return }
+        let id = live.id
+        write { store in try await store.setOthersCaptured(id: id, .no) }
+        HaloLog.app.notice("meeting others=no")
+    }
+
+    func pause() async {
+        guard let live, !live.paused else { return }
+        live.recorder.pause()
+        live.paused = true
+        dependencies.power.release()
+        activity = .paused(live.id)
+        dependencies.announcer.announce(.paused)
+        HaloLog.app.notice("meeting state=paused")
+        let id = live.id
+        write { store in
+            try await store.setMeetingState(id: id, .paused, endedAt: nil, durationMs: nil, autoStopReason: nil)
+        }
+    }
+
+    /// Resumes a paused meeting, or continues one stopped automatically in the last 2 minutes.
+    func resume() async {
+        guard let live else { return await resumeStopped() }
+        guard live.paused else { return }
+        do {
+            try live.recorder.resume()
+        } catch {
+            return
+        }
+        live.paused = false
+        live.lastSpeech = dependencies.now()
+        dependencies.power.create()
+        activity = .recording(live.id)
+        dependencies.announcer.announce(.started)
+        HaloLog.app.notice("meeting state=recording")
+        let id = live.id
+        write { store in
+            try await store.setMeetingState(id: id, .recording, endedAt: nil, durationMs: nil, autoStopReason: nil)
+        }
+    }
+
+    /// Stops and saves the meeting, then queues its final pass. An automatic stop offers Resume for 2 minutes.
+    func stop(reason: MeetingStopReason) async {
+        guard let live else { return }
+        self.live = nil
+        let id = live.id
+        await live.recorder.stop()
+        let tails = await live.captions.finishAll()
+        for (track, segments) in tails { store(segments, of: track, in: live) }
+        let end = live.milliseconds
+        close(live, at: end)
+        dependencies.power.release()
+        elapsedMilliseconds = end
+        activity = .processing(id)
+        await writes?.value
+        // The wake path recovered this meeting while the save was cut off by sleep; it owns it now.
+        guard wakeRecovered.remove(ObjectIdentifier(live)) == nil else { return }
+        let now = dependencies.now()
+        try? await dependencies.store.setMeetingState(
+            id: id, .processing, endedAt: now, durationMs: end,
+            autoStopReason: reason == .owner ? nil : reason.rawValue)
+        HaloLog.app.notice("meeting state=processing")
+        if reason != .owner {
+            HaloLog.app.notice("meeting autostop reason=\(reason.rawValue, privacy: .public)")
+            resumable = reason == .diskFull ? nil : Resumable(id: id, stoppedAt: now, durationMs: end)
+            noticeMeetingID = id
+            // The sleep notice waits for the wake.
+            if reason != .sleep { notify(.stopped(reason, nobodySpoke: !live.anySpeech)) }
+        }
+        postPass.enqueue(id)
+    }
+
+    /// Reruns the final pass on the kept audio, in `language` when given (Retry, Redo Final Transcript, D11).
+    func redoFinalTranscript(meetingID id: String, language: DictationLanguage? = nil) async {
+        guard live?.id != id else { return }
+        let store = dependencies.store
+        if let language { try? await store.setMeetingLanguage(id: id, language: language.rawValue) }
+        try? await store.setMeetingState(id: id, .processing, endedAt: nil, durationMs: nil, autoStopReason: nil)
+        activity = .processing(id)
+        postPass.enqueue(id)
+    }
+
+    /// The meeting header's language menu (D9): a recording meeting reopens both live sessions at the next second.
+    func setLanguage(_ language: DictationLanguage, meetingID id: String) async {
+        try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
+        guard let live, live.id == id else { return }
+        await live.captions.reopen(in: language)
+    }
+
+    /// The meeting header's In person switch (D1): journaled; while recording, on stops the tap and off starts it.
+    func setInPerson(_ inPerson: Bool, meetingID id: String) async {
+        _ = try? await dependencies.store.setInPerson(id: id, inPerson, at: dependencies.now())
+        guard let live, live.id == id, live.inPerson != inPerson else { return }
+        live.inPerson = inPerson
+        if inPerson {
+            live.recorder.stopOthers()
+        } else if dependencies.settings.lastProbe == .granted {
+            live.recorder.startOthers(dependencies.makeSystemAudio())
+        }
+    }
+
+    /// A button on a notice this coordinator posted.
+    func perform(_ action: MeetingNoticeAction) async {
+        switch action {
+        case .record:
+            guard let offer else { return }
+            await start(source: .offer(offer))
+        case .notNow:
+            if let offer { suppressed.insert(offer.pid) }
+            offer = nil
+        case .resume:
+            await resume()
+        case .delete:
+            guard let id = resumable?.id ?? noticeMeetingID else { return }
+            resumable = nil
+            postPass.cancel(id)
+            try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())
+        case .open:
+            if let id = noticeMeetingID ?? currentMeetingID { onOpenMeeting?(id) }
+        case .openSettings:
+            onOpenSettings?()
+        case .copyMessage:
+            _ = dependencies.pasteboard.writePlain(MeetingNotice.consentMessage, markers: false)
+        }
+    }
+
+    /// Launch recovery's notice (D6): "Recovered 1 meeting." with Open, which selects `newestID`.
+    func showRecovered(count: Int, newestID: String) {
+        noticeMeetingID = newestID
+        notify(.recovered(count: count))
+    }
+
+    // MARK: Inputs
+
+    /// The call detector's latest activity (D12): offers, in-person starts and the call-ended stop read it.
+    func callActivityChanged(_ activity: CallActivity) {
+        latestActivity = activity
+        let running = Set(activity.input.map(\.pid))
+        suppressed.formIntersection(running)
+        offered.formIntersection(running)
+        if let offer, !activity.candidates.contains(where: { $0.pid == offer.pid }) { self.offer = nil }
+        guard live == nil, !starting, dependencies.settings.askWhenCallStarts else {
+            offer = nil
+            return
+        }
+        guard offer == nil,
+            let candidate = activity.candidates.first(where: {
+                !suppressed.contains($0.pid) && !offered.contains($0.pid)
+            })
+        else { return }
+        offered.insert(candidate.pid)
+        offer = candidate
+        presentOffer(candidate)
+    }
+
+    /// The dictation controller's signals: a dictation mutes the Me track (D2), and an offer waits for it (D12).
+    func dictationSignal(_ signal: DictationSignal) {
+        live?.recorder.dictation(signal)
+        switch signal {
+        case .keyDown:
+            dictationActive = true
+        case .settled:
+            dictationActive = false
+            guard let waiting = pendingOffer else { return }
+            pendingOffer = nil
+            if offer?.pid == waiting.pid, live == nil { presentOffer(waiting) }
+        }
+    }
+
+    /// The default output changed (D10): speaker spans, taint and the bleed gate follow the route.
+    func routeChanged(_ route: OutputRoute) {
+        guard let live, route != live.route else { return }
+        let now = live.milliseconds
+        close(live, at: now)
+        if live.bleed.routeChanged(to: route) {
+            let captions = live.captions
+            Task { await captions.setGate(false) }
+        }
+        live.route = route
+        live.speakersSince = route == .speakers ? now : nil
+        HaloLog.app.notice("meeting route=\(route.rawValue, privacy: .public)")
+    }
+
+    // MARK: Starting
+
+    private func begin(_ source: MeetingStartSource, firstUse: Bool) async {
+        starting = true
+        defer { starting = false }
+        let free = dependencies.freeBytes()
+        if let free, free < Self.refuseBelowBytes {
+            notify(.diskTooLow)
+            return
+        }
+        let inPerson = source == .manual && latestActivity.input.isEmpty
+        let candidate: CallCandidate? =
+            switch source {
+            case .offer(let candidate): candidate
+            case .manual: inPerson ? nil : latestActivity.candidates.first
+            }
+        let link = dependencies.calendar.linkAtStart()
+        let language = dependencies.language()
+        let now = dependencies.now()
+        let id: String
+        do {
+            id = try await dependencies.store.createMeeting(
+                createdAt: now, title: link?.title, sourceApp: candidate?.name, inPerson: inPerson,
+                language: language.rawValue, calendarSeriesKey: link?.seriesKey, occurrenceDate: link?.occurrenceDate)
+        } catch {
+            HaloLog.app.notice("meeting state=notStarted")
+            return
+        }
+        offer = nil
+        pendingOffer = nil
+        let granted = dependencies.settings.lastProbe == .granted
+        let tap = !inPerson && granted
+        // In person there is no Others track; after the first use, a meeting without the grant is my side only.
+        // During the first use the Others track waits for the Meeting audio row.
+        let captured: OthersCaptured? = tap ? .yes : (inPerson || !firstUse ? .no : nil)
+        if let captured {
+            try? await dependencies.store.setOthersCaptured(id: id, captured)
+        }
+        guard
+            let live = launch(
+                id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now, tap: tap)
+        else { return }
+        live.candidate = candidate
+        live.calendarEnd = link?.end
+        HaloLog.app.notice("meeting others=\((captured ?? .unknown).rawValue, privacy: .public)")
+        if let free, free < Self.warnBelowBytes { notify(.diskLow(freeBytes: free)) }
+        if !firstUse, dependencies.settings.consentReminder { notify(.consentReminder) }
+        if !inPerson, !dependencies.settings.presentingHintShown {
+            dependencies.settings.presentingHintShown = true
+            notify(.presentingHint(chord: dependencies.presentingChord()))
+        }
+    }
+
+    /// Continues a meeting stopped automatically in the last 2 minutes: new recordings after the stopped time,
+    /// which is stored as a `paused` span (D12).
+    private func resumeStopped() async {
+        let now = dependencies.now()
+        guard let stopped = resumable, now.timeIntervalSince(stopped.stoppedAt) <= Self.resumeSeconds,
+            !starting
+        else { return }
+        resumable = nil
+        postPass.cancel(stopped.id)
+        let store = dependencies.store
+        guard let record = try? await store.meeting(id: stopped.id), record.trashedAt == nil else { return }
+        starting = true
+        defer { starting = false }
+        let gap = max(0, Int((now.timeIntervalSince(stopped.stoppedAt) * 1_000).rounded()))
+        let offset = stopped.durationMs + gap
+        do {
+            try await store.setMeetingState(
+                id: stopped.id, .recording, endedAt: nil, durationMs: nil, autoStopReason: nil)
+            try await store.addSpan(
+                meetingID: stopped.id,
+                MeetingSpan(track: nil, startMs: stopped.durationMs, endMs: offset, reason: .paused))
+        } catch {
+            return
+        }
+        let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? dependencies.language()
+        let tap = !record.inPerson && dependencies.settings.lastProbe == .granted
+        _ = launch(
+            id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
+            tap: tap)
+    }
+
+    /// Starts the recorder and its live captions for a meeting row already `recording`.
+    private func launch(
+        id: String, offsetMs: Int, inPerson: Bool, language: DictationLanguage, startedAt: Date, tap: Bool
+    ) -> Live? {
+        let store = dependencies.store
+        let captions = LiveCaptions(speech: dependencies.speech, language: language)
+        let sink = MeetingJournalSink(
+            store: store, meetingID: id, offsetMs: offsetMs, createdAt: startedAt,
+            audioExpiresAt: dependencies.settings.audioRetention.seconds.map { startedAt.addingTimeInterval($0) })
+        let recorder = MeetingRecorder(
+            MeetingRecorder.Dependencies(
+                mic: dependencies.makeMic(), sink: sink, captioner: captions, probe: dependencies.probe,
+                timebase: dependencies.timebase, now: dependencies.hostNow,
+                candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
+            system: tap ? dependencies.makeSystemAudio() : nil)
+        do {
+            try recorder.start()
+        } catch {
+            HaloLog.app.notice("meeting state=notStarted")
+            Task {
+                try? await store.setMeetingState(
+                    id: id, .processing, endedAt: startedAt, durationMs: offsetMs, autoStopReason: nil)
+            }
+            postPass.enqueue(id)
+            return nil
+        }
+        let route = dependencies.route()
+        let live = Live(
+            id: id, recorder: recorder, captions: captions, offsetMs: offsetMs, inPerson: inPerson, route: route,
+            now: startedAt)
+        live.speakersSince = route == .speakers ? offsetMs : nil
+        recorder.onEvent = { [weak self, weak live] event in
+            guard let self, let live else { return }
+            self.handle(event, of: live)
+        }
+        self.live = live
+        dependencies.power.create()
+        elapsedMilliseconds = offsetMs
+        activity = .recording(id)
+        dependencies.announcer.announce(.started)
+        HaloLog.app.notice("meeting state=recording")
+        HaloLog.app.notice("meeting route=\(route.rawValue, privacy: .public)")
+        startTicking(id)
+        return live
+    }
+
+    // MARK: Time
+
+    private func startTicking(_ id: String) {
+        let clock = dependencies.clock
+        Task { [weak self] in
+            while true {
+                do {
+                    try await clock.sleep(for: .seconds(1))
+                } catch {
+                    return
+                }
+                guard let self, self.live?.id == id else { return }
+                await self.tick()
+            }
+        }
+    }
+
+    private func tick() async {
+        defer { ticks += 1 }
+        guard let live, !live.paused else { return }
+        let lag = UInt64(
+            5e8 * Double(max(dependencies.timebase.denom, 1)) / Double(max(dependencies.timebase.numer, 1)))
+        live.recorder.process(through: dependencies.hostNow() &- lag)
+        elapsedMilliseconds = live.milliseconds
+        if let reason = autoStopReason(live, at: dependencies.now()) { await stop(reason: reason) }
+    }
+
+    /// The first auto-stop rule that holds (D12), or nil.
+    private func autoStopReason(_ live: Live, at now: Date) -> MeetingStopReason? {
+        if let candidate = live.candidate {
+            if latestActivity.input.contains(where: { $0.pid == candidate.pid }) {
+                live.candidateGoneSince = nil
+            } else {
+                let gone = live.candidateGoneSince ?? now
+                live.candidateGoneSince = gone
+                if now.timeIntervalSince(gone) >= Self.callEndedSeconds { return .callEnded }
+            }
+        }
+        let quiet = now.timeIntervalSince(live.lastSpeech)
+        if let end = live.calendarEnd, now.timeIntervalSince(end) >= Self.calendarGraceSeconds,
+            quiet >= Self.quietBeforeCalendarStopSeconds
+        {
+            return .calendarEnded
+        }
+        if dependencies.settings.autoStopSilence, live.vadRuns, quiet >= Self.silenceSeconds { return .silence }
+        if now.timeIntervalSince(live.lastDiskCheck) >= Self.diskCheckSeconds {
+            live.lastDiskCheck = now
+            if let free = dependencies.freeBytes(), free < Self.refuseBelowBytes { return .diskFull }
+        }
+        return nil
+    }
+
+    private var candidateRunsOutput: Bool {
+        let candidates = Set(latestActivity.candidates.map(\.pid))
+        return latestActivity.inputAndOutput.contains { candidates.contains($0.pid) }
+    }
+
+    // MARK: Recorder events
+
+    private func handle(_ event: MeetingRecorderEvent, of live: Live) {
+        switch event {
+        case .captions(let track, let update):
+            if !update.speech.isEmpty { live.vadRuns = true }
+            if update.speech.contains(true) {
+                live.lastSpeech = dependencies.now()
+                live.anySpeech = true
+            }
+            store(update.confirmed, of: track, in: live)
+        case .gap(let gap):
+            guard let reason = MeetingSpanReason(rawValue: gap.reason.rawValue) else { return }
+            let span = MeetingSpan(
+                track: gap.track, startMs: live.offsetMs + gap.startMs, endMs: live.offsetMs + gap.endMs,
+                reason: reason)
+            let id = live.id
+            write { store in try await store.addSpan(meetingID: id, span) }
+        case .othersUnavailable:
+            guard !live.othersLostShown else { return }
+            live.othersLostShown = true
+            notify(.othersUnavailable)
+        case .othersSilent:
+            dependencies.settings.lastProbe = .notGranted
+            HaloLog.app.notice("meeting probe=notGranted")
+            HaloLog.app.notice("meeting others=no")
+            let id = live.id
+            write { store in try await store.setOthersCaptured(id: id, .no) }
+            notify(.othersSilent)
+        }
+    }
+
+    /// Stores confirmed live captions (recorder timeline) on the meeting timeline and runs bleed detection (D10).
+    private func store(_ segments: [LiveTranscriptSegment], of track: MeetingTrack, in live: Live) {
+        guard !segments.isEmpty else { return }
+        let placed = segments.map { segment in
+            LiveTranscriptSegment(
+                startMilliseconds: live.offsetMs + segment.startMilliseconds,
+                endMilliseconds: live.offsetMs + segment.endMilliseconds, text: segment.text, gated: segment.gated)
+        }
+        let onSpeakers = live.route == .speakers
+        let id = live.id
+        let drafts = placed.map {
+            MeetingSegmentDraft(startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text)
+        }
+        write { store in
+            try await store.insertLiveSegments(
+                meetingID: id, track: track, segments: drafts, onSpeakers: onSpeakers)
+        }
+        guard !live.inPerson else { return }
+        for segment in placed {
+            switch track {
+            case .others:
+                live.bleed.addOthers(segment)
+            case .me:
+                guard live.bleed.addMe(segment).turnGateOn else { continue }
+                live.gateSince = segment.startMilliseconds
+                let captions = live.captions
+                Task { await captions.setGate(true) }
+                HaloLog.app.notice("meeting bleed gate=on")
+            }
+        }
+    }
+
+    /// Ends the open speakers and bleed-gate spans at `end`.
+    private func close(_ live: Live, at end: Int) {
+        let id = live.id
+        if let since = live.speakersSince, end > since {
+            let span = MeetingSpan(track: nil, startMs: since, endMs: end, reason: .speakers)
+            write { store in try await store.addSpan(meetingID: id, span) }
+        }
+        live.speakersSince = nil
+        if let since = live.gateSince, end > since {
+            let span = MeetingSpan(track: .me, startMs: since, endMs: end, reason: .bleedGate)
+            write { store in try await store.addSpan(meetingID: id, span) }
+        }
+        live.gateSince = nil
+    }
+
+    /// Store writes in order, so the stop's state and the final pass never pass a caption or span still queued.
+    private func write(_ operation: @escaping @Sendable (any MeetingStore) async throws -> Void) {
+        let store = dependencies.store
+        let previous = writes
+        writes = Task {
+            await previous?.value
+            do {
+                try await operation(store)
+            } catch {
+                HaloLog.app.notice("meeting journal failed reason=write")
+            }
+        }
+    }
+
+    // MARK: Offers and notices
+
+    private func presentOffer(_ candidate: CallCandidate) {
+        if dictationActive {
+            pendingOffer = candidate
+            return
+        }
+        // While presenting, only the status menu offers it (D12).
+        guard dependencies.hideState() != .hiddenWhilePresenting else { return }
+        notify(.offer(appName: candidate.name))
+    }
+
+    private func notify(_ notice: MeetingNotice) {
+        onNotice?(notice)
+        dependencies.announcer.announce(notice)
+    }
+
+    // MARK: Sleep
+
+    private func systemWillSleep(_ acknowledge: @escaping @Sendable () -> Void) {
+        guard let live else { return acknowledge() }
+        slept = live
+        // The system waits up to 30 s for the acknowledgement: it goes after the save, or at the deadline.
+        let once = AcknowledgeOnce(acknowledge)
+        let clock = dependencies.clock
+        let deadline = Task {
+            try? await clock.sleep(for: Self.sleepAcknowledgeDeadline)
+            once.fire()
+        }
+        Task {
+            await self.stop(reason: .sleep)
+            once.fire()
+            deadline.cancel()
+        }
+    }
+
+    private func systemDidWake() async {
+        guard let live = slept else { return }
+        slept = nil
+        let id = live.id
+        let store = dependencies.store
+        let now = dependencies.now()
+        if let record = try? await store.meeting(id: id), record.state == .recording || record.state == .paused {
+            // The save was cut off by the sleep: recover the journals as a crash would, then run the final pass.
+            wakeRecovered.insert(ObjectIdentifier(live))
+            _ = try? await store.recoverMeeting(id: id)
+            let recovered = try? await store.meeting(id: id)
+            resumable = Resumable(id: id, stoppedAt: now, durationMs: recovered?.durationMs ?? 0)
+            activity = .processing(id)
+            postPass.enqueue(id)
+        }
+        guard var stopped = resumable, stopped.id == id else { return }
+        stopped.stoppedAt = now
+        resumable = stopped
+        noticeMeetingID = id
+        notify(.stopped(.sleep, nobodySpoke: false))
+    }
+}
+
+/// Calls a sleep acknowledgement once, whichever of the save and the deadline comes first.
+private final class AcknowledgeOnce: Sendable {
+    private let done = Mutex(false)
+    private let acknowledge: @Sendable () -> Void
+
+    init(_ acknowledge: @escaping @Sendable () -> Void) {
+        self.acknowledge = acknowledge
+    }
+
+    func fire() {
+        guard
+            !done.withLock({ done in
+                defer { done = true }
+                return done
+            })
+        else { return }
+        acknowledge()
+    }
+}

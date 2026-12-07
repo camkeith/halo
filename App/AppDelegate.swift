@@ -49,6 +49,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    /// Meetings (add-meeting-capture D19): created once the library opens, so a test host and a snapshot run have
+    /// none, and nothing records before the store can journal it.
+    private var meetings: MeetingCoordinator?
+    private lazy var meetingSettings = MeetingSettings(defaults: .standard)
+    private var meetingRecovery: MeetingRecovery?
+    private var callDetector: CallDetector?
+    private var outputRoute: OutputRouteObserver?
+    private var meetingTasks: [Task<Void, Never>] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -174,14 +182,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openStore() async {
         let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        let store = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
+        let root = StoreLocation.defaultRoot()
+        let store = LocalStore(root: root, keys: LoginKeychainStore(bundleIdentifier: identifier))
         localStore = store
         do {
             try await store.open()
             #if DEBUG
                 try await seedStoreIfRequested(store)
             #endif
+            startMeetings(store, root: root)
             await refreshLibrary()
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
@@ -192,6 +201,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHistory(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
+    }
+
+    /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
+    /// `.standard` client of the dictation hub, the Others track a process tap, and the call detector, the output
+    /// route and the dictation signals feed it. Launch recovery then runs the waiting final passes.
+    private func startMeetings(_ store: LocalStore, root: URL) {
+        guard meetings == nil, let dictation, let speechClient else { return }
+        let hub = dictation.hub
+        let controller = dictation.controller
+        let dictationSettings = dictation.settings
+        let calendar = CalendarLink()
+        let route = OutputRouteObserver { [weak self] route in
+            Task { @MainActor in self?.meetings?.routeChanged(route) }
+        }
+        outputRoute = route
+        let coordinator = MeetingCoordinator(
+            MeetingCoordinator.Dependencies(
+                store: store, speech: speechClient, makeMic: { hub.client(role: .standard) },
+                makeSystemAudio: { SystemAudioTap() }, probe: SystemAudioTap.Probe(), calendar: calendar,
+                settings: meetingSettings, language: { dictationSettings.language }, power: SystemPowerAssertion(),
+                sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
+                hideState: { controller.hideState }, presentingChord: { nil },
+                pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
+                clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
+        meetings = coordinator
+        coordinator.activate()
+        let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
+        callDetector = detector
+        let recovery = MeetingRecovery(store: store, postPass: coordinator.postPass) { [weak coordinator] count, id in
+            coordinator?.showRecovered(count: count, newestID: id)
+        }
+        meetingRecovery = recovery
+        meetingTasks = [
+            Task {
+                await detector.start()
+                for await activity in detector.activities { coordinator.callActivityChanged(activity) }
+            },
+            Task {
+                for await signal in controller.signals() { coordinator.dictationSignal(signal) }
+            },
+            Task { [weak self] in
+                await recovery.run()
+                await self?.refreshLibrary()
+            },
+        ]
+        observeMeetingActivity()
+    }
+
+    /// The library lists follow a meeting's start, stop and final pass (D16).
+    private func observeMeetingActivity() {
+        guard let meetings else { return }
+        withObservationTracking {
+            _ = meetings.activity
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                await self?.refreshLibrary()
+                self?.observeMeetingActivity()
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        meetings?.applicationWillTerminate()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
