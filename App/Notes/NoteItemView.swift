@@ -42,7 +42,8 @@ struct NoteItemView: View {
             }
             .inspector(isPresented: $host.inspectorShown) {
                 NoteInspectorView(
-                    tab: $host.inspectorTab, state: host.inspector, clock: host.clock, actions: host.inspectorActions
+                    tab: $host.inspectorTab, state: host.inspector, clock: host.clock, actions: host.inspectorActions,
+                    mentionsExpanded: host.mentionsExpanded
                 )
                 .inspectorColumnWidth(
                     min: HaloTokens.Layout.inspectorMin, ideal: HaloTokens.Layout.inspectorIdeal,
@@ -75,7 +76,29 @@ struct NoteItemView: View {
             }
     }
 
-    @ViewBuilder private var content: some View {
+    /// The editor stays in the window under a diff or As of view: taking its scroll view out made the split view
+    /// squeeze the inspector below its minimum width (snapshot review, task 16.2). Covered, it is hidden from
+    /// VoiceOver, takes no clicks and gives up focus (`releaseEditorFocus`).
+    private var content: some View {
+        let covered = host.diff != nil || host.asOf != nil
+        return ZStack {
+            NoteEditorView(editor: host.editor)
+                .safeAreaInset(edge: .top, spacing: 0) { header }
+                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+                // Over the editor's bottom edge, not in a layout slot: the editor does not shrink for a bottom inset
+                // or a sibling, so either pushed the window's content up and the caption below the window (snapshot
+                // review, task 16.2). The next edit or its close button dismisses it.
+                .overlay(alignment: .bottom) { caption }
+                .accessibilityHidden(covered)
+                .allowsHitTesting(!covered)
+            historyContent
+        }
+        .onChange(of: covered) { _, isCovered in
+            if isCovered { host.releaseEditorFocus() }
+        }
+    }
+
+    @ViewBuilder private var historyContent: some View {
         if let diff = host.diff {
             DiffView(
                 state: diff, clock: host.clock,
@@ -95,11 +118,6 @@ struct NoteItemView: View {
             } else {
                 AsOfMissingView(state: asOf, clock: host.clock) { host.closeHistoryView() }
             }
-        } else {
-            NoteEditorView(editor: host.editor)
-                .safeAreaInset(edge: .top, spacing: 0) { header }
-                .safeAreaInset(edge: .bottom, spacing: 0) { caption }
-                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         }
     }
 
@@ -121,6 +139,8 @@ struct NoteItemView: View {
         }
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .padding(.top, HaloTokens.Layout.contentInset)
+        // Text scrolled under the pinned title stops short of it.
+        .padding(.bottom, HaloTokens.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HaloTokens.Color.ground.color)
     }

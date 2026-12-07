@@ -34,6 +34,8 @@ import Observation
     private(set) var mode: NoteEditorMode = .source
     var inspectorShown = true
     var inspectorTab: NoteInspectorTab = .properties
+    /// Whether the Links tab opens with Unlinked mentions expanded; read when the tab appears.
+    @ObservationIgnored var mentionsExpanded = false
     private(set) var inspector = NoteInspectorState(
         properties: PropertiesPanelState(rows: []), links: LinksPanelState(), outline: OutlineState(items: []),
         history: HistoryPanelState(rows: [], noteTitle: ""))
@@ -299,7 +301,9 @@ import Observation
         }
         var outgoing: [String] = []
         var unresolved: [String] = []
-        for row in try await store.outgoingLinks(noteID: noteID, asOf: instant) where row.targetNoteID != noteID {
+        // An image or PDF embed is not a note: it is never "Not created yet".
+        for row in try await store.outgoingLinks(noteID: noteID, asOf: instant)
+        where row.targetNoteID != noteID && !row.targetIsAttachment {
             if row.targetNoteID != nil {
                 let title = row.title ?? row.targetText
                 if !outgoing.contains(title) { outgoing.append(title) }
@@ -566,6 +570,14 @@ import Observation
         case .added(let text): DiffLine(.added, text)
         case .removed(let text): DiffLine(.removed, text)
         }
+    }
+
+    /// A diff or As of view covers the editor: focus leaves it, so typing never edits the note underneath.
+    func releaseEditorFocus() {
+        guard let window = editor.window, let responder = window.firstResponder as? NSView,
+            responder.isDescendant(of: editor)
+        else { return }
+        window.makeFirstResponder(nil)
     }
 
     /// Done or Esc: back to the editor at its selection, with focus.

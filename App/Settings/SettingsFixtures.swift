@@ -93,6 +93,17 @@
         static func advancedWindow() -> NSWindow { paneWindow(6) }
         static func aboutWindow() -> NSWindow { paneWindow(7) }
 
+        /// Dictation scrolled to No text field and its "Also add to Today" row (add-notes-editor D17).
+        static func dictationTodayWindow() -> NSWindow {
+            window(dictation, scrollsTo: DictationSettingsViewState.noFieldSectionID)
+        }
+
+        /// Privacy at its end: the text services row under What leaves this Mac (add-notes-editor D19).
+        static func privacyTextServicesWindow() -> NSWindow { paneWindow(5, startsAtBottom: true) }
+
+        /// About at its end: Acknowledgements with swift-markdown and cmark-gfm (add-notes-editor D21).
+        static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
+
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
             var state = privacyState
@@ -109,10 +120,11 @@
 
         private static func paneWindow(
             _ index: Int, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(), startsAtBottom: Bool = false
         ) -> NSWindow {
             let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
+            if startsAtBottom { scrollToEnd(window) }
             return window
         }
 

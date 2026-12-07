@@ -236,6 +236,22 @@ import Testing
         try await waitUntil { host.inspector.links.backlinks.map(\.id) == [source] }
     }
 
+    /// An image embed is an attachment, not a note the Links tab offers to create (snapshot review, task 16.2).
+    @Test func imageEmbedIsNotAnUnresolvedLink() async throws {
+        let rig = try await NoteViewRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Plan", at: NotesRig.day(5, 9, 0))
+        let name = try await rig.store.addAttachment(
+            noteID: id, name: "chart.png", contentType: "image/png", data: Data([0x89, 0x50, 0x4E, 0x47]),
+            taint: .firstParty, at: NotesRig.day(5, 9, 1))
+        try await rig.store.commitNote(
+            id: id, title: "Plan", body: "![[\(name)]] and [[Missing]]", author: .owner, runs: [],
+            at: NotesRig.day(5, 9, 2))
+        let host = try await rig.open(id)
+        try await waitUntil { host.inspector.links.unresolved == ["Missing"] }
+        #expect(host.inspector.links.outgoing.isEmpty)
+    }
+
     @Test func diffBannerDoneAndEscapeReturnTheEditor() async throws {
         let rig = try await NoteViewRig()
         defer { rig.close() }
@@ -251,6 +267,9 @@ import Testing
         host.selectVersion(latest)
         try await waitUntil { host.diff != nil }
         #expect(host.diff?.rows.contains(.line(1, DiffLine(.removed, "two"))) == true)
+        // The diff covers the editor, which stays in the window but gives up focus.
+        try await waitUntil { rig.controller.window.firstResponder !== view }
+        #expect(host.editor.window === rig.controller.window)
         try await Task.sleep(for: .milliseconds(200))
         host.closeHistoryView()
         try await waitUntil { rig.controller.window.firstResponder === view }

@@ -67,8 +67,8 @@ import Testing
 
     @Test func templatesCopy() {
         #expect(TemplatesSheetMode.manage.title == "Templates")
-        #expect(TemplatesSheetMode.insert.title == "Insert Template\u{2026}")
-        #expect(TemplatesSheetMode.newNote.title == "New Note from Template\u{2026}")
+        #expect(TemplatesSheetMode.insert.title == "Insert Template")
+        #expect(TemplatesSheetMode.newNote.title == "New Note from Template")
         #expect(NoteInspectorCopy.newTemplate == "New Template")
         #expect(NoteInspectorCopy.edit == "Edit")
         #expect(NoteInspectorCopy.moveToTrash == "Move to Trash")

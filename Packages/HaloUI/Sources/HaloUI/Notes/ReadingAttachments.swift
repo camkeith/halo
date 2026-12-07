@@ -456,13 +456,13 @@ struct PDFCardView: View {
 
 /// The PDF sheet: `PDFView` from memory. Its delegate sends every link through `LinkPolicy`,
 /// so a link inside a PDF never reaches `NSWorkspace` directly (design D12).
-@MainActor final class PDFSheet: NSObject, PDFViewDelegate {
-    let panel: NSPanel
+@MainActor public final class PDFSheet: NSObject, PDFViewDelegate {
+    public let panel: NSPanel
     let pdfView = PDFView()
     let policy: LinkPolicy
     private static var shown: [PDFSheet] = []
 
-    init(document: PDFDocument, name: String, policy: LinkPolicy) {
+    public init(document: PDFDocument, name: String, policy: LinkPolicy) {
         self.policy = policy
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 640), styleMask: [.titled, .resizable],
@@ -491,7 +491,13 @@ struct PDFCardView: View {
         panel.contentView = stack
     }
 
-    func present(on window: NSWindow) {
+    public func present(on window: NSWindow) {
+        // Never larger than the window it hangs from, so Done stays inside it.
+        let room = window.contentLayoutRect.size
+        panel.setContentSize(
+            NSSize(
+                width: min(720, room.width - 2 * HaloTokens.Spacing.xl),
+                height: min(640, room.height - HaloTokens.Spacing.xl)))
         Self.shown.append(self)
         window.beginSheet(panel) { [weak self] _ in
             MainActor.assumeIsolated { Self.shown.removeAll { $0 === self } }
@@ -502,7 +508,7 @@ struct PDFCardView: View {
         panel.sheetParent?.endSheet(panel)
     }
 
-    nonisolated func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+    public nonisolated func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
         MainActor.assumeIsolated { _ = policy.open(url) }
     }
 }

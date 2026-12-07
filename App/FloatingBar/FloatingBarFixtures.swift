@@ -7,6 +7,8 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// The no-field notice naming where the words went (add-notes-editor D17).
+            case noField(NoFieldDestinations)
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -44,6 +46,8 @@
                 return FloatingBarModel(kind: .notice(.noTextField(savedTo: .dictations)))
             case .recovered:
                 return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+            case .noField(let savedTo):
+                return FloatingBarModel(kind: .notice(.noTextField(savedTo: savedTo)))
             }
         }
 

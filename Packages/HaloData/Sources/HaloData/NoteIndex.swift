@@ -112,6 +112,8 @@ public struct NoteLinkRow: Sendable, Equatable {
     public var spanEnd: Int?
     /// The live title of the other end: the target for outgoing links, the source for backlinks.
     public var title: String?
+    /// The target is an attachment (an image or PDF embed), not a note.
+    public var targetIsAttachment = false
 }
 
 /// A note whose body FTS5 matched the title or an alias of the note asked about.

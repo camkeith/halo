@@ -88,6 +88,7 @@ import Testing
                 taint: .thirdParty, at: Date())
             try await store.commitNote(id: note, title: "N", body: "![[\(name)]]", author: .owner, at: Date())
             #expect(try await store.outgoingLinks(noteID: note).map(\.type) == ["EMBEDS"])
+            #expect(try await store.outgoingLinks(noteID: note).map(\.targetIsAttachment) == [true])
             #expect(try await attachmentFiles(store).count == 1)
 
             try await store.deleteNoteNow(id: note)
@@ -153,6 +154,7 @@ import Testing
         try await withIndexedStore { store, _ in
             let note = try await store.createNote(title: "N", body: "![[photo.png]]", at: Date())
             #expect(try await store.outgoingLinks(noteID: note).first?.targetNoteID == nil)
+            #expect(try await store.outgoingLinks(noteID: note).first?.targetIsAttachment == false)
             try await store.addAttachment(
                 noteID: note, name: "photo.png", contentType: "image/png", data: Self.pngSignature,
                 taint: .thirdParty, at: Date())
@@ -160,6 +162,7 @@ import Testing
                 try String.fetchOne(db, sql: "SELECT dst_key FROM edge WHERE type = 'EMBEDS'")
             }
             #expect(node?.hasPrefix("attachment:") == true)
+            #expect(try await store.outgoingLinks(noteID: note).first?.targetIsAttachment == true)
             #expect(try await rowCount(store, "SELECT COUNT(*) FROM graph_node WHERE kind = 'ghost'") == 0)
         }
     }

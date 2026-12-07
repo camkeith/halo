@@ -167,6 +167,53 @@
             ("dictations-search-results", { D.window(.searchResults) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            // add-notes-editor D25: the live note view over a temporary library per window (`NoteFixtures`).
+            ("notes-list", { L.window(L.shipped(.section(.notes), mode: .list)) }),
+            ("notes-source", { N.window(.source) }),
+            ("notes-reading", { N.window(.reading) }),
+            ("notes-inspector-properties", { N.window(.properties) }),
+            ("notes-inspector-links", { N.window(.links) }),
+            ("notes-inspector-outline", { N.window(.outline) }),
+            ("notes-history-diff", { N.window(.historyDiff) }),
+            ("notes-as-of", { N.window(.asOf) }),
+            ("notes-as-of-before", { N.window(.asOfBefore) }),
+            ("notes-save-version", { N.window(.saveVersion) }),
+            ("notes-link-popover", { N.window(.linkPopover) }),
+            ("notes-mention-popover", { N.window(.mentionPopover) }),
+            ("notes-tag-popover", { N.window(.tagPopover) }),
+            ("notes-heading-popover", { N.window(.headingPopover) }),
+            ("notes-block-popover", { N.window(.blockPopover) }),
+            ("notes-slash-menu", { N.window(.slashMenu) }),
+            ("notes-format-menu", { N.window(.formatMenu) }),
+            ("notes-templates", { N.window(.templates) }),
+            ("notes-template-chooser", { N.window(.templateChooser) }),
+            ("notes-insert-template", { N.window(.insertTemplate) }),
+            ("notes-today", { N.window(.today) }),
+            ("notes-dictate-rest", { N.window(.dictateRest) }),
+            ("notes-dictate-listening", { N.window(.dictateListening) }),
+            ("notes-empty", { L.window(L.emptyLibrary(.notes)) }),
+            ("notes-title-taken", { N.window(.titleTaken) }),
+            ("notes-property-type-menu", { N.window(.propertyTypeMenu) }),
+            ("notes-attachment-refused-type", { N.window(.refusedType) }),
+            ("notes-attachment-refused-size", { N.window(.refusedSize) }),
+            ("notes-embed-self", { N.window(.embedSelf) }),
+            ("notes-pdf-sheet", { N.window(.pdfSheet) }),
+            ("notes-remote-confirm", { N.window(.remoteConfirm) }),
+            ("notes-remote-load-all-confirm", { N.window(.remoteLoadAllConfirm) }),
+            ("notes-scheme-confirm", { N.window(.schemeConfirm) }),
+            ("notes-remove-history-confirm", { N.window(.removeHistoryConfirm) }),
+            ("settings-notes", { S.notesWindow() }),
+            ("settings-dictation-today", { S.dictationTodayWindow() }),
+            ("settings-privacy-text-services", { S.privacyTextServicesWindow() }),
+            ("settings-about-acknowledgements", { S.aboutAcknowledgementsWindow() }),
+            ("floating-bar-no-field-both", { FloatingBarFixtures.window(.noField([.dictations, .today])) }),
+            ("floating-bar-no-field-today", { FloatingBarFixtures.window(.noField(.today)) }),
+            ("floating-bar-no-field-dictations", { FloatingBarFixtures.window(.noField(.dictations)) }),
+            ("floating-bar-no-field-copied", { FloatingBarFixtures.window(.noField([])) }),
+            ("island-no-field-both", { IslandFixtures.noFieldWindow([.dictations, .today]) }),
+            ("island-no-field-today", { IslandFixtures.noFieldWindow(.today) }),
+            ("island-no-field-dictations", { IslandFixtures.noFieldWindow(.dictations) }),
+            ("island-no-field-copied", { IslandFixtures.noFieldWindow([]) }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -177,6 +224,7 @@
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
+        private typealias N = NoteFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder
@@ -226,32 +274,53 @@
                 height: frame.height
             )
             return try await grab(
-                windowID: CGWindowID(window.windowNumber),
+                windowIDs: related(window).map { CGWindowID($0.windowNumber) },
                 displayID: displayID,
                 sourceRect: sourceRect,
                 scale: window.backingScaleFactor
             )
         }
 
+        /// The window with what draws over it as a person sees it: its sheet and its child windows (a completion
+        /// popover), each with theirs (add-notes-editor D25).
+        private static func related(_ window: NSWindow) -> [NSWindow] {
+            var windows = [window]
+            for child in (window.childWindows ?? []) + [window.attachedSheet].compactMap({ $0 }) {
+                windows += related(child)
+            }
+            return windows
+        }
+
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
-            windowID: CGWindowID,
+            windowIDs: [CGWindowID],
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
-            guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
+            guard content.windows.contains(where: { $0.windowID == windowIDs.first }) else {
                 throw SnapshotError.missingWindow
+            }
+            // A menu the window opened is the process's own pop-up menu window (add-notes-editor D25).
+            let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+            let windows = content.windows.filter {
+                windowIDs.contains($0.windowID) || ($0.isOnScreen && $0.windowLayer == menuLevel)
             }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
-            let filter = SCContentFilter(display: display, including: [scWindow])
+            let filter = SCContentFilter(display: display, including: windows)
+            // A menu can reach past the window's edge (a pop-up button at the trailing edge); the image grows to
+            // hold it, transparent around the window.
+            var rect = sourceRect
+            for menu in windows where menu.windowLayer == menuLevel {
+                rect = rect.union(menu.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
+            }
             let configuration = SCStreamConfiguration()
-            configuration.sourceRect = sourceRect
-            configuration.width = Int(sourceRect.width * scale)
-            configuration.height = Int(sourceRect.height * scale)
+            configuration.sourceRect = rect
+            configuration.width = Int(rect.width * scale)
+            configuration.height = Int(rect.height * scale)
             configuration.showsCursor = false
             configuration.backgroundColor = .clear
             // A display filter draws the window shadow inside sourceRect unless told not to (R15).
@@ -274,8 +343,10 @@
                     // ended the snapshot run on Privacy Policy and skipped Terms.
                     window.animationBehavior = .none
                     window.isReleasedWhenClosed = false
-                    // The window's own appearance; the system appearance is never touched.
+                    // The window's own appearance, and the app's for its sheets, menus and popovers; the system
+                    // appearance is never touched.
                     window.appearance = NSAppearance(named: appearance)
+                    NSApp.appearance = NSAppearance(named: appearance)
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
@@ -284,11 +355,15 @@
                     NSApp.activate()
                     window.contentView?.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
+                    // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
+                    try await NoteFixtures.prepare(window)
                     // Lets the glass and the toolbar settle (D6, K2).
                     try await Task.sleep(for: .seconds(1.5))
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    let key = isGuide ? "panel" : "\(window.isKeyWindow)"
+                    // A sheet is part of its window: with one attached, the sheet holds key.
+                    let isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                    let key = isGuide ? "panel" : "\(isKey)"
                     let image = try await capture(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
@@ -298,9 +373,11 @@
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
+                    try await NoteFixtures.finish(window)
                     dismiss(window)
                 }
             }
+            NoteFixtures.removeStores()
         }
 
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing

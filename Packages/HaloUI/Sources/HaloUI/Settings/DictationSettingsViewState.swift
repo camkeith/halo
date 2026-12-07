@@ -201,6 +201,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var alsoAddToToday = true
 
     public static let noFieldTitle = "No text field"
+    /// The No text field section's id, a `DictationSettingsView` scroll target.
+    public static let noFieldSectionID = "noField"
     public static let alsoAddToTodayTitle = "Also add to Today"
     public static let alsoAddToTodayLine =
         "Words also go into today's note, which keeps them until you delete them, whatever Keep dictations says."

@@ -110,7 +110,7 @@ enum MainMenu {
 
     /// Format: Markdown around the selection or the word at the caret, as one Undo, only in an editable note
     /// (add-notes-editor D11). Link… is ⌘K in the editor, where the palette otherwise takes ⌘K (D11, task 15.3).
-    private static func formatMenu() -> NSMenu {
+    static func formatMenu() -> NSMenu {
         menu(
             "Format",
             [

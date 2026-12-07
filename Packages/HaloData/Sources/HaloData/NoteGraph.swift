@@ -480,7 +480,8 @@ enum NoteGraph {
             let targetID = destinationKey.flatMap { $0.hasPrefix("note:") ? String($0.dropFirst(5)) : nil }
             let base = NoteLinkRow(
                 sourceNoteID: sourceID, targetNoteID: targetID, targetText: row["dst_text"] ?? "", type: row["type"],
-                anchor: nil, spanStart: nil, spanEnd: nil, title: row["other_title"])
+                anchor: nil, spanStart: nil, spanEnd: nil, title: row["other_title"],
+                targetIsAttachment: destinationKey?.hasPrefix("attachment:") == true)
             let evidence = try Row.fetchAll(
                 db,
                 sql: """

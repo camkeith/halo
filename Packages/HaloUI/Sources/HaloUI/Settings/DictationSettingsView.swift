@@ -62,6 +62,7 @@ public struct DictationSettingsView: View {
                 Text(S.alsoAddToTodayLine)
             }
         }
+        .id(S.noFieldSectionID)
     }
 
     private var notch: some View {
