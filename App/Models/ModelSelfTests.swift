@@ -164,6 +164,8 @@ struct SelfTestService: Sendable {
     @ObservationIgnored private var quietListener: Task<Void, Never>?
     @ObservationIgnored private var tryItListener: Task<Void, Never>?
 
+    /// `cleanupGate` holds the S1-mini gate (D10); the app makes it before the dictation wiring, whose cleaner reads
+    /// it, and passes it here.
     init(
         installs: any SelfTestInstalls,
         service: SelfTestService,
@@ -176,7 +178,8 @@ struct SelfTestService: Sendable {
         now: @escaping @MainActor () -> Date = Date.init,
         pollInterval: Duration = .seconds(1),
         loadTimeout: Duration = .seconds(180),
-        finishCeiling: Duration = .seconds(30)
+        finishCeiling: Duration = .seconds(30),
+        cleanupGate: OSAllocatedUnfairLock<Bool> = OSAllocatedUnfairLock(initialState: true)
     ) {
         self.installs = installs
         self.service = service
@@ -190,9 +193,8 @@ struct SelfTestService: Sendable {
         self.pollInterval = pollInterval
         self.loadTimeout = loadTimeout
         self.finishCeiling = finishCeiling
-        let allowed = OSAllocatedUnfairLock(initialState: true)
-        self.allowed = allowed
-        cleanupModelAllowed = { allowed.withLock { $0 } }
+        allowed = cleanupGate
+        cleanupModelAllowed = { cleanupGate.withLock { $0 } }
     }
 
     isolated deinit {

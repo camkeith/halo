@@ -43,6 +43,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var downloadModel: @MainActor (ModelSpec.ID) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
+        /// Each model's check on this Mac (observable; add-model-self-test D8). Nil in a test host.
+        var selfTests: ModelSelfTests? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -447,7 +449,7 @@ private struct ModelsHost: View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
                 settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
-                choice: sources.downloadChoice),
+                selfTests: sources.selfTests, choice: sources.downloadChoice),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
@@ -474,7 +476,9 @@ private struct ModelsHost: View {
                     Task { await coordinator?.remove(id) }
                 },
                 toggle: { sources.downloadChoice.toggle($0) },
-                downloadSelected: { sources.downloadModels() }))
+                downloadSelected: { sources.downloadModels() },
+                checkAgain: { sources.selfTests?.checkAgain($0) },
+                useFallback: { sources.selfTests?.useFallback(for: $0) }))
     }
 }
 

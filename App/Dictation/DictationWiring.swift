@@ -48,7 +48,13 @@ final class DictationWiring {
             mElement: kAudioObjectPropertyElementMain),
     ]
 
-    init(monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink) {
+    /// `allowsModel` is the self-tests' S1-mini gate (add-model-self-test D10), read by dictation, Try it and history's
+    /// Retry through the one cleaner; `route` turns the stored pin into the engine sessions prefer (D9).
+    init(
+        monitor: HealthMonitor, speech: SpeechServiceClient, hub: CaptureHub, history: DictationHistorySink,
+        allowsModel: @escaping @Sendable () -> Bool,
+        route: @escaping @MainActor (SpeechEngineID?) -> SpeechEngineID?
+    ) {
         self.monitor = monitor
         self.hub = hub
         let tap = KeyEventTap()
@@ -59,7 +65,7 @@ final class DictationWiring {
         self.settings = settings
         let cleanupSettings = CleanupSettings(defaults: .standard)
         self.cleanupSettings = cleanupSettings
-        let cleaner = DictationCleaner.live(speech)
+        let cleaner = DictationCleaner.live(speech, allowsModel: allowsModel)
         self.cleaner = cleaner
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
@@ -90,7 +96,8 @@ final class DictationWiring {
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
                 announcer: .live,
                 clock: SystemInsertionClock(),
-                history: history))
+                history: history,
+                preferredEngine: { route(settings.speechPin) }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
         shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }

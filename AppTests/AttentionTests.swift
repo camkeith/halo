@@ -73,6 +73,30 @@ import Testing
         #expect(!attention(Self.report(), readiness: downloading, consent: true))
     }
 
+    // MARK: Failed checks (add-model-self-test D11)
+
+    @Test("failedChecks raises attention for a selected model") func failedCheckOfASelectedModel() {
+        let ultra = ModelRegistry.parakeetUltra.id
+        #expect(
+            needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true,
+                failedChecks: [ultra]))
+    }
+
+    @Test("failedChecks of an unselected model does not raise attention") func failedCheckOfAnUnselectedModel() {
+        #expect(
+            !needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true,
+                selectedModelIDs: ModelRegistry.onboarding.map(\.id),
+                failedChecks: [ModelRegistry.parakeetV2.id, ModelSelfTestStore.appleSpeechID]))
+    }
+
+    @Test("a passed check does not raise attention") func passedCheckNeedsNothing() {
+        #expect(
+            !needsAttention(
+                report: Self.report(), readiness: Self.ready, skipped: [], downloadConsent: true, failedChecks: []))
+    }
+
     /// The status item keeps Open Halo once onboarding is complete, and Halo Needs Attention replaces Diagnostics…
     /// (which it opens) instead of Open Halo, so no two items open the same window (D11).
     @Test func statusMenuLayout() {

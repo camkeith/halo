@@ -626,6 +626,85 @@ import Testing
         #expect(!list.state.showFineness)
     }
 
+    // MARK: Models checks (add-model-self-test D8, D9)
+
+    /// Self-tests published from stored records that match this build: Parakeet Ultra failed its check, Parakeet
+    /// TDT v2 passed in 0.09 s and S1-mini failed its cleanup check. Nothing runs.
+    private static func checks(
+        _ outcomes: [ModelSpec.ID: ModelSelfTestRecord.Outcome]
+    ) -> (ModelSelfTests, ModelSelfTestsTests.FakeInstalls) {
+        let installs = ModelSelfTestsTests.FakeInstalls()
+        let store = ModelSelfTestStore.inMemory(osBuild: "25B78", appBuild: "1")
+        for (id, outcome) in outcomes {
+            installs.readiness[id] = .ready(URL(filePath: "/nonexistent"))
+            store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+        }
+        let service = SelfTestService(
+            prepare: { throw SpeechServiceError.sessionNotFound }, status: { throw SpeechServiceError.sessionNotFound },
+            begin: { _ in throw SpeechServiceError.sessionNotFound }, append: { _, _ in },
+            finish: { _ in throw SpeechServiceError.sessionNotFound }, cancel: { _ in },
+            cleanup: { _ in throw SpeechServiceError.sessionNotFound })
+        let selfTests = ModelSelfTests(
+            installs: installs, service: service, store: store, quiet: .alwaysOpen(), speechPin: { nil })
+        selfTests.start()
+        return (selfTests, installs)
+    }
+
+    private static let routedAround: [ModelSpec.ID: ModelSelfTestRecord.Outcome] = [
+        ModelRegistry.parakeetUltra.id: .failed(.transcriptMismatch),
+        ModelRegistry.parakeetV2.id: .passed(milliseconds: 90, engine: .parakeetV2),
+        ModelRegistry.s1MiniQ4KM.id: .failed(.cleanupFailed),
+    ]
+
+    @Test("models check mapping") func modelsCheckMapping() {
+        let (selfTests, _) = Self.checks(Self.routedAround)
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: nil)
+                == .failed(
+                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · 0.09 s",
+                    fallbackTitle: nil, fallbackChecking: nil))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: .ultra)
+                == .failed(
+                    "Parakeet Ultra didn't pass its check on this Mac. Dictation still uses it because it's chosen in "
+                        + "Settings.", fallbackTitle: nil, fallbackChecking: nil))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.parakeetV2, selfTests: selfTests, pin: nil) == .passed(seconds: 0.09))
+        #expect(
+            ModelsPaneBuilder.check(ModelRegistry.s1MiniQ4KM, selfTests: selfTests, pin: nil)
+                == .failed(
+                    "S1-mini didn't pass its check. Dictation uses Halo's rules until it does.", fallbackTitle: nil,
+                    fallbackChecking: nil))
+        #expect(ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: nil, pin: nil) == .none)
+        let (fresh, _) = Self.checks([ModelRegistry.s1MiniQ4KM.id: .passed(milliseconds: nil, engine: nil)])
+        #expect(ModelsPaneBuilder.check(ModelRegistry.s1MiniQ4KM, selfTests: fresh, pin: nil) == .passed(seconds: nil))
+        #expect(ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: fresh, pin: nil) == .none)
+    }
+
+    @Test("engine line names the route-around engine") func engineLineNamesTheRouteAroundEngine() {
+        let speech = SpeechServiceStatus(
+            engines: [.ultra: .ready, .parakeetV2: .ready], appleLanguages: [.en], cleanup: .ready)
+        let (selfTests, _) = Self.checks(Self.routedAround)
+        let choice = DownloadChoice(
+            progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.checks.\(UUID())")!),
+            memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        func line(_ selfTests: ModelSelfTests?, _ change: (DictationSettings) -> Void = { _ in }) -> String {
+            ModelsPaneBuilder.state(
+                settings: SettingsFixtures.settings(change), speech: speech, coordinator: nil, selfTests: selfTests,
+                locale: Self.locale, chip: "Apple M4 Max", memoryBytes: 0, freeBytes: 0, choice: choice
+            ).speechLine
+        }
+        #expect(
+            line(selfTests) == "Automatic. English uses Parakeet TDT v2 because Parakeet Ultra didn't pass its check.")
+        #expect(line(nil) == "Automatic. English uses Parakeet Ultra.")
+        #expect(line(selfTests) { $0.speechPin = .ultra } == "Parakeet Ultra is in use for English.")
+        let (passed, _) = Self.checks([
+            ModelRegistry.parakeetUltra.id: .passed(milliseconds: 70, engine: .ultra),
+            ModelRegistry.parakeetV2.id: .passed(milliseconds: 90, engine: .parakeetV2),
+        ])
+        #expect(line(passed) == "Automatic. English uses Parakeet Ultra.")
+    }
+
     // MARK: Inactive time
 
     @Test func inactiveTimeSumsOnlyInactiveStretches() {

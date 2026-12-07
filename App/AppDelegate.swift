@@ -6,6 +6,7 @@ import HaloPlatform
 import HaloUI
 import Observation
 import SwiftUI
+import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var mainWindowController: MainWindowController?
@@ -16,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// Proves each installed model runs on this Mac (add-model-self-test D1); nil for a test host and a snapshot run.
     private var selfTests: ModelSelfTests?
+    /// "Halo Needs Attention" leads only for a failed model check, so it opens Settings › Models (D11).
+    private var attentionOpensModels = false
     /// The checks' quiet gate over the dictation signals (add-model-self-test D7).
     private var quietGate: SignalsQuietGate?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
@@ -72,7 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
             openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
-            openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+            // Diagnostics… is hidden while "Halo Needs Attention" leads, so this is also the lead's action, which opens
+            // Settings › Models when only a failed model check needs the user (add-model-self-test D11).
+            openDiagnostics: { [weak self] in
+                guard let self else { return }
+                if attentionOpensModels { showSettings(tab: "Models") } else { showDiagnostics(nil) }
+            },
             menuWillShow: { [weak self] in
                 self?.updateStatusItem()
                 self?.refreshSpeechStatusIfNotReady()
@@ -110,14 +118,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.history = history
         retry = DictationRetry.live(speech)
         // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
-        let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
+        // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
+        // D9, D10); the checks are created just below, over the controller's signals.
+        let cleanupGate = OSAllocatedUnfairLock(initialState: true)
+        let wiring = DictationWiring(
+            monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
+            allowsModel: { cleanupGate.withLock { $0 } },
+            route: { [weak self] pin in self?.selfTests?.preferredEngine(pin: pin) ?? pin })
         dictation = wiring
         // After the coordinator and the speech client; started after the launch `refresh()` below (D6, D7).
         let quiet = SignalsQuietGate(signals: wiring.controller.signals())
         quietGate = quiet
         let selfTests = ModelSelfTests(
             installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
-            quiet: quiet.gate, speechPin: { [settings = wiring.settings] in settings.speechPin })
+            quiet: quiet.gate, speechPin: { [settings = wiring.settings] in settings.speechPin },
+            cleanupGate: cleanupGate)
         self.selfTests = selfTests
         if let retry {
             makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
@@ -530,6 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
+                selfTests: selfTests,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
                     Task {
@@ -619,10 +635,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         guard let healthMonitor else { return }
         healthMonitor.refresh()
-        let attention = needsAttention(
+        let failed = Set(selfTests?.checks.filter { $0.value.isFailed }.map(\.key) ?? [])
+        let other = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent,
             selectedModelIDs: downloadChoice.installOrder)
+        let attention = needsAttention(
+            report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
+            skipped: progress.skipped, downloadConsent: progress.downloadConsent,
+            selectedModelIDs: downloadChoice.installOrder, failedChecks: failed)
+        attentionOpensModels = attention && !other
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }
