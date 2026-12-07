@@ -122,6 +122,8 @@ public struct InputEnvironment: Sendable, Equatable {
         /// How long capture keeps running after a stop, so the audio the tap has not delivered yet (up to one
         /// 100 ms buffer, task 5.4) reaches the session.
         public var captureTail: Duration
+        /// The hand-off to dictation history (add-dictation-history D3).
+        public var history: DictationHistorySink
 
         public init(
             source: any KeyEventSource,
@@ -142,7 +144,8 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer: Announcer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
-            captureTail: Duration = .milliseconds(100)
+            captureTail: Duration = .milliseconds(100),
+            history: DictationHistorySink = .none
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -163,6 +166,7 @@ public struct InputEnvironment: Sendable, Equatable {
             self.clock = clock
             self.timebase = timebase
             self.captureTail = captureTail
+            self.history = history
         }
     }
 
@@ -255,6 +259,12 @@ public struct InputEnvironment: Sendable, Equatable {
         var pauses = 0
         /// Esc ended it while it was finishing: the transcript is kept for Paste Last only.
         var cancelled = false
+        /// Where the session is in its history hand-off (add-dictation-history D3).
+        var journal = JournalPhase.none
+        /// Samples handed to `history.audio` while recording.
+        var journaled = 0
+        /// The capture tee: journals each chunk, then relays it to `forward`.
+        var tee: Task<Void, Never>?
         /// Read from the AX queue and the poster queue. False as soon as Esc cancels, including
         /// while an insert is already awaited, so that call does not write.
         let insertionAllowed = OSAllocatedUnfairLock(initialState: true)
@@ -270,6 +280,11 @@ public struct InputEnvironment: Sendable, Equatable {
             self.language = language
             self.keyMachTime = keyMachTime
         }
+    }
+
+    /// A session's history events so far: `began`, then `transcribed`, then one terminal (D3).
+    private enum JournalPhase {
+        case none, recording, transcribed, ended
     }
 
     /// A finished speech session.
@@ -296,6 +311,7 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
     @ObservationIgnored private let captureTail: Duration
+    @ObservationIgnored private let history: DictationHistorySink
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -348,6 +364,7 @@ public struct InputEnvironment: Sendable, Equatable {
         clock = dependencies.clock
         timebase = dependencies.timebase
         captureTail = dependencies.captureTail
+        history = dependencies.history
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -691,6 +708,7 @@ public struct InputEnvironment: Sendable, Equatable {
     // MARK: Session effects
 
     private func startCapture() {
+        history.willCapture()
         beforeCapturePaint?()
         captureStarted = false
         guard microphoneAccess() == .granted else { return }
@@ -716,9 +734,15 @@ public struct InputEnvironment: Sendable, Equatable {
         HaloLog.app.notice(
             "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
         )
+        let app = pendingFrontmost ?? frontmost()
         if captureStarted {
             capturing = number
-            let chunks = capture.beginRecording()
+            history.began(
+                DictationHistoryStart(
+                    id: session.id, startedAt: Date(), mode: mode, language: session.language, appName: app?.name,
+                    bundleID: app?.bundleID))
+            session.journal = .recording
+            let chunks = tee(session, capture.beginRecording())
             let signposter = HaloLog.signposter
             session.keyToAudio = signposter.beginInterval("keyToAudio", id: signposter.makeSignpostID())
             session.forward = forward(session, chunks: chunks)
@@ -726,7 +750,6 @@ public struct InputEnvironment: Sendable, Equatable {
             session.captureLost = true
             inputQueue.append(.captureLost)
         }
-        let app = pendingFrontmost ?? frontmost()
         session.targetRead = Task { [weak self] in
             guard let app, let self else { return nil }
             let target = await InsertionTarget.capture(
@@ -744,6 +767,23 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             session.snapshot = inserter.beginSnapshot()
         }
+    }
+
+    /// Hands each captured chunk to history as it arrives, whether or not the speech session has begun, then relays
+    /// it to `forward` (D3 "The capture tee"). The relay ends when the capture's stream ends.
+    private func tee(_ session: Session, _ captured: AsyncStream<[Float]>) -> AsyncStream<[Float]> {
+        let (chunks, relay) = AsyncStream.makeStream(of: [Float].self)
+        session.tee = Task { [history] in
+            for await chunk in captured {
+                if session.journal == .recording {
+                    history.audio(session.id, chunk)
+                    session.journaled += chunk.count
+                }
+                relay.yield(chunk)
+            }
+            relay.finish()
+        }
+        return chunks
     }
 
     /// Begins the speech session after the previous one's reply and streams the chunks in order (D7).
@@ -812,6 +852,7 @@ public struct InputEnvironment: Sendable, Equatable {
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()
         stopCapture(session, tail: false)
+        historyEnded(session, keepingAudio: false)
         let forward = session.forward
         forward?.cancel()
         let id = session.id
@@ -834,7 +875,18 @@ public struct InputEnvironment: Sendable, Equatable {
         let completion = transcribe(session)
         serviceTail = Task { _ = await completion.value }
         Task { [weak self] in
-            if case .transcript(let transcript) = await completion.value { self?.keep(transcript, cancelled: true) }
+            let result = await completion.value
+            guard let self else { return }
+            switch result {
+            case .transcript(let transcript):
+                let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
+                historyTranscribed(session, transcript, words: words)
+                keep(transcript, session: session, cancelled: true)
+                historySettled(session, .cancelled)
+            case .failure:
+                historyEnded(session, keepingAudio: true)
+            }
         }
     }
 
@@ -867,6 +919,8 @@ public struct InputEnvironment: Sendable, Equatable {
         return Task { [transcriber] in
             guard let forward else { return .failure(.microphoneUnavailable) }
             guard await forward.value else {
+                // Every chunk reaches the journal before the failure is reported (D3).
+                await session.tee?.value
                 if case SpeechServiceError.noEngine? = session.beginError { return .failure(.noSpeechEngine) }
                 return .failure(.transcriptionFailed)
             }
@@ -891,20 +945,27 @@ public struct InputEnvironment: Sendable, Equatable {
         var outcome: DictationOutcome
         switch result {
         case .failure(let failure):
+            historyEnded(session, keepingAudio: true)
             outcome = .failed(failure)
         case .transcript(let transcript):
             session.engine = transcript.engine
             let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // History gets the words before the target and AX awaits and every cancelled, holding or focus check.
+            if words.isEmpty {
+                historyEnded(session, keepingAudio: false)
+            } else {
+                historyTranscribed(session, transcript, words: words)
+            }
             if words.isEmpty {
                 outcome = .failed(.nothingHeard)
             } else if session.cancelled {
-                keep(transcript, cancelled: true)
+                keep(transcript, session: session, cancelled: true)
                 outcome = .cancelled
             } else {
-                keep(transcript, cancelled: false)
+                keep(transcript, session: session, cancelled: false)
                 let start = await session.targetRead?.value
                 if session.cancelled {
-                    keep(transcript, cancelled: true)
+                    keep(transcript, session: session, cancelled: true)
                     outcome = .cancelled
                 } else if let holding {
                     outcome = .failed(.notInserted(holding, appName: start?.app.name))
@@ -912,7 +973,7 @@ public struct InputEnvironment: Sendable, Equatable {
                     let now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                     if session.cancelled {
-                        keep(transcript, cancelled: true)
+                        keep(transcript, session: session, cancelled: true)
                         outcome = .cancelled
                     } else if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
                         outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
@@ -945,18 +1006,58 @@ public struct InputEnvironment: Sendable, Equatable {
         if session.cancelled, !insertedWords {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
-                    text: current.text, language: current.language, time: current.time, cancelled: true)
+                    text: current.text, language: current.language, time: current.time, cancelled: true,
+                    sessionID: current.sessionID)
             }
             outcome = .cancelled
         }
+        historySettled(session, outcome)
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
     }
 
-    private func keep(_ transcript: Transcript, cancelled: Bool) {
+    private func keep(_ transcript: Transcript, session: Session, cancelled: Bool) {
         let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
-        lastTranscript = LastTranscript(text: words, language: transcript.language, time: Date(), cancelled: cancelled)
+        lastTranscript = LastTranscript(
+            text: words, language: transcript.language, time: Date(), cancelled: cancelled, sessionID: session.id)
+    }
+
+    /// Swaps the last transcript's text when it came from session `id`, so Paste Last pastes the text the user chose
+    /// in Dictations (add-dictation-history D7). Language, time and the cancelled flag stay.
+    public func replaceLastTranscript(id: UUID, text: String) {
+        guard lastTranscript?.sessionID == id else { return }
+        lastTranscript?.text = text
+    }
+
+    // MARK: History hand-off (add-dictation-history D3)
+
+    /// The session's non-empty words, before insertion; the text is the trimmed text Halo inserts.
+    private func historyTranscribed(_ session: Session, _ transcript: Transcript, words: String) {
+        guard session.journal == .recording else { return }
+        session.journal = .transcribed
+        var kept = transcript
+        kept.text = words
+        history.transcribed(session.id, DictationHistoryText(transcript: kept))
+    }
+
+    /// How a transcribed session ended.
+    private func historySettled(_ session: Session, _ outcome: DictationOutcome) {
+        guard session.journal == .transcribed else { return }
+        session.journal = .ended
+        history.settled(session.id, outcome)
+    }
+
+    /// A session with no words: its journaled audio is kept to transcribe later when `keepingAudio` (a failure),
+    /// otherwise dropped.
+    private func historyEnded(_ session: Session, keepingAudio: Bool) {
+        guard session.journal == .recording else { return }
+        session.journal = .ended
+        if keepingAudio, session.journaled > 0 {
+            history.untranscribed(session.id)
+        } else {
+            history.discarded(session.id)
+        }
     }
 
     /// The words reached the field (or the clipboard): the state shows it at once, before an unverified restore's
