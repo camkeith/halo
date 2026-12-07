@@ -48,6 +48,16 @@ import Testing
         #expect(searched.visibleRows.map(\.id) == ["1"])
     }
 
+    /// The Expansion column cuts only at word boundaries, longest first (the owner's no-truncation rule).
+    @Test func expansionCutsEndAtWords() {
+        let row = S.Row(id: "1", trigger: "my address", expansion: "1 Infinite  Loop\nCupertino")
+        #expect(row.expansionCuts == ["1 Infinite  Loop \u{2026}", "1 Infinite\u{2026}", "1\u{2026}"])
+        let one = S.Row(id: "2", trigger: "link", expansion: "calendly.com/call/30-mins")
+        #expect(one.expansionCuts == ["calendly.com/call/30-mins"])
+        let long = S.Row(id: "3", trigger: "long", expansion: String(repeating: "word ", count: 100))
+        #expect(long.expansionCuts.dropFirst().allSatisfy { $0.count <= 241 && $0.hasSuffix("word\u{2026}") })
+    }
+
     @Test func duplicateTriggerUsesTheKeyClosure() {
         let duplicate = editor(trigger: "My Address!", expansion: "x", taken: ["my address"])
         #expect(duplicate.triggerMessage == "Another snippet uses this phrase.")

@@ -107,6 +107,26 @@ public struct SnippetsSettingsView: View {
         }
     }
 
+    /// One line that ends at a word: the longest cut that fits the column, a tail cut only for one word wider than
+    /// it. Hover shows the whole expansion, and VoiceOver reads it.
+    private func expansionCell(_ row: S.Row) -> some View {
+        let cuts = row.expansionCuts
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(cuts.enumerated()), id: \.offset) { _, cut in
+                Text(cut).lineLimit(1)
+            }
+            Text(cuts.last ?? row.firstLine)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .haloTextStyle(HaloTokens.Typography.body)
+        .foregroundStyle(HaloTokens.Color.ink2.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(row.expansion)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.expansion)
+    }
+
     private var table: some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn(S.triggerTitle, value: \.trigger) { row in
@@ -116,11 +136,7 @@ public struct SnippetsSettingsView: View {
             }
             .width(min: 120, ideal: 180)
             TableColumn(S.expansionTitle, value: \.expansion) { row in
-                Text(row.firstLine)
-                    .haloTextStyle(HaloTokens.Typography.body)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                expansionCell(row)
             }
             .width(min: 200, ideal: 380)
             TableColumn(S.usedTitle, value: \.uses) { row in

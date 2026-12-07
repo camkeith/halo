@@ -26,6 +26,25 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
             let first = String(lines.first ?? "")
             return lines.count > 1 ? first + " \u{2026}" : first
         }
+
+        /// The Expansion column's one-line forms, longest first: `firstLine`, then the first line cut at each word
+        /// boundary with "…". The column draws the first that fits, so a cut never splits a word; the tooltip and
+        /// VoiceOver have the whole expansion.
+        public var expansionCuts: [String] {
+            let line = (expansion.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+                .prefix(Self.longestCut)
+            var cuts = [firstLine]
+            for end in line.indices.reversed() where line[end].isWhitespace {
+                let kept = line[..<end].trimmingCharacters(in: .whitespaces)
+                guard !kept.isEmpty else { continue }
+                let cut = kept + "\u{2026}"
+                if cut != cuts.last { cuts.append(cut) }
+            }
+            return cuts
+        }
+
+        /// Cuts are made within this many characters; a wider column shows the first line in full anyway.
+        static let longestCut = 240
     }
 
     public var rows: [Row]
