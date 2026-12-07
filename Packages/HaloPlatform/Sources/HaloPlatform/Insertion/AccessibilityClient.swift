@@ -80,6 +80,9 @@ public protocol AccessibilityClient: Sendable {
     /// The one context read of a dictation (add-personalization D8): one job on the AX queue, bounded by
     /// `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead
+    /// The element's `kAXSelectedTextAttribute`, for Teach Halo (add-personalization D13): one user-initiated read
+    /// outside any dictation. Nil when the token is unknown or the attribute cannot be read.
+    func selectedText(token: ElementToken) async -> String?
 }
 
 /// The token-to-element map of an accessibility client, bounded to the last `limit` elements (the oldest is evicted).
@@ -170,6 +173,11 @@ public actor LiveAccessibilityClient: AccessibilityClient {
 
     public func readRole(pid: pid_t) {
         _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
+    }
+
+    public func selectedText(token: ElementToken) -> String? {
+        guard let element = element(for: token) else { return nil }
+        return stringAttribute(element, kAXSelectedTextAttribute)
     }
 
     /// Runs the walker over raw elements; the walker sets the target and window timeouts back to 0 (the global

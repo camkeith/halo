@@ -1,10 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
 /// A Halo action the user can record a shortcut for (add-dictation D4).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    /// Adds the selected word to the dictionary (add-personalization D13).
+    case teachHalo
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -13,6 +16,21 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .teachHalo: "Teach Halo the selected word"
+        }
+    }
+
+    /// The shortcut an action has before the user records one, or nil for none. The `KeyboardShortcuts` names take
+    /// their initial shortcut from here.
+    public var defaultChord: SessionHotkey? {
+        switch self {
+        // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
+        case .pauseDictation: SessionHotkey(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
+        case .pasteLastTranscript:
+            SessionHotkey(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: UInt32(controlKey | cmdKey))
+        case .copyLastTranscript:
+            SessionHotkey(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(controlKey | cmdKey))
+        case .toggleDictation, .teachHalo: nil
         }
     }
 }
@@ -153,17 +171,23 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .teachHalo: .teachHalo
         }
+    }
+
+    /// The default chord as a `KeyboardShortcuts` shortcut.
+    fileprivate var initialShortcut: KeyboardShortcuts.Shortcut? {
+        defaultChord.map { .init(carbonKeyCode: Int($0.keyCode), carbonModifiers: Int($0.carbonModifiers)) }
     }
 }
 
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
-    /// Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
     fileprivate static let pauseDictation = Self(
-        "pauseDictation", initial: .init(.space, modifiers: [.control, .shift]))
+        "pauseDictation", initial: ShortcutAction.pauseDictation.initialShortcut)
     fileprivate static let pasteLastTranscript = Self(
-        "pasteLastTranscript", initial: .init(.v, modifiers: [.control, .command]))
+        "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.initialShortcut)
     fileprivate static let copyLastTranscript = Self(
-        "copyLastTranscript", initial: .init(.c, modifiers: [.control, .command]))
+        "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.initialShortcut)
+    fileprivate static let teachHalo = Self("teachHalo")
 }

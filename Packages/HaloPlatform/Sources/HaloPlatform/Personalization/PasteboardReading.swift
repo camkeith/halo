@@ -23,11 +23,15 @@ public struct PasteboardReading: Sendable {
 
     public static let live = PasteboardReading {
         let pasteboard = NSPasteboard.general
-        let types = pasteboard.types ?? []
+        return classify(types: pasteboard.types ?? []) { pasteboard.string(forType: .string) }
+    }
+
+    /// Concealed or transient items are reported without reading their string; otherwise the string is read once.
+    @MainActor static func classify(types: [NSPasteboard.PasteboardType], string: () -> String?) -> PasteboardText {
         if types.contains(PasteboardWriter.concealedType) || types.contains(PasteboardWriter.transientType) {
             return .concealed
         }
-        guard let string = pasteboard.string(forType: .string), !string.isEmpty else { return .empty }
-        return .text(string)
+        guard let text = string(), !text.isEmpty else { return .empty }
+        return .text(text)
     }
 }

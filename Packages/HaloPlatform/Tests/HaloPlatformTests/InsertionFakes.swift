@@ -181,6 +181,7 @@ final class World: AccessibilityClient {
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
         .empty
     }
+    func selectedText(token: ElementToken) async -> String? { nil }
 
     private func applyEvents(_ state: inout State, now: Duration) {
         let pending = state.events.dropFirst(state.applied)

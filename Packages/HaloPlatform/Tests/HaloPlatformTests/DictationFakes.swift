@@ -342,6 +342,8 @@ final class FakeTargetAX: AccessibilityClient {
         var waiting: [CheckedContinuation<Void, Never>] = []
         var targetReads = 0
         var context = ContextRead.empty
+        var selection: String?
+        var selectionReads = 0
         var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] = []
     }
 
@@ -353,6 +355,9 @@ final class FakeTargetAX: AccessibilityClient {
     func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
     func hold() { state.withLock { $0.held = true } }
     var targetReads: Int { state.withLock { $0.targetReads } }
+    /// The focused element's selected text, for Teach Halo.
+    func setSelection(_ text: String?) { state.withLock { $0.selection = text } }
+    var selectionReads: Int { state.withLock { $0.selectionReads } }
     /// What the next context reads return.
     func setContext(_ read: ContextRead) { state.withLock { $0.context = read } }
     /// Every context read, with the options it asked for.
@@ -387,6 +392,13 @@ final class FakeTargetAX: AccessibilityClient {
     }
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
+
+    func selectedText(token: ElementToken) async -> String? {
+        state.withLock { state in
+            state.selectionReads += 1
+            return state.selection
+        }
+    }
 
     /// Returns the set context with only the requested fields, as the live walker does.
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
