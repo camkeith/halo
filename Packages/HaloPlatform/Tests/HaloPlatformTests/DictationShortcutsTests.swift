@@ -83,6 +83,35 @@ struct DictationShortcutsTests {
         #expect(lookup.menuKey(.toggleDictation) == nil)
     }
 
+    @Test(arguments: [
+        // (takenBySystem, heldBySession, probeRefused, expected)
+        (true, false, false, ShortcutConflict.system),
+        (true, false, true, .system),
+        (true, true, false, .system),
+        (true, true, true, .system),
+    ])
+    func systemShortcutWins(_ c: (Bool, Bool, Bool, ShortcutConflict)) {
+        #expect(ShortcutConflict.decide(takenBySystem: c.0, heldBySession: c.1, probeRefused: c.2) == c.3)
+    }
+
+    @Test func heldBySessionGivesNil() {
+        #expect(ShortcutConflict.decide(takenBySystem: false, heldBySession: true, probeRefused: true) == nil)
+        #expect(ShortcutConflict.decide(takenBySystem: false, heldBySession: true, probeRefused: false) == nil)
+    }
+
+    @Test func probeRefusedGivesOtherApp() {
+        #expect(ShortcutConflict.decide(takenBySystem: false, heldBySession: false, probeRefused: true) == .otherApp)
+    }
+
+    @Test func probeAcceptedGivesNil() {
+        #expect(ShortcutConflict.decide(takenBySystem: false, heldBySession: false, probeRefused: false) == nil)
+    }
+
+    @Test func conflictCodes() {
+        #expect(ShortcutConflict.system.rawValue == "system")
+        #expect(ShortcutConflict.otherApp.rawValue == "otherApp")
+    }
+
     @Test func actionTitles() {
         let titles = ["Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript"]
         #expect(ShortcutAction.allCases.map(\.title) == titles)

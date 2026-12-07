@@ -17,6 +17,22 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     }
 }
 
+/// Why a stored chord may not reach Halo (add-onboarding-shortcuts D7).
+public enum ShortcutConflict: String, Sendable, Equatable {
+    /// macOS uses the chord for a system shortcut.
+    case system
+    /// Another process holds the chord exclusively: a Carbon registration was refused.
+    case otherApp
+
+    /// The conflict for one chord. A system shortcut wins; a chord Halo's own session
+    /// registrar holds is never a conflict; otherwise a refused probe means another app.
+    public static func decide(takenBySystem: Bool, heldBySession: Bool, probeRefused: Bool) -> ShortcutConflict? {
+        if takenBySystem { return .system }
+        if heldBySession { return nil }
+        return probeRefused ? .otherApp : nil
+    }
+}
+
 /// A recorded shortcut as an `NSMenuItem` shows it: the key equivalent and its modifiers.
 public struct MenuKeyEquivalent: Sendable, Equatable {
     public var keyEquivalent: String
@@ -98,10 +114,51 @@ public final class LiveShortcuts {
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
+        for action in Self.alwaysOn {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
+    }
+
+    /// The always-on names: Toggle Dictation, Paste Last and Copy Last.
+    private static let alwaysOn: [ShortcutAction] = [.toggleDictation, .pasteLastTranscript, .copyLastTranscript]
+
+    /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
+    /// Shortcuts step shows (D4). Pause stays disabled either way, as `install(onPress:)`
+    /// leaves it. KeyboardShortcuts keeps disabled names in memory only, so a quit or crash
+    /// never leaves a shortcut off.
+    public func suspend(_ on: Bool) {
+        let names = Self.alwaysOn.map(\.name)
+        if on {
+            KeyboardShortcuts.disable(names)
+        } else {
+            KeyboardShortcuts.enable(names)
+        }
+        KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
+    }
+
+    /// The conflicts of the stored Toggle, Pause, Paste Last and Copy Last chords (D7).
+    /// `sessionHeld` holds the chords Halo's session key registrar has registered right now;
+    /// they are skipped. Any other chord that is not a system shortcut is probed with a
+    /// Carbon register then unregister, so call it while `suspend(true)` is in effect, or
+    /// Halo's own registrations would read as another app's.
+    public func conflicts(sessionHeld: Set<SessionHotkey>) -> [ShortcutAction: ShortcutConflict] {
+        let probe = CarbonSessionHotkeys { _ in }
+        var result: [ShortcutAction: ShortcutConflict] = [:]
+        for action in ShortcutAction.allCases {
+            guard let shortcut = KeyboardShortcuts.getShortcut(for: action.name) else { continue }
+            let chord = SessionHotkey(shortcut)
+            let takenBySystem = shortcut.isTakenBySystem
+            let heldBySession = sessionHeld.contains(chord)
+            var probeRefused = false
+            if !takenBySystem, !heldBySession {
+                probeRefused = !probe.register(chord)
+                probe.unregister(chord)
+            }
+            result[action] = ShortcutConflict.decide(
+                takenBySystem: takenBySystem, heldBySession: heldBySession, probeRefused: probeRefused)
+        }
+        return result
     }
 
     /// The recorded shortcuts as plain values.
