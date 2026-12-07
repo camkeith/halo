@@ -1,0 +1,201 @@
+#if DEBUG
+    import AppKit
+    import HaloCore
+    import HaloUI
+    import SwiftUI
+
+    /// Fixed Dictations windows for `make snapshots` (add-dictation-history D11): each state comes from fixed inputs
+    /// passed through `DictationsViewState.build`, with no store and no-op actions, shown in the main window on
+    /// Dictations. The text is invented sample prose, never user data.
+    @MainActor enum DictationsFixtures {
+        enum Sample {
+            case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
+            case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed
+        }
+
+        static func window(_ sample: Sample) -> NSWindow {
+            let state = state(sample)
+            return MainWindowController.makeWindow(
+                section: .dictations,
+                dictations: DictationsColumns {
+                    DictationListView(state: state, actions: DictationsActions())
+                } detail: {
+                    FixtureDetail(detail: state.detail)
+                })
+        }
+
+        /// The fineness popover's content on its own, since a popover is a separate window that opens on a click.
+        static func finenessPopoverWindow() -> NSWindow {
+            let lines = state(.detailCleaned).detail?.finenessPopover ?? []
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Halo"
+            window.contentView = NSHostingView(
+                rootView: ZStack {
+                    HaloTokens.Color.ground.color.ignoresSafeArea()
+                    DictationFinenessPopover(lines: lines)
+                })
+            return window
+        }
+
+        // MARK: States
+
+        static func state(_ sample: Sample) -> DictationsViewState {
+            switch sample {
+            case .empty: build(rows: [], selection: nil)
+            case .historyOff: build(rows: [], selection: nil, availability: .historyOff)
+            case .historyOffRecovered:
+                build(rows: [row(recoveredItem)], selection: recoveredItem.id, availability: .historyOff)
+            case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
+            case .loading: build(rows: [], selection: nil, availability: .loading)
+            case .list: build(selection: notes.id)
+            case .detail: build(selection: mail.id)
+            case .detailCleaned: build(selection: cleaned.id)
+            case .playing:
+                build(selection: mail.id) { input in
+                    input.engine = SpeechEngineID.parakeetV2.displayName
+                    input.previousEngine = SpeechEngineID.ultra.displayName
+                    input.retryEngines = [option(.ultra), option(.appleSpeech)]
+                    input.isPlaying = true
+                    input.playbackPosition = 14.2
+                }
+            case .recovered: build(selection: recoveredItem.id)
+            case .untranscribed: build(selection: untranscribed.id)
+            case .audioExpired:
+                build(selection: messages.id) { $0.audio = .deletedAfter("24 hours") }
+            case .audioUnreadable:
+                build(selection: untranscribed.id) { $0.audio = .unreadable }
+            case .retrying:
+                build(selection: mail.id) { $0.transcription = .running }
+            case .retryFailed:
+                build(selection: mail.id) { $0.transcription = .failed(engine: SpeechEngineID.parakeetV2.displayName) }
+            }
+        }
+
+        private static func build(
+            rows: [DictationRowInput]? = nil, selection: String?, availability: DictationsAvailability = .ready,
+            change: (inout DictationDetailInput) -> Void = { _ in }
+        ) -> DictationsViewState {
+            var detail = items.first { $0.id == selection }
+            if detail != nil { change(&detail!) }
+            var rows = rows ?? items.map(row)
+            if let detail, let index = rows.firstIndex(where: { $0.id == detail.id }) {
+                rows[index] = row(detail)
+            }
+            return DictationsViewState.build(
+                rows: rows, selection: selection, detail: detail, availability: availability,
+                chord: "Fn", keepWindow: "30 days", clock: clock)
+        }
+
+        /// A row from the same fixed values as its detail, so list and detail agree.
+        private static func row(_ item: DictationDetailInput) -> DictationRowInput {
+            let differs = item.cleanedText != item.rawText
+            return DictationRowInput(
+                id: item.id, createdAt: item.createdAt, preview: item.status == .done ? item.shownText : "",
+                appName: item.appName, audioMilliseconds: item.audioMilliseconds, status: item.status,
+                outcome: item.outcome, recovered: item.recovered, fineness: item.fineness,
+                canPlay: item.audio == .available, retryEngines: item.retryEngines,
+                aiEditUndone: differs ? item.aiEditUndone : nil, transcribing: item.transcription == .running)
+        }
+
+        // MARK: Items
+
+        /// Thursday 3 December 2026, 4 PM in Los Angeles, in US English.
+        private static let clock = DictationsClock(
+            now: date(day: 3, hour: 16, minute: 0), locale: Locale(identifier: "en_US"), timeZone: timeZone)
+        private static let timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+
+        private static func date(day: Int, hour: Int, minute: Int) -> Date {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let components = DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)
+            return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+        }
+
+        private static func option(_ engine: SpeechEngineID) -> DictationEngineOption {
+            DictationEngineOption(id: engine.rawValue, name: engine.displayName)
+        }
+
+        private static func fineness(raw: String, shown: String) -> DictationFineness? {
+            Fineness.measure(raw: raw, output: shown).map {
+                DictationFineness(
+                    perMille: $0.perMille, line: $0.line, compactLine: $0.compactLine, popover: $0.popover)
+            }
+        }
+
+        private static func item(
+            _ id: String, day: Int, hour: Int, minute: Int, app: String, seconds: Double, decode: Int = 210,
+            outcome: DictationItemOutcome? = .inserted, status: DictationItemStatus = .done, recovered: Bool = false,
+            text: String, cleaned: String? = nil
+        ) -> DictationDetailInput {
+            let shown = cleaned ?? text
+            return DictationDetailInput(
+                id: id, createdAt: date(day: day, hour: hour, minute: minute), rawText: status == .done ? text : "",
+                cleanedText: status == .done ? shown : "", status: status, outcome: outcome, recovered: recovered,
+                appName: app, audioMilliseconds: Int(seconds * 1000), language: "English",
+                engine: status == .done ? SpeechEngineID.ultra.displayName : nil,
+                decodeMilliseconds: status == .done ? decode : nil,
+                fineness: status == .done ? fineness(raw: text, shown: shown) : nil, cleanupRan: cleaned != nil,
+                retryEngines: status == .done ? [option(.parakeetV2), option(.appleSpeech)] : [],
+                isLastTranscript: id == notesID)
+        }
+
+        private static let notesID = "fixture-notes"
+
+        private static let notes = item(
+            notesID, day: 3, hour: 14, minute: 2, app: "Notes", seconds: 12,
+            text: "Send the report today, then book the room for the planning review on Thursday and share the "
+                + "agenda with everyone who joined last week.")
+
+        private static let mail = item(
+            "fixture-mail", day: 3, hour: 11, minute: 47, app: "Mail", seconds: 38, decode: 340,
+            text: "Thanks for walking me through the new layout yesterday. I tried it on the train this morning and "
+                + "the reading view is a real improvement, especially the wider margins and the quieter headers.\n"
+                + "Two small things before we ship it. The search field still jumps when the sidebar collapses, and "
+                + "the export sheet remembers the wrong folder after a restart. Neither should block the release, "
+                + "but I would like both fixed in the first update.\nLet's look at the numbers together on Monday "
+                + "and decide whether the beta can open to the wider group.")
+
+        private static let browser = item(
+            "fixture-safari", day: 3, hour: 9, minute: 15, app: "Safari", seconds: 6, outcome: .copied,
+            text: "quiet coastal walks with a lighthouse and a cafe at the end")
+
+        private static let messages = item(
+            "fixture-messages", day: 2, hour: 17, minute: 30, app: "Messages", seconds: 4,
+            text: "Running ten minutes late, start without me.")
+
+        private static let cleaned = item(
+            "fixture-cleaned", day: 2, hour: 10, minute: 5, app: "TextEdit", seconds: 9,
+            text: "um I think we should move the launch to Monday. The release notes are gonna need another pass, "
+                + "and the screenshots show the old icon.",
+            cleaned: "I think we should move the launch to Monday. The release notes are going to need another "
+                + "pass, and the screenshots show the old icon.")
+
+        private static let recoveredItem = item(
+            "fixture-recovered", day: 1, hour: 16, minute: 20, app: "Notes", seconds: 22, outcome: .recovered,
+            recovered: true,
+            text: "Ideas for the garden: move the raised beds closer to the fence, plant the tomatoes along the "
+                + "south wall, and leave the corner by the shed for herbs.")
+
+        private static let untranscribed = item(
+            "fixture-untranscribed", day: 1, hour: 9, minute: 40, app: "Pages", seconds: 47, outcome: nil,
+            status: .untranscribed, text: "")
+
+        private static let items = [notes, mail, browser, messages, cleaned, recoveredItem, untranscribed]
+    }
+
+    /// The selected dictation, or the column's ground when nothing is selected, as the live window draws it.
+    private struct FixtureDetail: View {
+        let detail: DictationDetailState?
+
+        var body: some View {
+            if let detail {
+                DictationDetailView(state: detail, actions: DictationsActions())
+                    .ignoresSafeArea()
+            } else {
+                HaloTokens.Color.ground.color.ignoresSafeArea()
+            }
+        }
+    }
+#endif

@@ -209,23 +209,27 @@ public struct DictationListView: View {
     }
 }
 
-/// One 48 pt row: the preview, then time, app, duration and one marker. VoiceOver reads the computed label.
+/// One 48 pt row: the preview, then time, app, duration and one marker. VoiceOver reads the computed label. On the
+/// focused list's graphite selection (`backgroundProminence` increased) the words turn `onGraphite`, as the system's
+/// own row text does, so they stay readable.
 private struct DictationRowView: View {
     let row: DictationRowState
+
+    private func ink(_ token: ColorToken) -> RowInk { RowInk(token: token) }
 
     var body: some View {
         HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                 Text(row.preview)
                     .haloTextStyle(HaloTokens.Typography.body)
-                    .foregroundStyle((row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3).color)
+                    .foregroundStyle(ink(row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 HStack(spacing: HaloTokens.Spacing.sm) {
                     Text(row.time)
                         .haloTextStyle(HaloTokens.Typography.monoMeta)
                         .monospacedDigit()
-                        .foregroundStyle(HaloTokens.Color.ink3.color)
+                        .foregroundStyle(ink(HaloTokens.Color.ink3))
                     if let app = row.app { meta(app) }
                     if let duration = row.duration { meta(duration) }
                     if let marker = row.marker {
@@ -250,6 +254,15 @@ private struct DictationRowView: View {
     private func meta(_ text: String) -> some View {
         Text(text)
             .haloTextStyle(HaloTokens.Typography.caption)
-            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .foregroundStyle(ink(HaloTokens.Color.ink2))
+    }
+}
+
+/// A row's ink, resolved where it is drawn: `onGraphite` over the focused graphite selection, the token otherwise.
+private struct RowInk: ShapeStyle {
+    let token: ColorToken
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        (environment.backgroundProminence == .increased ? HaloTokens.Color.onGraphite : token).color
     }
 }
