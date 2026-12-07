@@ -393,3 +393,7 @@ Rejected, in part:
 ## Measurements
 
 Filled in before merge by tasks 3.6, 9.6 and 13.4: typing p50, p95 and p99 on the 50k fixture (`-O`, M4 Max); full parse of the 50k fixture (a release-build probe during plan review measured p95 24 ms on a roughly 290 KB, 50k-word document); the busy window p95 (`BusyWindowPerformanceTests`, `-O`); G0 report with `G0_LOAD=notes` (lead's idle-Mac run).
+
+| Measurement | Date | Build and machine | Input | Result | Budget |
+|---|---|---|---|---|---|
+| Full parse, `HaloMarkdown.parse` (task 3.6, `ParsePerformanceTests`) | 2026-12-07 | `swift test -c release`, M4 Max, macOS 26.1, other worktrees building | `NoteFixture.large(words: 50_000, seed: 15)`, 418,389 bytes (the fixture's links, tags, tables and fences make it larger than the plan-review probe), 20 runs after one warm-up | p50 35.9 ms, p95 42.6 ms, max 52.7 ms | p95 under 150 ms |

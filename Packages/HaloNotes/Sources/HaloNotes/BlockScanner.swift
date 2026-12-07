@@ -15,6 +15,11 @@ public enum BlockScanner {
         /// The fence character, a backtick or a tilde.
         public var marker: Character
         public var length: Int
+
+        public init(marker: Character, length: Int) {
+            self.marker = marker
+            self.length = length
+        }
     }
 
     /// The context a blank line does not end: indented lines after it continue it.
