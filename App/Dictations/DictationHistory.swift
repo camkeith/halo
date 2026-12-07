@@ -1,0 +1,270 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import Synchronization
+
+/// The store operations dictation history uses (add-dictation-history D2, D3). `LocalStore` conforms; tests pass a
+/// double.
+protocol DictationHistoryStore: Sendable {
+    func beginDictationJournal(
+        id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
+        expiresAt: Date?, audioExpiresAt: Date?) async throws
+    func appendJournal(id: UUID, samples: [Float]) async throws
+    func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
+    func markUntranscribed(id: UUID) async throws
+    func discardDictation(id: UUID) async throws
+    func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws
+    func runRetention(at instant: Date) async throws
+}
+
+extension LocalStore: DictationHistoryStore {}
+
+/// What changed in the library's dictations, for the views that list them. Carries ids only, never text.
+enum DictationHistoryChange: Sendable, Equatable {
+    case changed(id: String)
+    case removed(id: String)
+    /// Many rows may have changed (a retention sweep, Delete All): reload.
+    case reloaded
+    /// Launch recovery transcribed `count` dictations; `newestID` is the newest of them (D4).
+    case recoveredNotice(count: Int, newestID: String)
+}
+
+/// Keeps every dictation session in the encrypted library (add-dictation-history D3). The controller's sink closures
+/// only enqueue (except `willCapture`, which stops playback before the microphone starts), so the hotkey and
+/// insertion paths never wait for the store. One task applies the events in order. Without a store the events are
+/// dropped and the dictation behaves as before (R3); a store failure is logged as a reason code and never reaches the
+/// controller (R2). Nothing here logs text, its length, the app name or the bundle id (D12).
+actor DictationHistory {
+    /// The windows a journal begins with, read from the settings on the main actor when the session begins.
+    struct Windows: Sendable, Equatable {
+        var expiresAt: Date?
+        var audioExpiresAt: Date?
+        /// False under "Don't keep": the journal protects the audio while recording and is discarded at settle.
+        var keep: Bool
+        var untilTranscribed: Bool
+    }
+
+    private enum Event: Sendable {
+        case began(DictationHistoryStart, Windows)
+        case audio(UUID, [Float])
+        case transcribed(UUID, DictationHistoryText)
+        case settled(UUID, DictationOutcome)
+        case untranscribed(UUID)
+        case discarded(UUID)
+        case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    private struct Session {
+        var windows: Windows
+        var appendFailed = false
+    }
+
+    private let events: AsyncStream<Event>.Continuation
+    private let settings: DictationHistorySettings
+    private let stopPlayback: @MainActor @Sendable () -> Void
+    /// Mirrors `store != nil` for `isKeeping` on the main actor.
+    private let attached = Mutex(false)
+    private var store: (any DictationHistoryStore)?
+    private var sessions: [UUID: Session] = [:]
+    private var subscribers: [UUID: AsyncStream<DictationHistoryChange>.Continuation] = [:]
+
+    init(settings: DictationHistorySettings, stopPlayback: @escaping @MainActor @Sendable () -> Void) {
+        let (stream, continuation) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .unbounded)
+        events = continuation
+        self.settings = settings
+        self.stopPlayback = stopPlayback
+        Task { [weak self] in
+            for await event in stream { await self?.apply(event) }
+        }
+    }
+
+    deinit {
+        events.finish()
+        for subscriber in subscribers.values { subscriber.finish() }
+    }
+
+    /// The controller's hand-off. Each closure returns at once.
+    nonisolated var sink: DictationHistorySink {
+        let events = events
+        let settings = settings
+        let stopPlayback = stopPlayback
+        return DictationHistorySink(
+            willCapture: { stopPlayback() },
+            began: { start in events.yield(.began(start, Self.windows(settings, start: start.startedAt))) },
+            audio: { id, samples in events.yield(.audio(id, samples)) },
+            transcribed: { id, text in events.yield(.transcribed(id, text)) },
+            settled: { id, outcome in events.yield(.settled(id, outcome)) },
+            untranscribed: { id in events.yield(.untranscribed(id)) },
+            discarded: { id in events.yield(.discarded(id)) })
+    }
+
+    /// Whether a dictation that begins now is kept: history is on and the library is open (D13).
+    @MainActor var isKeeping: Bool {
+        settings.keep != .off && attached.withLock { $0 }
+    }
+
+    /// The open library, or nil when it is closed or locked. Sessions that began without a store stay dropped.
+    func attach(_ store: (any DictationHistoryStore)?) {
+        self.store = store
+        attached.withLock { $0 = store != nil }
+    }
+
+    /// Waits until every event enqueued before the call has been applied.
+    nonisolated func flush() async {
+        await withCheckedContinuation { events.yield(.barrier($0)) }
+    }
+
+    /// The changes from now on, in order, until the stream is dropped.
+    func changes() -> AsyncStream<DictationHistoryChange> {
+        let (stream, continuation) = AsyncStream.makeStream(of: DictationHistoryChange.self)
+        let id = UUID()
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(id) }
+        }
+        return stream
+    }
+
+    /// Tells every subscriber about a change made outside the sink (retention, recovery, the Dictations actions).
+    func post(_ change: DictationHistoryChange) {
+        for subscriber in subscribers.values { subscriber.yield(change) }
+    }
+
+    /// The journal windows for a session beginning at `start`.
+    @MainActor static func windows(_ settings: DictationHistorySettings, start: Date) -> Windows {
+        Windows(
+            expiresAt: settings.keep.seconds.map { start.addingTimeInterval($0) },
+            audioExpiresAt: settings.effectiveAudioSeconds.map { start.addingTimeInterval($0) },
+            keep: settings.keep != .off, untilTranscribed: settings.audio == .untilTranscribed)
+    }
+
+    /// The stored outcome for how a transcribed session ended (D1). `discarded` never follows `transcribed`; it is
+    /// stored as cancelled if it ever does.
+    static func outcomeCode(_ outcome: DictationOutcome) -> DictationOutcomeCode {
+        switch outcome {
+        case .inserted(.verified): .inserted
+        case .inserted(.unverified): .insertedUnverified
+        case .failed(.copiedInstead): .copied
+        case .failed(.notInserted): .held
+        case .failed: .failed
+        case .cancelled, .discarded: .cancelled
+        }
+    }
+
+    /// A store error's case name, or `other`; never text.
+    static func reason(_ error: any Error) -> String {
+        if let error = error as? StoreError { return String(describing: error) }
+        return "other"
+    }
+
+    private func unsubscribe(_ id: UUID) {
+        subscribers[id] = nil
+    }
+
+    private func apply(_ event: Event) async {
+        switch event {
+        case .barrier(let continuation):
+            continuation.resume()
+        case .began(let start, let windows):
+            await begin(start, windows: windows)
+        case .audio(let id, let samples):
+            await append(id, samples: samples)
+        case .transcribed(let id, let text):
+            await finish(id, text: text)
+        case .settled(let id, let outcome):
+            await settle(id, outcome: outcome)
+        case .untranscribed(let id):
+            guard sessions.removeValue(forKey: id) != nil, let store else { return }
+            if await run("history journal failed", { try await store.markUntranscribed(id: id) }) {
+                post(.changed(id: Self.key(id)))
+            }
+        case .discarded(let id):
+            await discard(id, reason: "ended")
+        }
+    }
+
+    private func begin(_ start: DictationHistoryStart, windows: Windows) async {
+        guard let store else {
+            HaloLog.app.notice("history unavailable reason=notOpen")
+            return
+        }
+        do {
+            try await store.beginDictationJournal(
+                id: start.id, createdAt: start.startedAt, language: start.language.rawValue,
+                mode: start.mode.rawValue, appName: start.appName, bundleID: start.bundleID,
+                expiresAt: windows.expiresAt, audioExpiresAt: windows.audioExpiresAt)
+            sessions[start.id] = Session(windows: windows)
+        } catch {
+            HaloLog.app.notice("history unavailable reason=\(Self.reason(error), privacy: .public)")
+        }
+    }
+
+    /// After the first failed append the session takes no more audio; its text is still kept.
+    private func append(_ id: UUID, samples: [Float]) async {
+        guard var session = sessions[id], !session.appendFailed, let store else { return }
+        do {
+            try await store.appendJournal(id: id, samples: samples)
+        } catch {
+            session.appendFailed = true
+            sessions[id] = session
+            HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
+        }
+    }
+
+    /// Stores the words. Under "Don't keep" nothing is written: the journal is discarded when the session settles.
+    private func finish(_ id: UUID, text: DictationHistoryText) async {
+        guard let session = sessions[id], session.windows.keep, let store else { return }
+        let transcript = text.transcript
+        let fields = DictationTextFields(
+            rawText: transcript.text, cleanedText: text.cleanedText ?? transcript.text,
+            cleanupModel: text.cleanupModel, cleanupMilliseconds: text.cleanupMilliseconds,
+            engine: transcript.engine.rawValue, language: transcript.language.rawValue,
+            audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds)
+        guard await run("history journal failed", { try await store.finishDictationJournal(id: id, text: fields) })
+        else { return }
+        post(.changed(id: Self.key(id)))
+        // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
+        if session.windows.untilTranscribed,
+            await run("retention failed", { try await store.runRetention(at: Date()) })
+        {
+            post(.reloaded)
+        }
+    }
+
+    private func settle(_ id: UUID, outcome: DictationOutcome) async {
+        guard let session = sessions[id] else { return }
+        guard session.windows.keep else {
+            await discard(id, reason: "notKept")
+            return
+        }
+        sessions[id] = nil
+        guard let store else { return }
+        let code = Self.outcomeCode(outcome)
+        if await run("history journal failed", { try await store.setDictationOutcome(id: id, code) }) {
+            post(.changed(id: Self.key(id)))
+        }
+    }
+
+    private func discard(_ id: UUID, reason: String) async {
+        guard sessions.removeValue(forKey: id) != nil, let store else { return }
+        if await run("history journal failed", { try await store.discardDictation(id: id) }) {
+            HaloLog.app.notice("history discard reason=\(reason, privacy: .public)")
+            post(.removed(id: Self.key(id)))
+        }
+    }
+
+    /// Runs one store call; a failure is logged as `<line> reason=<code>` and reported as false.
+    private func run(_ line: String, _ operation: () async throws -> Void) async -> Bool {
+        do {
+            try await operation()
+            return true
+        } catch {
+            HaloLog.app.notice("\(line, privacy: .public) reason=\(Self.reason(error), privacy: .public)")
+            return false
+        }
+    }
+
+    /// The store's id for a session: its lowercased UUID.
+    static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+}

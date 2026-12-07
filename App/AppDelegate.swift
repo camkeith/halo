@@ -32,6 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var localStore: LocalStore?
     /// The dictation history windows and fineness line (add-dictation-history D5).
     private let historySettings = DictationHistorySettings(defaults: .standard)
+    /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
+    /// Created with dictation, so a test host and a snapshot run have none of them.
+    private var history: DictationHistory?
+    private var player: DictationPlayer?
+    private var retry: DictationRetry?
+    private var retention: HistoryRetention?
+    private var recovery: DictationRecovery?
+    private var historyChanges: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -76,7 +84,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
-        let wiring = DictationWiring(monitor: monitor, speech: speech)
+        // History and replay exist before the controller, so its first session is journaled (D3).
+        let player = DictationPlayer()
+        self.player = player
+        let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+        self.history = history
+        retry = DictationRetry.live(speech)
+        let wiring = DictationWiring(monitor: monitor, speech: speech, history: history.sink)
         dictation = wiring
         attachDictation(wiring)
 
@@ -152,8 +166,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             #endif
             await refreshLibrary()
         } catch {
-            // LocalStore.open logs the case name.
+            // LocalStore.open logs the case name. History drops its events and says so (R3).
+            return
         }
+        startHistory(store)
+    }
+
+    /// Hands the open library to dictation history, then starts the retention sweeps and launch recovery
+    /// (add-dictation-history D4, D5). The library list follows the history's changes.
+    private func startHistory(_ store: LocalStore) {
+        guard let history, let retry else { return }
+        historyChanges = Task { [weak self] in
+            await history.attach(store)
+            for await change in await history.changes() {
+                switch change {
+                case .changed, .removed, .reloaded: await self?.refreshLibrary()
+                case .recoveredNotice: break
+                }
+            }
+        }
+        let retention = HistoryRetention(settings: historySettings) { windows in
+            do {
+                try await store.applyDictationRetention(
+                    keepSeconds: windows.keepSeconds, audioSeconds: windows.audioSeconds,
+                    untilTranscribed: windows.untilTranscribed, at: Date())
+                await history.post(.reloaded)
+            } catch {
+                HaloLog.store.notice("retention failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            }
+        }
+        self.retention = retention
+        retention.start()
+        let recovery = DictationRecovery(store: store, retry: retry, history: history)
+        self.recovery = recovery
+        Task { await recovery.run() }
     }
 
     /// Loads the library list when a store is open. A test host and a snapshot run have no store, so the window

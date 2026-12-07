@@ -1,0 +1,383 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import OSLog
+import Synchronization
+import Testing
+
+@testable import Halo
+
+/// Dictation history over a temporary library (add-dictation-history D1, D3, D12, R2, R3). The sink is driven the
+/// way `DictationController` drives it; no microphone, speech service or real store root.
+@MainActor @Suite(.serialized) struct DictationHistoryTests {
+    /// Forwards to a real store, except the operations a test makes fail or wait.
+    final class StoreDouble: DictationHistoryStore {
+        let store: LocalStore
+        let failAppend: Bool
+        let gate: Gate?
+        let calls = Mutex<[String]>([])
+
+        init(_ store: LocalStore, failAppend: Bool = false, gate: Gate? = nil) {
+            self.store = store
+            self.failAppend = failAppend
+            self.gate = gate
+        }
+
+        private func enter(_ name: String) async {
+            await gate?.wait()
+            calls.withLock { $0.append(name) }
+        }
+
+        func beginDictationJournal(
+            id: UUID, createdAt: Date, language: String?, mode: String?, appName: String?, bundleID: String?,
+            expiresAt: Date?, audioExpiresAt: Date?
+        ) async throws {
+            await enter("begin")
+            try await store.beginDictationJournal(
+                id: id, createdAt: createdAt, language: language, mode: mode, appName: appName, bundleID: bundleID,
+                expiresAt: expiresAt, audioExpiresAt: audioExpiresAt)
+        }
+
+        func appendJournal(id: UUID, samples: [Float]) async throws {
+            await enter("append")
+            if failAppend { throw StoreError.fileSystem }
+            try await store.appendJournal(id: id, samples: samples)
+        }
+
+        func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
+            await enter("finish")
+            try await store.finishDictationJournal(id: id, text: text)
+        }
+
+        func markUntranscribed(id: UUID) async throws {
+            await enter("untranscribed")
+            try await store.markUntranscribed(id: id)
+        }
+
+        func discardDictation(id: UUID) async throws {
+            await enter("discard")
+            try await store.discardDictation(id: id)
+        }
+
+        func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+            await enter("outcome")
+            try await store.setDictationOutcome(id: id, outcome)
+        }
+
+        func runRetention(at instant: Date) async throws {
+            await enter("retention")
+            try await store.runRetention(at: instant)
+        }
+    }
+
+    /// Holds every caller until opened.
+    actor Gate {
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            if isOpen { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+    }
+
+    private static func start(_ id: UUID) -> DictationHistoryStart {
+        DictationHistoryStart(
+            id: id, startedAt: Date(), mode: .pushToTalk, language: .en, appName: "Notes",
+            bundleID: "com.apple.Notes")
+    }
+
+    /// A push-to-talk session as the controller reports it: 1.5 s of audio in 100 ms chunks, then its words.
+    private static func session(
+        _ sink: DictationHistorySink, id: UUID, words: String, outcome: DictationOutcome, samples: [Float]
+    ) {
+        sink.willCapture()
+        sink.began(start(id))
+        for start in stride(from: 0, to: samples.count, by: 1_600) {
+            sink.audio(id, Array(samples[start..<min(start + 1_600, samples.count)]))
+        }
+        sink.transcribed(id, DictationHistoryText(transcript: historyTranscript(words)))
+        sink.settled(id, outcome)
+    }
+
+    private static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    @Test func aSessionBecomesOneDoneDictation() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        let samples = historySamples(24_000)
+        Self.session(
+            history.sink, id: id, words: "send the report today",
+            outcome: .failed(.copiedInstead(.noTextField, appName: "Notes")), samples: samples)
+        await history.flush()
+
+        let summaries = try await fixture.store.dictationSummaries(before: nil, limit: 10)
+        #expect(summaries.map(\.id) == [Self.key(id)])
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.state == .done)
+        #expect(record.rawText == "send the report today")
+        #expect(record.cleanedText == record.rawText)
+        #expect(record.cleanupModel == nil)
+        #expect(record.outcome == .copied)
+        #expect(record.engine == "ultra")
+        #expect(record.language == "en")
+        #expect(record.mode == "pushToTalk")
+        #expect(record.appName == "Notes")
+        #expect(record.bundleID == "com.apple.Notes")
+        #expect(record.decodeMilliseconds == 210)
+        let recordingID = try #require(record.recordingID)
+        #expect(try await fixture.store.readSamples(recordingID: recordingID) == samples)
+    }
+
+    @Test func everyOutcomeMapsToItsStoredCode() async throws {
+        let table: [(DictationOutcome, DictationOutcomeCode)] = [
+            (.inserted(.verified), .inserted),
+            (.inserted(.unverified), .insertedUnverified),
+            (.failed(.copiedInstead(.noTextField, appName: nil)), .copied),
+            (.failed(.copiedInstead(.couldNotType, appName: "Notes")), .copied),
+            (.failed(.notInserted(.focusChanged, appName: nil)), .held),
+            (.failed(.notInserted(.secureField, appName: nil)), .held),
+            (.cancelled, .cancelled),
+            (.discarded, .cancelled),
+            (.failed(.transcriptionFailed), .failed),
+            (.failed(.noSpeechEngine), .failed),
+            (.failed(.microphoneUnavailable), .failed),
+            (.failed(.nothingHeard), .failed),
+        ]
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        var ids: [UUID] = []
+        for (outcome, _) in table {
+            let id = UUID()
+            ids.append(id)
+            Self.session(history.sink, id: id, words: "words", outcome: outcome, samples: historySamples(1_600))
+        }
+        await history.flush()
+        for ((outcome, code), id) in zip(table, ids) {
+            #expect(DictationHistory.outcomeCode(outcome) == code)
+            #expect(try await fixture.store.dictation(id: Self.key(id))?.outcome == code)
+        }
+    }
+
+    @Test func dontKeepJournalsThenLeavesNothing() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let settings = temporaryHistorySettings()
+        settings.keep = .off
+        let history = DictationHistory(settings: settings, stopPlayback: {})
+        await history.attach(fixture.store)
+        #expect(!history.isKeeping)
+        let id = UUID()
+        let sink = history.sink
+        sink.began(Self.start(id))
+        for chunk in 0..<15 { sink.audio(id, historySamples(1_600, offset: chunk)) }
+        await history.flush()
+        // The journal protects the words while recording, even under Don't keep.
+        #expect(try await fixture.store.dictation(id: Self.key(id))?.state == .recording)
+        #expect(!fixture.audioFiles().isEmpty)
+
+        sink.transcribed(id, DictationHistoryText(transcript: historyTranscript("send the report today")))
+        sink.settled(id, .inserted(.verified))
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(id)) == nil)
+        #expect(try await fixture.store.dictationSummaries(before: nil, limit: 10).isEmpty)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    @Test func untilTranscribedDeletesTheAudioOfAFinishedDictation() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let settings = temporaryHistorySettings()
+        settings.audio = .untilTranscribed
+        let history = DictationHistory(settings: settings, stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        Self.session(
+            history.sink, id: id, words: "keep the words", outcome: .inserted(.verified),
+            samples: historySamples(24_000))
+        await history.flush()
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.rawText == "keep the words")
+        #expect(!record.hasAudio)
+        #expect(fixture.audioFiles().isEmpty)
+    }
+
+    @Test func aFailedAppendStillKeepsTheWordsWithoutAudio() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let double = StoreDouble(fixture.store, failAppend: true)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(double)
+        let id = UUID()
+        Self.session(
+            history.sink, id: id, words: "still kept", outcome: .inserted(.verified), samples: historySamples(24_000))
+        await history.flush()
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.state == .done)
+        #expect(record.rawText == "still kept")
+        #expect(!record.hasAudio)
+        // After the first failure the session takes no more audio.
+        #expect(double.calls.withLock { $0 } == ["begin", "append", "finish", "outcome"])
+    }
+
+    @Test func withNoStoreEveryEventIsDropped() async throws {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        #expect(!history.isKeeping)
+        let id = UUID()
+        Self.session(
+            history.sink, id: id, words: "dropped", outcome: .inserted(.verified), samples: historySamples(3_200))
+        history.sink.untranscribed(UUID())
+        history.sink.discarded(UUID())
+        await history.flush()
+        #expect(!history.isKeeping)
+
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        await history.attach(fixture.store)
+        #expect(history.isKeeping)
+        // A session that began without a store stays dropped after the store arrives.
+        history.sink.transcribed(id, DictationHistoryText(transcript: historyTranscript("late")))
+        history.sink.settled(id, .inserted(.verified))
+        await history.flush()
+        #expect(try await fixture.store.dictation(id: Self.key(id)) == nil)
+        await history.attach(nil)
+        #expect(!history.isKeeping)
+    }
+
+    @Test func theSinkNeverWaitsForTheStore() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let gate = Gate()
+        let double = StoreDouble(fixture.store, gate: gate)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(double)
+        let id = UUID()
+        // Every closure returns while the store is held at the gate.
+        Self.session(
+            history.sink, id: id, words: "in order", outcome: .inserted(.unverified), samples: historySamples(3_200))
+        #expect(double.calls.withLock { $0 }.isEmpty)
+
+        await gate.open()
+        await history.flush()
+        #expect(double.calls.withLock { $0 } == ["begin", "append", "append", "finish", "outcome"])
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        #expect(record.rawText == "in order")
+        #expect(record.outcome == .insertedUnverified)
+    }
+
+    @Test func willCaptureStopsPlaybackBeforeReturning() {
+        let output = DictationPlayerTests.FakeOutput()
+        let player = DictationPlayer(output: output, clock: TestClock())
+        player.play(id: "a", samples: historySamples(16_000))
+        #expect(player.isPlaying)
+        let history = DictationHistory(
+            settings: temporaryHistorySettings(), stopPlayback: { [weak player] in player?.stop() })
+        history.sink.willCapture()
+        #expect(!player.isPlaying)
+        #expect(player.loadedID == nil)
+    }
+
+    @Test func changesAreReportedByID() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let changes = await history.changes()
+        let kept = UUID()
+        let dropped = UUID()
+        Self.session(
+            history.sink, id: kept, words: "kept", outcome: .inserted(.verified), samples: historySamples(1_600))
+        history.sink.began(Self.start(dropped))
+        history.sink.discarded(dropped)
+        await history.flush()
+        await history.post(.reloaded)
+        var seen: [DictationHistoryChange] = []
+        for await change in changes {
+            if change == .reloaded { break }
+            seen.append(change)
+        }
+        #expect(seen == [.changed(id: Self.key(kept)), .changed(id: Self.key(kept)), .removed(id: Self.key(dropped))])
+    }
+
+    /// D12: a marker word carried through every history path never reaches the unified log, and every history and
+    /// retention line has one of the code-only forms.
+    @Test func noTextReachesTheLog() async throws {
+        let marker = "zirconquill\(UInt32.random(in: 100_000...999_999))"
+        let started = Date().addingTimeInterval(-1)
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        Self.session(
+            history.sink, id: id, words: "send \(marker) today", outcome: .inserted(.verified),
+            samples: historySamples(24_000))
+        await history.flush()
+        try await fixture.store.applyDictationRetention(
+            keepSeconds: 30 * 86_400, audioSeconds: nil, untilTranscribed: false, at: Date())
+        let speech = ScriptedSpeech([.success("again \(marker)")])
+        let retry = DictationRetry(
+            speech: speech.transcriber,
+            status: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) })
+        let record = try #require(try await fixture.store.dictation(id: Self.key(id)))
+        let samples = try await fixture.store.readSamples(recordingID: try #require(record.recordingID))
+        let result = await retry.transcribe(samples: samples, language: .en, engine: .appleSpeech)
+        guard case .success(let transcript) = result else {
+            Issue.record("the fake retry failed")
+            return
+        }
+        try await fixture.store.retryDictation(
+            id: Self.key(id),
+            fields: DictationTextFields(
+                rawText: transcript.text, engine: transcript.engine.rawValue, language: "en", audioMilliseconds: nil,
+                decodeMilliseconds: transcript.decodeMilliseconds))
+        try await fixture.store.deleteDictation(id: Self.key(id))
+
+        let forms = [
+            #"^history journal open$"#,
+            #"^history journal finish frames=\d+$"#,
+            #"^history journal failed reason=\w+$"#,
+            #"^history discard reason=\w+$"#,
+            #"^history unavailable reason=\w+$"#,
+            #"^history recovered count=\d+ empty=\d+$"#,
+            #"^history recovery failed reason=\w+$"#,
+            #"^history retry engine=\w+ ok=(1|0 reason=\w+)$"#,
+            #"^historyPass ms=\d+ engine=\w+$"#,
+            #"^history playback (start|stop|failed reason=\w+)$"#,
+            #"^retention dictations=\d+ audio=\d+$"#,
+            #"^retention failed reason=\w+$"#,
+        ].map { try! Regex($0) }
+
+        let log = try OSLogStore(scope: .currentProcessIdentifier)
+        var messages: [String] = []
+        // The unified log can trail the process by a moment; wait until this test's own lines are readable.
+        _ = await eventually {
+            messages =
+                ((try? log.getEntries(
+                    at: log.position(date: started),
+                    matching: NSPredicate(format: "subsystem == %@", HaloLog.subsystem))) ?? AnySequence([]))
+                .compactMap { ($0 as? OSLogEntryLog)?.composedMessage }
+            return messages.contains("history journal open") && messages.contains { $0.hasPrefix("history retry") }
+        }
+        #expect(messages.contains("history journal open"))
+        #expect(messages.contains { $0.hasPrefix("history journal finish frames=") })
+        #expect(messages.contains { $0.hasPrefix("retention dictations=") })
+        #expect(messages.contains("history retry engine=appleSpeech ok=1"))
+        #expect(!messages.contains { $0.contains(marker) })
+        for message in messages where message.hasPrefix("history") || message.hasPrefix("retention") {
+            #expect(forms.contains { message.wholeMatch(of: $0) != nil }, "unexpected form: \(message)")
+        }
+    }
+}

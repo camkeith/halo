@@ -48,6 +48,11 @@ actor DictationRetry {
         }
     }
 
+    /// The engine Automatic would use for `language` now; nil while none is ready or the service has not answered.
+    func automaticEngine(for language: DictationLanguage) async -> SpeechEngineID? {
+        await status()?.engine(for: language)
+    }
+
     /// Transcribes `samples` in `language` with `engine` (nil is Automatic), after any pass already running.
     func transcribe(
         samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
