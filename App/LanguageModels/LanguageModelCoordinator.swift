@@ -498,7 +498,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
                 case .speed: try await runSpeedCheck(spec)
                 }
             } catch LLMServiceError.cancelled {
-                // The service exited (for example under critical pressure); look again later.
+                // The service exited (for example under critical pressure) or an interactive request needed the
+                // check's memory; look again later.
                 retryLater()
                 return
             } catch {

@@ -71,6 +71,8 @@ public actor ModelManager {
     /// An interactive generation waits this long for memory (D6).
     public static let interactiveMemoryWait: Duration = .seconds(30)
     static let memoryPoll: Duration = .seconds(1)
+    /// The longest reply a request may ask for: the catalog models' 262,144-token context.
+    static let maxReplyTokens = 262_144
     public static let lastExitKey = "llm.lastExit"
 
     private enum Priority: Int, Comparable {
@@ -242,6 +244,7 @@ public actor ModelManager {
         try await acquire(id, .control)
         defer { release(id) }
         await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
         return try await body()
     }
 
@@ -328,7 +331,9 @@ public actor ModelManager {
         jobs[request.id]?.epoch = target.epoch
         let prompt = try render(target.model.tokenizer)
         let step = interactive ? Generator.interactiveStepTokens : StepSizer.maximumTokens
-        let context = prompt.count + request.maxTokens
+        // The client's reply limit is bounded here, so the context sum and its bytes cannot overflow.
+        let maxTokens = min(max(request.maxTokens, 0), Self.maxReplyTokens)
+        let context = prompt.count + maxTokens
         let kv = target.model.kvBytesPerToken
         try await admit(
             peak: kv * Int64(context)
@@ -337,7 +342,7 @@ public actor ModelManager {
         guard isResident(target.epoch) else { throw CancellationError() }
 
         let parameters = GenerationParameters(
-            maxTokens: request.maxTokens, stopTokens: target.model.stopTokens, role: request.role,
+            maxTokens: maxTokens, stopTokens: target.model.stopTokens, role: request.role,
             stepTokens: interactive ? Generator.interactiveStepTokens : nil,
             seedMsPerToken: calibration.seed(for: target.spec)?.prefillMsPerToken ?? Generator.defaultSeedMsPerToken)
         env.mlx.resetPeak()
@@ -378,8 +383,16 @@ public actor ModelManager {
         if borrowing { try await returnMainHoldingToken() }
         if let main { return (main, false) }
         guard let selection else { throw LLMServiceError.loadFailed("no main model") }
+        if let checking {
+            // A check may have unloaded the idle main model to make room (D12); background work gives the memory
+            // back, and the coordinator runs the check again later.
+            HaloLog.llm.notice("llm cancelled a check for the main model")
+            cancelJobs(boundTo: checking.epoch)
+            endCheck(checking.epoch)
+        }
         try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil)
         await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
         let loaded = try await load(selection, slot: .main, initiator: .owner)
         main = loaded
         lastMainActivity = env.now()
@@ -572,6 +585,7 @@ public actor ModelManager {
         updateTransaction()
         if let selection, main == nil {
             await env.gate.waitUntilOpen()
+            try Task.checkCancellation()
             main = try await load(selection, slot: .main, initiator: .background)
             lastMainActivity = env.now()
             updateTransaction()
@@ -612,6 +626,8 @@ public actor ModelManager {
             model = try await env.loader.load(spec: spec, directory: directory, initiator: initiator, isolation: self)
         } catch let error as LLMServiceError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw LLMServiceError.loadFailed(spec.id)
         }
@@ -623,14 +639,21 @@ public actor ModelManager {
             defer { signposter.endInterval("warmUp", warmInterval) }
             let filler = model.fillerTokens(count: Calibration.prefillTokens + 1)
             guard !filler.isEmpty else { throw LLMServiceError.loadFailed(spec.id) }
+            // A cancelled wait returns at once, so each wait is followed by a cancellation check (D9).
             let gate = env.gate
             await gate.waitUntilOpen()
+            try Task.checkCancellation()
             _ = try model.makeRunner(temperature: 0).decode(after: filler[0])
             _ = try await calibration.seed(
                 for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
-                pause: { await gate.waitUntilOpen() })
+                pause: {
+                    await gate.waitUntilOpen()
+                    try Task.checkCancellation()
+                })
         } catch let error as LLMServiceError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw LLMServiceError.loadFailed(spec.id)
         }
@@ -682,7 +705,7 @@ public actor ModelManager {
         var timer = PausedTimer(gate: env.gate, now: env.now)
         await timer.start()
         let target = try await checkTarget(spec, id: id)
-        defer { endCheck() }
+        defer { endCheck(target.epoch) }
         jobs[id]?.epoch = target.epoch
         stages["B0"] = await timer.lap()
         if let failure = QuickCheck.stageB(tokenizer: target.model.tokenizer, stopTokens: target.model.stopTokens) {
@@ -720,7 +743,7 @@ public actor ModelManager {
         try await acquire(id, .background)
         defer { release(id) }
         let target = try await checkTarget(spec, id: id)
-        defer { endCheck() }
+        defer { endCheck(target.epoch) }
         jobs[id]?.epoch = target.epoch
         let generator = generator(jobID: id, background: true)
         let prompt = target.model.fillerTokens(count: SpeedCheck.promptTokens)
@@ -784,6 +807,7 @@ public actor ModelManager {
             try await waitWithoutToken(max(Self.mainIdle - idle, Self.memoryPoll), id: id)
         }
         await env.gate.waitUntilOpen()
+        try Task.checkCancellation()
         let loaded = try await load(spec, slot: .second, initiator: .background)
         checking = loaded
         updateTransaction()
@@ -797,9 +821,9 @@ public actor ModelManager {
         try await acquire(id, .background, front: true)
     }
 
-    /// Unloads a model loaded only for a check.
-    private func endCheck() {
-        guard checking != nil else { return }
+    /// Unloads the model loaded only for the check on `epoch`; a model the check found resident stays.
+    private func endCheck(_ epoch: Int) {
+        guard checking?.epoch == epoch else { return }
         checking = nil
         env.mlx.clearCache()
         updateTransaction()

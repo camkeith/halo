@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import HaloCore
 import MLX
@@ -49,34 +50,37 @@ struct LLMRealModelTests {
         LLMRequest(role: role, messages: [LLMMessage(role: .user, content: text)], maxTokens: maxTokens)
     }
 
+    /// Shape, dtype and a SHA-256 of each parameter's bytes, so the two loads never have to be resident together.
+    static func digests(_ parameters: [(String, MLXArray)]) -> [String: String] {
+        Dictionary(
+            uniqueKeysWithValues: parameters.map { key, value in
+                let bytes = value.asData(access: .noCopyIfContiguous).data
+                let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                return (key, "\(value.dtype) \(value.shape) \(hash)")
+            })
+    }
+
     @Test func loaderParity() async throws {
-        for spec in Self.installed {
-            // Two copies of the weights must fit in free memory with half a copy to spare (the 35B-A3B on 48 GB
-            // does not).
-            let probe = HostMemoryProbe()
-            let free = probe.freeBytes()
-            guard Admission.admits(freeBytes: free, peakBytes: spec.totalBytes * 5 / 2, memoryBytes: probe.memoryBytes)
-            else {
-                print("loaderParity skipped model=\(spec.id) reason=memory freeBytes=\(free)")
-                continue
-            }
+        // One copy of the weights at a time, so the 35B-A3B on 48 GB is compared too (K1).
+        for spec in Self.installed where Self.admitsNow(spec, context: 0, test: "loaderParity") {
             let directory = try await ServiceVerifier().verifiedDirectory(for: spec)
             try await withError {
-                let halo = try await HaloLoader(options: .ownerInitiated).load(spec: spec, from: directory)
+                let ours = try await Self.digests(
+                    HaloLoader(options: .ownerInitiated).load(spec: spec, from: directory).model.parameters()
+                        .flattened())
+                Memory.clearCache()
                 let config = try Data(contentsOf: directory.appending(path: "config.json"))
                 let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: config)
                 let reference = try await LLMTypeRegistry.shared.createModel(
                     configuration: config, modelType: base.modelType)
                 try loadWeights(
                     modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
-                let ours = Dictionary(uniqueKeysWithValues: halo.model.parameters().flattened())
-                let theirs = Dictionary(uniqueKeysWithValues: reference.parameters().flattened())
+                let theirs = Self.digests(reference.parameters().flattened())
                 #expect(ours.count == theirs.count, "\(spec.id)")
                 for (key, value) in theirs {
-                    let mine = try #require(ours[key], "\(spec.id) \(key) missing")
-                    #expect(mine.dtype == value.dtype && mine.shape == value.shape, "\(spec.id) \(key)")
-                    #expect(arrayEqual(mine, value).item(Bool.self), "\(spec.id) \(key)")
+                    #expect(ours[key] == value, "\(spec.id) \(key)")
                 }
+                print("loaderParity model=\(spec.id) parameters=\(theirs.count) identical=\(ours == theirs)")
             }
             Memory.clearCache()
         }

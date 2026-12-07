@@ -36,29 +36,29 @@ public struct Calibration: Sendable {
 
     /// The stored seed, or a new measurement stored for the next load. `makeRunner` gives a fresh cache each time;
     /// `prompt` must hold at least 512 tokens. `pause` runs before every step and returns once the dictation guard
-    /// is open (D9); time spent in it is not measured.
+    /// is open (D9), or throws to stop the measurement; time spent in it is not measured.
     public func seed(
         for spec: ModelSpec, makeRunner: () -> any StepRunner, prompt: [Int],
-        now: @Sendable () -> ContinuousClock.Instant = { .now }, pause: () async -> Void = {},
+        now: @Sendable () -> ContinuousClock.Instant = { .now }, pause: () async throws -> Void = {},
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> Seed {
         if let stored = seed(for: spec) { return stored }
         // Warm-up: compiles kernels and touches the weights; its timing is discarded.
         let warmUp = makeRunner()
-        await pause()
+        try await pause()
         try warmUp.prefill(prompt.prefix(Self.warmUpTokens))
-        await pause()
+        try await pause()
         _ = try warmUp.decode(after: prompt[Self.warmUpTokens])
 
         let runner = makeRunner()
-        await pause()
+        try await pause()
         let prefillStart = now()
         try runner.prefill(prompt.prefix(Self.prefillTokens))
         let prefill = (now() - prefillStart).seconds * 1_000 / Double(Self.prefillTokens)
         var token = prompt[Self.prefillTokens - 1]
         var decodeTime: Duration = .zero
         for _ in 0..<Self.decodeTokens {
-            await pause()
+            try await pause()
             let stepStart = now()
             token = try runner.decode(after: token)
             decodeTime += now() - stepStart

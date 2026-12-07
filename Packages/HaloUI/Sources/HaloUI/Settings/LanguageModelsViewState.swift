@@ -96,12 +96,16 @@ public struct LanguageModelsInput: Sendable, Equatable {
         public var nextMainName: String?
         /// Why the service refused the last switch to this model, in words ("it didn't load").
         public var refusal: String?
+        /// Memory it needs at the notes context by the refitted fit formula (D5), nil when the catalog does not
+        /// describe it.
+        public var memoryBytes: Int64?
 
         public init(
             id: String, name: String, bytes: Int64, revision: String, hallmark: String, phase: Phase,
             main: Bool = false, resident: Bool = false, quickCheck: QuickCheck = .notRun, activity: Activity = .none,
             speed: Speed? = nil, unavailableReason: String? = nil, loadSeconds: Double? = nil,
-            quickCheckSeconds: Double? = nil, lab: Lab? = nil, nextMainName: String? = nil, refusal: String? = nil
+            quickCheckSeconds: Double? = nil, lab: Lab? = nil, nextMainName: String? = nil, refusal: String? = nil,
+            memoryBytes: Int64? = nil
         ) {
             self.id = id
             self.name = name
@@ -120,6 +124,7 @@ public struct LanguageModelsInput: Sendable, Equatable {
             self.lab = lab
             self.nextMainName = nextMainName
             self.refusal = refusal
+            self.memoryBytes = memoryBytes
         }
     }
 
@@ -163,8 +168,6 @@ public struct LanguageModelsInput: Sendable, Equatable {
     /// `LanguageModelOffer.isEnabled`: Download, Best for this Mac and Use as Main Model.
     public var offerEnabled: Bool
     public var memory: Memory
-    /// True once task 9.4 refitted the fit formula; until then no row says it fits (D5).
-    public var fitValidated: Bool
     /// Every language model: the registry's, then catalog builds.
     public var models: [Model]
     /// Halo's one pick for this Mac: the ranking's Best when the catalog has lab results, else the tier default.
@@ -176,13 +179,12 @@ public struct LanguageModelsInput: Sendable, Equatable {
     public var queuedSwitch: QueuedSwitch?
 
     public init(
-        offerEnabled: Bool, memory: Memory, fitValidated: Bool = false, models: [Model], pickID: String?,
+        offerEnabled: Bool, memory: Memory, models: [Model], pickID: String?,
         pickChecked: Bool = true, ranking: Ranking? = nil, lastExit: LastExit = .none,
         queuedSwitch: QueuedSwitch? = nil
     ) {
         self.offerEnabled = offerEnabled
         self.memory = memory
-        self.fitValidated = fitValidated
         self.models = models
         self.pickID = pickID
         self.pickChecked = pickChecked
@@ -310,7 +312,6 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     public static let seeAll = "See All"
     public static let catalogTitle = "Language models Halo has tested"
     public static let catalogDone = "Done"
-    public static let fitUnvalidated = "Halo checks memory when it loads."
     public static let fits = "Fits this Mac."
     public static let usingBest = "Halo is using the best tested model for this Mac."
     public static let slowerThanTarget = "slower than Halo's target"
@@ -323,6 +324,8 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     public static let cancelTitle = "Cancel"
     public static let loadsWhenNeeded = "Halo loads it when a feature needs it."
     public static let noLanguageModel = "Halo will have no language model."
+    /// The no-model row's line; the speech rows above use "Recommended for this Mac." (review finding).
+    public static let pickRecommendation = "Recommended language model for this Mac."
 
     public static func make(_ input: LanguageModelsInput) -> LanguageModelsViewState {
         let byID = Dictionary(input.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -338,7 +341,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             pickRow: pickRow,
             showsLeavesMac: downloads,
             best: pickRow == nil ? best(input, byID: byID) : nil,
-            catalogRows: input.models.map { bestRow($0, input: input) }
+            catalogRows: catalogOrder(input).map { bestRow($0, input: input) }
         )
     }
 
@@ -372,7 +375,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         let status = status(model, input: input)
         let ready = model.phase == .ready
         let onlySpeed = status == nil || status == model.speed.map(speedWords)
-        let fit = ready && onlySpeed ? (input.fitValidated ? fits : fitUnvalidated) : nil
+        let fit = ready && onlySpeed ? fit(model, input: input)?.words : nil
         let progress: Double? =
             if case .downloading(let completed, let total) = model.phase, total > 0 {
                 Double(completed) / Double(total)
@@ -486,7 +489,12 @@ public struct LanguageModelsViewState: Sendable, Equatable {
 
     private static func actions(_ model: LanguageModelsInput.Model, input: LanguageModelsInput) -> [Action] {
         if model.unavailableReason != nil {
-            return model.phase == .missing ? [.redownload] : [.verify, .redownload]
+            switch model.phase {
+            case .missing: return [.redownload]
+            // Its files are on disk: the owner can open them or free the space, as for any integrity failure.
+            case .integrityFailed: return [.verify, .redownload, .showInFinder, .remove]
+            default: return [.verify, .redownload]
+            }
         }
         switch model.phase {
         case .missing:
@@ -546,7 +554,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             PickRow(
                 id: model.id, name: model.name, detail: "Main model · \(gigabytes(model.bytes))",
                 checked: input.pickChecked,
-                recommendation: input.pickChecked ? ModelDownloadCopy.recommendationLine : nil,
+                recommendation: input.pickChecked ? pickRecommendation : nil,
                 downloadTitle: input.pickChecked
                     ? "Download \(model.name) · \(gigabytes(model.bytes))" : "Select a model",
                 downloadEnabled: input.pickChecked)
@@ -595,7 +603,13 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             parts.append("Ask \(lab.askPassed)/\(lab.askTotal) lab")
             parts.append(String(format: "notes %.2f lab", lab.notesF1))
         }
-        if let speed = model.speed { parts.append(speedWords(speed)) }
+        // A model that does not fit gets no speed and no Download, only why (DESIGN.md "incompatible").
+        let fit = fit(model, input: input)
+        if let fit, !fit.fits {
+            parts.append(fit.words)
+        } else if let speed = model.speed {
+            parts.append(speedWords(speed))
+        }
         if let ranking = input.ranking {
             if ranking.best == model.id, ranking.slowerThanTarget { parts.append(slowerThanTarget) }
             if ranking.ties.contains(model.id) { parts.append(tied) }
@@ -613,8 +627,31 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         let evidence = parts.joined(separator: " · ")
         return BestRow(
             id: model.id, name: model.name, evidence: evidence, installState: state,
-            canDownload: state == nil && input.offerEnabled,
+            canDownload: state == nil && input.offerEnabled && fit?.fits != false,
             accessibilityLabel: ([model.name, evidence, state].compactMap { $0 }).joined(separator: ", "))
+    }
+
+    /// "Fits this Mac." or "Needs N GB of memory; Halo can use M GB."; nil without a budget (below 16 GiB) or the
+    /// model's memory figure.
+    private static func fit(
+        _ model: LanguageModelsInput.Model, input: LanguageModelsInput
+    ) -> (fits: Bool, words: String)? {
+        guard case .budget(let budget) = input.memory, let needed = model.memoryBytes else { return nil }
+        if needed <= budget { return (true, fits) }
+        return (false, "Needs \(gigabytes(needed)) of memory; Halo can use \(gigabytes(budget)).")
+    }
+
+    /// The See All sheet: entries that fit first, in ranking order, then the rest in registry order.
+    private static func catalogOrder(_ input: LanguageModelsInput) -> [LanguageModelsInput.Model] {
+        let ranked = input.ranking.map { [$0.best] + $0.alternatives } ?? []
+        let keyed = input.models.enumerated().map { index, model in
+            (model, fit(model, input: input)?.fits != false, ranked.firstIndex(of: model.id) ?? ranked.count, index)
+        }
+        return keyed.sorted { a, b in
+            if a.1 != b.1 { return a.1 }
+            if a.2 != b.2 { return a.2 < b.2 }
+            return a.3 < b.3
+        }.map(\.0)
     }
 
     private static func labDate(_ date: Date) -> String {

@@ -65,8 +65,8 @@ The service SHALL load weights with Halo's own loader: create the model from `co
 - **THEN** no byte range of a tensor that sanitize drops is read
 
 #### Scenario: Parity with the library loader
-- **WHEN** the opt-in real-model suite loads each installed tier default with Halo's loader and with mlx-swift-lm's `loadWeights`
-- **THEN** every parameter is bit-identical
+- **WHEN** the opt-in real-model suite loads each installed tier default that admission allows with Halo's loader, releases it, then loads it with mlx-swift-lm's `loadWeights`
+- **THEN** every parameter has the same shape, dtype and SHA-256 of its bytes in both loads
 
 #### Scenario: Key-down during a load
 - **WHEN** the dictation guard becomes held while a load is reading weights
@@ -136,6 +136,10 @@ A second model SHALL stay resident beside the main model only when both fit the 
 - **WHEN** a downloaded model's quick check is due on a 16 GB Mac and it does not fit beside the resident main model
 - **THEN** the check never borrows the main slot while it is in use: it waits until the main slot has been idle for 5 minutes or is empty, may then unload the idle main model, and that model loads again on the next request
 
+#### Scenario: A request arrives during such a check
+- **WHEN** an `agent` request arrives while a check that unloaded the idle main model is running
+- **THEN** the check ends cancelled and its model is unloaded, the main model loads and the request completes, and the app runs the check again later
+
 ### Requirement: Interactive work preempts background work
 One job SHALL run on the GPU path at a time. Prefill SHALL run in steps and decode one token per step. An interactive request SHALL preempt a running background job at its next step boundary; the background job SHALL keep its KV cache and resume after interactive work drains. Within a priority class, jobs SHALL run in arrival order.
 
@@ -156,6 +160,10 @@ While the dictation guard is held, the service SHALL submit no new GPU work: pre
 #### Scenario: Key-down during decode
 - **WHEN** keyDown arrives while a background `notes` job is decoding
 - **THEN** no further token is generated until 1 s after the settled event, and the job then continues
+
+#### Scenario: A load cancelled while the guard is held
+- **WHEN** a request whose lazy load is calibrating is cancelled while the guard is held
+- **THEN** the request ends `cancelled` and no further load, warm-up or calibration step runs, before or after the guard is released
 
 #### Scenario: Long hands-free dictation
 - **WHEN** a hands-free dictation stays open for 10 minutes while the connection is live

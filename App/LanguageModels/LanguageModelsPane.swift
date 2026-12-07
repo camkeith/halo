@@ -80,7 +80,6 @@ struct LanguageModelFacts {
         LanguageModelsInput(
             offerEnabled: offerEnabled,
             memory: memory,
-            fitValidated: false,
             models: specs.map(model),
             pickID: pick?.best ?? tierDefaultID,
             pickChecked: pickChecked,
@@ -148,7 +147,8 @@ struct LanguageModelFacts {
                 SpeedEstimator.checkSeconds(kind: .quick, loadSeconds: ownerLoad, rates: $0)
             },
             lab: entry.flatMap(lab), nextMainName: spec.id == mainID ? nextMainName(removing: spec.id) : nil,
-            refusal: refusals[spec.id].flatMap(Self.refusalWords))
+            refusal: refusals[spec.id].flatMap(Self.refusalWords),
+            memoryBytes: entry.map { FitEstimator.resident(geometry: $0.geometry, context: FitEstimator.notesContext) })
     }
 
     /// Measured here wins; else the catalog's lab figure or geometry; nil for a model the catalog does not know.

@@ -80,7 +80,7 @@ The root is created by the first install (never at launch) and marked `isExclude
 | `ResourceCoordinatorTests` | no (`FakeModelFileSource`) | initial `.missing`, downloading then ready, one set of requests for two `install` calls, failure, cancel then resume, `refresh` (ready, missing, flipped byte, interrupted install) with zero requests, `refresh` during an install, `install` right after `cancel`, `install` during a `refresh` and two overlapping `refresh` calls on a corrupt install (32 MiB first file, so the checks overlap) each requesting only the bad file |
 | `HubResumeTests` | no (`URLProtocol` stub) | `HubModelFileSource` resumes with `Range: bytes=262144-`; every request, `HEAD` included, goes to `https://huggingface.co` at the revision with no `Authorization`, even with `HF_TOKEN` and `HF_ENDPOINT` set (the scheme's test action in `project.yml` sets both for `make test`; the test never calls `setenv`) |
 | `HubNetworkTests` | opt-in | real install of `superwhisper/s1-mini-GGUF` `NOTICE` (507 bytes) into a temporary root |
-| `RegistryPinTests` | opt-in | every `ModelRegistry.all` file (Ultra, s1-mini and v2, 42 files) against the Hub: commit, size, linked SHA-256, or a re-hash of the small non-LFS files (about 2.3 MB) |
+| `RegistryPinTests` | opt-in | every `ModelRegistry.all` and `ModelRegistry.languageModels` file (Ultra, s1-mini, v2 and the three language models, 65 files) against the Hub: commit, size, linked SHA-256, or a re-hash of the small non-LFS files (about 2.8 MB) |
 
 The opt-in suites run only with `HALO_NETWORK_TESTS=1`, never in `make test` or CI:
 

@@ -76,8 +76,12 @@ import Testing
         #expect(row.size == "20.4 GB")
         #expect(row.hallmark == "on this Mac · SHA-256 5fb9acd0")
         #expect(row.revision == "32f3e8ecf654")
-        #expect(row.fit == "Halo checks memory when it loads.")
-        #expect(row.detail == "Halo checks memory when it loads.")
+        // Without the catalog's memory figure, no fit words are shown.
+        #expect(row.fit == nil)
+        #expect(row.detail.isEmpty)
+        models[2].memoryBytes = 21_840_000_000
+        let fitting = S.make(I(offerEnabled: false, memory: .budget(Self.devBudget), models: models, pickID: large))
+        #expect(fitting.rows[0].detail == "Fits this Mac.")
     }
 
     @Test func budgetIsDecimalWithOneDecimalPlace() {
@@ -125,7 +129,8 @@ import Testing
         #expect(pick != nil)
         #expect(pick?.name == small)
         #expect(pick?.checked == true)
-        #expect(pick?.recommendation == "Recommended for this Mac.")
+        // Worded on its own, so the speech rows' "Recommended for this Mac." is not repeated (review finding).
+        #expect(pick?.recommendation == "Recommended language model for this Mac.")
         #expect(pick?.downloadTitle == "Download Qwen3.5-4B-MLX-4bit · 3.1 GB")
         #expect(pick?.downloadEnabled == true)
         #expect(state.best == nil)
@@ -147,6 +152,47 @@ import Testing
         #expect(state.best == nil)
     }
 
+    /// Review finding: the See All sheet offers no Download and no speed for a model that cannot load here, says
+    /// why, and lists the models that fit first.
+    @Test func catalogOnSixteenGigabytesSaysWhatDoesNotFit() {
+        let budget: Int64 = 6_400_000_000
+        var models = three(small: .ready)
+        models[0].main = true
+        models[0].memoryBytes = 4_890_000_000
+        models[1].memoryBytes = 8_260_000_000
+        models[2].memoryBytes = 21_840_000_000
+        for index in models.indices { models[index].speed = .estimate(19) }
+        let ranking = I.Ranking(
+            best: small, alternatives: [], moreCount: 0, slowerThanTarget: false, labRunDate: labDate, stale: false)
+        let state = S.make(
+            I(offerEnabled: true, memory: .budget(budget), models: models, pickID: small, ranking: ranking))
+        #expect(state.catalogRows.map(\.id) == [small, mid, large])
+        let tooLarge = state.catalogRows[2]
+        #expect(!tooLarge.canDownload)
+        #expect(tooLarge.evidence == "20.4 GB · Needs 21.8 GB of memory; Halo can use 6.4 GB.")
+        #expect(!tooLarge.evidence.contains("per answer"))
+        #expect(!state.catalogRows[1].canDownload)
+        #expect(state.catalogRows[0].evidence == "3.1 GB · 19 s per answer est.")
+        #expect(state.rows[0].detail == "19 s per answer est. · Fits this Mac.")
+    }
+
+    @Test func catalogListsFittingEntriesFirstInRankingOrder() {
+        var models = three()
+        models[0].memoryBytes = 30_000_000_000
+        models[1].memoryBytes = 8_260_000_000
+        models[2].memoryBytes = 21_840_000_000
+        let ranking = I.Ranking(
+            best: large, alternatives: [mid], moreCount: 0, slowerThanTarget: false, labRunDate: labDate, stale: false)
+        let state = S.make(
+            I(offerEnabled: true, memory: .budget(25_000_000_000), models: models, pickID: large, ranking: ranking))
+        #expect(state.catalogRows.map(\.id) == [large, mid, small])
+        #expect(state.catalogRows.map(\.canDownload) == [true, true, false])
+    }
+
+    @Test func theCaptionNamesNoFeature() {
+        #expect(S.caption == "Language models run on this Mac. No feature in this version of Halo sends them text.")
+    }
+
     // MARK: Speed
 
     @Test func speedSaysHereOrEstimateAndNeverTokensPerSecond() {
@@ -155,7 +201,7 @@ import Testing
         models[0].speed = .estimate(4.24)
         let estimated = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: models, pickID: small))
         #expect(estimated.rows[0].status == "4.2 s per answer est.")
-        #expect(estimated.rows[0].detail == "4.2 s per answer est. · Halo checks memory when it loads.")
+        #expect(estimated.rows[0].detail == "4.2 s per answer est.")
         models[0].speed = .here(12.4)
         let here = S.make(I(offerEnabled: true, memory: .budget(9_000_000_000), models: models, pickID: small))
         #expect(here.rows[0].status == "12 s per answer here")
@@ -283,7 +329,8 @@ import Testing
             row?.status
                 == "Assigned model unavailable: a file didn't match its SHA-256. Halo uses Qwen3.5-4B-MLX-4bit until you fix it."
         )
-        #expect(row?.actions == [.verify, .redownload])
+        // Its files are on disk, so it can be opened or removed (review finding).
+        #expect(row?.actions == [.verify, .redownload, .showInFinder, .remove])
         var missing = three(small: .ready)
         missing[0].main = true
         missing[2].unavailableReason = "its files are missing"

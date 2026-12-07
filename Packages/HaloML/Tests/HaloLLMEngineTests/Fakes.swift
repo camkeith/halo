@@ -230,6 +230,8 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
     let gate: GPUGate
     let defaults: UserDefaults
     let exits: Recorder<Int32>
+    /// One entry each time the manager cleared MLX's cache.
+    let cacheClears: Recorder<Bool>
     let manager: ModelManager
 
     init(
@@ -257,6 +259,8 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
         self.defaults = defaults
         let loader = loader ?? FakeLoader(tokenizer: tokenizer, log: log)
         self.loader = loader
+        let cacheClears = Recorder<Bool>()
+        self.cacheClears = cacheClears
         manager = ModelManager(
             environment: ModelManager.Environment(
                 loader: loader,
@@ -264,7 +268,9 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
                     ?? ServiceVerifier(
                         root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
                         hash: { _, _, _ in }),
-                memory: memory, transaction: transaction, gate: gate, machine: MachineInfo(chip: "Test", memoryGB: 48),
+                memory: memory, transaction: transaction, gate: gate,
+                mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
+                machine: MachineInfo(chip: "Test", memoryGB: 48),
                 defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
                 exit: { code in
                     onExit()

@@ -264,6 +264,85 @@ let spec9B = fakeSpec("9b", bytes: 6_000_000_000)
         #expect(await h.residency().isEmpty)
     }
 
+    /// Review finding: MLX's cache is cleared after a prompt over 8,000 tokens and kept after a short one (D10).
+    @Test func theCacheIsClearedAfterALongPromptOnly() async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        let before = h.cacheClears.all.count
+        _ = try await h.manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        #expect(h.cacheClears.all.count == before)
+        let long = userMessage(String(repeating: "a", count: MemoryPolicy.clearCacheAbovePromptTokens + 1))
+        _ = try await h.manager.generate(LLMRequest(role: .agent, messages: long, maxTokens: 4))
+        #expect(h.cacheClears.all.count == before + 1)
+    }
+
+    /// Review finding: a check that unloaded the idle main model gives way to an interactive request, which loads
+    /// the main model again instead of waiting 30 s for memory the check holds.
+    @Test func anInteractiveRequestDuringACheckThatUnloadedMainLoadsMainAgain() async throws {
+        let clock = ManualClock()
+        let h = try await Harness(gibibytes: 16, clock: clock)
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))
+        h.loader.reply.withLock { $0 = Array(repeating: 120, count: 100) }
+        h.log.stepSeconds.withLock { $0 = 0.02 }
+        let manager = h.manager
+        let check = Task { try await manager.quickCheck(spec9B) }
+        await eventually { clock.sleeperCount >= 1 }
+        clock.advance(by: .seconds(300))
+        await eventually { await h.residency() == [spec9B.id: .second] }
+
+        // The check model now holds the memory the main model needs.
+        h.memory.free.withLock { $0 = 1_000_000_000 }
+        h.loader.reply.withLock { $0 = FixtureTokenizer.tokens("OK") }
+        let agent = Task {
+            try await manager.generate(LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4))
+        }
+        await #expect(throws: LLMServiceError.cancelled) { try await check.value }
+        #expect(await h.residency().isEmpty)
+
+        h.log.stepSeconds.withLock { $0 = 0 }
+        h.memory.free.withLock { $0 = 1 << 40 }
+        await eventually { clock.sleeperCount >= 1 }
+        clock.advance(by: .seconds(1))
+        let result = try await agent.value
+        #expect(result.finish == .stop)
+        #expect(result.text == "OK")
+        #expect(await h.residency() == [spec4B.id: .main])
+        #expect(h.loader.loads.withLock { $0 } == [spec4B.id, spec9B.id, spec4B.id])
+    }
+
+    /// Review finding: a load cancelled while the guard is held mid-calibration runs no further step, before or
+    /// after the guard is released (D9).
+    @Test func aLoadCancelledWhileTheGuardIsHeldMidCalibrationRunsNoFurtherSteps() async throws {
+        let h = try await Harness()
+        _ = await h.manager.activate(ActivateRequest(spec: spec4B))
+        let gate = h.gate
+        // Step 1 is the warm-up decode, step 2 calibration's first prefill; a keyDown arrives during it.
+        h.log.onStep.withLock {
+            $0 = { _, count in
+                guard count == 2 else { return }
+                let held = DispatchSemaphore(value: 0)
+                // The step's own priority, so the wait below is no priority inversion.
+                Task.detached(priority: .high) {
+                    await gate.setGuard(held: true, sequence: 1)
+                    held.signal()
+                }
+                held.wait()
+            }
+        }
+        let request = LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4)
+        let manager = h.manager
+        let job = Task { try await manager.generate(request) }
+        await eventually { h.log.all.count == 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        await manager.cancel(requestID: request.id)
+        #expect(try await job.value.finish == .cancelled)
+        #expect(h.log.all.count == 2)
+        await h.gate.setGuard(held: false, sequence: 2)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(h.log.all.count == 2)
+        #expect(await h.residency().isEmpty)
+    }
+
     @Test func aJobParkedOnTheGateEndsCancelledWhenItsModelIsUnloaded() async throws {
         let h = try await Harness()
         _ = await h.manager.activate(ActivateRequest(spec: spec4B, loadNow: true))

@@ -466,6 +466,24 @@
             return facts
         }
 
+        /// A download refused for disk and the main model's speed check (review finding: states no other fixture
+        /// renders).
+        static var checks: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.quickChecks[large.id] = passed
+            facts.runningCheck = .speed(large.id)
+            facts.backgroundLoadRate = 2_100_000_000
+            facts.diskRefusals[mid.id] = LanguageModelCoordinator.DiskRefusal(
+                neededBytes: mid.totalBytes, freeBytes: 2_400_000_000)
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
         /// The main model after the service restarted for a reason other than memory pressure.
         static var restarted: Facts {
             var facts = offerOff
