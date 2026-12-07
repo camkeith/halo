@@ -5,19 +5,19 @@ import SwiftUI
 
 /// The main window: SwiftUI content in an AppKit-owned window (design.md D4).
 final class MainWindowController {
-    private let window: NSWindow
-    private let live: LibraryLive
+    let window: NSWindow
+    private let model: LibraryWindowModel
 
-    /// `actions` carries the store and Settings work the window asks for. Until `LibraryWindowModel` (task 10.1)
-    /// owns the state, this controller holds it and the App replaces its snapshot.
-    init(actions: LibraryActions) {
-        let live = LibraryLive()
-        self.live = live
-        let window = Self.makeHosting(MainWindowHost(live: live, actions: actions))
+    /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
+    init(model: LibraryWindowModel) {
+        self.model = model
+        let window = Self.makeHosting(
+            MainWindowHost(model: model, actions: model.makeActions(), ownerView: LibraryOwnerViews.make()))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
         self.window = window
+        model.undoManager = { [weak window] in window?.undoManager }
     }
 
     /// The main window without a saved frame and with an empty library snapshot. The snapshot tool and tests use
@@ -30,9 +30,9 @@ final class MainWindowController {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Replaces the list the open window shows. An empty snapshot is the state before a store has answered.
-    func apply(_ snapshot: LibrarySnapshot) {
-        live.state.snapshot = snapshot
+    /// A menu command for this window (D14); the caller has shown it.
+    func perform(_ command: LibraryMenuCommand) {
+        model.perform(command)
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {
@@ -61,17 +61,13 @@ final class MainWindowController {
     }
 }
 
-/// The live window's state. Its snapshot starts empty; the app replaces it when a store is open.
-@Observable private final class LibraryLive {
-    var state = LibraryWindowState()
-}
-
 private struct MainWindowHost: View {
-    @Bindable var live: LibraryLive
+    @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
+    let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        MainWindowView(state: $live.state, actions: actions)
+        MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
     }
 }
 

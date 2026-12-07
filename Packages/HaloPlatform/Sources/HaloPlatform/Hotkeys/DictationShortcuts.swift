@@ -132,10 +132,16 @@ public final class LiveShortcuts {
 /// imports `KeyboardShortcuts` itself.
 public struct ShortcutRecorder: View {
     private let action: ShortcutAction
+    private let inApp: [SessionHotkey: String]
     private let onChange: (@MainActor () -> Void)?
 
-    public init(_ action: ShortcutAction, onChange: (@MainActor () -> Void)? = nil) {
+    /// `inApp` holds the chords Halo's menus bind or reserve, refused with their meanings
+    /// (add-library-views D14).
+    public init(
+        _ action: ShortcutAction, inApp: [SessionHotkey: String] = [:], onChange: (@MainActor () -> Void)? = nil
+    ) {
         self.action = action
+        self.inApp = inApp
         self.onChange = onChange
     }
 
@@ -146,7 +152,9 @@ public struct ShortcutRecorder: View {
         }
         .shortcutValidation { shortcut in
             let others = DictationShortcuts.live.chords(except: action)
-            guard let reason = DictationShortcuts.refusal(for: SessionHotkey(shortcut), action: action, others: others)
+            guard
+                let reason = DictationShortcuts.refusal(
+                    for: SessionHotkey(shortcut), action: action, others: others, inApp: inApp)
             else { return .allow }
             return .disallow(reason: reason)
         }
