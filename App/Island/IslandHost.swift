@@ -599,14 +599,12 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     private func currentSurface() -> HaloSurface {
-        let pointer = pointerScreen()
-        let builtIn = NSScreen.screens.first { NotchGeometry.live(screen: $0)?.allowsIsland == true }
         let selector = SurfaceSelector(
             preference: live.showHaloIn, modelIdentifier: Self.modelIdentifier(), longRunningCaptureActive: false)
         return selector.surface(
-            pointerGeometry: pointer.flatMap { NotchGeometry.live(screen: $0) },
-            builtInGeometry: builtIn.flatMap { NotchGeometry.live(screen: $0) },
-            pointerIsBuiltIn: pointer?.frame == builtIn?.frame, clamshell: ClamshellState.read() == .closed)
+            pointerMetrics: pointerScreen().flatMap { NotchMetrics.live($0) },
+            builtInMetrics: NSScreen.screens.lazy.compactMap { NotchMetrics.live($0) }.first,
+            clamshell: ClamshellState.read() == .closed)
     }
 
     private func pointerScreen() -> NSScreen? {
