@@ -33,6 +33,15 @@ public enum LibraryFormat {
         return formatter.string(from: date)
     }
 
+    /// A Timeline day header: "Today", "Yesterday", otherwise the weekday ("Friday").
+    public static func dayHeader(_ day: Date, calendar: Calendar, now: Date) -> String {
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.startOfDay(for: day)
+        if start == today { return "Today" }
+        if start == calendar.date(byAdding: .day, value: -1, to: today) { return "Yesterday" }
+        return english(start, "EEEE", calendar: calendar)
+    }
+
     /// The day as a sentence names it: "Friday, 4 December", with the year when it is not `now`'s year.
     public static func dayPhrase(_ day: Date, calendar: Calendar, now: Date) -> String {
         let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)

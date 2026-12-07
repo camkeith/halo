@@ -53,13 +53,28 @@ public struct ShortcutLookup: Sendable {
 }
 
 public enum DictationShortcuts {
+    /// The default chords, from the same values as the `KeyboardShortcuts.Name` initials, so the
+    /// library's shortcut table can check its global rows against them (add-library-views D14).
+    /// Toggle has no default.
+    public static let defaultChords: [ShortcutAction: SessionHotkey] = {
+        var chords: [ShortcutAction: SessionHotkey] = [:]
+        for action in ShortcutAction.allCases {
+            if let shortcut = action.defaultShortcut { chords[action] = SessionHotkey(shortcut) }
+        }
+        return chords
+    }()
+
     /// The refusal for recording `chord` for `action`, or nil when no other Halo action uses
-    /// it (D4, D14). `others` holds the other actions' shortcuts.
+    /// it (D4, D14). `others` holds the other actions' shortcuts. `inApp` holds the chords
+    /// Halo's menus bind or reserve, with their meanings (add-library-views D14).
     public static func refusal(
-        for chord: SessionHotkey, action: ShortcutAction, others: [ShortcutAction: SessionHotkey]
+        for chord: SessionHotkey, action: ShortcutAction, others: [ShortcutAction: SessionHotkey],
+        inApp: [SessionHotkey: String] = [:]
     ) -> String? {
-        let taken = ShortcutAction.allCases.first { $0 != action && others[$0] == chord }
-        return taken.map { "Halo already uses this shortcut for \($0.title)." }
+        if let taken = ShortcutAction.allCases.first(where: { $0 != action && others[$0] == chord }) {
+            return "Halo already uses this shortcut for \(taken.title)."
+        }
+        return inApp[chord].map { "Halo uses this shortcut for \($0)." }
     }
 
     /// Shows `key` on `item`, or clears the item's key equivalent when `key` is nil.
@@ -157,13 +172,25 @@ extension ShortcutAction {
     }
 }
 
+extension ShortcutAction {
+    /// The one source of the default chords: the names' initials and `defaultChords`.
+    fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
+        switch self {
+        case .toggleDictation: nil
+        // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
+        case .pauseDictation: .init(.space, modifiers: [.control, .shift])
+        case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
+        case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        }
+    }
+}
+
 extension KeyboardShortcuts.Name {
     fileprivate static let toggleDictation = Self("toggleDictation")
-    /// Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
     fileprivate static let pauseDictation = Self(
-        "pauseDictation", initial: .init(.space, modifiers: [.control, .shift]))
+        "pauseDictation", initial: ShortcutAction.pauseDictation.defaultShortcut)
     fileprivate static let pasteLastTranscript = Self(
-        "pasteLastTranscript", initial: .init(.v, modifiers: [.control, .command]))
+        "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
-        "copyLastTranscript", initial: .init(.c, modifiers: [.control, .command]))
+        "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
 }

@@ -140,25 +140,14 @@ public struct LibraryViewState: Equatable, Sendable {
 
     public var navigationTitle: String { section.title }
 
-    public var emptyTitle: String {
-        switch section {
-        case .home: "Nothing here yet"
-        case .meetings: "No meetings yet"
-        case .notes: "No notes yet"
-        case .dictations: "No dictations yet"
-        case .trash: "Trash is empty"
-        default: "Nothing here yet"
-        }
+    /// The library-empty copy, built from the visible kinds and the configured dictation key (D20).
+    public func emptyCopy(keyName: String = "Fn") -> EmptyStateCopy {
+        .section(section, registry: registry, keyName: keyName)
     }
 
-    public var emptySentence: String {
-        switch section {
-        case .meetings: "Meetings you record on this Mac appear here."
-        case .notes: "Notes you keep on this Mac appear here."
-        case .dictations: "Hold Fn in another app. The dictation appears here."
-        default: "Dictations you make on this Mac appear here."
-        }
-    }
+    public var emptyTitle: String { emptyCopy().title }
+
+    public var emptySentence: String { emptyCopy().sentence }
 
     /// Title and timestamp, newest first. Home is every visible list together.
     public var rows: [LibraryListRow] {

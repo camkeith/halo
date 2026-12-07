@@ -92,24 +92,14 @@ extension LibraryViewState {
     /// Items grouped by local day, newest day first and newest first within a day (D5).
     public func timeline(lens: Lens, kinds: Set<ItemKind>, calendar: Calendar, now: Date = Date()) -> [TimelineDay] {
         let items = filtered(lens: lens, kinds: kinds).sorted(by: Self.newestFirst)
-        let today = calendar.startOfDay(for: now)
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
         var days: [TimelineDay] = []
         var current: (day: Date, rows: [TimelineRow])?
         func close() {
             guard let open = current else { return }
-            let header: String
-            if open.day == today {
-                header = "Today"
-            } else if open.day == yesterday {
-                header = "Yesterday"
-            } else {
-                header = LibraryFormat.english(open.day, "EEEE", calendar: calendar)
-            }
             days.append(
                 TimelineDay(
-                    id: open.day, header: header, date: LibraryFormat.numericDate(open.day, calendar: calendar),
-                    rows: open.rows))
+                    id: open.day, header: LibraryFormat.dayHeader(open.day, calendar: calendar, now: now),
+                    date: LibraryFormat.numericDate(open.day, calendar: calendar), rows: open.rows))
         }
         for item in items {
             let day = calendar.startOfDay(for: item.createdAt)
