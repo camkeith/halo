@@ -39,9 +39,11 @@ public struct PlateView: View {
                     .accessibilityHidden(true)
                     .padding(.top, HaloTokens.Spacing.xl)
             }
+            // The Shortcuts step is a sixth numbered row (add-onboarding-shortcuts D1); these two gaps give back its
+            // 24 pt so the plate stays inside the 520 pt window with Welcome's model checklist.
             StepIndexView(state: state)
-                .padding(.top, HaloTokens.Spacing.xl3)
-            Spacer(minLength: HaloTokens.Spacing.lg)
+                .padding(.top, HaloTokens.Spacing.lg)
+            Spacer(minLength: HaloTokens.Spacing.sm)
             LedgerView(
                 rows: state.ledger, recommendationLine: state.recommendationLine,
                 downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,

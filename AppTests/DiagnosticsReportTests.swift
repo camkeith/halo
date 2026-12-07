@@ -151,6 +151,36 @@ import Testing
         #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
     }
 
+    /// The hotkey row and its consequence name the key Halo tells the user to press, and the Globe key needs
+    /// attention only while that key is Fn (add-onboarding-shortcuts D19).
+    @Test func hotkeyAndGlobeRowsFollowTheKey() {
+        var inputs = Self.inputs
+        inputs.report.hotkeyReady = false
+        inputs.report.globe = .emojiAndSymbols
+        // Fn: unchanged.
+        #expect(Self.row("hotkey", inputs)?.name == "Fn key listening")
+        #expect(Self.row("hotkey", inputs)?.consequence == "Holding Fn in other apps won't start dictation.")
+        #expect(Self.row("globe", inputs)?.status == .attention)
+        #expect(Self.row("globe", inputs)?.words == "Show Emoji & Symbols")
+        // Control and Option.
+        inputs.key = .controlOption
+        #expect(Self.row("hotkey", inputs)?.name == "Control and Option keys listening")
+        #expect(
+            Self.row("hotkey", inputs)?.consequence
+                == "Holding Control and Option in other apps won't start dictation.")
+        let globe = Self.row("globe", inputs)
+        #expect(globe?.status == .ready)
+        #expect(globe?.words == "Show Emoji & Symbols · Not used by Halo")
+        #expect(globe?.fix == nil)
+        // Right Option.
+        inputs.key = .rightOption
+        #expect(Self.row("hotkey", inputs)?.name == "Right Option key listening")
+        #expect(Self.row("hotkey", inputs)?.consequence == "Holding Right Option in other apps won't start dictation.")
+        #expect(Self.row("globe", inputs)?.status == .ready)
+        inputs.report.hotkeyReady = true
+        #expect(Self.row("hotkey", inputs)?.name == "Right Option key listening")
+    }
+
     @Test func fixIdsRoundTrip() {
         for fix in [
             DiagnosticsFix.requestMicrophone, .quitAndReopen, .open(.inputMonitoring), .install("s1-mini-q4km"),

@@ -340,7 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
         let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
         return (
-            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
+            modelName, Self.chordName(dictation.settings.instructedKey), dictation.controller.lastTranscript != nil,
+            hint
         )
     }
 
@@ -618,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func attachDictation(_ wiring: DictationWiring) {
         let controller = wiring.controller
         let settings = wiring.settings
-        statusItemController?.menu.chord = Self.chordName(settings.key)
+        statusItemController?.menu.chord = Self.chordName(settings.instructedKey)
         statusItemController?.attach(
             StatusItemController.Actions(
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
@@ -654,7 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateDictationStatus() {
         guard let dictation else { return }
-        statusItemController?.menu.chord = Self.chordName(dictation.settings.key)
+        statusItemController?.menu.chord = Self.chordName(dictation.settings.instructedKey)
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(

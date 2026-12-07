@@ -157,6 +157,10 @@ struct DictationSettingsTests {
             #expect(acting.instructedKey(globeActs: true) == key)
             #expect(acting.instructedKey(globeActs: false) == key)
         }
+        // The no-argument form reads the Globe key's own action.
+        acting.key = .fn
+        #expect(acting.instructedKey == .controlOption)
+        #expect(settings(globe: .doNothing).instructedKey == .fn)
     }
 
     @Test func unknownStoredValuesFallBackToTheDefaults() {

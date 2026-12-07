@@ -78,7 +78,7 @@ import Testing
                 == "Halo types only while you hold its key, into the field you're in. It never records your screen.")
         #expect(state.primaryTitle == "Skip")
         #expect(state.secondaryButtons == [.openPracticeNote])
-        #expect(state.stepIndexLabel == "Step 5 of 5, Any app")
+        #expect(state.stepIndexLabel == "Step 6 of 6, Any app")
         // Any app runs global dictation: it is never suspended there.
         #expect(!harness.dictation.isSuspended)
     }

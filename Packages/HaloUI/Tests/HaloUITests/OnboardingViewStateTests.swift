@@ -205,6 +205,26 @@ import Testing
         )
     }
 
+    /// Try it names the key Halo tells the user to press, and the Globe advice shows only while that key is Fn
+    /// or its fallback (add-onboarding-shortcuts D14).
+    @Test func tryItNamesTheKey() {
+        func tryIt(_ key: String, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.tryIt) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+            }
+        }
+        #expect(tryIt("Fn").headline == "Hold Fn and say hello.")
+        #expect(tryIt("Right Option").headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Command").headline == "Hold Right Command and say hello.")
+        #expect(tryIt("Control and Option").headline == "Hold Control and Option and say hello.")
+        #expect(tryIt("Fn", globe: .emojiAndSymbols).headline == "Hold Control and Option and say hello.")
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).globeLine == nil)
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).inlineButton == nil)
+        #expect(tryIt("Fn").doesLine == "Or click the button to start and click again to stop.")
+    }
+
     @Test func microphoneProof() {
         let heard = state(.microphone) {
             $0.permission = .granted

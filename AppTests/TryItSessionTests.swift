@@ -1,3 +1,5 @@
+import Carbon.HIToolbox
+import CoreGraphics
 import Foundation
 import HaloCore
 import HaloModels
@@ -41,7 +43,7 @@ import Testing
                 conditions: { [unowned self] in conditions },
                 settings: settings,
                 cleanup: TryItCleanup(settings: cleanupSettings, cleaner: cleaner, lowPower: { false }),
-                clock: clock)
+                clock: clock, voiceOver: { false })
         }
 
         deinit {
@@ -171,6 +173,59 @@ import Testing
         harness.clock.advance(by: .milliseconds(300))
         harness.session.keyUp()
         #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    // MARK: The stored key (add-onboarding-shortcuts D14)
+
+    /// A modifier change in the onboarding window, as the key monitor reads it.
+    private func flags(_ keyCode: Int, _ flags: CGEventFlags, _ harness: Harness) {
+        let read = PracticeKeyReader(
+            type: .flagsChanged, keyCode: UInt16(keyCode), flags: flags.rawValue, carbonModifiers: 0)
+        #expect(read.map(harness.session.handleKey) == false)
+    }
+
+    private static let rightOptionDown = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
+
+    @Test func rightOptionStartsAndEndsATestRecording() async {
+        let harness = Harness()
+        harness.settings.key = .rightOption
+        flags(kVK_RightOption, Self.rightOptionDown, harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_RightOption, [], harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    @Test func fnIsIgnoredWithRightOptionStored() {
+        let harness = Harness()
+        harness.settings.key = .rightOption
+        flags(kVK_Function, .maskSecondaryFn, harness)
+        #expect(harness.session.phase == .ready)
+        // The left Option key never counts either.
+        flags(kVK_Option, .maskAlternate, harness)
+        #expect(harness.session.phase == .ready)
+    }
+
+    @Test func controlAndOptionStoredStartsIt() async {
+        let harness = Harness()
+        harness.settings.key = .controlOption
+        flags(kVK_Control, .maskControl, harness)
+        #expect(harness.session.phase == .ready)
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_Option, .maskControl, harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    /// Esc while recording cancels and is consumed; a key read with no recording passes through.
+    @Test func escapeCancelsARecording() {
+        let harness = Harness()
+        flags(kVK_Function, .maskSecondaryFn, harness)
+        let escape = PracticeKeyReader(type: .keyDown, keyCode: UInt16(kVK_Escape), flags: 0, carbonModifiers: 0)
+        #expect(escape.map(harness.session.handleKey) == true)
+        #expect(harness.session.phase == .ready)
+        #expect(escape.map(harness.session.handleKey) == false)
     }
 
     @Test func toggleTwiceTranscribesOnce() async {

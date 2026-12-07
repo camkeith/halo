@@ -48,7 +48,8 @@ struct DiagnosticsInputs: Equatable {
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
     var checkedAt: Date
-    /// The configured dictation key, named in the Secure input row (add-dictation D13).
+    /// The key Halo tells the user to press (add-onboarding-shortcuts D19, D20), named in the hotkey and Secure input
+    /// rows; the Globe key needs attention only while it is Fn.
     var key: DictationKey = .fn
     /// The key listener's own state (add-dictation D13).
     var listener: ListenerState = .off
@@ -124,6 +125,11 @@ struct DiagnosticsInputs: Equatable {
             consequence: "Halo copies your words; you press ⌘V.", fix: settingsFix(.typing))
     }
 
+    /// "Fn key listening", "Right Option key listening" or "Control and Option keys listening" (D19).
+    private var hotkeyName: String {
+        key == .controlOption ? "\(key.displayName) keys listening" : "\(key.displayName) key listening"
+    }
+
     /// The permission, then the listener's own state: listening, off, or a tap macOS refused while the permission
     /// reads granted (add-dictation D13), which a relaunch retries.
     private var hotkeyRow: Row {
@@ -132,21 +138,24 @@ struct DiagnosticsInputs: Equatable {
             switch listener {
             case .listening:
                 return Row(
-                    id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Listening")
+                    id: "hotkey", name: hotkeyName, status: .ready, words: "Ready · \(source) · Listening")
             case .off:
-                return Row(id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Off")
+                return Row(id: "hotkey", name: hotkeyName, status: .ready, words: "Ready · \(source) · Off")
             case .failed:
                 return Row(
-                    id: "hotkey", name: "Fn key listening", status: .problem, words: "Ready · \(source)",
+                    id: "hotkey", name: hotkeyName, status: .problem, words: "Ready · \(source)",
                     consequence: "Halo couldn't start its key listener.",
                     fix: Self.fix(.quitAndReopen, "Quit and Reopen"))
             }
         }
         return Row(
-            id: "hotkey", name: "Fn key listening", status: .attention, words: "Off",
-            consequence: "Holding Fn in other apps won't start dictation.", fix: settingsFix(.inputMonitoring))
+            id: "hotkey", name: hotkeyName, status: .attention, words: "Off",
+            consequence: "Holding \(key.displayName) in other apps won't start dictation.",
+            fix: settingsFix(.inputMonitoring))
     }
 
+    /// Needs attention only while the key Halo tells the user to press is Fn (D19); with another key the Globe key
+    /// is not Halo's.
     private var globeRow: Row {
         let words =
             switch report.globe {
@@ -156,6 +165,9 @@ struct DiagnosticsInputs: Equatable {
             case .startDictation: "Start Dictation"
             case .systemDefault: "System default"
             }
+        guard key == .fn else {
+            return Row(id: "globe", name: "Globe key", status: .ready, words: "\(words) · Not used by Halo")
+        }
         guard report.globe != .doNothing else {
             return Row(id: "globe", name: "Globe key", status: .ready, words: words)
         }

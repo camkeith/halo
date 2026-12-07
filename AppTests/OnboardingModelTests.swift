@@ -227,6 +227,12 @@ import Testing
         var environment = InputEnvironment(
             defaultInput: OnboardingFixtures.builtIn, devices: [OnboardingFixtures.builtIn], lidClosed: false)
         @ObservationIgnored var suspended: [Bool] = []
+        /// Every `suspendShortcuts` call (add-onboarding-shortcuts D4).
+        @ObservationIgnored var shortcutsOff: [Bool] = []
+        /// Chords another app holds; Halo's own Paste Last and Copy Last read as held while they are on (D7).
+        @ObservationIgnored var otherAppHolds: Set<ShortcutAction> = []
+        @ObservationIgnored var voiceOver = false
+        @ObservationIgnored var hasFnKeyboard: Bool?
         @ObservationIgnored let keySource = FakeKeySource()
         @ObservationIgnored private var continuations: [AsyncStream<DictationSignal>.Continuation] = []
 
@@ -250,7 +256,21 @@ import Testing
                     }),
                 setSuspended: { self.suspended.append($0) },
                 startListener: { try? self.keySource.start() },
-                environment: { self.environment })
+                environment: { self.environment },
+                suspendShortcuts: { self.shortcutsOff.append($0) },
+                shortcutConflicts: {
+                    // A probe of a chord Halo still holds is refused like another app's (D7).
+                    let held =
+                        self.shortcutsOff.last == true ? [] : [ShortcutAction.pasteLastTranscript, .copyLastTranscript]
+                    var conflicts: [ShortcutAction: ShortcutConflict] = [:]
+                    for action in Set(held).union(self.otherAppHolds) { conflicts[action] = .otherApp }
+                    return conflicts
+                },
+                lookup: {
+                    .fixed(menuKeys: OnboardingFixtures.menuKeys, chords: DictationShortcuts.defaultChords)
+                },
+                voiceOver: { self.voiceOver },
+                hasFnKeyboard: { self.hasFnKeyboard })
         }
     }
 
@@ -499,7 +519,7 @@ import Testing
         harness.model.actions.notNow()
         #expect(harness.progress.skipped == [.typing])
         #expect(harness.model.state.currentStep == .hotkey)
-        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .anywhere])
+        #expect(harness.model.state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere])
     }
 
     @Test func inputMonitoringRequestsThenOpensThePane() {
@@ -899,9 +919,9 @@ import Testing
         #expect(harness.model.state.language == "nl")
     }
 
-    /// Global dictation is suspended only while Try it shows: not before, not after, not while the window is
-    /// closed, minimized or hidden.
-    @Test func suspendedOnlyOnTryIt() async {
+    /// Global dictation is suspended only while Try it or Shortcuts shows: not before, not after, not while the
+    /// window is closed, minimized or hidden.
+    @Test func suspendedOnlyOnTryItAndShortcuts() async {
         let harness = Harness(step: .microphone)
         defer { harness.cleanUp() }
         #expect(!harness.dictation.isSuspended)
@@ -915,6 +935,10 @@ import Testing
         harness.model.windowDidShow()
         #expect(harness.dictation.isSuspended)
         harness.model.actions.notNow()
+        // The Shortcuts step owns the key too (add-onboarding-shortcuts D4); Any app runs global dictation.
+        #expect(harness.model.state.currentStep == .shortcuts)
+        #expect(harness.dictation.isSuspended)
+        harness.model.actions.primary()
         #expect(harness.model.state.currentStep == .anywhere)
         #expect(!harness.dictation.isSuspended)
     }
@@ -1027,5 +1051,212 @@ import Testing
         harness.model.actions.primary()
         #expect(harness.dictation.keySource.starts == 0)
         #expect(harness.recorder.opened == [.inputMonitoring])
+    }
+
+    // MARK: Shortcuts step (add-onboarding-shortcuts D3, D4, D7, D8)
+
+    /// A Fn press or release in the onboarding window.
+    private static func fn(_ down: Bool) -> PracticeKeyReader {
+        PracticeKeyReader(
+            type: .flagsChanged, keyCode: UInt16(63), flags: down ? CGEventFlags.maskSecondaryFn.rawValue : 0,
+            carbonModifiers: 0)!
+    }
+
+    @Test func enteringSuspendsDictationAndShortcuts() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        #expect(harness.dictation.isSuspended)
+        #expect(harness.dictation.shortcutsOff == [true])
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .fn)
+        #expect(step.chordConflicts.isEmpty)
+    }
+
+    @Test func continueResumesBoth() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        #expect(harness.model.state.currentStep == .anywhere)
+        #expect(harness.dictation.shortcutsOff == [true, false])
+        #expect(!harness.dictation.isSuspended)
+        #expect(harness.progress.skipped.isEmpty)
+    }
+
+    @Test func closingOrHidingTheWindowResumesBoth() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.windowDidClose()
+        #expect(harness.dictation.shortcutsOff == [true, false])
+        #expect(!harness.dictation.isSuspended)
+        // Shown again: the step takes them again; closed for good: they come back.
+        harness.model.windowDidShow()
+        #expect(harness.dictation.shortcutsOff == [true, false, true])
+        #expect(harness.dictation.isSuspended)
+        harness.model.windowWillClose()
+        #expect(harness.dictation.shortcutsOff == [true, false, true, false])
+        #expect(!harness.dictation.isSuspended)
+    }
+
+    /// Through Any app to Complete and Open Halo, nothing stays off.
+    @Test func completeLeavesBothOn() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.primary()
+        harness.model.actions.notNow()
+        #expect(harness.model.state.currentStep == .complete)
+        harness.model.actions.primary()
+        #expect(harness.dictation.shortcutsOff.last == false)
+        #expect(harness.dictation.shortcutsOff.filter { $0 }.count == 1)
+        #expect(!harness.dictation.isSuspended)
+    }
+
+    /// The conflict check runs with Halo's own shortcuts off, so they never read as another app's; a chord another
+    /// app holds does (D7).
+    @Test func activationWhileSuspendedReportsOnlyOtherApps() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).chordConflicts.isEmpty)
+        harness.dictation.otherAppHolds = [.copyLastTranscript]
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).chordConflicts == ["copyLastTranscript": .otherApp])
+    }
+
+    @Test func activationReadsTheGlobeKeyAgain() throws {
+        let harness = Harness(step: .shortcuts, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .globe(.emojiAndSymbols))
+        harness.system.fnUsage = 0
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == nil)
+    }
+
+    @Test func activationReadsVoiceOverAgain() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.chooseKey(.controlOption)
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == nil)
+        harness.dictation.voiceOver = true
+        harness.model.applicationDidBecomeActive()
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .voiceOver)
+    }
+
+    @Test func recorderChangeKeepsShortcutsOffAndLeavingResumes() {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.change("pasteLastTranscript")
+        #expect(harness.model.state.shortcuts?.recording == "pasteLastTranscript")
+        harness.model.recorderChanged()
+        #expect(harness.dictation.shortcutsOff == [true, true])
+        #expect(harness.model.state.shortcuts?.recording == nil)
+        harness.model.actions.primary()
+        #expect(harness.dictation.shortcutsOff.last == false)
+    }
+
+    /// A recorder change on another step (Settings) does not turn the shortcuts off.
+    @Test func recorderChangeOffTheStepLeavesShortcutsOn() {
+        let harness = Harness(step: .anywhere)
+        defer { harness.cleanUp() }
+        harness.model.recorderChanged()
+        #expect(harness.dictation.shortcutsOff.isEmpty)
+    }
+
+    @Test func eventsCountOnlyWhileTheWindowIsKey() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        #expect(OnboardingModel.PracticeGate.of(nil) == .elsewhere)
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .elsewhere))
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.keysDown.isEmpty)
+        #expect(step.cards.allSatisfy { !$0.down })
+    }
+
+    /// While a recorder edits, events pass through untouched; the next event that counts ends the recording and
+    /// practices (D3, D8).
+    @Test func editingPassesEventsThrough() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.change("pauseDictation")
+        let escape = PracticeKeyReader(type: .keyDown, keyCode: 53, flags: 0, carbonModifiers: 0)!
+        #expect(!harness.model.practiceKey(escape, gate: .editing))
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .editing))
+        var step = try #require(harness.model.state.shortcuts)
+        #expect(step.recording == "pauseDictation")
+        #expect(step.keysDown.isEmpty)
+        #expect(step.emphasized.isEmpty)
+        #expect(!harness.model.practiceKey(Self.fn(true), gate: .practice))
+        step = try #require(harness.model.state.shortcuts)
+        #expect(step.recording == nil)
+        #expect(step.keysDown == [.fn])
+        #expect(step.cards.first { $0.key == .fn }?.down == true)
+    }
+
+    @Test func useControlAndOptionStoresIt() throws {
+        let harness = Harness(step: .shortcuts, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(try #require(harness.model.state.shortcuts).offersGlobeFix)
+        harness.model.actions.shortcuts.useControlOption()
+        #expect(harness.settings.key == .controlOption)
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .controlOption)
+        #expect(step.keyConflict == nil)
+    }
+
+    @Test func choosingAKeyUpdatesTheSheet() throws {
+        let harness = Harness(step: .shortcuts)
+        defer { harness.cleanUp() }
+        harness.model.actions.shortcuts.chooseKey(.rightOption)
+        #expect(harness.settings.key == .rightOption)
+        let step = try #require(harness.model.state.shortcuts)
+        #expect(step.selectedKey == .rightOption)
+        #expect(step.instructedKey == .rightOption)
+        #expect(step.rows.first?.caps.map(\.label) == ["right option"])
+        #expect(step.cards.first { $0.key == .rightOption }?.selected == true)
+        #expect(step.sheet.menuSubtitle == "Hold Right Option · double-tap to lock")
+    }
+
+    @Test func keyboardShortcutsButtonCallsTheApp() {
+        let harness = Harness(step: .complete)
+        defer { harness.cleanUp() }
+        var shown = 0
+        harness.model.onShowKeyboardShortcuts = { shown += 1 }
+        harness.model.actions.shortcuts.showKeyboardShortcuts()
+        #expect(shown == 1)
+    }
+
+    // MARK: Starting key (add-onboarding-shortcuts D20)
+
+    @Test func globeActingStartsOnControlAndOption() {
+        let harness = Harness(step: .tryIt, configure: { $0.fnUsage = 2 })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.hasStoredKey)
+        #expect(harness.settings.key == .controlOption)
+        #expect(harness.model.state.headline == "Hold Control and Option and say hello.")
+    }
+
+    @Test func noFnKeyboardStartsOnControlAndOption() {
+        let harness = Harness(step: .tryIt, configureDictation: { dictation, _ in dictation.hasFnKeyboard = false })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .controlOption)
+    }
+
+    @Test func builtInKeyboardStartsOnFn() {
+        let harness = Harness(step: .tryIt, configureDictation: { dictation, _ in dictation.hasFnKeyboard = true })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.hasStoredKey)
+        #expect(harness.settings.key == .fn)
+        #expect(harness.model.state.headline == "Hold Fn and say hello.")
+    }
+
+    @Test func aStoredKeyIsNeverReplaced() {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.fnUsage = 2 },
+            configureDictation: { dictation, settings in
+                dictation.hasFnKeyboard = false
+                settings.key = .rightCommand
+            })
+        defer { harness.cleanUp() }
+        #expect(harness.settings.key == .rightCommand)
+        #expect(harness.model.state.headline == "Hold Right Command and say hello.")
     }
 }

@@ -7,15 +7,18 @@ import HaloUI
 enum OnboardingFlow {
     /// Welcome, the numbered steps, then Complete. Before 27.3 Input Monitoring joins before Try it only when typing
     /// is skipped or not fully granted, because full typing trust also lets a listen-only tap see keys (K2). On
-    /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override. Any app
-    /// (add-dictation D12) follows Try it on every regime.
+    /// 27.3 and later the light ask (Input Monitoring) comes before System & App Protection Override. Shortcuts
+    /// (add-onboarding-shortcuts D1) follows Try it, and Any app (add-dictation D12) follows Shortcuts, on every
+    /// regime.
     static func steps(regime: PermissionRegime, scope: ControlScope, skipped: Set<OnboardingStep>) -> [OnboardingStep] {
         switch regime {
         case .accessibility, .deviceControl:
             let hotkey = skipped.contains(.typing) || scope != .full
-            return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [.tryIt, .anywhere, .complete]
+            return [.welcome, .microphone, .typing] + (hotkey ? [.hotkey] : []) + [
+                .tryIt, .shortcuts, .anywhere, .complete,
+            ]
         case .protectionOverride:
-            return [.welcome, .microphone, .hotkey, .typing, .tryIt, .anywhere, .complete]
+            return [.welcome, .microphone, .hotkey, .typing, .tryIt, .shortcuts, .anywhere, .complete]
         }
     }
 }

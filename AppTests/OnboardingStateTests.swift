@@ -27,17 +27,17 @@ import Testing
         let typing = try #require(state.completion.first { $0.name == "Typing" })
         #expect(typing.value == "Clipboard only")
         #expect(state.isDone(.typing) == false)
-        #expect(state.stepIndexLabel == "3 of 5 steps done, Accessibility, Input Monitoring skipped")
+        #expect(state.stepIndexLabel == "4 of 6 steps done, Accessibility, Input Monitoring skipped")
     }
 
     /// The spec's "Skipped steps on Complete" through the real flow: on macOS 26.1 a skipped Accessibility adds
-    /// the Input Monitoring step, so Complete counts five steps with Any app.
+    /// the Input Monitoring step, so Complete counts six steps with Shortcuts and Any app.
     @Test func skippedAccessibilityOnComplete() {
         var inputs = F.completeClipboardOnly
         inputs.skipped = [.typing]
         let state = OnboardingModel.makeState(inputs)
-        #expect(state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .anywhere])
-        #expect(state.stepIndexLabel == "4 of 5 steps done, Accessibility skipped")
+        #expect(state.numberedSteps == [.microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere])
+        #expect(state.stepIndexLabel == "5 of 6 steps done, Accessibility skipped")
     }
 
     @Test func chosenAppsOnlyOffersAllApps() {
@@ -117,6 +117,63 @@ import Testing
                 == "AirPods and other Bluetooth mics switch to call quality while Halo listens. "
                 + "A wired or built-in mic sounds better.")
         #expect(OnboardingModel.makeState(F.microphoneGranted).bluetoothLine == nil)
+    }
+
+    /// Complete's "Your shortcuts" block replaces the listener's "Fn key" row (add-onboarding-shortcuts D9): the
+    /// hold (or tap) cell carries the listener's Ready or Off, and the lock cell follows the key.
+    @Test func completeShortcutsBlockFollowsTheKey() throws {
+        func summary(_ key: DictationKey, behavior: DictationKeyBehavior = .hold, inputs: OnboardingInputs = F.complete)
+            throws -> ShortcutsSummary
+        {
+            var inputs = inputs
+            inputs.sheet = F.sheet(key: key, behavior: behavior)
+            let state = OnboardingModel.makeState(inputs)
+            #expect(!state.completion.contains { $0.name == "Fn key" })
+            let row = try #require(state.completion.first { $0.name == ShortcutsSummary.title })
+            #expect(row.kind == .shortcuts(inputs.report.hotkeyReady ? .ready : .info))
+            return try #require(state.shortcutsSummary)
+        }
+        func labels(_ summary: ShortcutsSummary) -> [[String]] { summary.cells.map { $0.caps.map(\.label) } }
+
+        let fn = try summary(.fn)
+        #expect(labels(fn) == [["fn"], ["fn", "×2"]])
+        #expect(fn.cells.map(\.label) == ["Hold to talk", "Lock hands-free"])
+        #expect(fn.cells.first?.status == .ready)
+        #expect(fn.cells.first?.statusText == "Ready")
+        #expect(labels(try summary(.rightOption)) == [["right option"], ["right option", "×2"]])
+        #expect(labels(try summary(.rightCommand)) == [["right command"], ["right command", "×2"]])
+        #expect(labels(try summary(.controlOption)) == [["control", "option"], ["control", "option", "×2"]])
+        let tap = try summary(.rightCommand, behavior: .tap)
+        #expect(tap.cells.map(\.label) == ["Tap to start and stop"])
+        // The key listener off, with Input Monitoring skipped: the hold cell reads Off as information.
+        let off = try summary(.fn, inputs: F.completeClipboardOnly)
+        #expect(off.cells.first?.status == .info)
+        #expect(off.cells.first?.statusText == "Off")
+        #expect(off.cells.last?.status == nil)
+    }
+
+    /// The Shortcuts step's state comes from the sheet and the step's live values (add-onboarding-shortcuts D3, D7).
+    @Test func shortcutsStepState() throws {
+        var inputs = F.inputs(.shortcuts, F.report(microphone: .granted, trusted: true, fnUsage: 2), ledger: F.ready)
+        inputs.dictationKey = .controlOption
+        inputs.sheet = F.sheet(key: .controlOption)
+        inputs.shortcuts = ShortcutsInputs(
+            selectedKey: .fn, keysDown: [.fn], practiced: ["hold"],
+            conflicts: [.copyLastTranscript: .otherApp, .pasteLastTranscript: .system], recording: .pauseDictation)
+        let state = OnboardingModel.makeState(inputs)
+        let step = try #require(state.shortcuts)
+        #expect(step.selectedKey == .fn)
+        #expect(step.instructedKey == .controlOption)
+        #expect(step.keysDown == [.fn])
+        #expect(step.chordConflicts == ["copyLastTranscript": .otherApp, "pasteLastTranscript": .system])
+        #expect(step.recording == "pauseDictation")
+        #expect(step.keyConflict == .globe(.emojiAndSymbols))
+        #expect(!step.globeGuideLines.isEmpty)
+        #expect(step.rows.first { $0.id == "hold" }?.practiced == true)
+        #expect(state.headline == "Your shortcuts.")
+        #expect(state.primaryTitle == "Continue")
+        // Off the step there is no step state.
+        #expect(OnboardingModel.makeState(F.complete).shortcuts == nil)
     }
 
     @Test func globeKeyAbsent() {

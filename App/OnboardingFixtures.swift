@@ -115,9 +115,28 @@
             _ step: OnboardingStep, _ report: HealthReport, ledger: [LedgerRow] = downloading,
             configure: (inout OnboardingInputs) -> Void = { _ in }
         ) -> OnboardingInputs {
-            var inputs = OnboardingInputs(step: step, report: report, level: level, ledger: ledger)
+            var inputs = OnboardingInputs(step: step, report: report, level: level, ledger: ledger, sheet: sheet())
             configure(&inputs)
             return inputs
+        }
+
+        // MARK: Shortcuts (add-onboarding-shortcuts D10, D15)
+
+        /// The default chords as KeyboardShortcuts records them.
+        static let menuKeys: [ShortcutAction: MenuKeyEquivalent] = [
+            .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
+            .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
+            .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+        ]
+
+        /// The sheet for `key` with the default chords and Fn + Space on.
+        static func sheet(key: DictationKey = .fn, behavior: DictationKeyBehavior = .hold) -> ShortcutSheet {
+            let chord = { (action: ShortcutAction) in menuKeys[action].map(ShortcutSheetInputs.chord) }
+            return ShortcutSheet.make(
+                key: DictationSettingsViewState.Key(rawValue: key.rawValue) ?? .fn,
+                behavior: DictationSettingsViewState.KeyBehavior(rawValue: behavior.rawValue) ?? .hold,
+                keySpace: true, toggle: nil, pause: chord(.pauseDictation), paste: chord(.pasteLastTranscript),
+                copy: chord(.copyLastTranscript), windowRows: LibraryShortcuts.table(registry: .shipping))
         }
 
         static var welcome: OnboardingInputs { inputs(.welcome, report(), ledger: notDownloaded) }

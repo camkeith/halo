@@ -388,7 +388,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var anywherePhase: AnywherePhase
     /// A dictation typed or copied on the Any app step, so its primary is Continue.
     public var anywhereDone: Bool
-    /// The dictation key's name ("Fn", "Right Option", "Right Command").
+    /// The name of the key Halo tells the user to press (add-onboarding-shortcuts D20): "Fn", "Right Option",
+    /// "Right Command" or "Control and Option".
     public var dictationKey: String
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
@@ -577,7 +578,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
-            return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+            return "Hold \(keyName) and say hello."
         case .shortcuts:
             return "Your shortcuts."
         case .anywhere:
@@ -680,9 +681,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
             case .ready:
-                return globeKey == .doNothing
-                    ? "No Fn key? Hold Control and Option. Or click the button to start and click again to stop."
-                    : "Or click the button to start and click again to stop."
+                // The key is chosen on the next step (add-onboarding-shortcuts D1); Try it uses the stored one.
+                return "Or click the button to start and click again to stop."
             default: return nil
             }
         case .shortcuts:
@@ -727,6 +727,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard globeKey != .doNothing else { return nil }
         switch currentStep {
         case .tryIt:
+            guard dictationKey == "Fn" else { return nil }
             switch tryPhase {
             case .ready, .waitingForModel, .message: return globeKey.advice
             default: return nil

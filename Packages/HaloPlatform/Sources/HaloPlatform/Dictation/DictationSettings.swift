@@ -54,6 +54,9 @@ import Observation
         key == .fn && controlOption && globeActs ? .controlOption : key
     }
 
+    /// The instructed key with the Globe key's current action (the library, the island, Diagnostics).
+    public var instructedKey: DictationKey { instructedKey(globeActs: globe() != .doNothing) }
+
     /// Hold to talk (default) or tap to toggle.
     public var keyBehavior: DictationKeyBehavior {
         didSet { defaults.set(keyBehavior.rawValue, forKey: Key.keyBehavior) }
