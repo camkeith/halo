@@ -70,7 +70,7 @@ import Testing
             SlashCommand.allCases.map(\.title) == [
                 "Heading 1", "Heading 2", "Heading 3", "Bulleted List", "Numbered List", "Checklist", "Quote",
                 "Callout",
-                "Code Block", "Table", "Divider", "Link to Note", "Insert Template\u{2026}", "Today\u{2019}s Date",
+                "Code Block", "Table", "Divider", "Link to Note", "Insert Template\u{2026}", "Today's Date",
                 "Current Time",
             ])
     }

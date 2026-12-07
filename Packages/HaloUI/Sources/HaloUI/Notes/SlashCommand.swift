@@ -26,7 +26,7 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .divider: "Divider"
         case .linkToNote: "Link to Note"
         case .insertTemplate: "Insert Template\u{2026}"
-        case .todaysDate: "Today\u{2019}s Date"
+        case .todaysDate: "Today's Date"
         case .currentTime: "Current Time"
         }
     }

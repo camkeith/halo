@@ -85,7 +85,7 @@ import Testing
     @Test func createRow() {
         let model = CompletionModel(source: Self.source())
         model.update(text: "[[Hiring loop", caret: 13)
-        #expect(model.rows.last?.title == "Create \u{2018}Hiring loop\u{2019}")
+        #expect(model.rows.last?.title == "Create 'Hiring loop'")
         #expect(model.rows.last?.kind == .create(title: "Hiring loop"))
         model.update(text: "[[q1 plan", caret: 9)
         #expect(!model.rows.contains { if case .create = $0.kind { true } else { false } })

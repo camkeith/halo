@@ -316,7 +316,7 @@ public struct CompletionEdit: Sendable, Equatable {
             kinds = noteRows(query)
             let typed = query.trimmingCharacters(in: .whitespaces)
             if !typed.isEmpty, !source.notes().contains(where: { TitleKey.make($0.title) == TitleKey.make(typed) }) {
-                kinds.append((.create(title: typed), "Create \u{2018}\(typed)\u{2019}", nil))
+                kinds.append((.create(title: typed), "Create '\(typed)'", nil))
             }
         case .heading(let target, let query):
             kinds = Self.filter(source.headings(target), query: query) { $0 }.map {
