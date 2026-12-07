@@ -263,7 +263,8 @@ import Testing
         model.start()
         #expect(model.state.detail?.transcribe == "Transcribe")
         var shown = false
-        for _ in 0..<200 where !shown {
+        let deadline = ContinuousClock.now + timingBudget(.seconds(2))
+        while !shown, ContinuousClock.now < deadline {
             await history.post(.transcribing(id: id))
             try await Task.sleep(for: .milliseconds(10))
             shown = model.state.detail?.progress != nil

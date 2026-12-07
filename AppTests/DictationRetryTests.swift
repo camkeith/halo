@@ -163,7 +163,7 @@ import Testing
 
         let expected = "history retry engine=parakeetV2 ok=0 reason=engineFailed"
         let logStore = try OSLogStore(scope: .currentProcessIdentifier)
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + timingBudget(.seconds(5))
         var found = false
         while !found, ContinuousClock.now < deadline {
             let entries = try logStore.getEntries(
