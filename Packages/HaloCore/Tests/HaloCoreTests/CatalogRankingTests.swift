@@ -118,6 +118,48 @@ private enum Fixture {
         #expect(pick?.ties == [HardwareModelTiers.qwen4B])
     }
 
+    @Test func theTierDefaultLeadsATie() {
+        // The 9B scores one notes item more, but the intervals overlap, so the 48 GiB tier default (D10) leads.
+        let nineB = Fixture.entry(
+            ModelRegistry.qwen35_9B, base: "Qwen3.5-9B", modelType: "qwen3_5", geometry: Fixture.geometry9B,
+            ask: Score(passed: 19, total: 19), notes: Score(passed: 6, total: 6, f1: 0.923))
+        let moe = Fixture.entry(
+            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            geometry: Fixture.geometry35B, ask: Score(passed: 19, total: 19),
+            notes: Score(passed: 5, total: 6, f1: 0.909))
+        let pick = Fixture.pick(
+            Fixture.catalog([Fixture.qwen4B, nineB, moe]), memory: 48 * Fixture.gibibyte,
+            workingSet: 40_201_000_000)
+        #expect(pick?.best == HardwareModelTiers.qwen35B)
+        #expect(pick?.alternatives == [HardwareModelTiers.qwen9B, HardwareModelTiers.qwen4B])
+        #expect(pick?.ties == [HardwareModelTiers.qwen9B])
+    }
+
+    @Test func theTierDefaultDoesNotLeadAClearWinner() {
+        let nineB = Fixture.entry(
+            ModelRegistry.qwen35_9B, base: "Qwen3.5-9B", modelType: "qwen3_5", geometry: Fixture.geometry9B,
+            ask: Score(passed: 19, total: 19), notes: Score(passed: 6, total: 6, f1: 0.923))
+        let moe = Fixture.entry(
+            ModelRegistry.qwen36_35BA3B, base: "Qwen3.6-35B-A3B", modelType: "qwen3_5_moe",
+            geometry: Fixture.geometry35B, ask: Score(passed: 12, total: 19),
+            notes: Score(passed: 5, total: 6, f1: 0.909))
+        let pick = Fixture.pick(
+            Fixture.catalog([nineB, moe]), memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000)
+        #expect(pick?.best == HardwareModelTiers.qwen9B)
+        #expect(pick?.ties == [])
+    }
+
+    /// The committed `App/Resources/ModelCatalog.json` (task 10.6) names the D10 default on the dev Mac's tier.
+    @Test func theBundledCatalogNamesTheTierDefaultOn48GiB() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(
+            path: "../../../../App/Resources/ModelCatalog.json")
+        let catalog = try ModelCatalog.decode(Data(contentsOf: url))
+        #expect(catalog.entries.allSatisfy { !$0.results.isEmpty })
+        let pick = Fixture.pick(catalog, memory: 48 * Fixture.gibibyte, workingSet: 40_201_000_000)
+        #expect(pick?.best == HardwareModelTiers.qwen35B)
+        #expect(pick?.slowerThanTarget == false)
+    }
+
     @Test func baseChipFallsBackToTheFastestCleanPass() {
         // On an M1 nothing meets the 6 s Ask turn; the 9B ranks first, but the 4B is faster.
         let pick = Fixture.pick(memory: 32 * Fixture.gibibyte, workingSet: 22_906_492_245, chip: .m1)

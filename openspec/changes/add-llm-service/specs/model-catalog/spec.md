@@ -42,8 +42,15 @@ Halo SHALL rank catalog entries for the Main model job with one pure rule. Eligi
 - **WHEN** two eligible entries score 18 of 19 and 17 of 19 on the Ask reference set with equal notes scores
 - **THEN** the second is marked "Can't tell apart on Halo's tests"
 
+### Requirement: The tier default leads a tie
+When this Mac's tier default (synthesis D10) is not distinguishable from the top entry and has the same clean or limited standing, the ranking SHALL order the tier default first. A tier default with intervals apart from the top entry's SHALL keep its place.
+
+#### Scenario: The tier default leads a tie
+- **WHEN** on a 48 GB Mac the 9B scores 6 of 6 and the 35B-A3B 5 of 6 on the notes reference set, both 19 of 19 on the Ask reference set, both clean passes
+- **THEN** the 35B-A3B orders first and the 9B is marked "Can't tell apart on Halo's tests"
+
 ### Requirement: Best for this Mac
-Best SHALL be the first eligible entry meeting this chip's speed target (notes ready within 10 s of stop on Max-class chips and 60 s elsewhere, Ask turn under 6 s), otherwise the fastest clean pass labelled slower than Halo's target. The rule SHALL name the synthesis D10 tier default on 16, 32, 48 and 64 GB Macs for the tier defaults' fixture catalog.
+Best SHALL be the first eligible entry meeting this chip's speed target (notes ready within 10 s of stop on Max-class chips and 60 s elsewhere, Ask turn under 6 s), otherwise the fastest clean pass labelled slower than Halo's target. The rule SHALL name the synthesis D10 tier default on 16, 32, 48 and 64 GB Macs for the tier defaults' fixture catalog, and on 48 GB for the committed catalog.
 
 #### Scenario: D10 reproduced
 - **WHEN** the ranking runs on a fixture catalog of the three tier defaults for a 48 GB M4 Max

@@ -13,8 +13,9 @@ public struct ModelCatalog: Codable, Hashable, Sendable {
         "Main model: eligible entries run on the linked engine, fit the LLM budget at the notes context (40k "
         + "tokens) and pass Ask and notes on Halo's Swift gate plus a passed or pending local quick check. Clean "
         + "passes first, then the notes reference F1, the Ask reference score and smaller memory; overlapping 90% "
-        + "Wilson intervals are not distinguishable. Best is the first entry meeting this chip's speed target, "
-        + "else the fastest clean pass, labelled slower than Halo's target."
+        + "Wilson intervals are not distinguishable, and this Mac's tier default leads the entries it ties with. "
+        + "Best is the first entry meeting this chip's speed target, else the fastest clean pass, labelled slower "
+        + "than Halo's target."
 
     public var schema: Int
     public var sequence: Int
@@ -241,8 +242,15 @@ public enum CatalogRanking {
                 notesF1: notes.referenceSet?.f1 ?? 0, askReference: ask.referenceSet?.fraction ?? 0, memory: memory,
                 rates: rates, ask: ask, notes: notes)
         }
-        let ordered = eligible.sorted(by: rankedBefore)
-        guard !ordered.isEmpty else { return nil }
+        var ordered = eligible.sorted(by: rankedBefore)
+        guard let leader = ordered.first else { return nil }
+        // Within a tie Halo's tests cannot order the entries, so this Mac's tier default (D10) leads.
+        let tierDefault = HardwareModelTiers.recommend(memoryBytes: memoryBytes).assistantModelID
+        if let index = ordered.firstIndex(where: { $0.entry.spec.id == tierDefault }), index > 0,
+            ordered[index].clean == leader.clean, tied(ordered[index], leader)
+        {
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
 
         let best: Ranked
         let slower: Bool
@@ -268,7 +276,8 @@ public enum CatalogRanking {
         entry.results.first { $0.job == job && $0.harness == .swiftGate && $0.engine == .current && $0.passed }
     }
 
-    /// Clean passes first, then notes reference F1, Ask reference score and smaller memory.
+    /// Clean passes first, then notes reference F1, Ask reference score and smaller memory. `mainModel` then moves
+    /// the tier default ahead when it ties with the first entry.
     private static func rankedBefore(_ a: Ranked, _ b: Ranked) -> Bool {
         if a.clean != b.clean { return a.clean }
         if a.notesF1 != b.notesF1 { return a.notesF1 > b.notesF1 }
