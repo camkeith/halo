@@ -26,6 +26,20 @@ public struct DictationDetailView: NSViewRepresentable {
     }
 }
 
+/// The detail column with no dictation selected: an empty scroll view that fills the column and paints `ground` under
+/// the toolbar. The column keeps its one scroll view, so its toolbar section draws the soft edge, not a hard band
+/// (fix-main-window-chrome D3, add-dictation-history "Snapshot review").
+public struct DictationNoSelectionView: View {
+    public init() {}
+
+    public var body: some View {
+        ScrollView {}
+            .scrollBounceBehavior(.basedOnSize)
+            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The detail's scroll view. Public so the App's tests can count scroll views in a hosted column.
 public final class DictationDetailScrollView: NSScrollView {
     /// The reading text. Never touch its `layoutManager`: that switches the view to TextKit 1.

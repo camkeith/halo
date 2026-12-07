@@ -175,6 +175,10 @@ The Dictations list and detail SHALL be the content and detail columns of the ma
 - **WHEN** `make snapshots` renders the Dictations list and detail in light and dark
 - **THEN** the ground runs under the sidebar and the toolbar with no seam or band in every PNG
 
+#### Scenario: Each column has its own toolbar section
+- **WHEN** the main window shows the Dictations section
+- **THEN** its toolbar holds a tracking separator on the divider between the list and the detail as well as the sidebar's, so the toolbar over each column is a section with one scroll view beneath it and the system draws no hard edge across both
+
 #### Scenario: One scroll view in the detail
 - **WHEN** the detail is laid out with a long text
 - **THEN** its column contains exactly one scroll view, and the reading text is inside it

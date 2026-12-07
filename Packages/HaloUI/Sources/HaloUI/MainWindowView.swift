@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The Dictations section's columns, hosted by the main window (add-dictation-history D10, R6): the list as the
@@ -51,6 +52,7 @@ public struct MainWindowView: View {
                     sidebar
                 } content: {
                     dictations.content()
+                        .background(ContentToolbarSection())
                         .navigationSplitViewColumnWidth(
                             min: HaloTokens.Layout.contentListMin,
                             ideal: HaloTokens.Layout.contentListIdeal,
@@ -95,6 +97,100 @@ public struct MainWindowView: View {
         } else {
             LibraryListView(rows: state.rows)
         }
+    }
+}
+
+/// Gives the content column its own toolbar section (add-dictation-history "Snapshot review"). SwiftUI's three-column
+/// `NavigationSplitView` adds a tracking separator only for the sidebar divider, so one toolbar section spans the list
+/// and the detail. AppKit cannot give one soft scroll edge to two scroll views, so it draws a hard pocket (a band
+/// with a hairline) across that section. A `NSTrackingSeparatorToolbarItem` on the divider after this column splits
+/// the section, and each column's scroll view gets the system's soft edge. Nothing is painted or hidden.
+private struct ContentToolbarSection: NSViewRepresentable {
+    func makeNSView(context: Context) -> ContentToolbarSectionView { ContentToolbarSectionView() }
+    func updateNSView(_ view: ContentToolbarSectionView, context: Context) {}
+}
+
+private final class ContentToolbarSectionView: NSView {
+    static let separator = NSToolbarItem.Identifier("io.github.camkeith.halo.contentColumnSeparator")
+    private var removalObserver: (any NSObjectProtocol)?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil, let toolbar = window?.toolbar else { return }
+        stopObserving()
+        if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.separator }) {
+            toolbar.removeItem(at: index)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let toolbar = window?.toolbar else { return }
+        // SwiftUI rebuilds its items when the section's toolbar changes, which can drop the separator.
+        stopObserving()
+        removalObserver = NotificationCenter.default.addObserver(
+            forName: NSToolbar.didRemoveItemNotification, object: toolbar, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleInstall() }
+        }
+        scheduleInstall()
+    }
+
+    isolated deinit {
+        stopObserving()
+    }
+
+    private func stopObserving() {
+        if let removalObserver { NotificationCenter.default.removeObserver(removalObserver) }
+        removalObserver = nil
+    }
+
+    /// After SwiftUI has finished the pass that placed this view, so its own items and split view are in place.
+    private func scheduleInstall() {
+        DispatchQueue.main.async { [weak self] in self?.install() }
+    }
+
+    private func install() {
+        guard let toolbar = window?.toolbar,
+            !toolbar.items.contains(where: { $0.itemIdentifier == Self.separator })
+        else { return }
+        // The column is the split view's arranged subview that holds this view.
+        var column: NSView = self
+        while let parent = column.superview, !(parent is NSSplitView) { column = parent }
+        guard let split = column.superview as? NSSplitView,
+            let divider = split.arrangedSubviews.firstIndex(of: column),
+            divider < split.arrangedSubviews.count - 1,
+            let sidebarSeparator = toolbar.items.firstIndex(where: { $0 is NSTrackingSeparatorToolbarItem })
+        else { return }
+        // NSToolbar asks its delegate for the item, so a one-item delegate stands in for SwiftUI's during the insert.
+        let vendor = SeparatorVendor(split: split, divider: divider)
+        let delegate = toolbar.delegate
+        toolbar.delegate = vendor
+        toolbar.insertItem(withItemIdentifier: Self.separator, at: sidebarSeparator + 1)
+        toolbar.delegate = delegate
+    }
+}
+
+private final class SeparatorVendor: NSObject, NSToolbarDelegate {
+    let split: NSSplitView
+    let divider: Int
+
+    init(split: NSSplitView, divider: Int) {
+        self.split = split
+        self.divider = divider
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split, dividerIndex: divider)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [ContentToolbarSectionView.separator]
     }
 }
 

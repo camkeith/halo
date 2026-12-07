@@ -194,7 +194,7 @@
                 DictationDetailView(state: detail, actions: DictationsActions())
                     .ignoresSafeArea()
             } else {
-                HaloTokens.Color.ground.color.ignoresSafeArea()
+                DictationNoSelectionView()
             }
         }
     }

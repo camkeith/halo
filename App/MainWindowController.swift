@@ -47,9 +47,12 @@ final class MainWindowController {
 
     /// The main window on `section`, with fixed Dictations columns when given, for snapshot entries.
     static func makeWindow(section: LibrarySection, dictations: DictationsColumns? = nil) -> NSWindow {
-        makeHosting(
-            MainWindowHost(
-                live: LibraryLive(), navigation: MainWindowNavigation(section: section), dictations: dictations))
+        makeWindow(navigation: MainWindowNavigation(section: section), dictations: dictations)
+    }
+
+    /// The main window on `navigation`, so a test can switch sections in an open window.
+    static func makeWindow(navigation: MainWindowNavigation, dictations: DictationsColumns?) -> NSWindow {
+        makeHosting(MainWindowHost(live: LibraryLive(), navigation: navigation, dictations: dictations))
     }
 
     /// The live Dictations columns: the list and the selected detail, both drawn from the model's state.
@@ -129,7 +132,7 @@ private struct DictationsDetailColumn: View {
             DictationDetailView(state: detail, actions: model.actions)
                 .ignoresSafeArea()
         } else {
-            HaloTokens.Color.ground.color.ignoresSafeArea()
+            DictationNoSelectionView()
         }
     }
 }
