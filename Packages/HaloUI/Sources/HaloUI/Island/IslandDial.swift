@@ -191,8 +191,11 @@ public enum NoticeKind: String, Sendable, Equatable, CaseIterable {
     case microphone
     case accessibility
     case heardNothing
+    /// fix-secure-field-history D5: wider than the notice floor, so its body is `BodyWidth.noticeBody(kind:)`.
+    case secureField
 
-    /// Measured need from design.md 9.5.
+    /// Measured need from design.md 9.5. `secureField` is `IslandNoticeContent`'s fitting width on the dev Mac
+    /// (fix-secure-field-history D5), above the 320 pt floor.
     public var need: CGFloat {
         switch self {
         case .couldNotType: 266.8
@@ -201,6 +204,7 @@ public enum NoticeKind: String, Sendable, Equatable, CaseIterable {
         case .microphone: 311.1
         case .accessibility: 271.5
         case .heardNothing: 258.9
+        case .secureField: 368.0
         }
     }
 
@@ -212,6 +216,7 @@ public enum NoticeKind: String, Sendable, Equatable, CaseIterable {
         case .microphone: "Microphone unavailable"
         case .accessibility: "Halo can't type into apps yet"
         case .heardNothing: "Halo heard nothing."
+        case .secureField: FloatingBarNotice.secureField.message
         }
     }
 

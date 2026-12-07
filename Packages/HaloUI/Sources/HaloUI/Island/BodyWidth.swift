@@ -31,6 +31,12 @@ public enum BodyWidth {
     /// Extra width added when the body must flare past the neck (`W + 24`).
     public static let flarePadding: CGFloat = 24
 
+    /// The live notice body: the floor, or the notice's need when it is wider (fix-secure-field-history D5). Used for
+    /// both the panel frame and the hull, so a long notice is never clipped.
+    public static func noticeBody(kind: NoticeKind) -> CGFloat {
+        max(noticeFloor, kind.need)
+    }
+
     /// Neck width W = N + 2×overdraw + wL + wR.
     public static func neckWidth(n: CGFloat, wL: CGFloat, wR: CGFloat) -> CGFloat {
         n + 2 * HaloTokens.Island.overdraw + max(0, wL) + max(0, wR)

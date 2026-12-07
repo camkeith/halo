@@ -106,7 +106,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             case .failed(.notInserted(.pausedTooLong, _)):
                 "Paused too long, so not inserted. Use Paste Last Transcript."
             case .failed(.notInserted(.interrupted, _)): "Interrupted by sleep. Use Paste Last Transcript."
-            case .failed(.notInserted(.secureField, _)): "Not typed into a password field."
+            case .failed(.notInserted(.secureField, _)): FloatingBarNotice.secureField.message
             case .failed(.microphoneUnavailable): "Microphone unavailable."
             case .failed(.noSpeechEngine): "The speech model isn't ready yet."
             case .failed(.transcriptionFailed): "Couldn't transcribe that."

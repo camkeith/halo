@@ -76,7 +76,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .interrupted:
             "Interrupted by sleep. Use Paste Last Transcript."
         case .secureField:
-            "Not typed into a password field."
+            "Not typed into a password field, and not kept."
         case .microphoneUnavailable:
             "Microphone unavailable."
         case .noSpeechEngine:

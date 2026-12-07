@@ -123,7 +123,10 @@ import Testing
                 "Paused too long, so not inserted. Use Paste Last Transcript."
             ),
             (.failed(.notInserted(.interrupted, appName: nil)), "Interrupted by sleep. Use Paste Last Transcript."),
-            (.failed(.notInserted(.secureField, appName: nil)), "Not typed into a password field."),
+            (
+                .failed(.notInserted(.secureField, appName: nil)),
+                "Not typed into a password field, and not kept."
+            ),
             (.failed(.microphoneUnavailable), "Microphone unavailable."),
             (.failed(.noSpeechEngine), "The speech model isn't ready yet."),
             (.failed(.transcriptionFailed), "Couldn't transcribe that."),

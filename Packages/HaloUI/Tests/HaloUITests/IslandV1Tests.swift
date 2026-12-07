@@ -1,8 +1,10 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import HaloUI
+import SwiftUI
 import Testing
+
+@testable import HaloUI
 
 enum IslandFixtures {
     static var pro: NotchGeometry {
@@ -367,8 +369,11 @@ enum IslandFixtures {
 @Suite struct NoticeTests {
     private let n: CGFloat = 185
 
-    @Test func sixNoticesMatchTheWidthTable() {
-        let kinds = NoticeKind.allCases
+    @Test func sevenNoticesMatchTheWidthTable() {
+        let kinds: [NoticeKind] = [
+            .couldNotType, .noField, .transcriptionFailed, .microphone, .accessibility, .heardNothing,
+        ]
+        #expect(Set(kinds + [.secureField]) == Set(NoticeKind.allCases))
         for kind in kinds {
             #expect(!kind.showsGold)
             #expect(abs(NoticeWidth.body(kind: kind, wL: 0, wR: 0, n: n) - 320) < 0.6)
@@ -378,6 +383,47 @@ enum IslandFixtures {
         #expect(abs(NoticeWidth.body(kind: .couldNotType, wL: 56, wR: 56, n: n) - 299) < 0.6)
         #expect(abs(NoticeWidth.body(kind: .microphone, wL: 56, wR: 56, n: n) - 323) < 0.6)
         #expect(abs(NoticeWidth.body(kind: .heardNothing, wL: 56, wR: 56, n: n) - 299) < 0.6)
+        // The password-field sentence needs more than the floor, so its body is its need at every neck here.
+        let secure = NoticeKind.secureField
+        #expect(!secure.showsGold)
+        #expect(NoticeWidth.body(kind: secure, wL: 0, wR: 0, n: n) == 368)
+        #expect(NoticeWidth.body(kind: secure, wL: 72, wR: 72, n: n) == 368)
+        #expect(NoticeWidth.body(kind: secure, wL: 24, wR: 0, n: n) == 368)
+        #expect(NoticeWidth.body(kind: secure, wL: 56, wR: 56, n: n) == 368)
+    }
+
+    /// fix-secure-field-history D5: the recorded need holds the unframed content. A lower bound only, so a CI image
+    /// with other font metrics cannot fail it by a fraction of a point the other way.
+    @Test @MainActor func secureFieldNoticeFitsItsNeed() {
+        let view = NSHostingView(rootView: IslandNoticeContent(kind: .secureField, actionTitle: "OK").fixedSize())
+        let measured = view.fittingSize.width
+        #expect(measured > 0)
+        #expect(NoticeKind.secureField.need >= measured)
+    }
+
+    @Test func secureFieldRefusalEntersItsFault() {
+        var machine = IslandMachine()
+        machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Safari"))
+        machine.handle(.release(over150ms: true))
+        #expect(machine.capture == .processing)
+        let step = machine.handle(.secureFieldRefused)
+        #expect(step.capture == .fault(.secureField))
+        #expect(step.announcement == "Not typed into a password field, and not kept.")
+        #expect(step.highPriority)
+        #expect(!step.fullGoldRibbon)
+        #expect(!step.showsChamber)
+        #expect(!NoticeKind.secureField.showsGold)
+        #expect(IslandAnnouncer.secureField() == IslandUtterance(text: step.announcement ?? "", highPriority: true))
+    }
+
+    @Test func secureFieldBodyHoldsItsNeed() {
+        #expect(BodyWidth.noticeBody(kind: .secureField) >= NoticeKind.secureField.need)
+        let unchanged: [NoticeKind] = [
+            .couldNotType, .noField, .transcriptionFailed, .microphone, .accessibility, .heardNothing,
+        ]
+        for kind in unchanged {
+            #expect(BodyWidth.noticeBody(kind: kind) == 320)
+        }
     }
 
     @Test func countdownPausesWhileHovered() {

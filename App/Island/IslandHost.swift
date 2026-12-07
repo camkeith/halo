@@ -70,8 +70,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 /// The notch island beside the floating bar. Panels are ordered front only from `start`, which a test host never
 /// reaches. Meetings and always-on stay on the floating bar (D17).
 @MainActor final class IslandHost {
-    private struct Notice {
-        enum Effect {
+    struct Notice: Equatable {
+        enum Effect: Equatable {
             case dismiss
             case paste
             /// The main window on Dictations, selecting the dictation (add-dictation-history D13).
@@ -376,31 +376,28 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func driveFailure(_ failure: DictationFailure, app: String?) {
         meterLink.pause()
-        switch failure {
-        case .microphoneUnavailable:
-            guard machine.capture != .fault(.microphone) else { return }
-            post(machine.handle(.microphoneLost))
-        case .noSpeechEngine:
-            guard machine.capture != .fault(.model) else { return }
-            post(machine.handle(.modelFailed))
-        case .transcriptionFailed:
-            guard machine.capture != .fault(.transcriptionFailed) else { return }
-            post(machine.handle(.transcriptionFailed))
-        case .nothingHeard:
-            guard machine.capture != .fault(.heardNothing) else { return }
-            post(machine.handle(.nothingHeard))
-        case .copiedInstead(.noTextField, _):
-            guard machine.capture != .fault(.noField) else { return }
-            noFieldSaved = keepsDictations()
-            post(machine.handle(.noTextField))
-        case .copiedInstead(.couldNotType, let appName):
-            guard machine.capture != .fault(.couldNotType) else { return }
-            post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
-        case .copiedInstead(_, let appName), .notInserted(_, let appName):
-            guard machine.capture != .fault(.couldNotType) else { return }
-            post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
-        }
+        let event = Self.event(for: failure, app: app)
+        // Every failure event enters a fault; one already showing is not entered again.
+        var next = machine
+        guard next.handle(event).capture != machine.capture else { return }
+        if event == .noTextField { noFieldSaved = keepsDictations() }
+        post(machine.handle(event))
         armNotice()
+    }
+
+    /// The island event for a dictation failure. A password field is matched before the other `notInserted`
+    /// reasons, so it never reads as a failed paste (fix-secure-field-history D5).
+    static func event(for failure: DictationFailure, app: String?) -> IslandEvent {
+        switch failure {
+        case .microphoneUnavailable: .microphoneLost
+        case .noSpeechEngine: .modelFailed
+        case .transcriptionFailed: .transcriptionFailed
+        case .nothingHeard: .nothingHeard
+        case .copiedInstead(.noTextField, _): .noTextField
+        case .notInserted(.secureField, _): .secureFieldRefused
+        case .copiedInstead(_, let appName), .notInserted(_, let appName):
+            .pasteFailed(appName: appName ?? app ?? "the app")
+        }
     }
 
     private func post(_ step: IslandStep) {
@@ -510,7 +507,9 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     private func bodySize(for reveal: IslandReveal) -> CGSize {
-        if case .fault = machine.capture { return CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight) }
+        if let notice = currentNotice() {
+            return CGSize(width: BodyWidth.noticeBody(kind: notice.kind), height: BodyWidth.noticeHeight)
+        }
         guard reveal == .open else { return .zero }
         let height = dialModel().bodyHeight
         return CGSize(width: BodyWidth.dialNeed, height: height)
@@ -523,13 +522,23 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func currentNotice() -> Notice? {
         guard case .fault(let fault) = machine.capture else { return nil }
-        let app = machine.appName ?? "the app"
+        return Self.notice(
+            for: fault, appName: machine.appName, noFieldSaved: noFieldSaved,
+            session: dictation.lastTranscript?.sessionID.map(DictationHistory.key), recovered: recovered)
+    }
+
+    /// The notice for a fault. `session` is the dictation a saved no-field notice opens; `recovered` is the launch
+    /// recovery's count and newest id.
+    static func notice(
+        for fault: IslandFault, appName: String?, noFieldSaved: Bool, session: String?,
+        recovered: (count: Int, id: String)? = nil
+    ) -> Notice {
+        let app = appName ?? "the app"
         switch fault {
         case .couldNotType:
             return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
         case .noField:
             let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
-            let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
             return Notice(
                 kind: .noField, title: copy.title, action: copy.action,
                 effect: noFieldSaved ? .open(session) : .paste)
@@ -548,6 +557,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             return Notice(
                 kind: .noField, title: FloatingBarNotice.recovered(count: recovered?.count ?? 1).message,
                 action: "Open", effect: .open(recovered?.id))
+        case .secureField:
+            return Notice(kind: .secureField, title: NoticeKind.secureField.title, action: "OK", effect: .dismiss)
         }
     }
 

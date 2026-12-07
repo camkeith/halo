@@ -179,6 +179,18 @@ import Testing
         }
     }
 
+    /// fix-secure-field-history D5: one sentence for a password field, on the bar and for VoiceOver.
+    @Test func secureFieldNoticeSaysNotKept() {
+        let notice = FloatingBarNotice.secureField
+        #expect(notice.message == "Not typed into a password field, and not kept.")
+        #expect(notice.detail == nil)
+        #expect(notice.actionTitle == nil)
+        #expect(notice.status == .attention)
+        let model = FloatingBarReducer.step(.hidden, input(.failed(notice), level: -80, at: t0))
+        #expect(model.kind == .notice(.secureField))
+        #expect(model.accessibilityLabel == "Not typed into a password field, and not kept.")
+    }
+
     @Test func hideLastsUntilTheNextSession() {
         var hide = FloatingBarHide()
         let first = UUID()

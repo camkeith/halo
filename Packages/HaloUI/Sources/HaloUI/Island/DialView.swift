@@ -108,6 +108,26 @@ public struct IslandNoticeView: View {
     }
 
     public var body: some View {
+        IslandNoticeContent(kind: kind, actionTitle: actionTitle, title: title, onAction: onAction)
+            .frame(width: width, height: BodyWidth.noticeHeight, alignment: .leading)
+    }
+
+    /// The measured need, or the whole notice body when the title is longer than the one measured.
+    private var width: CGFloat {
+        guard let title, title.count > kind.title.count else { return kind.need }
+        return BodyWidth.noticeFloor
+    }
+}
+
+/// A notice's unframed content, so a test can measure what `NoticeKind.need` must hold
+/// (fix-secure-field-history D5).
+struct IslandNoticeContent: View {
+    var kind: NoticeKind
+    var actionTitle: String
+    var title: String? = nil
+    var onAction: () -> Void = {}
+
+    var body: some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
@@ -124,13 +144,6 @@ public struct IslandNoticeView: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
         }
         .padding(HaloTokens.Spacing.md)
-        .frame(width: width, height: BodyWidth.noticeHeight, alignment: .leading)
-    }
-
-    /// The measured need, or the whole notice body when the title is longer than the one measured.
-    private var width: CGFloat {
-        guard let title, title.count > kind.title.count else { return kind.need }
-        return BodyWidth.noticeFloor
     }
 
     private var symbol: String {
@@ -138,12 +151,13 @@ public struct IslandNoticeView: View {
         case .couldNotType, .microphone, .heardNothing: "exclamationmark.triangle.fill"
         case .transcriptionFailed: "xmark.octagon.fill"
         case .noField, .accessibility: "info.circle.fill"
+        case .secureField: "lock.fill"
         }
     }
 
     private var tint: Color {
         switch kind {
-        case .couldNotType, .microphone, .heardNothing: HaloTokens.Color.warning.color
+        case .couldNotType, .microphone, .heardNothing, .secureField: HaloTokens.Color.warning.color
         case .transcriptionFailed: HaloTokens.Color.error.color
         case .noField, .accessibility: HaloTokens.Color.info.color
         }

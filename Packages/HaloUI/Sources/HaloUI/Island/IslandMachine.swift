@@ -24,6 +24,8 @@ public enum IslandFault: Sendable, Equatable {
     case model
     /// Launch recovery transcribed dictations (add-dictation-history D4); shown only from rest.
     case recovered
+    /// The target was a password field: nothing typed, nothing kept (fix-secure-field-history D5).
+    case secureField
 }
 
 /// Trailing-wing reading. Pending and unknown draw nothing until the timer (design.md 6.1).
@@ -97,6 +99,8 @@ public enum IslandEvent: Sendable, Equatable {
     case release(over150ms: Bool)
     case pasteDispatched(latencySeconds: Double?, appName: String?)
     case pasteFailed(appName: String)
+    /// The dictation was refused at a password field and discarded (fix-secure-field-history D5).
+    case secureFieldRefused
     case noTextField
     case cancel
     case nothingHeard
@@ -214,6 +218,9 @@ public struct IslandMachine: Sendable, Equatable {
             appName = name
             let said = IslandAnnouncer.couldNotType(app: name)
             return enterFault(.couldNotType, token: .none, announcement: said.text, priority: said.highPriority)
+        case .secureFieldRefused:
+            let said = IslandAnnouncer.secureField()
+            return enterFault(.secureField, token: .none, announcement: said.text, priority: said.highPriority)
         case .noTextField:
             return enterFault(.noField, token: .none, announcement: nil, latencyFigure: false)
         case .cancel:
@@ -462,6 +469,11 @@ public enum IslandAnnouncer {
 
     public static func couldNotType(app: String) -> IslandUtterance {
         IslandUtterance(text: "Couldn't type into \(app), copied instead", highPriority: true)
+    }
+
+    /// The bar's sentence, read at once: the words were not typed into the password field and not kept.
+    public static func secureField() -> IslandUtterance {
+        IslandUtterance(text: FloatingBarNotice.secureField.message, highPriority: true)
     }
 
     public static var cancelled: IslandUtterance {
