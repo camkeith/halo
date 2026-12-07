@@ -1,4 +1,5 @@
 import AppKit
+import HaloUI
 
 /// VoiceOver announcements for meetings (add-meeting-capture D15). The bar is a non-activating panel, so every
 /// meeting state change and notice is announced; live captions never are (the meeting view's "Read latest caption"

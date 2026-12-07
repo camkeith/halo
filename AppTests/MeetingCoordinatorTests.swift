@@ -3,6 +3,7 @@ import Foundation
 import HaloCore
 import HaloData
 import HaloPlatform
+import HaloUI
 import Observation
 import Testing
 

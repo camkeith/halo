@@ -227,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
         meetings = coordinator
         coordinator.activate()
+        floatingBar?.attach(meetings: coordinator)
         let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
         callDetector = detector
         let recovery = MeetingRecovery(store: store, postPass: coordinator.postPass) { [weak coordinator] count, id in
@@ -247,6 +248,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
         ]
         observeMeetingActivity()
+        observeMeetingStatus()
+    }
+
+    /// The status item's meeting header and items follow the meeting's state, timer and offer (D18).
+    private func observeMeetingStatus() {
+        guard let meetings else { return }
+        withObservationTracking {
+            _ = meetings.activity
+            _ = meetings.elapsedMilliseconds
+            _ = meetings.offer
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.updateDictationStatus()
+                self?.observeMeetingStatus()
+            }
+        }
+        updateDictationStatus()
+    }
+
+    // MARK: Meeting commands (add-meeting-capture D18)
+
+    /// Option-Cmd-R, Record Meeting or Stop Recording Meeting in the status menu, and the island dial.
+    private func toggleMeeting() {
+        guard let meetings else { return }
+        Task { await meetings.toggle() }
+    }
+
+    private func toggleMeetingPause() {
+        guard let meetings else { return }
+        Task {
+            if case .paused = meetings.activity {
+                await meetings.resume()
+            } else {
+                await meetings.pause()
+            }
+        }
+    }
+
+    private func openCurrentMeeting() {
+        guard let meetings, let id = meetings.currentMeetingID else { return }
+        meetings.onOpenMeeting?(id)
+    }
+
+    /// "Record Zoom call": Record on the offer, as the bar's Record does.
+    private func recordOfferedCall() {
+        guard let meetings else { return }
+        Task { await meetings.perform(.record) }
     }
 
     /// The library lists follow a meeting's start, stop and final pass (D16).
@@ -641,7 +689,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
                 togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
                 copyLast: { controller.copyLast() },
-                recordMeeting: {},
+                recordMeeting: { [weak self] in self?.toggleMeeting() },
+                toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
+                openMeeting: { [weak self] in self?.openCurrentMeeting() },
+                recordOffer: { [weak self] in self?.recordOfferedCall() },
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
                 insertNow: { controller.stop() },
@@ -653,6 +704,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingBar = bar
         let island = IslandHost(
             dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+        island.recordMeeting = { [weak self] in self?.toggleMeeting() }
+        controller.onRecordMeeting = { [weak self] in self?.toggleMeeting() }
         self.island = island
         bar.start()
         island.start()
@@ -677,7 +730,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                keepsDictations: history?.isKeeping ?? false),
+            meeting: meetings.map {
+                StatusItemController.Meeting(
+                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name)
+            })
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service

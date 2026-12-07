@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// The floating dictation bar. It takes a value state and its actions (Open only acts on a notice that offers it).
-/// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
+/// The floating dictation bar, and the meeting bar (add-meeting-capture D15). It takes a value state and its actions
+/// (Open only acts on a notice that offers it, or on a meeting's body). The level closure is read by the hourglass on
+/// a display link while listening or recording, and is not observed by SwiftUI.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
+    private let stop: () -> Void
+    private let noticeAction: (MeetingNoticeAction) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -19,13 +22,17 @@ public struct FloatingBarView: View {
         level: @escaping @MainActor () -> Double,
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
-        open: @escaping () -> Void = {}
+        open: @escaping () -> Void = {},
+        stop: @escaping () -> Void = {},
+        noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
     ) {
         self.model = model
         self.level = level
         self.pause = pause
         self.hide = hide
         self.open = open
+        self.stop = stop
+        self.noticeAction = noticeAction
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -50,11 +57,77 @@ public struct FloatingBarView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if case .notice(let notice) = model.kind {
+        switch model.kind {
+        case .notice(.meeting(let notice)):
+            meetingNoticeRow(notice)
+        case .notice(let notice):
             noticeRow(notice)
-        } else {
+        case .meeting(let state):
+            meetingRow(state)
+        default:
             meterRow
         }
+    }
+
+    /// Meeting recording (DESIGN.md states table): the hourglass, the solid dot, "Recording", the `h:mm:ss` timer,
+    /// Pause or Resume and Stop. The body opens the meeting. The fill carries the motion; the dot never moves.
+    private func meetingRow(_ state: MeetingBarState) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            well
+            HStack(spacing: HaloTokens.Spacing.xs) {
+                RecordingDot(token: state.dotToken)
+                Text(state.label)
+                    .haloTextStyle(HaloTokens.Typography.label)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text(state.timerText)
+                .haloTextStyle(HaloTokens.Typography.monoTimer)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .lineLimit(1)
+                .accessibilityLabel(state.timerText)
+            iconButton(
+                state.pauseAccessibilityLabel, systemName: state.isPaused ? "play.fill" : "pause.fill", action: pause)
+            iconButton(MeetingBarState.stopAccessibilityLabel, systemName: "stop.fill", action: stop)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.accessibilityLabel)
+        .accessibilityAction(named: "Open meeting", open)
+    }
+
+    /// A meeting notice: the status glyph (or, on the consent reminder, the gold dot and "Recording"), the text, and
+    /// one button per action.
+    private func meetingNoticeRow(_ notice: MeetingNotice) -> some View {
+        HStack(alignment: .center, spacing: HaloTokens.Spacing.sm) {
+            if notice.showsRecordingDot {
+                HStack(spacing: HaloTokens.Spacing.xs) {
+                    RecordingDot(token: HaloTokens.Color.goldInk)
+                    Text("Recording")
+                        .haloTextStyle(HaloTokens.Typography.label)
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            } else {
+                StatusGlyph(notice.status)
+            }
+            Text(notice.message)
+                .haloTextStyle(HaloTokens.Typography.label)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            ForEach(notice.actions, id: \.self) { action in
+                Button(action.rawValue) { noticeAction(action) }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.md)
+        .accessibilityElement(children: notice.actions.isEmpty ? .combine : .contain)
+        .accessibilityLabel(notice.accessibilityLabel)
     }
 
     private var meterRow: some View {
@@ -117,7 +190,7 @@ public struct FloatingBarView: View {
     }
 
     private var showsBadge: Bool {
-        if case .paused = model.kind { return !motionReduced }
+        if case .paused = model.kind.glyphKind { return !motionReduced }
         return false
     }
 
@@ -212,13 +285,13 @@ private struct ReducedMotionMark: View {
 
     private static func token(_ kind: FloatingBarKind, dark: Bool) -> String {
         let appearance = dark ? "dark" : "light"
-        switch kind {
+        switch kind.glyphKind {
         case .listening(let labeled): return "listening-\(labeled)-\(appearance)"
         case .writing(let labeled): return "writing-\(labeled)-\(appearance)"
         case .ready(let labeled): return "ready-\(labeled)-\(appearance)"
         case .paused(let labeled): return "paused-\(labeled)-\(appearance)"
         case .notice: return "notice-\(appearance)"
-        case .hidden: return "hidden-\(appearance)"
+        case .hidden, .meeting: return "hidden-\(appearance)"
         }
     }
 }
@@ -237,6 +310,20 @@ struct HourglassMark: NSViewRepresentable {
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.level = level
         view.apply(model)
+    }
+}
+
+/// The meeting's solid 8 pt dot: gold while recording (gold means listening), ink-3 while paused. No pulse, no
+/// animation: a color change is a plain swap.
+struct RecordingDot: View {
+    var token: ColorToken
+
+    var body: some View {
+        Circle()
+            .fill(token.color)
+            .frame(width: MeetingBarState.dotSize, height: MeetingBarState.dotSize)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
     }
 }
 

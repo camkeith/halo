@@ -89,11 +89,11 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
+    /// Installs the always-on handlers for Toggle Dictation, Paste Last, Copy Last and Record Meeting, and
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
+        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .recordMeeting] {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)

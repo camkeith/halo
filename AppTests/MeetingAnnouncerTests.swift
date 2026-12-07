@@ -1,4 +1,5 @@
 import HaloCore
+import HaloUI
 import Testing
 
 @testable import Halo

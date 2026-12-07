@@ -90,6 +90,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
     private let keepsDictations: @MainActor () -> Bool
     private let openDictations: @MainActor (String?) -> Void
+    /// The dial's Record a meeting: starts or stops a meeting (add-meeting-capture D18).
+    var recordMeeting: (@MainActor () -> Void)?
     /// Whether the current no-field notice's dictation was saved, read when the notice appears.
     private var noFieldSaved = false
     /// The recovered notice's count and the dictation its Open selects (D4).
@@ -881,7 +883,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case "dictate": dictation.startFromMenu()
         case "repaste": dictation.pasteLast()
         case "copy": dictation.copyLast()
-        case "record": break
+        case "record": recordMeeting?()
         case "mode": settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold
         case "hide": dictation.setHideState(.hiddenUntilNextLaunch)
         case "pause": dictation.togglePause()

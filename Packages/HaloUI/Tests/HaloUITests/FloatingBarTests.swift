@@ -374,6 +374,125 @@ import Testing
         return found
     }
 
+    // MARK: Meeting mode (add-meeting-capture D15)
+
+    @Test func meetingTimerReadsHoursMinutesAndSeconds() {
+        let state = MeetingBarState.recording(elapsed: 3_723.6, level: -30)
+        #expect(state.timerText == "1:02:03")
+        #expect(MeetingBarState.paused(elapsed: 724).timerText == "0:12:04")
+        let model = FloatingBarReducer.meeting(.hidden, state, reduceMotion: false)
+        #expect(model.size == CGSize(width: 300, height: 36))
+        #expect(model.visibleLabel == "Recording")
+        #expect(model.accessibilityLabel == "Recording meeting")
+        #expect(model.pauseAccessibilityLabel == "Pause recording")
+        #expect(MeetingBarState.stopAccessibilityLabel == "Stop recording")
+        #expect(!model.showsTimer(at: t0))
+        #expect(!model.showsHide(hovering: true))
+    }
+
+    @Test func meetingFillIsTheDictationFillForTheSameLevel() {
+        // -24 dBFS fills 0.6 of the ribbon.
+        let meeting = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 5, level: -24), reduceMotion: false)
+        let dictation = step(.listening(labeled: true), level: -24)
+        #expect(abs(meeting.fill - 0.6) < 0.000_001)
+        #expect(meeting.fill == dictation.fill)
+        #expect(meeting.kind.glyphKind == dictation.kind)
+        #expect(FloatingBarGlyph.name(for: meeting.kind, dark: true) == "halo-listening")
+
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        let level = LevelBox(-24)
+        view.level = { level.value }
+        view.apply(meeting)
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - 0.6) < 0.001)
+        level.value = -12
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - FloatingBarReducer.fillFraction(-12)) < 0.001)
+    }
+
+    @Test func pausedMeetingFreezesTheGlyphInInkThree() {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        let level = LevelBox(-24)
+        view.level = { level.value }
+        var model = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 60, level: -24), reduceMotion: false)
+        view.apply(model)
+        view.layout()
+        let fill = ribbonFill(of: view)
+        model = FloatingBarReducer.meeting(model, .paused(elapsed: 61), reduceMotion: false)
+        level.value = -3
+        view.apply(model)
+        view.layout()
+        #expect(abs(ribbonFill(of: view) - fill) < 0.001)
+        #expect(model.fill == fill)
+        #expect(model.visibleLabel == "Paused")
+        #expect(model.accessibilityLabel == "Meeting paused")
+        #expect(model.pauseAccessibilityLabel == "Resume recording")
+        #expect(MeetingBarState.paused(elapsed: 61).dotToken == HaloTokens.Color.ink3)
+        #expect(model.kind.glyphKind == .paused(labeled: true))
+        #expect(FloatingBarGlyph.name(for: model.kind, dark: false) == "halo-paused-on-light")
+    }
+
+    @Test func recordingDotIsTheGoldListeningTokenAndNeverMoves() {
+        let tokens = [
+            MeetingBarState.recording(elapsed: 0, level: -60), .recording(elapsed: 1, level: -6),
+            .recording(elapsed: 3_600, level: 0),
+        ].map(\.dotToken)
+        #expect(tokens.allSatisfy { $0 == HaloTokens.Color.goldInk })
+        #expect(MeetingBarState.dotSize == 8)
+        // No dot state depends on time or level, so nothing about it can pulse.
+        #expect(Set(tokens.map(\.light)).count == 1)
+    }
+
+    @Test func everyMeetingNoticeHasItsTextAndButtons() {
+        let cases: [(MeetingNotice, String, [MeetingNoticeAction])] = [
+            (.offer(appName: "Zoom"), "Zoom is using your mic.", [.record, .notNow]),
+            (.stopped(.callEnded, nobodySpoke: false), "Recording stopped: the call ended.", [.resume]),
+            (
+                .stopped(.calendarEnded, nobodySpoke: false), "Recording stopped: the calendar event ended.",
+                [.resume]
+            ),
+            (.stopped(.silence, nobodySpoke: false), "Recording stopped: 15 minutes without speech.", [.resume]),
+            (.stopped(.silence, nobodySpoke: true), "Recording stopped: no one spoke.", [.resume, .delete]),
+            (.stopped(.sleep, nobodySpoke: false), "Recording stopped: your Mac went to sleep.", [.resume]),
+            (.stopped(.diskFull, nobodySpoke: false), "Recording stopped: your Mac is almost out of space.", [.open]),
+            (.othersSilent, "Halo can't hear the call.", [.openSettings]),
+            (.othersUnavailable, "Halo lost the call audio. Your side is still recording.", []),
+            (.consentReminder, "Let everyone know you're recording.", [.copyMessage]),
+            (.recovered(count: 1), "Recovered 1 meeting.", [.open]),
+            (.recovered(count: 2), "Recovered 2 meetings.", [.open]),
+            (.diskLow(freeBytes: 1_560_000_000), "Only 1.5 GB free. Halo stops recording at 1 GB.", []),
+            (.diskTooLow, "Not enough space to record. Free up space and try again.", []),
+            (.presentingHint(chord: "\u{2325}\u{2318}H"), "Presenting? \u{2325}\u{2318}H hides this bar.", []),
+            (.presentingHint(chord: nil), "Presenting? Hide this bar from the Halo menu.", []),
+        ]
+        for (notice, text, actions) in cases {
+            #expect(notice.message == text)
+            #expect(notice.actions == actions)
+            let model = FloatingBarModel(kind: .notice(.meeting(notice)))
+            #expect(model.size == FloatingBarFrame.noticeSize)
+            #expect(FloatingBarNotice.meeting(notice).message == text)
+            #expect(FloatingBarNotice.meeting(notice).actionTitle == nil)
+            #expect(!text.contains("\u{2014}"))
+            #expect(notice.showsRecordingDot == (notice == .consentReminder))
+        }
+        let all: [MeetingNoticeAction] = [.record, .notNow, .resume, .delete, .open, .openSettings, .copyMessage]
+        #expect(
+            all.map(\.rawValue) == ["Record", "Not now", "Resume", "Delete", "Open", "Open Settings", "Copy Message"])
+        #expect(MeetingNotice.offer(appName: "Zoom").duration == 20)
+        #expect(MeetingNotice.consentReminder.duration == 6)
+        #expect(MeetingNotice.stopped(.callEnded, nobodySpoke: false).duration == 120)
+        #expect(MeetingNotice.othersSilent.status == .problem)
+    }
+
+    @Test func consentReminderCarriesTheDotAndRecording() {
+        let notice = MeetingNotice.consentReminder
+        #expect(notice.showsRecordingDot)
+        #expect(notice.accessibilityLabel == "Recording. Let everyone know you're recording.")
+        #expect(MeetingNotice.consentMessage == "I'm recording this call on my Mac for my notes.")
+        #expect(!MeetingNotice.offer(appName: "Zoom").showsRecordingDot)
+        #expect(MeetingNotice.offer(appName: "Zoom").accessibilityLabel == "Zoom is using your mic.")
+    }
+
     private func step(
         _ kind: FloatingBarInput.Kind, level: Double, at date: Date? = nil, reduceMotion: Bool = false
     ) -> FloatingBarModel {

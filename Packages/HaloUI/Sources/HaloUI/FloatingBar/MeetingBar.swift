@@ -1,8 +1,42 @@
+import CoreGraphics
 import Foundation
+
+/// The floating bar's Meeting recording state (add-meeting-capture D15, DESIGN.md states table): the thick hourglass
+/// with the Listening fill, a solid gold dot, "Recording" or "Paused", the `h:mm:ss` timer, Pause or Resume, and Stop.
+public enum MeetingBarState: Equatable, Sendable {
+    /// `level` is the louder track's smoothed level in dBFS, filled as dictation fills it.
+    case recording(elapsed: TimeInterval, level: Double)
+    /// The glyph freezes in ink-3; the timer stops.
+    case paused(elapsed: TimeInterval)
+
+    public var elapsed: TimeInterval {
+        switch self {
+        case .recording(let elapsed, _), .paused(let elapsed): elapsed
+        }
+    }
+
+    public var isPaused: Bool {
+        if case .paused = self { true } else { false }
+    }
+
+    /// `h:mm:ss` in Martian Mono (DESIGN.md 2026-12-05): "0:12:04", "1:02:03".
+    public var timerText: String { TimerFormat.meeting(Int(elapsed.rounded(.down))) }
+
+    /// The visible label; explicit, so consent is never ambiguous (DESIGN.md wins over motion-only here).
+    public var label: String { isPaused ? "Paused" : "Recording" }
+
+    public var accessibilityLabel: String { isPaused ? "Meeting paused" : "Recording meeting" }
+    public var pauseAccessibilityLabel: String { isPaused ? "Resume recording" : "Pause recording" }
+    public static let stopAccessibilityLabel = "Stop recording"
+
+    /// The solid 8 pt dot: gold means listening, so it is ink-3 while paused. It never animates.
+    public var dotToken: ColorToken { isPaused ? HaloTokens.Color.ink3 : HaloTokens.Color.goldInk }
+    public static let dotSize: CGFloat = 8
+}
 
 /// Why a meeting stopped (add-meeting-capture D12). The raw values are `meeting.auto_stop_reason` and the
 /// `meeting autostop reason=` codes; `owner` is a stop the owner chose and stores no reason.
-enum MeetingStopReason: String, Sendable, Equatable {
+public enum MeetingStopReason: String, Sendable, Equatable {
     case owner
     case callEnded
     case calendarEnded
@@ -12,7 +46,7 @@ enum MeetingStopReason: String, Sendable, Equatable {
 }
 
 /// A button on a meeting notice.
-enum MeetingNoticeAction: String, Sendable, Equatable {
+public enum MeetingNoticeAction: String, Sendable, Equatable {
     case record = "Record"
     case notNow = "Not now"
     case resume = "Resume"
@@ -22,9 +56,9 @@ enum MeetingNoticeAction: String, Sendable, Equatable {
     case copyMessage = "Copy Message"
 }
 
-/// A meeting notice on the floating bar (add-meeting-capture D5, D12, D15): its text and buttons. The bar draws
-/// them; the coordinator decides when each one shows.
-enum MeetingNotice: Sendable, Equatable {
+/// A meeting notice on the floating bar (add-meeting-capture D5, D12, D15): its text, buttons and how long it
+/// stays. The bar draws them; the meeting coordinator decides when each one shows.
+public enum MeetingNotice: Sendable, Equatable {
     /// A call app started using the microphone.
     case offer(appName: String)
     /// An automatic stop; `nobodySpoke` when no speech flag came in the whole meeting.
@@ -44,9 +78,9 @@ enum MeetingNotice: Sendable, Equatable {
     case presentingHint(chord: String?)
 
     /// The text Copy Message puts on the clipboard.
-    static let consentMessage = "I'm recording this call on my Mac for my notes."
+    public static let consentMessage = "I'm recording this call on my Mac for my notes."
 
-    var message: String {
+    public var message: String {
         switch self {
         case .offer(let appName):
             "\(appName) is using your mic."
@@ -77,7 +111,7 @@ enum MeetingNotice: Sendable, Equatable {
         }
     }
 
-    var actions: [MeetingNoticeAction] {
+    public var actions: [MeetingNoticeAction] {
         switch self {
         case .offer: [.record, .notNow]
         case .stopped(let reason, let nobodySpoke):
@@ -94,8 +128,37 @@ enum MeetingNotice: Sendable, Equatable {
         }
     }
 
+    /// The consent reminder leads with the recording dot and "Recording" (the only gold on a notice); the rest lead
+    /// with a status glyph.
+    public var showsRecordingDot: Bool { self == .consentReminder }
+
+    /// What VoiceOver reads for the notice on the bar; the reminder says the recording state its dot shows.
+    public var accessibilityLabel: String { showsRecordingDot ? "Recording. \(message)" : message }
+
+    public var status: HealthStatus {
+        switch self {
+        case .offer, .consentReminder, .recovered, .presentingHint: .info
+        case .stopped(.diskFull, _), .othersUnavailable, .diskLow: .attention
+        case .stopped: .info
+        case .othersSilent, .diskTooLow: .problem
+        }
+    }
+
+    /// How long the notice stays on the bar: the offer 20 s and the reminder 6 s (D12, D15); a stop with Resume for
+    /// as long as Resume is offered (2 minutes); the rest long enough to read and reach their button.
+    public var duration: TimeInterval {
+        switch self {
+        case .offer: 20
+        case .consentReminder: 6
+        case .stopped: actions.contains(.resume) ? 120 : 8
+        case .othersSilent: 8
+        case .recovered: 4
+        case .othersUnavailable, .diskLow, .diskTooLow, .presentingHint: 6
+        }
+    }
+
     /// Decimal gigabytes rounded down to one digit, as Finder counts free space ("1.5").
-    static func gigabytes(_ bytes: Int64) -> String {
+    public static func gigabytes(_ bytes: Int64) -> String {
         String(format: "%.1f", (Double(bytes) / 100_000_000).rounded(.down) / 10)
     }
 }

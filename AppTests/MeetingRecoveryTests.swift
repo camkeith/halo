@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloData
+import HaloUI
 import Testing
 
 @testable import Halo

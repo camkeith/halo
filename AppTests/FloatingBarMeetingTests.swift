@@ -1,0 +1,233 @@
+import Foundation
+import HaloCore
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// The floating bar's meeting side (add-meeting-capture D12, D15): what the bar shows when dictation and a meeting
+/// both want it, and the notices with their timers, on the meeting coordinator over fakes (D22). The feed's notice
+/// timers run on their own test clock.
+@MainActor @Suite(.serialized) struct FloatingBarMeetingTests {
+    typealias Choice = FloatingBarMeetingChoice
+
+    private static func choice(
+        dictationIdle: Bool = true, _ activity: MeetingActivity, elapsedMilliseconds: Int = 0, level: Double = -24,
+        notice: MeetingNotice? = nil, hide: CaptureHideState = .shown
+    ) -> Choice {
+        Choice.make(
+            dictationIdle: dictationIdle, activity: activity, elapsedMilliseconds: elapsedMilliseconds, level: level,
+            notice: notice, hideState: hide)
+    }
+
+    /// A feed on its own clock, attached to the rig's coordinator.
+    private static func feed(_ rig: MeetingRig) -> (FloatingBarMeetingFeed, TestClock) {
+        let clock = TestClock()
+        let feed = FloatingBarMeetingFeed(clock: clock)
+        feed.attach(rig.coordinator)
+        return (feed, clock)
+    }
+
+    private static let session = UUID()
+
+    // MARK: Bar meeting mode
+
+    @Test func meetingModeShowsTheTimer() {
+        let shown = Self.choice(.recording("m1"), elapsedMilliseconds: 3_723_000)
+        #expect(shown == .meeting(.recording(elapsed: 3_723, level: -24)))
+        guard case .meeting(let state) = shown else { return }
+        #expect(state.timerText == "1:02:03")
+        #expect(state.label == "Recording")
+        #expect(Self.choice(.paused("m1"), elapsedMilliseconds: 61_000) == .meeting(.paused(elapsed: 61)))
+        #expect(Self.choice(.processing("m1")) == .dictation)
+        #expect(Self.choice(.idle) == .dictation)
+    }
+
+    @Test func theConsentReminderThenMeetingModeFollowTheCoordinator() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, clock) = Self.feed(rig)
+        await rig.coordinator.toggle()
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(feed.notice == .consentReminder)
+        #expect(feed.choice(dictationIdle: true, hideState: .shown) == .notice(.consentReminder))
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(6))
+        #expect(await eventually { feed.notice == nil })
+        guard case .meeting(.recording) = feed.choice(dictationIdle: true, hideState: .shown) else {
+            Issue.record("expected meeting mode")
+            return
+        }
+        await rig.tick(2)
+        if case .meeting(let state) = feed.choice(dictationIdle: true, hideState: .shown) {
+            #expect(state.elapsed == TimeInterval(rig.coordinator.elapsedMilliseconds) / 1_000)
+        }
+
+        feed.togglePause()
+        #expect(await eventually { rig.coordinator.activity == .paused(id) })
+        guard case .meeting(.paused) = feed.choice(dictationIdle: true, hideState: .shown) else {
+            Issue.record("expected paused meeting mode")
+            return
+        }
+        feed.togglePause()
+        #expect(await eventually { rig.coordinator.activity == .recording(id) })
+        feed.stop()
+        #expect(await eventually { rig.coordinator.activity != .recording(id) })
+        #expect(feed.choice(dictationIdle: true, hideState: .shown) == .dictation)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func theBodyOpensTheMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, _) = Self.feed(rig)
+        var opened: [String] = []
+        rig.coordinator.onOpenMeeting = { opened.append($0) }
+        await rig.coordinator.toggle()
+        let id = try #require(rig.coordinator.currentMeetingID)
+        feed.openMeeting()
+        #expect(opened == [id])
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    // MARK: Meeting bar level motion
+
+    @Test func theFillFollowsTheLouderTrack() {
+        // Me at -48 dBFS (0.2 of the ribbon), Others at -24 dBFS (0.6): the coordinator's level is the louder one.
+        let me = -48.0
+        let others = -24.0
+        guard case .meeting(let state) = Self.choice(.recording("m1"), level: max(me, others)) else {
+            Issue.record("expected meeting mode")
+            return
+        }
+        let model = FloatingBarReducer.meeting(.hidden, state, reduceMotion: false)
+        #expect(abs(model.fill - 0.6) < 0.000_001)
+        #expect(model.fill == FloatingBarReducer.fillFraction(others))
+    }
+
+    @Test func reduceMotionUsesTheStillGlyph() {
+        let model = FloatingBarReducer.meeting(.hidden, .recording(elapsed: 1, level: -24), reduceMotion: true)
+        #expect(model.reduceMotion)
+        #expect(FloatingBarGlyph.name(for: model.kind, dark: true) == "halo-listening")
+        #expect(FloatingBarGlyph.image(for: model.kind, dark: false) != nil)
+    }
+
+    // MARK: Dictation inside a meeting on the bar
+
+    @Test func aDictationTakesTheBarAndMeetingModeReturns() {
+        #expect(Self.choice(dictationIdle: false, .recording("m1")) == .dictation)
+        #expect(Self.choice(dictationIdle: false, .recording("m1"), notice: .consentReminder) == .dictation)
+        #expect(Self.choice(dictationIdle: true, .recording("m1")) == .meeting(.recording(elapsed: 0, level: -24)))
+    }
+
+    // MARK: Meeting bar visibility
+
+    @Test func aLiveMeetingShowsThroughAnHourOrLaunchHideButNotWhilePresenting() {
+        for hide in [CaptureHideState.hiddenForOneHour, .hiddenUntilNextLaunch, .shown] {
+            #expect(Self.choice(.recording("m1"), hide: hide) == .meeting(.recording(elapsed: 0, level: -24)))
+        }
+        #expect(Self.choice(.recording("m1"), hide: .hiddenWhilePresenting) == .hidden)
+        #expect(Self.choice(.paused("m1"), hide: .hiddenWhilePresenting) == .hidden)
+        #expect(
+            Self.choice(.recording("m1"), notice: .consentReminder, hide: .hiddenWhilePresenting) == .hidden)
+        // With no meeting open, presenting leaves the bar to dictation's own rules.
+        #expect(Self.choice(.idle, hide: .hiddenWhilePresenting) == .dictation)
+    }
+
+    // MARK: Offer timing and visibility
+
+    @Test func anOfferDuringADictationShowsAfterItSettles() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, _) = Self.feed(rig)
+        rig.coordinator.dictationSignal(.keyDown(sessionID: Self.session, uptimeNanoseconds: 1))
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(feed.notice == nil)
+        #expect(feed.choice(dictationIdle: false, hideState: .shown) == .dictation)
+        rig.coordinator.dictationSignal(
+            .settled(sessionID: Self.session, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        #expect(feed.notice == .offer(appName: "Zoom"))
+        #expect(feed.choice(dictationIdle: true, hideState: .shown) == .notice(.offer(appName: "Zoom")))
+    }
+
+    @Test func anOfferShowsWhileHiddenForAnHourAndTheBarHidesAgain() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.hide = .hiddenForOneHour
+        let (feed, clock) = Self.feed(rig)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(feed.choice(dictationIdle: true, hideState: .hiddenForOneHour) == .notice(.offer(appName: "Zoom")))
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(19))
+        #expect(feed.notice == .offer(appName: "Zoom"))
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { feed.notice == nil })
+        #expect(feed.choice(dictationIdle: true, hideState: .hiddenForOneHour) == .dictation)
+        #expect(rig.coordinator.currentMeetingID == nil)
+    }
+
+    @Test func whilePresentingOnlyTheMenuOffers() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.hide = .hiddenWhilePresenting
+        let (feed, _) = Self.feed(rig)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(feed.notice == nil)
+        #expect(feed.choice(dictationIdle: true, hideState: .hiddenWhilePresenting) == .dictation)
+        let menu = StatusItemController.Content.make(
+            StatusItemController.Dictation(),
+            meeting: StatusItemController.Meeting(offerAppName: rig.coordinator.offer?.name), now: Date())
+        #expect(menu.offerTitle == "Record Zoom call")
+    }
+
+    // MARK: Notices route to the coordinator
+
+    @Test func recordOnTheOfferStartsTheMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, _) = Self.feed(rig)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(feed.notice == .offer(appName: "Zoom"))
+        feed.perform(.record)
+        #expect(feed.notice == nil)
+        #expect(await eventually { rig.coordinator.currentMeetingID != nil })
+        let id = try #require(rig.coordinator.currentMeetingID)
+        #expect(try await rig.meeting(id)?.sourceApp == "Zoom")
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+
+    @Test func notNowAndAnEndedCallTakeTheOfferAway() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, _) = Self.feed(rig)
+        rig.coordinator.callActivityChanged(MeetingRig.zoom())
+        feed.perform(.notNow)
+        #expect(feed.notice == nil)
+        #expect(await eventually { rig.coordinator.offer == nil })
+
+        let other = try await MeetingRig()
+        defer { other.remove() }
+        let (otherFeed, _) = Self.feed(other)
+        other.coordinator.callActivityChanged(MeetingRig.zoom())
+        #expect(otherFeed.notice == .offer(appName: "Zoom"))
+        other.coordinator.callActivityChanged(.idle)
+        #expect(await eventually { otherFeed.notice == nil })
+    }
+
+    @Test func copyMessageOnTheReminderFillsThePasteboard() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let (feed, _) = Self.feed(rig)
+        await rig.coordinator.toggle()
+        #expect(feed.notice == .consentReminder)
+        feed.perform(.copyMessage)
+        #expect(feed.notice == nil)
+        #expect(
+            await eventually { rig.pasteboard.string(forType: .string) == MeetingNotice.consentMessage })
+        await rig.coordinator.stop(reason: .owner)
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
+}

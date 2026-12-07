@@ -79,6 +79,9 @@ final class HourglassMarkView: NSView {
     }
 
     func apply(_ model: FloatingBarModel) {
+        // A meeting draws the Listening fill or the Paused freeze; its timer and level never restart the motion.
+        var model = model
+        model.kind = model.kind.glyphKind
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
@@ -116,7 +119,7 @@ final class HourglassMarkView: NSView {
             showReady()
         case .paused:
             showPaused()
-        case .notice, .hidden:
+        case .notice, .hidden, .meeting:
             stopLink()
             streakWanted = false
             stopStreak()
