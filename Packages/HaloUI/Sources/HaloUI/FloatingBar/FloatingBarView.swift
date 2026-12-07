@@ -2,9 +2,12 @@ import SwiftUI
 
 /// The floating dictation bar. It takes a value state and its actions (Open only acts on a notice that offers it).
 /// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
+/// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
+/// listen (add-onboarding-shortcuts D6); the live panel never sets it.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
+    private let rehearsal: Bool
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
@@ -19,10 +22,12 @@ public struct FloatingBarView: View {
         level: @escaping @MainActor () -> Double,
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
-        open: @escaping () -> Void = {}
+        open: @escaping () -> Void = {},
+        rehearsal: Bool = false
     ) {
         self.model = model
         self.level = level
+        self.rehearsal = rehearsal
         self.pause = pause
         self.hide = hide
         self.open = open
@@ -108,9 +113,11 @@ public struct FloatingBarView: View {
 
     @ViewBuilder private var mark: some View {
         if motionReduced {
-            ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
+            ReducedMotionMark(
+                kind: model.kind, dark: colorScheme == .dark,
+                tint: HourglassPalette.of(rehearsal: rehearsal).stillTint(for: model.kind))
         } else {
-            HourglassMark(model: model, level: level)
+            HourglassMark(model: model, level: level, rehearsal: rehearsal)
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
         }
@@ -188,18 +195,17 @@ public struct FloatingBarView: View {
 }
 
 /// Reduce Motion stills. Listening, writing, ready and paused crossfade over 120 ms.
-/// The panel's show and hide are not the only opacity.
+/// The panel's show and hide are not the only opacity. A `tint` (rehearsal) draws the still's shape in that token.
 private struct ReducedMotionMark: View {
     var kind: FloatingBarKind
     var dark: Bool
+    var tint: ColorToken?
 
     var body: some View {
         let token = Self.token(kind, dark: dark)
         ZStack {
             if let image = FloatingBarGlyph.image(for: kind, dark: dark) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
+                still(image)
                     .frame(width: 28, height: 28)
                     .id(token)
                     .transition(.opacity)
@@ -208,6 +214,20 @@ private struct ReducedMotionMark: View {
         .frame(width: 28, height: 28)
         .animation(.easeOut(duration: FloatingBarMotion.reduceMotion), value: token)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func still(_ image: NSImage) -> some View {
+        if let tint {
+            Image(nsImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .foregroundStyle(tint.color)
+        } else {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+        }
     }
 
     private static func token(_ kind: FloatingBarKind, dark: Bool) -> String {
@@ -226,16 +246,19 @@ private struct ReducedMotionMark: View {
 struct HourglassMark: NSViewRepresentable {
     var model: FloatingBarModel
     var level: @MainActor () -> Double
+    var rehearsal = false
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
         view.level = level
+        view.rehearsal = rehearsal
         view.apply(model)
         return view
     }
 
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.level = level
+        view.rehearsal = rehearsal
         view.apply(model)
     }
 }

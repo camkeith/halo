@@ -1,0 +1,202 @@
+import SwiftUI
+
+/// The one description of the user's shortcuts (add-onboarding-shortcuts D10), read by the onboarding step, the
+/// Complete summary, the Keyboard Shortcuts window and the menu bar subtitle, so the keys never disagree. Built from
+/// plain values: the instructed key (D20), the key behavior, Fn + Space, and each recorded chord as the menu draws
+/// it, so a cap shows the character of the current keyboard layout.
+public struct ShortcutSheet: Sendable, Equatable {
+    public struct Row: Sendable, Equatable, Identifiable {
+        /// `hold`, `lock` or `cancel`, a `ShortcutAction` raw value for a recorded shortcut, or `window.<meaning>`.
+        public let id: String
+        public let label: String
+        /// When the shortcut works, as a caption ("While hands-free"), or nil.
+        public let condition: String?
+        /// Alternatives, each a group of caps pressed together; empty when the shortcut is not set.
+        public let caps: [[KeyCap]]
+
+        public init(id: String, label: String, condition: String? = nil, caps: [[KeyCap]]) {
+            self.id = id
+            self.label = label
+            self.condition = condition
+            self.caps = caps
+        }
+
+        /// A recorded shortcut that has been cleared: the row shows "Not set" instead of caps.
+        public var notSet: Bool { caps.isEmpty }
+    }
+
+    /// A shortcut recorded for an action the sheet does not name itself.
+    public struct Recorded: Sendable, Equatable {
+        public let id: String
+        public let title: String
+        public let chord: KeyChord
+
+        public init(id: String, title: String, chord: KeyChord) {
+            self.id = id
+            self.title = title
+            self.chord = chord
+        }
+    }
+
+    public let dictation: [Row]
+    public let window: [Row]
+    /// The Start or Stop Dictation item's subtitle in the menu bar menu (D13).
+    public let menuSubtitle: String
+
+    public init(dictation: [Row], window: [Row], menuSubtitle: String) {
+        self.dictation = dictation
+        self.window = window
+        self.menuSubtitle = menuSubtitle
+    }
+
+    public static let notSetText = "Not set"
+    public static let dictationTitle = "Dictation"
+    public static let windowTitle = "In Halo's windows"
+    public static let changeTitle = "Change Shortcuts…"
+
+    /// The sheet for the instructed `key`. `keySpace` is Fn + Space (it applies only while the key is Fn);
+    /// `toggle`, `pause`, `paste` and `copy` are the recorded chords (nil when not recorded); `others` are the
+    /// remaining actions with a recorded chord; `windowRows` is the shortcut table, of which the bound menu rows
+    /// become the window rows.
+    public static func make(
+        key: DictationSettingsViewState.Key,
+        behavior: DictationSettingsViewState.KeyBehavior,
+        keySpace: Bool,
+        toggle: KeyChord?,
+        pause: KeyChord?,
+        paste: KeyChord?,
+        copy: KeyChord?,
+        others: [Recorded] = [],
+        windowRows: [ShortcutEntry]
+    ) -> ShortcutSheet {
+        func caps(_ chord: KeyChord?) -> [[KeyCap]] { chord.map { [KeyCap.caps(for: $0)] } ?? [] }
+
+        var rows: [Row] = []
+        switch behavior {
+        case .hold:
+            rows.append(Row(id: "hold", label: "Hold to talk", caps: [KeyCap.hold(key: key)]))
+            var lock = [KeyCap.twice(key: key)]
+            if keySpace, key == .fn { lock.append([.fn, .space]) }
+            rows.append(Row(id: "lock", label: "Lock hands-free", caps: lock))
+        case .tap:
+            rows.append(Row(id: "hold", label: "Tap to start and stop", caps: [KeyCap.hold(key: key)]))
+        }
+        if let toggle {
+            rows.append(Row(id: "toggleDictation", label: "Start or stop", caps: caps(toggle)))
+        }
+        rows.append(
+            Row(id: "pauseDictation", label: "Pause or resume", condition: "While hands-free", caps: caps(pause)))
+        rows.append(Row(id: "cancel", label: "Cancel", condition: "While dictating", caps: [[.escape]]))
+        rows.append(Row(id: "pasteLastTranscript", label: "Paste last", caps: caps(paste)))
+        rows.append(Row(id: "copyLastTranscript", label: "Copy last", caps: caps(copy)))
+        for other in others {
+            rows.append(Row(id: other.id, label: other.title, caps: caps(other.chord)))
+        }
+
+        let window =
+            windowRows
+            .filter { $0.status == .bound && $0.scope == .menu }
+            .map { Row(id: "window.\($0.meaning)", label: $0.meaning, caps: caps($0.chord)) }
+
+        return ShortcutSheet(dictation: rows, window: window, menuSubtitle: menuSubtitle(key: key, behavior: behavior))
+    }
+
+    /// "Hold Fn · double-tap to lock", or "Tap Right Command to start and stop" for tap behavior.
+    public static func menuSubtitle(
+        key: DictationSettingsViewState.Key, behavior: DictationSettingsViewState.KeyBehavior
+    ) -> String {
+        switch behavior {
+        case .hold: "Hold \(key.name) · double-tap to lock"
+        case .tap: "Tap \(key.name) to start and stop"
+        }
+    }
+}
+
+/// The Keyboard Shortcuts window's content (D12): the Dictation and "In Halo's windows" sections as labels and
+/// key caps, then Change Shortcuts…, which calls `change`. The window owns the scroll view and the ground.
+public struct ShortcutSheetView: View {
+    private let sheet: ShortcutSheet
+    private let change: () -> Void
+
+    public init(sheet: ShortcutSheet, change: @escaping () -> Void) {
+        self.sheet = sheet
+        self.change = change
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
+            section(ShortcutSheet.dictationTitle, rows: sheet.dictation)
+            if !sheet.window.isEmpty {
+                section(ShortcutSheet.windowTitle, rows: sheet.window)
+            }
+            Button(ShortcutSheet.changeTitle, action: change)
+                .buttonStyle(HaloButtonStyle(.secondary))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func section(_ title: String, rows: [ShortcutSheet.Row]) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                ForEach(rows) { row in
+                    ShortcutSheetRowView(row: row)
+                }
+            }
+        }
+    }
+}
+
+/// A label (with its condition under it) and the row's caps, alternatives joined by "or".
+struct ShortcutSheetRowView: View {
+    let row: ShortcutSheet.Row
+
+    var body: some View {
+        HStack(alignment: .center, spacing: HaloTokens.Spacing.md) {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                Text(row.label)
+                    .haloTextStyle(HaloTokens.Typography.body)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                if let condition = row.condition {
+                    Text(condition)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(HaloTokens.Color.ink3.color)
+                }
+            }
+            Spacer(minLength: HaloTokens.Spacing.md)
+            if row.notSet {
+                Text(ShortcutSheet.notSetText)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            } else {
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    ForEach(Array(row.caps.enumerated()), id: \.offset) { index, group in
+                        if index > 0 {
+                            Text("or")
+                                .haloTextStyle(HaloTokens.Typography.caption)
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
+                                .accessibilityHidden(true)
+                        }
+                        KeyCapGroup(group)
+                    }
+                }
+            }
+        }
+        .frame(minHeight: HaloTokens.Layout.compactRow)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        var parts = [row.label]
+        if let condition = row.condition { parts.append(condition) }
+        parts.append(
+            row.notSet
+                ? ShortcutSheet.notSetText
+                : row.caps.map(KeyCap.accessibilityLabel).joined(separator: ", or "))
+        return parts.joined(separator: ". ")
+    }
+}
