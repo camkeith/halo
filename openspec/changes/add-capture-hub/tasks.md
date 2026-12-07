@@ -97,11 +97,11 @@ Conventions for every task:
 
 ## 11. Final checks
 
-- [ ] 11.1 `cd $R && make lint` passes, including `ok noInstallTap`.
-- [ ] 11.2 `cd $R && make build` succeeds.
-- [ ] 11.3 `cd $R && make smoke` passes every check.
-- [ ] 11.4 `cd $R && make test` passes (result bundle check), with `PairedCaptureCheck` skipped.
-- [ ] 11.5 `cd $R && make test-tsan` passes with no ThreadSanitizer report in `build/TestTSan.xcresult`.
-- [ ] 11.6 `cd $R && make docs-check` prints `ok docs-check`.
-- [ ] 11.7 `cd $R && openspec validate add-capture-hub --strict` prints that the change is valid.
-- [ ] 11.8 No em dash in changed files: `cd $R && git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')"` prints nothing. No user content in logs: `grep -rn 'HaloLog' Packages/HaloPlatform/Sources/HaloPlatform/Capture` shows codes and numbers only.
+- [x] 11.1 `cd $R && make lint` passes, including `ok noInstallTap`.
+- [x] 11.2 `cd $R && make build` succeeds.
+- [x] 11.3 `cd $R && make smoke` passes every check.
+- [x] 11.4 `cd $R && make test` passes (result bundle check), with `PairedCaptureCheck` skipped.
+- [x] 11.5 `cd $R && make test-tsan` passes with no ThreadSanitizer report in `build/TestTSan.xcresult`.
+- [x] 11.6 `cd $R && make docs-check` prints `ok docs-check`.
+- [x] 11.7 `cd $R && openspec validate add-capture-hub --strict` prints that the change is valid.
+- [x] 11.8 No em dash in changed files: `cd $R && git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')"` prints nothing. No user content in logs: `grep -rn 'HaloLog' Packages/HaloPlatform/Sources/HaloPlatform/Capture` shows codes and numbers only.
