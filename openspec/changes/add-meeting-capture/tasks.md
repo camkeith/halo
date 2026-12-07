@@ -157,11 +157,11 @@ Conventions for every task:
 
 ## 15. Final checks
 
-- [ ] 15.1 `cd $R && make lint` passes, including `ok tapConfinement` and `ok meetingOffline`.
-- [ ] 15.2 `cd $R && make build` succeeds.
-- [ ] 15.3 `cd $R && make smoke` passes every check, including `meeting`.
-- [ ] 15.4 `cd $R && make test` passes (result bundle check).
-- [ ] 15.5 `cd $R && make test-tsan` passes with no ThreadSanitizer report.
-- [ ] 15.6 `cd $R && make docs-check` prints `ok docs-check`.
-- [ ] 15.7 `cd $R && openspec validate add-meeting-capture --strict` prints that the change is valid.
-- [ ] 15.8 No em dash in changed files: `cd $R && git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')"` prints nothing. No user content in logs: `grep -rnE 'HaloLog\.[a-z]+\.(notice|info|error|debug|fault)' $R/Packages/HaloPlatform/Sources/HaloPlatform/Meeting $R/App/Meetings $R/Packages/HaloML/Sources/HaloSpeechEngine/Meeting*.swift $R/Packages/HaloML/Sources/HaloSpeechEngine/VoiceGate.swift $R/Packages/HaloML/Sources/HaloSpeechEngine/EchoRemoval.swift $R/Packages/HaloData/Sources/HaloData/LocalStore+Meetings.swift $R/Packages/HaloCore/Sources/HaloCore/Speech/SpeechServiceClient.swift | grep -i meeting | grep -vE 'meeting (state|tap rebuild reason|tap stall|others|probe|route|bleed gate|autostop reason|repass ms|repass failed code|journal failed reason|recovered count|skew)|meetingLive|meetingRepass'` prints nothing.
+- [x] 15.1 `cd $R && make lint` passes, including `ok tapConfinement` and `ok meetingOffline`.
+- [x] 15.2 `cd $R && make build` succeeds.
+- [x] 15.3 `cd $R && make smoke` passes every check, including `meeting`.
+- [x] 15.4 `cd $R && make test` passes (result bundle check).
+- [x] 15.5 `cd $R && make test-tsan` passes with no ThreadSanitizer report.
+- [x] 15.6 `cd $R && make docs-check` prints `ok docs-check`.
+- [x] 15.7 `cd $R && openspec validate add-meeting-capture --strict` prints that the change is valid.
+- [x] 15.8 No em dash in changed files: `cd $R && git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')"` prints nothing. No user content in logs (the message strings of each call line and the line after it, so neither the worktree path nor a multi-line call hides a message): `cd $R && grep -rhE -A1 'HaloLog\.[a-z]+\.(notice|info|error|debug|fault)\(' Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine/Meeting*.swift Packages/HaloML/Sources/HaloSpeechEngine/VoiceGate.swift Packages/HaloML/Sources/HaloSpeechEngine/EchoRemoval.swift Packages/HaloData/Sources/HaloData/LocalStore+Meetings.swift Packages/HaloCore/Sources/HaloCore/Speech/SpeechServiceClient.swift | grep -oE '"meeting[^"]*' | grep -vE '^"(meeting (state|tap rebuild reason|tap stall|tap failed code|others|probe|route|bleed gate|autostop reason|repass ms|repass failed code|journal failed reason|recovered count|skew)|meetingLive|meetingRepass)'` prints nothing.

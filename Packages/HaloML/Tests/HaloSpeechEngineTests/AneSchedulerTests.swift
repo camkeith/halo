@@ -345,13 +345,15 @@ import Testing
         let scheduler = AneScheduler()
         let live = Mutex<TaskPriority?>(nil)
         let repass = Mutex<TaskPriority?>(nil)
-        // Detached at or below each class, like alwaysOnLiveRunsAtUtility: a waiter above the job escalates it.
+        // Each job reads its base priority, which a waiter's escalation never changes, so a `.low` caller still
+        // tells `.utility` from `.background`. A `.background` caller is not used: under heavy load macOS may not
+        // schedule it within `eventually`'s 5 s.
         Task.detached(priority: .low) {
-            let observed = try await scheduler.run(.meetingLive, engine: .ultra) { Task.currentPriority }
+            let observed = try await scheduler.run(.meetingLive, engine: .ultra) { Task.basePriority }
             live.withLock { $0 = observed }
         }
-        Task.detached(priority: .background) {
-            let observed = try await scheduler.run(.meetingRepass, engine: .ultra) { Task.currentPriority }
+        Task.detached(priority: .low) {
+            let observed = try await scheduler.run(.meetingRepass, engine: .ultra) { Task.basePriority }
             repass.withLock { $0 = observed }
         }
         await eventually("both ran") { live.withLock { $0 } != nil && repass.withLock { $0 } != nil }

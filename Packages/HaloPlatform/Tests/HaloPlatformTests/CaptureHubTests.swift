@@ -159,8 +159,10 @@ import Testing
     /// first 30 a tone and the last 10 silence that flushes the converter's look-ahead, then a wait until real
     /// time passed them.
     private func toneAfterStart(_ rig: HubRig, _ client: CaptureClient) async throws {
-        let started = mach_absolute_time()
         try client.start()
+        // Read after `start()`, so every stamped cycle follows the start instant however slow `start()` runs
+        // (ThreadSanitizer); read before it, the instant could land after the tone and the first recording hear none.
+        let started = mach_absolute_time()
         await rig.step(40, hostTimes: { started + 1 + UInt64($0) })
         while milliseconds(from: started + 40 + Self.period, to: mach_absolute_time()) < 30 {
             try await Task.sleep(for: .milliseconds(5))
