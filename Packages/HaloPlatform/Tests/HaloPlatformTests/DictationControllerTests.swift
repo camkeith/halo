@@ -636,11 +636,13 @@ struct DictationControllerTests {
     /// The words each session hands to history, by session id.
     @MainActor final class HistoryTexts {
         var texts: [(id: UUID, text: DictationHistoryText)] = []
+        var settled: [DictationOutcome] = []
 
         var sink: DictationHistorySink {
             DictationHistorySink(
                 willCapture: {}, began: { _ in }, audio: { _, _ in },
-                transcribed: { [unowned self] id, text in texts.append((id, text)) }, settled: { _, _ in },
+                transcribed: { [unowned self] id, text in texts.append((id, text)) },
+                settled: { [unowned self] _, outcome in settled.append(outcome) },
                 untranscribed: { _ in }, discarded: { _ in })
         }
     }
@@ -764,6 +766,54 @@ struct DictationControllerTests {
         #expect(await eventually { log.settled.map(\.outcome) == [.failed(.nothingHeard)] })
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(controller.lastTranscript == nil)
+    }
+
+    /// A filler-only dictation cleans to nothing: history gets the raw words as its text, so Dictations shows them
+    /// and offers no Undo AI Edit (D11; develop integration review findings 1 and 2).
+    @Test func aFillerOnlyDictationGivesHistoryTheRawWords() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um uh")
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { history.settled == [.failed(.nothingHeard)] })
+        #expect(history.texts.count == 1)
+        let text = history.texts.first?.text
+        #expect(text?.transcript.text == "um uh")
+        #expect(text?.cleanedText == "um uh")
+        #expect(text?.cleanupModel == "rules")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// Esc after 300 ms cleans the words before history gets them; a filler-only result keeps the raw words and
+    /// leaves Paste Last empty.
+    @Test func aCancelledDictationCleansBeforeHistory() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.text("Hello there."))
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { history.settled == [.cancelled] })
+        #expect(history.texts.first?.text.transcript.text == "um hello there")
+        #expect(history.texts.first?.text.cleanedText == "Hello there.")
+        #expect(history.texts.first?.text.cleanupModel == "s1-mini-q4km")
+        #expect(rig.controller.lastTranscript?.text == "Hello there.")
+
+        rig.speech.setDefaultText("um uh")
+        #expect(await rig.waitForIdle())
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        rig.advance(.seconds(3))
+        rig.escape()
+        #expect(await eventually { history.settled == [.cancelled, .cancelled] })
+        #expect(history.texts.last?.text.transcript.text == "um uh")
+        #expect(history.texts.last?.text.cleanedText == "um uh")
+        #expect(rig.controller.lastTranscript?.text == "Hello there.")
+        #expect(rig.world.snapshot.value.value == "Hi ")
     }
 
     @Test func aFillerOnlyDictationKeepsThePreviousForPasteLast() async {

@@ -257,4 +257,12 @@ struct DictationCleanupTests {
         #expect(off.historyFields.cleanupModel == nil)
         #expect(off.historyFields.cleanupMilliseconds == nil)
     }
+
+    /// A filler-only dictation cleans to nothing; history keeps the raw words as its text (D11).
+    @Test func historyFieldsKeepTheRawWordsOfAFillerOnlyDictation() async {
+        let rules = await run("um uh", fake: FakeCleaner())
+        #expect(rules.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        #expect(rules.historyFields.cleanedText == "um uh")
+        #expect(rules.historyFields.cleanupModel != nil)
+    }
 }

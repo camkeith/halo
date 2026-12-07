@@ -30,8 +30,11 @@ public struct CleanedTranscript: Sendable, Equatable {
     }
 
     /// The values dictation history stores next to the raw transcript (add-dictation-history's cleaned fields):
-    /// the cleaned text, the model id or "rules" (nil when cleanup was off), and the milliseconds.
+    /// the cleaned text, the model id or "rules" (nil when cleanup was off), and the milliseconds. A filler-only
+    /// dictation cleans to nothing; history then keeps the raw words as its text (D11), so Dictations shows them
+    /// and offers no Undo AI Edit.
     public var historyFields: (cleanedText: String, cleanupModel: String?, cleanupMilliseconds: Int?) {
-        (text, modelID ?? (route == .none ? nil : "rules"), milliseconds)
+        let kept = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? transcript : text
+        return (kept, modelID ?? (route == .none ? nil : "rules"), milliseconds)
     }
 }

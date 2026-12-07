@@ -210,6 +210,23 @@ import Testing
         #expect(model.state.detail?.shownText == raw)
     }
 
+    /// A retry that hears only fillers cleans to nothing; history keeps the raw words as the text, with no Undo AI
+    /// Edit (add-dictation-cleanup D11; develop integration review findings 1 and 2).
+    @Test func aFillerOnlyRetryKeepsTheRawWords() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([.success("um uh")]).transcriber, cleanup: rulesRetryCleanup())
+        await model.retry(id: id, engine: "appleSpeech")
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.rawText == "um uh")
+        #expect(stored.cleanedText == "um uh")
+        #expect(stored.cleanupModel == "rules")
+        #expect(model.state.detail?.shownText == "um uh")
+        #expect(model.state.detail?.undoAIEdit == nil)
+    }
+
     @Test func aFailedRetryLeavesTheTextAndSaysSo() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
