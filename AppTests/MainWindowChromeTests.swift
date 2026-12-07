@@ -75,7 +75,15 @@ import Testing
         // Points to pixels. colorAt(x:y:) has a top-left origin, so y is measured down from the window's top edge.
         func px(_ points: CGFloat) -> Int { Int((points * scale).rounded(.down)) }
 
-        let columnX = px(width - 2 * inset)
+        // The column runs clear of the trailing toolbar items (the search field and its glass), 2 insets before them.
+        let frameViews = window.contentView?.superview.map(descendants(of:)) ?? []
+        let searchFields =
+            frameViews.compactMap { $0 as? NSSearchField }
+            + (window.toolbar?.items ?? []).compactMap { ($0 as? NSSearchToolbarItem)?.searchField }
+        let trailingItems = searchFields.filter { $0.window === window }
+            .map { $0.convert($0.bounds, to: nil).minX }.filter { $0 > width / 2 }
+        #expect(!trailingItems.isEmpty, "no toolbar search field found")
+        let columnX = px(min(width, trailingItems.min() ?? width) - 2 * inset)
         var samples: [(check: String, x: Int, y: Int)] = []
         for y in px(6)...px(toolbarHeight + 24) { samples.append(("column", columnX, y)) }
         for x in px(sidebarMaxX + 2)...columnX { samples.append(("row", x, px(6))) }

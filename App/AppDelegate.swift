@@ -174,6 +174,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.apply(snapshot)
     }
 
+    /// What the main window asks the App to do. `LibraryWindowModel` (task 10.1) takes over the store actions.
+    private func libraryActions() -> LibraryActions {
+        LibraryActions(
+            openModelSettings: { [weak self] in self?.showSettings(tab: "Models") },
+            openDictationSettings: { [weak self] in self?.showSettings(tab: "Dictation") },
+            command: { [weak self] command in
+                switch command {
+                case .openSettings: self?.showSettings(nil)
+                case .diagnostics: self?.showDiagnostics(nil)
+                case .copyLastTranscript: self?.dictation?.controller.copyLast()
+                }
+            }
+        )
+    }
+
     private static func libraryItems(_ store: LocalStore, _ scope: SearchScope) async throws -> [HaloUI.LibraryItem] {
         try await store.libraryRows(scope).map { row in
             HaloUI.LibraryItem(id: row.id, title: row.title, createdAt: row.createdAt)
@@ -458,7 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
-        let controller = mainWindowController ?? MainWindowController()
+        let controller = mainWindowController ?? MainWindowController(actions: libraryActions())
         mainWindowController = controller
         controller.show()
         NSApp.activate()

@@ -8,10 +8,12 @@ final class MainWindowController {
     private let window: NSWindow
     private let live: LibraryLive
 
-    init() {
+    /// `actions` carries the store and Settings work the window asks for. Until `LibraryWindowModel` (task 10.1)
+    /// owns the state, this controller holds it and the App replaces its snapshot.
+    init(actions: LibraryActions) {
         let live = LibraryLive()
         self.live = live
-        let window = Self.makeHosting(MainWindowHost(live: live))
+        let window = Self.makeHosting(MainWindowHost(live: live, actions: actions))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
@@ -21,7 +23,7 @@ final class MainWindowController {
     /// The main window without a saved frame and with an empty library snapshot. The snapshot tool and tests use
     /// it directly, so they never open the real library (fix-main-window-chrome D4).
     static func makeWindow() -> NSWindow {
-        makeHosting(MainWindowView())
+        makeHosting(FixedWindowHost(initial: LibraryWindowState()))
     }
 
     func show() {
@@ -30,7 +32,7 @@ final class MainWindowController {
 
     /// Replaces the list the open window shows. An empty snapshot is the state before a store has answered.
     func apply(_ snapshot: LibrarySnapshot) {
-        live.snapshot = snapshot
+        live.state.snapshot = snapshot
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {
@@ -59,15 +61,25 @@ final class MainWindowController {
     }
 }
 
-/// The live window's library snapshot. It starts empty. The app replaces it when a store is open.
+/// The live window's state. Its snapshot starts empty; the app replaces it when a store is open.
 @Observable private final class LibraryLive {
-    var snapshot = LibrarySnapshot.empty
+    var state = LibraryWindowState()
 }
 
 private struct MainWindowHost: View {
-    var live: LibraryLive
+    @Bindable var live: LibraryLive
+    let actions: LibraryActions
 
     var body: some View {
-        MainWindowView(snapshot: live.snapshot)
+        MainWindowView(state: $live.state, actions: actions)
+    }
+}
+
+/// A window that never opens the library: the empty shipping state, navigable in place.
+private struct FixedWindowHost: View {
+    @State var initial: LibraryWindowState
+
+    var body: some View {
+        MainWindowView(state: $initial)
     }
 }

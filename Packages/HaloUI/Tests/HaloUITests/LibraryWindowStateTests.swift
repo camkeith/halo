@@ -1,0 +1,182 @@
+import Foundation
+import Testing
+
+@testable import HaloUI
+
+/// The window state the views draw and change (design.md D2 to D7, D10, D13).
+@Suite struct LibraryWindowStateTests {
+    private let calendar = LibraryTestSupport.calendar("America/Los_Angeles")
+    private let now = LibraryTestSupport.now
+
+    private func state(
+        _ registry: LibrarySectionRegistry = LibraryTestSupport.fixtureRegistry, snapshot: LibrarySnapshot? = nil
+    ) -> LibraryWindowState {
+        LibraryWindowState(
+            registry: registry, snapshot: snapshot ?? fixture, calendar: calendar, fixedNow: now)
+    }
+
+    private var fixture: LibrarySnapshot {
+        LibrarySnapshot(
+            notes: [
+                LibraryItem(id: "n1", title: "Plan", createdAt: now.addingTimeInterval(-60), folderID: "f1"),
+                LibraryItem(id: "n2", title: "Draft", createdAt: now.addingTimeInterval(-120), tagIDs: ["t2"]),
+            ],
+            dictations: [
+                LibraryItem(id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it"),
+                LibraryItem(id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana"),
+            ],
+            folders: [
+                LibraryFolder(id: "f0", name: "Work", noteCount: 0),
+                LibraryFolder(id: "f1", parentID: "f0", name: "Clients", noteCount: 1),
+            ],
+            tags: [LibraryTag(id: "t1", path: "project", noteCount: 0), LibraryTag(id: "t2", path: "project/halo")])
+    }
+
+    @Test func selectingASectionPopsTheStackAndClearsTheSelection() {
+        var state = state()
+        state.selection = ["dictation:d1"]
+        state.open(.item(.dictation, "d1"))
+        state.overlay = .palette
+        state.select(.section(.notes))
+        #expect(state.path.isEmpty)
+        #expect(state.selection.isEmpty)
+        #expect(state.overlay == nil)
+    }
+
+    @Test func backKeepsTheSelection() {
+        var state = state()
+        state.selection = ["dictation:d1"]
+        #expect(!state.canGoBack)
+        state.open(.item(.dictation, "d1"))
+        #expect(state.canGoBack)
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.selection == ["dictation:d1"])
+    }
+
+    @Test func modesFollowTheSection() {
+        var state = state(.shipping)
+        state.select(.section(.dictations))
+        state.setMode(.calendar)
+        #expect(state.mode == .timeline)
+        state.setMode(.list)
+        #expect(state.mode == .list)
+        state.select(.section(.home))
+        #expect(state.mode == .timeline)
+        #expect(state.availableModes == [.timeline, .list, .calendar])
+    }
+
+    @Test func aFolderListsItsOwnNotes() {
+        var state = state()
+        state.select(.folder("f1"))
+        #expect(state.listRows.map(\.itemID) == ["n1"])
+        #expect(state.title == "Clients")
+        state.select(.folder("f0"))
+        #expect(state.content == .libraryEmpty)
+        #expect(state.emptyCopy.title == "This folder is empty")
+    }
+
+    @Test func aTagListsDescendants() {
+        var state = state()
+        state.select(.tag("project"))
+        #expect(state.listRows.map(\.itemID) == ["n2"])
+        #expect(state.title == "#project")
+    }
+
+    @Test func copyFollowsRowOrder() {
+        var state = state(.shipping)
+        state.selection = ["dictation:d2", "dictation:d1"]
+        #expect(state.selectedDictationIDs == ["d1", "d2"])
+        state.listSort = ListSort(key: .created, ascending: true)
+        state.setMode(.list)
+        #expect(state.selectedDictationIDs == ["d2", "d1"])
+    }
+
+    @Test func paletteTargets() {
+        var state = state(.shipping)
+        state.overlay = .palette
+        #expect(state.run(.command(.goTo(.dictations))) == nil)
+        #expect(state.destination == .section(.dictations))
+        #expect(state.overlay == nil)
+        #expect(state.run(.search("pricing")) == nil)
+        #expect(state.lens.query == "pricing")
+        #expect(state.isSearching)
+        #expect(state.run(.command(.openSettings)) == .openSettings)
+        let before = state.focusSearchRequest
+        _ = state.run(.command(.searchLibrary))
+        #expect(state.focusSearchRequest == before + 1)
+    }
+
+    @Test func calendarStepsMoveTheLensRange() {
+        var state = state(.shipping)
+        state.setMode(.calendar)
+        state.stepCalendar(by: 1)
+        let january = LibraryTestSupport.local(calendar, 2027, 1, 1, 0)
+        #expect(state.lens.range?.start == january)
+        state.calendarToday()
+        #expect(state.lens.range?.start == LibraryTestSupport.local(calendar, 2026, 12, 1, 0))
+        state.openDay(LibraryTestSupport.local(calendar, 2026, 12, 3))
+        #expect(state.mode == .timeline)
+        #expect(
+            state.lens.range == calendar.dateInterval(of: .day, for: LibraryTestSupport.local(calendar, 2026, 12, 3)))
+    }
+
+    @Test func alertCopy() {
+        var state = state()
+        state.trash = [
+            LibraryTrashItem(
+                id: "x", title: "Q1 planning", trashedAt: now, eraseAt: now.addingTimeInterval(86_400 * 30))
+        ]
+        let folder = state.copy(for: .deleteFolder(id: "f1"))
+        #expect(folder.title == "Delete the folder 'Clients'?")
+        #expect(folder.message == "Its notes move to 'Work'.")
+        #expect(!folder.isDestructive)
+        #expect(state.copy(for: .deleteFolder(id: "f0")).message == "Its notes move to the top level.")
+        #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
+        #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
+        #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func footer() {
+        #expect(LibraryFooter(modelName: "Parakeet Ultra").subtitle == "On this Mac")
+        #expect(LibraryFooter().title == "Download a speech model")
+        #expect(LibraryFooter().subtitle == nil)
+    }
+
+    @Test func organizationRules() {
+        let siblings = [LibraryFolder(id: "a", name: "Work")]
+        #expect(
+            OrganizationRules.folderNameError("work", siblings: siblings)
+                == "A folder named 'work' already exists here.")
+        #expect(OrganizationRules.folderNameError("work", siblings: siblings, except: "a") == nil)
+        #expect(OrganizationRules.folderNameError("a/b", siblings: []) == "Folder names can't contain /.")
+        #expect(!OrganizationRules.canUseFolderName("  ", siblings: []))
+        #expect(OrganizationRules.tagError("#Project/Halo") == nil)
+        #expect(OrganizationRules.tagError("2026") == "A tag needs at least one letter.")
+        #expect(OrganizationRules.tagError("a b") == "Tags use letters, digits, _ and -, with / between levels.")
+        let tags = [LibraryTag(id: "1", path: "work"), LibraryTag(id: "2", path: "home")]
+        #expect(
+            OrganizationRules.renameTagError("Work", tags: tags, except: "2") == "A tag named 'work' already exists.")
+    }
+
+    @Test func loadingDrawsNothingThenSkeleton() {
+        var state = state(.shipping)
+        state.load = .loading
+        #expect(state.body(elapsed: 0) == .blank)
+        #expect(state.body(elapsed: 0.3) == .skeleton)
+        state.load = .unavailable
+        if case .unavailable(let copy) = state.body(elapsed: 0) {
+            #expect(copy.title == "Couldn't open your library")
+        } else {
+            Issue.record("expected the unavailable state")
+        }
+    }
+
+    @Test func subtitleCountsShownItems() {
+        var state = state(.shipping)
+        #expect(state.subtitle == "2 dictations")
+        state.select(.section(.dictations))
+        #expect(state.subtitle == "2 dictations")
+        #expect(self.state().subtitle == "4 items")
+    }
+}

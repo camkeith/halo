@@ -1,96 +1,357 @@
 import SwiftUI
 
-/// The main window: the shipped sections of `LibrarySectionRegistry.shipping`. The detail is an empty state or a
-/// top-leading list. Empty sections have no button, because this build cannot start a recording or a note from here.
-public struct MainWindowView: View {
-    private let snapshot: LibrarySnapshot
-    @State private var section: LibrarySection? = .home
+extension EnvironmentValues {
+    /// The window's Lens, for an owner's section root that wants to honor it (design.md D3).
+    @Entry public var libraryLens: Lens = .allTime
+}
 
-    public init(snapshot: LibrarySnapshot = .empty) {
-        self.snapshot = snapshot
+/// The main window (design.md D1 to D3): the registry-driven sidebar and one detail column holding a navigation
+/// stack. The stack's root is the destination's collection at full width, and items push. The App owns the state
+/// and passes a binding; store work goes through `actions`, and `ownerView` lets another change supply an item view
+/// or a section root without HaloUI importing its types.
+public struct MainWindowView: View {
+    @Binding private var state: LibraryWindowState
+    private let actions: LibraryActions
+    private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+
+    @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        state: Binding<LibraryWindowState>, actions: LibraryActions = .none,
+        ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
+    ) {
+        _state = state
+        self.actions = actions
+        self.ownerView = ownerView
     }
 
     public var body: some View {
-        let state = LibraryViewState(section: section ?? .home, snapshot: snapshot)
         NavigationSplitView {
-            List(selection: $section) {
-                ForEach(LibrarySectionRegistry.shipping.visibleSections, id: \.self) { item in
-                    Label(item.title, systemImage: item.systemImage)
-                        .tag(item)
+            LibrarySidebar(state: $state, actions: actions)
+                .navigationSplitViewColumnWidth(
+                    min: HaloTokens.Layout.sidebarMin,
+                    ideal: HaloTokens.Layout.sidebarIdeal,
+                    max: HaloTokens.Layout.sidebarMax
+                )
+        } detail: {
+            NavigationStack(path: $state.path) {
+                LibraryDetailRoot(
+                    state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
+                    canOpen: canOpen
+                )
+                .navigationTitle(state.title)
+                .navigationSubtitle(state.subtitle)
+                .navigationDestination(for: LibraryRoute.self) { route in
+                    itemView(route)
                 }
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(
-                min: HaloTokens.Layout.sidebarMin,
-                ideal: HaloTokens.Layout.sidebarIdeal,
-                max: HaloTokens.Layout.sidebarMax
-            )
-        } detail: {
-            detail(state)
-                .navigationTitle(state.navigationTitle)
+            .overlay(alignment: .top) {
+                overlay.animation(overlayAnimation, value: state.overlay)
+            }
         }
+        .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
+        .searchFocused($searchFocused)
+        .onChange(of: state.focusSearchRequest) {
+            searchPresented = true
+            searchFocused = true
+        }
+        .sheet(item: $state.sheet) { sheet in
+            OrganizationSheet(sheet: sheet, state: state, actions: actions) { state.sheet = nil }
+        }
+        .alert(
+            state.alert.map { state.copy(for: $0).title } ?? "",
+            isPresented: Binding(get: { state.alert != nil }, set: { if !$0 { state.alert = nil } }),
+            presenting: state.alert
+        ) { alert in
+            let copy = state.copy(for: alert)
+            Button(copy.confirm, role: copy.isDestructive ? .destructive : nil) { confirm(alert) }
+            Button("Cancel", role: .cancel) {}
+        } message: { alert in
+            if let message = state.copy(for: alert).message { Text(message) }
+        }
+        .environment(\.libraryLens, state.lens)
         // The hosting controller makes this the window's minimum size (design.md R17).
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }
 
-    @ViewBuilder private func detail(_ state: LibraryViewState) -> some View {
-        if state.isEmpty {
-            EmptyStateView(title: state.emptyTitle, sentence: state.emptySentence)
-        } else {
-            LibraryListView(rows: state.rows)
+    /// A dictation always has the built-in item view; any other kind opens only when its owner supplies one (D3).
+    private func canOpen(_ route: LibraryRoute) -> Bool {
+        guard case .item(let kind, let id) = route else { return false }
+        return kind == .dictation || ownerView(.item(kind, id)) != nil
+    }
+
+    @ViewBuilder private func itemView(_ route: LibraryRoute) -> some View {
+        switch route {
+        case .item(let kind, let id):
+            if let owned = ownerView(.item(kind, id)) {
+                owned
+            } else if kind == .dictation, let item = state.item(.dictation, id) {
+                LibraryItemView(
+                    item: item, text: state.texts[id], calendar: state.calendar,
+                    copied: state.copied.contains(LibraryWindowState.rowID(.dictation, id))
+                ) {
+                    actions.copyDictations([id])
+                }
+            } else {
+                Ground()
+            }
+        }
+    }
+
+    @ViewBuilder private var overlay: some View {
+        if let mode = state.overlay {
+            ZStack(alignment: .top) {
+                // A click outside closes the overlay.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { state.overlay = nil }
+                    .accessibilityHidden(true)
+                CommandOverlay(
+                    mode: mode, context: state.paletteContext,
+                    catalog: OverlayCatalog(snapshot: state.snapshot, registry: state.registry)
+                ) { effect in
+                    handle(effect)
+                }
+                .padding(.top, HaloTokens.Layout.paletteTopInset)
+                .padding(.horizontal, HaloTokens.Layout.contentInset)
+            }
+            .id(mode)
+            // In: a 2 pt rise and a fade over `quick`; out: a fade. Reduce Motion: a 120 ms fade both ways (D10).
+            .transition(
+                reduceMotion
+                    ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 2)), removal: .opacity))
+        }
+    }
+
+    private var overlayAnimation: Animation {
+        reduceMotion
+            ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+            : .easeOut(duration: HaloTokens.Motion.quick)
+    }
+
+    private func handle(_ effect: CommandOverlayState.Effect) {
+        switch effect {
+        case .none:
+            return
+        case .close:
+            state.overlay = nil
+        case .run(let target):
+            if case .item(let kind, let id) = target, !canOpen(.item(kind, id)) {
+                state.overlay = nil
+                return
+            }
+            if let command = state.run(target) { actions.command(command) }
+        }
+    }
+
+    private func confirm(_ alert: LibraryAlert) {
+        state.alert = nil
+        switch alert {
+        case .deleteFolder(let id):
+            if state.destination == .folder(id) { state.select(.section(.folders)) }
+            actions.deleteFolder(id)
+        case .deleteTag(let id):
+            if let path = state.snapshot.tags.first(where: { $0.id == id })?.path, state.destination == .tag(path) {
+                state.select(.section(.tags))
+            }
+            actions.deleteTag(id)
+        case .deleteNow(let id):
+            state.selection.remove(LibraryWindowState.rowID(.note, id))
+            actions.deleteNow(id)
+        case .emptyTrash:
+            state.selection = []
+            actions.emptyTrash()
         }
     }
 }
 
-/// A non-empty section: title and timestamp, top-leading, in one scroll view. No cards, no illustrations, no gold.
-private struct LibraryListView: View {
-    let rows: [LibraryListRow]
+/// The stack's root: search results while a query is active, an owner's section root, Trash, or the collection in
+/// its mode with the load, empty and filtered-empty states (D3, D9, D20).
+private struct LibraryDetailRoot: View {
+    @Binding var state: LibraryWindowState
+    let actions: LibraryActions
+    let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let searchPresented: Bool
+    let canOpen: (LibraryRoute) -> Bool
+
+    @State private var skeletonDue = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
-                ForEach(rows) { row in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                        Text(row.title)
-                            .haloTextStyle(HaloTokens.Typography.headline)
-                            .foregroundStyle(HaloTokens.Color.ink.color)
-                        Text(row.timestamp)
-                            .haloTextStyle(HaloTokens.Typography.monoMeta)
-                            .foregroundStyle(HaloTokens.Color.ink2.color)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.listRow, alignment: .topLeading)
-                    .accessibilityElement(children: .combine)
+        let owned = ownedRoot
+        content(owned: owned)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if searchPresented && !state.isSearching && !state.searchHints.isEmpty {
+                    SearchHintRow(hints: state.searchHints)
                 }
             }
-            .padding(HaloTokens.Layout.contentInset)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .toolbar {
+                if owned == nil && !state.isSearching && state.availableModes.count > 1 && hasCollection {
+                    ToolbarItem(placement: .navigation) {
+                        ViewModePicker(state: $state)
+                    }
+                }
+                if state.registry.showsNoteActions && owned == nil && state.section != .trash
+                    && state.mode == .list
+                {
+                    ToolbarItem(placement: .primaryAction) {
+                        OrganizeMenu(state: $state)
+                    }
+                }
+                if state.destination == .section(.trash) {
+                    TrashToolbar(state: $state, actions: actions)
+                }
+            }
+            .task(id: state.load) {
+                skeletonDue = false
+                guard state.load == .loading else { return }
+                try? await Task.sleep(for: .seconds(state.skeletonDelay))
+                if !Task.isCancelled { skeletonDue = true }
+            }
+    }
+
+    /// Modes switch only a collection that is drawn: no picker over a load, an error or an empty library.
+    private var hasCollection: Bool {
+        switch state.body(elapsed: .infinity) {
+        case .items, .filteredEmpty: true
+        case .blank, .skeleton, .unavailable, .empty: false
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+
+    /// The owner's view for the section root, when it supplies one.
+    private var ownedRoot: AnyView? {
+        guard case .section(let section) = state.destination else { return nil }
+        return ownerView(.section(section))
+    }
+
+    @ViewBuilder private func content(owned: AnyView?) -> some View {
+        if state.isSearching {
+            if let search = state.search {
+                SearchResultsView(
+                    state: $state, results: search, actions: actions, canOpen: canOpen,
+                    asTimeline: owned == nil && state.mode == .timeline)
+            } else {
+                Ground()
+            }
+        } else if let owned {
+            owned
+        } else if state.destination == .section(.trash) {
+            TrashView(state: $state, actions: actions)
+        } else {
+            collection
+        }
+    }
+
+    @ViewBuilder private var collection: some View {
+        switch state.body(elapsed: skeletonDue ? .infinity : 0) {
+        case .blank:
+            Ground()
+        case .skeleton:
+            SkeletonRows()
+        case .unavailable(let copy):
+            LibraryUnavailableView(copy: copy, tryAgain: actions.tryAgain)
+        case .empty(let copy):
+            // With no action there is no title, so no button.
+            EmptyStateView(title: copy.title, sentence: copy.sentence, actionTitle: copy.action?.title) {
+                if let action = copy.action { perform(action) }
+            }
+        case .filteredEmpty(let filtered):
+            EmptyStateView(
+                title: filtered.title, sentence: filtered.sentence, actionTitle: filtered.actionTitle
+            ) {
+                clear(filtered.action)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if state.mode != .calendar { LensBar(state: $state) }
+            }
+        case .items:
+            switch state.mode {
+            case .list: LibraryTableView(state: $state, actions: actions, canOpen: canOpen)
+            case .calendar: CalendarView(state: $state)
+            default: LibraryTimelineView(state: $state, actions: actions, canOpen: canOpen)
+            }
+        }
+    }
+
+    private func perform(_ action: EmptyStateCopy.Action) {
+        switch action {
+        case .dictationSettings: actions.openDictationSettings()
+        case .tryAgain: actions.tryAgain()
+        }
+    }
+
+    private func clear(_ action: FilteredEmpty.Action) {
+        switch action {
+        case .showAllTime: state.lens.range = nil
+        case .clearTags: state.lens.tagPaths = []
+        case .showAllKinds: state.kinds.choose(.all, in: state.section)
+        }
+    }
+}
+
+/// The leading toolbar picker: the section's modes as symbols, each with its name for VoiceOver (D4).
+private struct ViewModePicker: View {
+    @Binding var state: LibraryWindowState
+
+    var body: some View {
+        Picker("View", selection: Binding(get: { state.mode }, set: { state.setMode($0) })) {
+            ForEach(state.availableModes, id: \.self) { mode in
+                Label(mode.title, systemImage: mode.systemImage)
+                    .help("View as \(mode.title)")
+                    .tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelStyle(.iconOnly)
+    }
+}
+
+/// The empty, focused search field's one hint row: operators that can match a visible kind (D9).
+private struct SearchHintRow: View {
+    let hints: [String]
+
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.md) {
+            Text("Try")
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            ForEach(hints, id: \.self) { hint in
+                Text(hint)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HaloTokens.Color.ground.color)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Search operators: " + hints.joined(separator: ", "))
+    }
+}
+
+/// The ground alone, under the safe areas: the first 300 ms of a load and a query waiting for its first answer.
+struct Ground: View {
+    var body: some View {
+        HaloTokens.Color.ground.color
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
 #Preview("Light") {
+    @Previewable @State var state = LibraryWindowState()
     let _ = try? HaloFonts.registerBundledFonts()
-    MainWindowView()
+    MainWindowView(state: $state)
         .preferredColorScheme(.light)
 }
 
 #Preview("Dark") {
+    @Previewable @State var state = LibraryWindowState()
     let _ = try? HaloFonts.registerBundledFonts()
-    MainWindowView()
+    MainWindowView(state: $state)
         .preferredColorScheme(.dark)
-}
-
-#Preview("Filled") {
-    let _ = try? HaloFonts.registerBundledFonts()
-    let older = Date(timeIntervalSince1970: 1_700_000_000)
-    let newer = Date(timeIntervalSince1970: 1_700_000_300)
-    MainWindowView(
-        snapshot: LibrarySnapshot(
-            meetings: [LibraryItem(id: "m", title: "Standup", createdAt: older)],
-            notes: [LibraryItem(id: "n", title: "Shopping", createdAt: newer)],
-            dictations: [LibraryItem(id: "d", title: "Dictation", createdAt: older)]
-        )
-    )
 }
