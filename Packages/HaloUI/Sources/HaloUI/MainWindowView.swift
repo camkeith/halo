@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The main window: Home, Meetings, Notes, and Dictations. The detail is an empty state or a top-leading list.
-/// Empty sections have no button, because this build cannot start a recording or a note from here.
+/// The main window: the shipped sections of `LibrarySectionRegistry.shipping`. The detail is an empty state or a
+/// top-leading list. Empty sections have no button, because this build cannot start a recording or a note from here.
 public struct MainWindowView: View {
     private let snapshot: LibrarySnapshot
     @State private var section: LibrarySection? = .home
@@ -14,7 +14,7 @@ public struct MainWindowView: View {
         let state = LibraryViewState(section: section ?? .home, snapshot: snapshot)
         NavigationSplitView {
             List(selection: $section) {
-                ForEach(LibrarySection.allCases, id: \.self) { item in
+                ForEach(LibrarySectionRegistry.shipping.visibleSections, id: \.self) { item in
                     Label(item.title, systemImage: item.systemImage)
                         .tag(item)
                 }

@@ -1,0 +1,206 @@
+import Foundation
+import Testing
+
+@testable import HaloUI
+
+@Suite struct TimelineTests {
+    private let losAngeles = LibraryTestSupport.calendar("America/Los_Angeles")
+    private let now = LibraryTestSupport.now
+
+    @Test func dayHeadersAtTheFixedInstant() {
+        let snapshot = LibrarySnapshot(dictations: [
+            dictation("a", local(2026, 12, 4, 6, 30), "Send the pricing deck"),
+            dictation("b", local(2026, 12, 3, 21, 0), "Book the venue"),
+            dictation("c", local(2026, 12, 1, 9, 15), "Draft the agenda"),
+        ])
+        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
+        #expect(days.map(\.header) == ["Today", "Yesterday", "Tuesday"])
+        #expect(days.map(\.date) == ["12/04/2026", "12/03/2026", "12/01/2026"])
+        #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
+        #expect(days[0].rows[0].time == "6:30 AM")
+        #expect(days[0].rows[0].detail == "Dictation")
+        #expect(days[0].rows[0].accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
+    }
+
+    @Test func daylightSavingDayIsOneDay() {
+        let newYork = LibraryTestSupport.calendar("America/New_York")
+        let early = LibraryTestSupport.local(newYork, 2026, 11, 1, 0, 30)
+        let late = LibraryTestSupport.local(newYork, 2026, 11, 1, 23, 30)
+        #expect(late.timeIntervalSince(early) == 24 * 3600)  // 23 wall-clock hours plus the repeated hour
+        let snapshot = LibrarySnapshot(dictations: [dictation("a", early, "Early"), dictation("b", late, "Late")])
+        let days = state(.dictations, snapshot).timeline(
+            lens: .allTime, kinds: [.dictation], calendar: newYork, now: now)
+        #expect(days.count == 1)
+        #expect(days[0].header == "Sunday")
+        #expect(days[0].rows.map(\.title) == ["Late", "Early"])
+    }
+
+    @Test func tagInTheLensMatchesDescendants() {
+        let tags = [
+            LibraryTag(id: "t1", path: "project"), LibraryTag(id: "t2", path: "project/halo"),
+            LibraryTag(id: "t3", path: "projects"), LibraryTag(id: "t4", path: "other"),
+        ]
+        let snapshot = LibrarySnapshot(
+            notes: [
+                note("n1", "Root", local(2026, 12, 4, 6), tags: ["t1"]),
+                note("n2", "Halo", local(2026, 12, 4, 5), tags: ["t2"]),
+                note("n3", "Plural", local(2026, 12, 4, 4), tags: ["t3"]),
+                note("n4", "Other", local(2026, 12, 4, 3), tags: ["t4"]),
+            ],
+            dictations: [dictation("d", local(2026, 12, 4, 2), "Spoken")],
+            tags: tags)
+        let lens = Lens(tagPaths: ["Project"])
+        let days = fixture(.home, snapshot).timeline(
+            lens: lens, kinds: [.note, .dictation], calendar: losAngeles, now: now)
+        #expect(days.flatMap(\.rows).map(\.title) == ["Root", "Halo"])
+    }
+
+    @Test func sharedRangeSurvivesAModeSwitch() {
+        let memory = ViewModeMemory(defaults: LibraryTestSupport.defaults())
+        let week = LensRangeOption.thisWeek.interval(now: now, calendar: losAngeles)
+        let lens = Lens(range: week)
+        memory.set(.calendar, for: .home)
+        #expect(memory.mode(for: .home) == .calendar)
+        #expect(lens.range == week)
+        #expect(LensRangeOption.option(for: lens.range, now: now, calendar: losAngeles) == .thisWeek)
+        #expect(LibraryFormat.relativeRangePhrase(week!, calendar: losAngeles, now: now) == "this week")
+    }
+
+    @Test func rangeFiltersList() {
+        let snapshot = LibrarySnapshot(dictations: [
+            dictation("a", local(2026, 12, 4, 6, 30), "Today one"),
+            dictation("b", local(2026, 12, 3, 21, 0), "Yesterday one"),
+        ])
+        let today = Lens(range: LensRangeOption.today.interval(now: now, calendar: losAngeles))
+        #expect(today.showsClear)
+        let rows = state(.home, snapshot).list(lens: today, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
+        #expect(rows.map(\.title) == ["Today one"])
+        #expect(rows[0].created == "12/04/2026 6:30 AM")
+        #expect(rows[0].kindTitle == "Dictation")
+    }
+
+    @Test func kindsArePerSection() {
+        let registry = LibraryTestSupport.fixtureRegistry
+        var selection = KindSelection()
+        #expect(selection.kinds(in: .home, registry: registry) == [.note, .dictation])
+        #expect(selection.option(in: .home, registry: registry) == .all)
+        #expect(KindSelection.options(registry: registry) == [.all, .kind(.note), .kind(.dictation)])
+        #expect(KindSelection.options(registry: registry).map(\.title) == ["All kinds", "Notes", "Dictations"])
+        selection.choose(.kind(.dictation), in: .home)
+        // Going to Notes and back leaves both choices as they were.
+        #expect(selection.kinds(in: .notes, registry: registry) == [.note])
+        #expect(selection.kinds(in: .home, registry: registry) == [.dictation])
+        #expect(selection.option(in: .home, registry: registry) == .kind(.dictation))
+        #expect(KindSelection.options(registry: .shipping).isEmpty)
+    }
+
+    @Test func filteredEmptyNamesTheRange() {
+        let snapshot = LibrarySnapshot(dictations: [dictation("b", local(2026, 12, 3, 21, 0), "Yesterday one")])
+        let home = state(.home, snapshot)
+        let day = LensRangeOption.today.interval(now: now, calendar: losAngeles)
+        let content = home.content(lens: Lens(range: day), kinds: [.dictation], calendar: losAngeles, now: now)
+        guard case .filteredEmpty(let empty) = content else {
+            Issue.record("expected the filtered-empty state, got \(content)")
+            return
+        }
+        #expect(empty.title == "Nothing in this range")
+        #expect(empty.sentence == "Nothing on Friday, 4 December.")
+        #expect(empty.actionTitle == "Show All Time")
+        #expect(home.content(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now) == .items)
+
+        let week = DateInterval(start: local(2026, 12, 1, 0), end: local(2026, 12, 8, 0))
+        #expect(LibraryFormat.rangePhrase(week, calendar: losAngeles, now: now) == "from 1 to 7 December")
+        let span = DateInterval(start: local(2026, 11, 30, 0), end: local(2026, 12, 7, 0))
+        #expect(LibraryFormat.rangePhrase(span, calendar: losAngeles, now: now) == "from 30 November to 6 December")
+
+        // The library-empty copy is only for an empty section.
+        let emptyHome = state(.home, .empty)
+        #expect(
+            emptyHome.content(lens: Lens(range: day), kinds: [.dictation], calendar: losAngeles, now: now)
+                == .libraryEmpty)
+    }
+
+    @Test func customRangeError() {
+        let later = local(2026, 12, 5)
+        let earlier = local(2026, 12, 3)
+        let wrong = CustomRange(from: later, to: earlier)
+        #expect(wrong.error(calendar: losAngeles) == "The end date is before the start date.")
+        #expect(!wrong.canApply(calendar: losAngeles))
+        #expect(wrong.interval(calendar: losAngeles) == nil)
+        let right = CustomRange(from: earlier, to: later)
+        #expect(right.error(calendar: losAngeles) == nil)
+        #expect(
+            right.interval(calendar: losAngeles)
+                == DateInterval(start: local(2026, 12, 3, 0), end: local(2026, 12, 6, 0)))
+        // One day is allowed.
+        #expect(CustomRange(from: later, to: later).canApply(calendar: losAngeles))
+    }
+
+    @Test func sortByCreatedAscendingPutsTheOldestFirst() {
+        let snapshot = LibrarySnapshot(dictations: [
+            dictation("a", local(2026, 12, 4, 6), "Newest"),
+            dictation("b", local(2026, 12, 2, 6), "Oldest"),
+            dictation("c", local(2026, 12, 3, 6), "Middle"),
+        ])
+        let home = state(.home, snapshot)
+        let ascending = home.list(
+            lens: .allTime, kinds: [.dictation], sort: ListSort(key: .created, ascending: true), calendar: losAngeles)
+        #expect(ascending.map(\.title) == ["Oldest", "Middle", "Newest"])
+        let byTitle = home.list(
+            lens: .allTime, kinds: [.dictation], sort: ListSort(key: .title, ascending: true), calendar: losAngeles)
+        #expect(byTitle.map(\.title) == ["Middle", "Newest", "Oldest"])
+        #expect(
+            home.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: losAngeles).map(\.title)
+                == ["Newest", "Middle", "Oldest"])
+    }
+
+    @Test func timesFollowTheHourCycle() {
+        let us = LibraryTestSupport.calendar("Europe/London", locale: "en_US")
+        let gb = LibraryTestSupport.calendar("Europe/London", locale: "en_GB")
+        let instant = LibraryTestSupport.local(us, 2026, 12, 4, 15, 42)
+        #expect(LibraryFormat.time(instant, calendar: us) == "3:42 PM")
+        #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
+        #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
+    }
+
+    @Test func hiddenKindsStayOutOfTheTimeline() {
+        let snapshot = LibrarySnapshot(
+            notes: [note("n", "Hidden note", local(2026, 12, 4, 6))],
+            dictations: [dictation("d", local(2026, 12, 4, 5), "Shown")])
+        let days = state(.home, snapshot).timeline(
+            lens: .allTime, kinds: [.note, .dictation], calendar: losAngeles, now: now)
+        #expect(days.flatMap(\.rows).map(\.title) == ["Shown"])
+    }
+
+    @Test func notesShowTheirFolder() {
+        let snapshot = LibrarySnapshot(
+            notes: [note("n", "Plan", local(2026, 12, 4, 6), folder: "f")],
+            folders: [LibraryFolder(id: "f", name: "Work")])
+        let rows = fixture(.notes, snapshot).timeline(lens: .allTime, kinds: [.note], calendar: losAngeles, now: now)
+        #expect(rows.flatMap(\.rows).map(\.detail) == ["Note · Work"])
+    }
+
+    private func local(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
+        LibraryTestSupport.local(losAngeles, year, month, day, hour, minute)
+    }
+
+    private func state(_ section: LibrarySection, _ snapshot: LibrarySnapshot) -> LibraryViewState {
+        LibraryViewState(section: section, snapshot: snapshot, registry: .shipping, timeZone: losAngeles.timeZone)
+    }
+
+    private func fixture(_ section: LibrarySection, _ snapshot: LibrarySnapshot) -> LibraryViewState {
+        LibraryViewState(
+            section: section, snapshot: snapshot, registry: LibraryTestSupport.fixtureRegistry,
+            timeZone: losAngeles.timeZone)
+    }
+
+    private func dictation(_ id: String, _ date: Date, _ preview: String) -> LibraryItem {
+        LibraryItem(id: id, title: "Dictation", createdAt: date, kind: .dictation, preview: preview)
+    }
+
+    private func note(_ id: String, _ title: String, _ date: Date, tags: [String] = [], folder: String? = nil)
+        -> LibraryItem
+    {
+        LibraryItem(id: id, title: title, createdAt: date, kind: .note, folderID: folder, tagIDs: tags)
+    }
+}
