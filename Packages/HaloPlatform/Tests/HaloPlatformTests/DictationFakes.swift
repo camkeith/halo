@@ -332,6 +332,8 @@ final class FakeTargetAX: AccessibilityClient {
         var held = false
         var waiting: [CheckedContinuation<Void, Never>] = []
         var targetReads = 0
+        var context = ContextRead.empty
+        var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] = []
     }
 
     let world: World
@@ -342,6 +344,12 @@ final class FakeTargetAX: AccessibilityClient {
     func setFocus(_ read: FocusRead, pid: pid_t) { state.withLock { $0.reads[pid] = read } }
     func hold() { state.withLock { $0.held = true } }
     var targetReads: Int { state.withLock { $0.targetReads } }
+    /// What the next context reads return.
+    func setContext(_ read: ContextRead) { state.withLock { $0.context = read } }
+    /// Every context read, with the options it asked for.
+    var contextReads: [(token: ElementToken, window: ElementToken?, options: ContextReadOptions)] {
+        state.withLock { $0.contextReads }
+    }
 
     func release() {
         let waiting = state.withLock { state -> [CheckedContinuation<Void, Never>] in
@@ -370,6 +378,19 @@ final class FakeTargetAX: AccessibilityClient {
     }
     func readBack(token: ElementToken) async -> TextState? { await world.readBack(token: token) }
     func readRole(pid: pid_t) async {}
+
+    /// Returns the set context with only the requested fields, as the live walker does.
+    func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
+        state.withLock { state in
+            state.contextReads.append((token, window, options))
+            let read = state.context
+            return ContextRead(
+                caret: options.caret ? read.caret : nil, around: options.around ? read.around : nil,
+                aroundCaret: options.around ? read.aroundCaret : nil,
+                windowTitle: options.screenNames ? read.windowTitle : nil, thread: options.thread ? read.thread : [],
+                fieldRegion: options.learn ? read.fieldRegion : nil)
+        }
+    }
 }
 
 /// A focused element: a native text area, a web text field, a password field or a button.

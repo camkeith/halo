@@ -178,6 +178,9 @@ final class World: AccessibilityClient {
     }
 
     func readRole(pid: pid_t) async {}
+    func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
+        .empty
+    }
 
     private func applyEvents(_ state: inout State, now: Duration) {
         let pending = state.events.dropFirst(state.applied)

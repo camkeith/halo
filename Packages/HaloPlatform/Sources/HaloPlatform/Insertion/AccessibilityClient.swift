@@ -77,6 +77,36 @@ public protocol AccessibilityClient: Sendable {
     /// Reads the app element's `AXRole` once, which makes Chromium and Electron build their
     /// AX tree. Sets no attribute.
     func readRole(pid: pid_t) async
+    /// The one context read of a dictation (add-personalization D8): one job on the AX queue, bounded by
+    /// `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
+    func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead
+}
+
+/// The token-to-element map of an accessibility client, bounded to the last `limit` elements (the oldest is evicted).
+struct ElementTokens<Element> {
+    let limit: Int
+    let equal: (Element, Element) -> Bool
+    private(set) var entries: [(token: ElementToken, element: Element)] = []
+    private var nextToken: UInt64 = 1
+
+    init(limit: Int, equal: @escaping (Element, Element) -> Bool) {
+        self.limit = limit
+        self.equal = equal
+    }
+
+    /// The token of an element equal to this one, or a new token.
+    mutating func token(for element: Element) -> ElementToken {
+        if let known = entries.first(where: { equal($0.element, element) }) { return known.token }
+        let token = ElementToken(rawValue: nextToken)
+        nextToken += 1
+        entries.append((token, element))
+        if entries.count > limit { entries.removeFirst() }
+        return token
+    }
+
+    func element(for token: ElementToken) -> Element? {
+        entries.first(where: { $0.token == token })?.element
+    }
 }
 
 /// The live client (D2 "Swift 6 shapes"): an actor whose executor is its own serial queue, so
@@ -87,8 +117,8 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     private static let ancestorLimit = 8
 
     private let queue = DispatchSerialQueue(label: "io.github.camkeith.halo.ax")
-    private var elements: [(token: ElementToken, element: AXUIElement)] = []
-    private var nextToken: UInt64 = 1
+    private var elements = ElementTokens<AXUIElement>(limit: mapLimit) { CFEqual($0, $1) }
+    private let clock: any AXReaderClock = SystemAXReaderClock()
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
@@ -142,6 +172,15 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
     }
 
+    /// Runs the walker over raw elements; the walker sets the target and window timeouts back to 0 (the global
+    /// timeout) when it ends, so insertion's later calls are unchanged.
+    public func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) -> ContextRead {
+        guard let target = element(for: token) else { return .empty }
+        return ContextReadWalker.read(
+            target: AXContextNode(element: target), window: window.flatMap(element(for:)).map(AXContextNode.init),
+            options: options, clock: clock)
+    }
+
     private func caret(of element: AXUIElement) -> Int? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
@@ -178,15 +217,10 @@ public actor LiveAccessibilityClient: AccessibilityClient {
 
     /// The token of an element `CFEqual` to this one, or a new token.
     private func token(for element: AXUIElement) -> ElementToken {
-        if let known = elements.first(where: { CFEqual($0.element, element) }) { return known.token }
-        let token = ElementToken(rawValue: nextToken)
-        nextToken += 1
-        elements.append((token, element))
-        if elements.count > Self.mapLimit { elements.removeFirst() }
-        return token
+        elements.token(for: element)
     }
 
     private func element(for token: ElementToken) -> AXUIElement? {
-        elements.first(where: { $0.token == token })?.element
+        elements.element(for: token)
     }
 }
