@@ -191,6 +191,33 @@ import Testing
             content: Content(), shortcuts: .fixed())
         #expect(Self.titles(menu) == Self.tail)
     }
+    // MARK: No text field (add-dictation-history D13, task 9.3)
+
+    @Test func noTextFieldSaysWhereTheWordsWentForEachKeepSetting() {
+        let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: nil))
+        for keep in [true, false] {
+            let dictation = Dictation(lastOutcome: outcome, lastOutcomeDate: Self.now, keepsDictations: keep)
+            #expect(
+                Content.make(dictation, now: Self.now).notice
+                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
+            let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
+            #expect(FloatingBarStateMap.inputKind(state, saved: keep) == .failed(.noTextField(saved: keep)))
+        }
+    }
+
+    @Test func openRequestsTheSessionOrTheNewestRecovered() {
+        let session = UUID()
+        #expect(
+            FloatingBarStateMap.openID(for: .noTextField(saved: true), lastSession: session, recoveredID: nil)
+                == session.uuidString.lowercased())
+        #expect(
+            FloatingBarStateMap.openID(for: .noTextField(saved: false), lastSession: session, recoveredID: nil) == nil)
+        #expect(
+            FloatingBarStateMap.openID(for: .recovered(count: 2), lastSession: session, recoveredID: "newest")
+                == "newest")
+        #expect(FloatingBarStateMap.openID(for: .microphoneUnavailable, lastSession: session, recoveredID: "x") == nil)
+    }
+
     // MARK: Recovered dictations (add-dictation-history D4, task 9.2)
 
     /// A recovery store that recovered one dictation and cannot transcribe it, so the flag stays set.

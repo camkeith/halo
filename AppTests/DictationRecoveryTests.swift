@@ -151,5 +151,10 @@ import Testing
             if case .recoveredNotice = $0 { true } else { false }
         }
         #expect(notices.count == 1)
+        // The App's gate shows the bar or island notice once, even if another notice event arrived.
+        var gate = OnceGate()
+        let shown = (notices + notices).filter { _ in gate.take() }
+        #expect(shown.count == 1)
+        #expect(shown.first.map { if case .recoveredNotice(1, _) = $0 { true } else { false } } == true)
     }
 }

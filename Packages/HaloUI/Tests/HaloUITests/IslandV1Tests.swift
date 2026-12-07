@@ -81,6 +81,30 @@ enum IslandFixtures {
         #expect(noField.capture == .fault(.noField))
         #expect(!noField.showsLatencyFigure)
 
+        // add-dictation-history D13: the no-field reading and notice follow whether the dictation is kept.
+        for keep in [true, false] {
+            var machine = listening()
+            machine.savesToDictations = keep
+            let step = machine.handle(.focusResolved(hasField: false))
+            #expect(
+                step.announcement
+                    == (keep
+                        ? "Listening, no text field, saving to Dictations"
+                        : "Listening, no text field, copying instead"))
+            let notice = NoticeKind.noFieldNotice(saved: keep)
+            #expect(notice.title == (keep ? "No text field. Saved to Dictations." : "No text field. Copied instead."))
+            #expect(notice.action == (keep ? "Open" : "Paste"))
+            #expect((notice.action == "Open") == keep)
+        }
+
+        // add-dictation-history D4: the recovered notice shows from rest only, once, and is announced.
+        var resting = IslandMachine()
+        let recovered = resting.handle(.recovered(count: 2))
+        #expect(recovered.capture == .fault(.recovered))
+        #expect(recovered.announcement == "Recovered 2 dictations.")
+        var busy = listening()
+        #expect(busy.handle(.recovered(count: 1)).capture == .listening)
+
         var blocked = IslandMachine()
         let missing = blocked.handle(
             .hotkey(modelCold: false, microphoneReady: false, accessibilityTrusted: true, appName: nil))
@@ -215,7 +239,7 @@ enum IslandFixtures {
 @Suite struct AnnouncementTests {
     @Test func nineV1Strings() {
         let said = [
-            IslandAnnouncer.listening(into: "Slack"), IslandAnnouncer.listeningNoField,
+            IslandAnnouncer.listening(into: "Slack"), IslandAnnouncer.listeningNoField(saved: true),
             IslandAnnouncer.listeningUnknown, IslandAnnouncer.noInput(microphone: "MacBook Pro Microphone"),
             IslandAnnouncer.paused, IslandAnnouncer.writing, IslandAnnouncer.inserted(app: "Slack", seconds: 0.38),
             IslandAnnouncer.couldNotType(app: "Figma"), IslandAnnouncer.cancelled,

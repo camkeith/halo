@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var historyChanges: Task<Void, Never>?
     /// The main window's section, shared by the sidebar, the status item and the bar's Open (D10).
     private let navigation = MainWindowNavigation()
+    /// Lets the launch's recovered notice show once (D4).
+    private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
 
@@ -209,6 +211,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
     }
 
+    /// The one recovered notice of this launch (D4): the island's when it is the surface, otherwise the bar's.
+    private func showRecovered(count: Int, newestID: String) {
+        guard let floatingBar else { return }
+        if floatingBar.showsOnIsland {
+            island?.showRecovered(count: count, newestID: newestID)
+        } else {
+            floatingBar.showRecovered(count: count, newestID: newestID)
+        }
+    }
+
     /// Opens the main window on Dictations, selecting `id` when given.
     private func openDictations(selecting id: String?) {
         navigation.showDictations(selecting: id)
@@ -224,7 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await change in await history.changes() {
                 switch change {
                 case .changed, .removed, .reloaded: await self?.refreshLibrary()
-                case .recoveredNotice: break
+                case .recoveredNotice(let count, let newestID):
+                    guard let self, self.recoveredNotice.take() else { continue }
+                    self.showRecovered(count: count, newestID: newestID)
                 }
             }
         }
@@ -515,9 +529,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 insertNow: { controller.stop() },
                 cancelDictation: { controller.cancelFromMenu() }),
             shortcuts: DictationShortcuts.live.lookup)
-        let bar = FloatingBarController(dictation: controller)
+        let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
+        let open: @MainActor (String?) -> Void = { [weak self] id in self?.openDictations(selecting: id) }
+        let bar = FloatingBarController(dictation: controller, keepsDictations: keeps, openDictations: open)
         floatingBar = bar
-        let island = IslandHost(dictation: controller, settings: settings, bar: bar)
+        let island = IslandHost(
+            dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
         self.island = island
         bar.start()
         island.start()
@@ -541,7 +558,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state: controller.state, lastOutcome: controller.lastOutcome,
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
-                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
+                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
+                keepsDictations: history?.isKeeping ?? false))
     }
 
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service

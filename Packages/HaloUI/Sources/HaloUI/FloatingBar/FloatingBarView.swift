@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// The floating dictation bar. It takes a value state and two actions. The level closure is read by the
-/// hourglass on a display link while listening, and is not observed by SwiftUI.
+/// The floating dictation bar. It takes a value state and its actions (Open only acts on a notice that offers it).
+/// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
     private let pause: () -> Void
     private let hide: () -> Void
+    private let open: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -17,12 +18,14 @@ public struct FloatingBarView: View {
         model: FloatingBarModel,
         level: @escaping @MainActor () -> Double,
         pause: @escaping () -> Void,
-        hide: @escaping () -> Void
+        hide: @escaping () -> Void,
+        open: @escaping () -> Void = {}
     ) {
         self.model = model
         self.level = level
         self.pause = pause
         self.hide = hide
+        self.open = open
     }
 
     private var motionReduced: Bool { reduceMotion || model.reduceMotion }
@@ -145,8 +148,13 @@ public struct FloatingBarView: View {
                 }
             }
             Spacer(minLength: 0)
+            if let action = notice.actionTitle {
+                Button(action, action: open)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .accessibilityHint("Opens Dictations")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: notice.actionTitle == nil ? .combine : .contain)
         .accessibilityLabel(notice.message)
     }
 

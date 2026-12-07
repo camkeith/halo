@@ -125,3 +125,15 @@ extension LocalStore: DictationRecoveryStore {}
         record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
     }
 }
+
+/// Opens once: the recovered notice shows at most once per launch, however many notice events arrive (D4).
+struct OnceGate {
+    private(set) var opened = false
+
+    /// True the first time only.
+    mutating func take() -> Bool {
+        guard !opened else { return false }
+        opened = true
+        return true
+    }
+}

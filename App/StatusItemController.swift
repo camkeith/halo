@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloPlatform
+import HaloUI
 
 /// The menu bar item (design.md D4, add-dictation D11). The button shows the template Halo image, and the image with
 /// the capture dot while a dictation listens. Until onboarding is complete "Finish Setting Up Halo…" takes Open
@@ -37,6 +38,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The newest recovered dictation while the recovered flag is set (add-dictation-history D4); nil hides
         /// "Recovered Dictations".
         var recoveredID: String?
+        /// Whether a dictation is kept in Dictations now (history on and the library open), which words the
+        /// no-field notice (add-dictation-history D13).
+        var keepsDictations = false
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
@@ -79,7 +83,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
                 let outcome = dictation.lastOutcome
             {
-                content.notice = notice(outcome, keptCancel: dictation.transcript?.cancelled == true)
+                content.notice = notice(
+                    outcome, keptCancel: dictation.transcript?.cancelled == true, saved: dictation.keepsDictations)
             }
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID
@@ -90,11 +95,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         /// The notice for a failure, or for a cancel that kept its transcript (D14); nil for the rest.
-        static func notice(_ outcome: DictationOutcome, keptCancel: Bool) -> String? {
+        static func notice(_ outcome: DictationOutcome, keptCancel: Bool, saved: Bool = false) -> String? {
             switch outcome {
             case .inserted, .discarded: nil
             case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
-            case .failed(.copiedInstead(.noTextField, _)): "No text field. Copied instead."
+            case .failed(.copiedInstead(.noTextField, _)): FloatingBarNotice.noTextField(saved: saved).message
             case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
             case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
             case .failed(.notInserted(.pausedTooLong, _)):
