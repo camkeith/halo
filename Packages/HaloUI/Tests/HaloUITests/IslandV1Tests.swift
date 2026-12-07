@@ -350,7 +350,7 @@ enum IslandFixtures {
         #expect(!rest.global)
         #expect(!rest.local)
         #expect(!rest.key)
-        let peek = HoverMonitors.installed(phase: .peek)
+        let peek = HoverMonitors.installed(phase: .aware)
         #expect(peek.global)
         #expect(peek.local)
         #expect(!peek.key)

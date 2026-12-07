@@ -76,6 +76,36 @@ public enum KeyframeSampler {
         sampleScalars(spring: spring, from: from, to: to, times: times)
     }
 
+    /// Samples one notch transition once, at its start (improve-notch-island D9): the shape at every display
+    /// frame from `movement.startTime` until all four scalars stay within `tolerance` of the target (half a
+    /// device pixel by default), then the target itself, so the layer's final model value never jumps.
+    /// `times` are seconds from the transition's start; `shapes` are unclamped, `paths` are the silhouettes.
+    public static func sampleTransition(
+        _ movement: NotchShapeMovement, metrics: NotchMetrics, framesPerSecond: Double = 120,
+        tolerance: Double? = nil
+    ) -> NotchKeyframes {
+        let dt = 1.0 / max(framesPerSecond, 1)
+        let limit = tolerance ?? 0.5 / Double(max(1, metrics.scale))
+        let start = movement.startTime
+        let horizon = max(movement.spring.duration * 8, 1)
+        let frames = Int((horizon / dt).rounded(.up))
+        // The last frame still outside the tolerance (a retargeted spring can cross its target once); the
+        // frame after it is the first that stays inside, and the target follows it.
+        var lastOutside = -1
+        for frame in 0...frames where !movement.isSettled(at: start + Double(frame) * dt, tolerance: limit) {
+            lastOutside = frame
+        }
+        let count = lastOutside + 3
+        var times: [Double] = []
+        var shapes: [NotchShape] = []
+        for frame in 0..<count {
+            times.append(Double(frame) * dt)
+            shapes.append(frame == count - 1 ? movement.target : movement.shape(at: start + Double(frame) * dt))
+        }
+        let paths = shapes.map { SilhouettePath.make(w: $0.w, d: $0.d, e: $0.e, r: $0.r, metrics: metrics) }
+        return NotchKeyframes(times: times, shapes: shapes, paths: paths)
+    }
+
     /// Builds a linear `CAKeyframeAnimation` for a path key path.
     public static func pathAnimation(
         keyPath: String, times: [Double], paths: [CGPath]
@@ -157,4 +187,22 @@ public struct HotkeyKeyframePack {
     public var contentMasks: [CGPath]
     public var riderTranslations: [Double]
     public var spring: IslandSpring
+}
+
+/// One notch transition sampled at its start (improve-notch-island D9).
+public struct NotchKeyframes {
+    /// Seconds from the transition's start; the first is 0.
+    public var times: [Double]
+    /// The unclamped shape per time; the last is the target.
+    public var shapes: [NotchShape]
+    /// The silhouette per time.
+    public var paths: [CGPath]
+
+    /// The transition's length in seconds.
+    public var duration: Double { times.last ?? 0 }
+
+    /// The hull's `path` animation.
+    public func pathAnimation(keyPath: String = "path") -> CAKeyframeAnimation {
+        KeyframeSampler.pathAnimation(keyPath: keyPath, times: times, paths: paths)
+    }
 }

@@ -480,8 +480,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         if case .fault = machine.capture { return .notice }
         switch hover.phase {
         case .rest: return .closed
-        case .peek: return .peek
-        case .open: return .open
+        case .aware: return .peek
+        case .open, .hub: return .open
         }
     }
 
@@ -588,7 +588,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func spring(for token: IslandMotionToken) -> IslandSpring? {
         if machine.reduceMotion { return nil }
-        if hover.phase == .peek, machine.capture == .rest { return .detent }
+        if hover.phase == .aware, machine.capture == .rest { return .detent }
         switch token {
         case .morph: return .morph
         case .retract: return .retract
@@ -634,12 +634,12 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let insideSensor = sensorFrame.contains(mouse)
         var keep = sensorFrame.insetBy(dx: -10, dy: -10)
         if bodyVisible { keep = keep.union(bodyFrame.insetBy(dx: -10, dy: -10)) }
+        let region: HoverGate.Region = insideSensor ? .target : (keep.contains(mouse) ? .keepZone : .outside)
         let sample = HoverGate.Sample(
             time: Date().timeIntervalSinceReferenceDate, location: CGPoint(x: mouse.x, y: yFromTop),
-            insideSensor: insideSensor, insideKeepZone: keep.contains(mouse), pressedButtons: buttons,
-            menuOpen: menuIsOpen, yBelowNotch: menuBottom - mouse.y)
+            region: region, pressedButtons: buttons, menuOpen: menuIsOpen, yBelowNotch: menuBottom - mouse.y)
         let before = hover.phase
-        hover.handle(sample)
+        hover.pointerMoved(sample)
         if hover.phase != before {
             layout(geometry, on: screen, spring: spring(for: token))
         } else if bodyVisible {

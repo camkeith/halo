@@ -1,3 +1,4 @@
+import CoreGraphics
 import HaloUI
 import SwiftUI
 import Testing
@@ -6,6 +7,7 @@ import Testing
     @Test func settlingTimesMatchSpecWithinTwoMilliseconds() {
         let cases: [(IslandSpring, Double, Double)] = [
             (.detent, 0.121, 0.189), (.retract, 0.166, 0.260), (.settle, 0.153, 0.209), (.morph, 0.211, 0.331),
+            (.unfold, 0.242, 0.378),
         ]
         for (spring, t95, t995) in cases {
             let got95 = IslandMovement.settlingTime(spring: spring, remainingFraction: 0.05)
@@ -79,6 +81,110 @@ import Testing
             #expect(abs(after.value - before.value) <= 0.5)
             #expect(abs(after.velocity - before.velocity) <= 1.0)
         }
+    }
+}
+
+/// The notch's four-scalar movement and its sampling (improve-notch-island D9, task 4.1).
+extension IslandMovementTests {
+    private var metrics: NotchMetrics { .thisMac }
+    private var floor: CGFloat { metrics.n / 2 + HaloTokens.Island.overdraw }
+
+    private func target(_ state: NotchShapeState) -> NotchShape { NotchLayout.target(state, metrics: metrics) }
+
+    @Test func unfoldIsTheTokenAndTakes242And378Milliseconds() {
+        #expect(IslandSpring.unfold == IslandSpring(duration: HaloTokens.Motion.unfold, bounce: 0))
+        let t95 = IslandMovement.settlingTime(spring: .unfold, remainingFraction: 0.05)
+        let t995 = IslandMovement.settlingTime(spring: .unfold, remainingFraction: 0.005)
+        #expect(abs(t95 - 0.242) <= 0.002, "95 %: \(t95)")
+        #expect(abs(t995 - 0.378) <= 0.002, "99.5 %: \(t995)")
+        // The analytic solver agrees with SwiftUI's spring for the new token too.
+        let ui = Spring(duration: IslandSpring.unfold.duration, bounce: 0)
+        for i in 0..<200 {
+            let t = t995 * Double(i) / 199
+            let ours = IslandMovement.solve(spring: .unfold, from: 0, to: 100, initialVelocity: 0, time: t)
+            #expect(abs(ours.value - ui.value(fromValue: 0.0, toValue: 100.0, initialVelocity: 0, time: t)) <= 0.1)
+            #expect(abs(ours.velocity - ui.velocity(fromValue: 0.0, toValue: 100.0, initialVelocity: 0, time: t)) <= 1)
+        }
+    }
+
+    /// Open, close, dial and hub, and Aware: no sampled frame is narrower than the housing plus overdraw,
+    /// including when a close retargets an open part way.
+    @Test func sampledFramesNeverNarrowerThanTheHousing() {
+        let transitions: [(String, NotchShapeState, NotchShapeState, IslandSpring)] = [
+            ("open", .rest, .dial(withText: true), .unfold),
+            ("open from Aware", .aware(notice: false), .dial(withText: true), .unfold),
+            ("open notice", .compactNotice(hovered: true), .notice(width: 400), .unfold),
+            ("open capturing", .compactCapture(hovered: false), .capturingDial, .unfold),
+            ("close", .dial(withText: true), .rest, .retract),
+            ("close hub", .hub(rows: 3), .rest, .retract),
+            ("close capturing", .capturingDial, .compactCapture(hovered: false), .retract),
+            ("dial to hub", .dial(withText: true), .hub(rows: 3), .unfold),
+            ("hub to dial", .hub(rows: 3), .dial(withText: true), .retract),
+            ("Aware", .rest, .aware(notice: false), .detent),
+            ("Aware out", .aware(notice: false), .rest, .detent),
+        ]
+        for (name, from, to, spring) in transitions {
+            var movement = NotchShapeMovement(at: target(from))
+            movement.retarget(to: target(to), spring: spring, at: 0)
+            let frames = KeyframeSampler.sampleTransition(movement, metrics: metrics)
+            #expect(frames.shapes.count == frames.times.count && frames.paths.count == frames.times.count)
+            #expect(frames.shapes.last == target(to), "\(name) ends on its target")
+            for shape in frames.shapes {
+                #expect(shape.w >= floor - 1e-9, "\(name): w \(shape.w) < \(floor)")
+            }
+            for retargetAt in [0.05, 0.12, 0.25] {
+                var bent = movement
+                bent.retarget(to: target(from), spring: .retract, at: retargetAt)
+                let back = KeyframeSampler.sampleTransition(bent, metrics: metrics)
+                #expect(back.shapes.first.map { abs($0.w - movement.shape(at: retargetAt).w) < 1e-9 } == true)
+                for shape in back.shapes {
+                    #expect(shape.w >= floor - 1e-9, "\(name) bent at \(retargetAt): w \(shape.w)")
+                }
+            }
+        }
+    }
+
+    /// A hover exit 50, 120 or 250 ms into an open bends back with no velocity jump: the finite-difference
+    /// velocity just before and just after the retarget agree within 1 percent.
+    @Test func retargetKeepsVelocityContinuous() {
+        let h = 1e-6
+        for retargetAt in [0.05, 0.12, 0.25] {
+            var opening = NotchShapeMovement(at: target(.rest))
+            opening.retarget(to: target(.dial(withText: true)), spring: .unfold, at: 0)
+            var closing = opening
+            closing.retarget(to: target(.rest), spring: .retract, at: retargetAt)
+            let before = (
+                w: (opening.shape(at: retargetAt).w - opening.shape(at: retargetAt - h).w) / h,
+                d: (opening.shape(at: retargetAt).d - opening.shape(at: retargetAt - h).d) / h
+            )
+            let after = (
+                w: (closing.shape(at: retargetAt + h).w - closing.shape(at: retargetAt).w) / h,
+                d: (closing.shape(at: retargetAt + h).d - closing.shape(at: retargetAt).d) / h
+            )
+            #expect(abs(closing.shape(at: retargetAt).w - opening.shape(at: retargetAt).w) < 1e-9)
+            #expect(abs(closing.shape(at: retargetAt).d - opening.shape(at: retargetAt).d) < 1e-9)
+            #expect(abs(after.w - before.w) <= 0.01 * abs(before.w), "w at \(retargetAt): \(before.w) → \(after.w)")
+            #expect(abs(after.d - before.d) <= 0.01 * abs(before.d), "d at \(retargetAt): \(before.d) → \(after.d)")
+            #expect(abs(before.d) > 1, "the open is still moving at \(retargetAt)")
+        }
+    }
+
+    @Test func sampledOncePerTransitionAtDisplayFrames() {
+        var movement = NotchShapeMovement(at: target(.aware(notice: false)), time: 10)
+        movement.retarget(to: target(.dial(withText: true)), spring: .unfold, at: 10)
+        let frames = KeyframeSampler.sampleTransition(movement, metrics: metrics, framesPerSecond: 120)
+        #expect(frames.times.first == 0)
+        #expect(frames.shapes.first == target(.aware(notice: false)))
+        for (a, b) in zip(frames.times, frames.times.dropFirst()) {
+            #expect(abs(b - a - 1.0 / 120) < 1e-9)
+        }
+        // The last moving frame is within half a device pixel of the target, so the snap is invisible.
+        let lastMoving = frames.shapes[frames.shapes.count - 2]
+        #expect(abs(lastMoving.d - target(.dial(withText: true)).d) <= 0.5 / metrics.scale + 1e-9)
+        #expect(frames.duration > 0.378 && frames.duration < 0.6, "duration \(frames.duration)")
+        let animation = frames.pathAnimation()
+        #expect(animation.values?.count == frames.paths.count)
+        #expect(animation.calculationMode == .linear)
     }
 }
 

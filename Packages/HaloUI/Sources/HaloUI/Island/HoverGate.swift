@@ -1,215 +1,303 @@
 import CoreGraphics
 import Foundation
 
-/// Hover / peek / open decisions for the notch (design.md 9.2). Pure; clock injected.
+/// Hover intent for the notch (improve-notch-island D10, report 17 §3.5). Pure; the clock is injected.
+///
+/// The renderer feeds it pointer-motion events (`pointerMoved`), timer ticks while the pointer may be still
+/// (`tick`), clicks, the shortcut and Esc, and every shape or state change the gate did not make
+/// (`shapeChanged`). Aware, the dwell and the rest commit are armed only by a motion event in a target that
+/// arrives after the latest change the pointer did not cause, so a parked pointer never opens anything.
 public struct HoverGate: Sendable {
     public enum Phase: Sendable, Equatable {
         case rest
-        case peek
+        /// The lean on a deliberate reach; over compact wings, the compact hover acknowledgement.
+        case aware
+        /// The dial (over a compact notice, the notice's expanded form; the renderer chooses).
         case open
+        /// The hub. Only `recentClicked` reaches it; hover never does.
+        case hub
+    }
+
+    /// Where a pointer event landed, computed by the caller from the current shape.
+    public enum Region: Sendable, Equatable {
+        /// The sensor, the housing or a Halo target (the free part of a wing, the shape of an open view).
+        case target
+        /// A covered band: drawn over another app's menu bar item and click-through, so never a target.
+        case coveredBand
+        /// Inside the keep zone (the shape's bounds plus 10 pt) but not a target.
+        case keepZone
+        case outside
+    }
+
+    /// What shows at the notch that the gate did not open.
+    public enum Content: Sendable, Equatable {
+        case none
+        /// Compact capture or notice wings: Aware becomes the compact hover acknowledgement, and only the
+        /// dwell or a click opens.
+        case compact
+        /// A notice that unfolded on its own (P0, P1): hover pauses its countdown but opens nothing over it.
+        case expandedNotice
     }
 
     public struct Sample: Sendable, Equatable {
         public var time: TimeInterval
+        /// Points from the screen's top-left; y grows downwards.
         public var location: CGPoint
-        public var insideSensor: Bool
-        public var insideKeepZone: Bool
+        public var region: Region
         public var pressedButtons: Int
+        /// A level-101 pop-up menu is on screen.
         public var menuOpen: Bool
-        /// Distance below the menu bar strip (positive = below). Used by the menu guard.
+        /// Points below the menu guard's line (H); positive is below.
         public var yBelowNotch: CGFloat
 
         public init(
-            time: TimeInterval, location: CGPoint, insideSensor: Bool, insideKeepZone: Bool,
-            pressedButtons: Int = 0, menuOpen: Bool = false, yBelowNotch: CGFloat = 0
+            time: TimeInterval, location: CGPoint, region: Region, pressedButtons: Int = 0,
+            menuOpen: Bool = false, yBelowNotch: CGFloat = 0
         ) {
             self.time = time
             self.location = location
-            self.insideSensor = insideSensor
-            self.insideKeepZone = insideKeepZone
+            self.region = region
             self.pressedButtons = pressedButtons
             self.menuOpen = menuOpen
             self.yBelowNotch = yBelowNotch
         }
     }
 
-    public var phase: Phase
-    public var clickOnly: Bool
-    public var cooldownUntil: TimeInterval
-    public var menuGuardActive: Bool
+    private typealias Island = HaloTokens.Island
 
-    private var enterTime: TimeInterval?
-    private var peekTime: TimeInterval?
+    public private(set) var phase: Phase
+    /// The dial or hub was opened by the shortcut; pointer exit does not close it.
+    public private(set) var pinned: Bool
+    /// Open on click only: full screen, full-screen state unknown, an auto-hiding menu bar, or "Open the
+    /// notch: On click" (`IslandFullScreen.clickOnly`). Aware still shows.
+    public private(set) var clickOnly: Bool
+    public private(set) var content: Content
+    public private(set) var cooldownUntil: TimeInterval
+    public private(set) var menuGuardActive: Bool
+
+    /// The motion event that armed the gate; nil while disarmed.
+    private var armedAt: TimeInterval?
+    private var awareAt: TimeInterval?
     private var leftKeepAt: TimeInterval?
+    private var restSlowSince: TimeInterval?
     private var topEdgeOutsideCount: Int
     private var recentMoves: [(t: TimeInterval, p: CGPoint)]
-    private var restSlowSince: TimeInterval?
+    private var lastLocation: CGPoint
+    private var buttonDown: Bool
 
     public init(clickOnly: Bool = false) {
         phase = .rest
+        pinned = false
         self.clickOnly = clickOnly
+        content = .none
         cooldownUntil = 0
         menuGuardActive = false
-        enterTime = nil
-        peekTime = nil
+        armedAt = nil
+        awareAt = nil
         leftKeepAt = nil
+        restSlowSince = nil
         topEdgeOutsideCount = 0
         recentMoves = []
-        restSlowSince = nil
+        lastLocation = .zero
+        buttonDown = false
     }
 
     public mutating func setClickOnly(_ value: Bool) {
         clickOnly = value
     }
 
-    /// Feeds one pointer sample. Returns the phase after applying gates.
-    @discardableResult
-    public mutating func handle(_ sample: Sample) -> Phase {
-        recentMoves.append((sample.time, sample.location))
-        recentMoves.removeAll { sample.time - $0.t > 0.050 }
-        if recentMoves.count > 16 {
-            recentMoves.removeFirst(recentMoves.count - 16)
-        }
+    /// True while a fresh pointer motion has armed Aware, the dwell and the rest commit.
+    public var armed: Bool { armedAt != nil }
 
-        let buttonDown = sample.pressedButtons != 0
-        let menuHeld = menuGuardActive && sample.yBelowNotch < HaloTokens.Island.gateMenuGuardDropPts
-        if sample.menuOpen || menuHeld {
-            if sample.menuOpen { menuGuardActive = true }
-        }
-        if menuGuardActive && sample.yBelowNotch >= HaloTokens.Island.gateMenuGuardDropPts {
+    /// The compact hover acknowledgement: Aware over compact capture or notice wings (D10).
+    public var acknowledging: Bool { phase == .aware && content == .compact }
+
+    /// A notice's countdown pauses while an armed pointer is over the notch; a parked one does not pause it.
+    public var pausesNoticeCountdown: Bool { armedAt != nil }
+
+    /// A notice's countdown resumes with at least 1 s left after the pointer leaves (report 17 §3.5).
+    public static func resumedNoticeRemaining(_ remaining: TimeInterval) -> TimeInterval { max(remaining, 1) }
+
+    // MARK: - Inputs
+
+    /// One pointer-motion event. Returns the phase after it.
+    @discardableResult
+    public mutating func pointerMoved(_ sample: Sample) -> Phase {
+        recentMoves.append((sample.time, sample.location))
+        pruneMoves(at: sample.time)
+        lastLocation = sample.location
+        buttonDown = sample.pressedButtons != 0
+
+        if sample.menuOpen { menuGuardActive = true }
+        if menuGuardActive, !sample.menuOpen, sample.yBelowNotch >= Island.gateMenuGuardDropPts {
             menuGuardActive = false
         }
 
-        switch phase {
-        case .rest:
-            if !sample.insideSensor {
-                enterTime = nil
-                return phase
-            }
-            if enterTime == nil { enterTime = sample.time }
-            guard let entered = enterTime else { return phase }
-            let dwell = sample.time - entered
-            if buttonDown || menuGuardActive { return phase }
-            if isSweep(at: sample.time) { return phase }
-            let slow = speedEMA() < HaloTokens.Island.gatePeekSpeedEmaPts
-            let peekByDwell =
-                dwell * 1000 >= HaloTokens.Island.gatePeekDwellMs && slow
-            let peekByPresence = dwell * 1000 >= HaloTokens.Island.gatePeekContinuousMs
-            if peekByDwell || peekByPresence {
-                phase = .peek
-                peekTime = sample.time
-            }
-        case .peek:
-            if !sample.insideKeepZone {
-                if leftKeepAt == nil { leftKeepAt = sample.time }
-                if let left = leftKeepAt,
-                    sample.time - left >= HaloTokens.Island.peekExitGraceMs / 1000
-                {
-                    close(at: sample.time, cooldown: false)
-                }
-            } else {
-                leftKeepAt = nil
-            }
-            if buttonDown { break }
-            if menuGuardActive { break }
-            if sample.time < cooldownUntil { break }
-            // Click open is handled via `click(at:)`.
-            if !clickOnly {
-                if let entered = enterTime,
-                    sample.insideSensor || sample.insideKeepZone,
-                    sample.time - entered >= HaloTokens.Island.gateOpenDwellMs / 1000
-                {
-                    phase = .open
-                    break
-                }
-                if let peeked = peekTime,
-                    sample.time - peeked >= HaloTokens.Island.gateOpenRestAfterPeekMs / 1000
-                {
-                    let speed = instantaneousSpeed()
-                    if speed < HaloTokens.Island.gateOpenRestSpeedPts {
-                        if restSlowSince == nil { restSlowSince = sample.time }
-                        if let slow = restSlowSince,
-                            sample.time - slow >= HaloTokens.Island.gateOpenRestMs / 1000
-                        {
-                            phase = .open
-                        }
-                    } else {
-                        restSlowSince = nil
-                    }
-                }
-            }
-        case .open:
-            if sample.insideKeepZone {
-                leftKeepAt = nil
-                topEdgeOutsideCount = 0
-            } else {
-                if isTopEdgeRetained(sample) {
-                    topEdgeOutsideCount = 0
-                    break
-                }
-                if leftKeepAt == nil { leftKeepAt = sample.time }
-                // Top-edge poll path increments outside count separately via `pollTopEdge`.
-                if let left = leftKeepAt,
-                    sample.time - left >= HaloTokens.Island.openExitGraceMs / 1000
-                {
-                    close(at: sample.time, cooldown: true)
-                }
-            }
+        if sample.region == .target || sample.region == .keepZone {
+            leftKeepAt = nil
+            topEdgeOutsideCount = 0
+            if sample.region == .target, armedAt == nil { armedAt = sample.time }
+        } else {
+            armedAt = nil
+            restSlowSince = nil
+            if leftKeepAt == nil { leftKeepAt = sample.time }
         }
-        return phase
+        // A pass along the menu bar is not a reach; the reach starts where it stops.
+        if phase == .rest, armedAt != nil, isSweep(at: sample.time) { armedAt = sample.time }
+        return evaluate(at: sample.time)
     }
 
-    /// Click in the sensor / wings: open from rest/peek, or toggle closed when open.
+    /// A timer tick with no pointer event (the renderer schedules one only while the pointer is over the
+    /// notch or an exit grace runs). Returns the phase after it.
+    @discardableResult
+    public mutating func tick(at time: TimeInterval) -> Phase {
+        pruneMoves(at: time)
+        return evaluate(at: time)
+    }
+
+    /// A shape or state change the gate did not make: capture wings appearing, Ready landing, a notice
+    /// arriving or timing out. One the pointer did not cause disarms the gate, and Aware gives way.
+    public mutating func shapeChanged(to content: Content, byPointer: Bool, at time: TimeInterval) {
+        self.content = content
+        guard !byPointer else { return }
+        armedAt = nil
+        restSlowSince = nil
+        if phase == .aware {
+            phase = .rest
+            awareAt = nil
+        }
+    }
+
+    /// A click on the housing, the wings or a covered band: opens from rest or Aware (also during the
+    /// cooldown), and closes an open dial or hub.
     public mutating func click(at time: TimeInterval) {
         switch phase {
-        case .rest, .peek:
-            phase = .open
-            peekTime = peekTime ?? time
-            leftKeepAt = nil
-        case .open:
-            close(at: time, cooldown: true)
+        case .rest, .aware: open(pinned: false)
+        case .open, .hub: close(at: time, byPointer: true)
         }
     }
 
-    /// Top-edge retention poll (80 ms). Close only after two consecutive outside samples.
+    /// "Show Halo Controls": opens the dial pinned.
+    public mutating func openPinned(at time: TimeInterval) {
+        open(pinned: true)
+    }
+
+    /// A close the pointer did not cause (Esc, the shortcut, the hotkey): no cooldown, and the gate stays
+    /// disarmed until the pointer moves again.
+    public mutating func dismiss(at time: TimeInterval) {
+        close(at: time, byPointer: false)
+    }
+
+    /// A click on Recent (or the shortcut while pinned): dial to hub and back. The hub never opens on hover.
+    public mutating func recentClicked(at time: TimeInterval) {
+        switch phase {
+        case .open: phase = .hub
+        case .hub: phase = .open
+        case .rest, .aware: break
+        }
+    }
+
+    /// Top-edge retention poll (80 ms): an unpinned view closes only after two consecutive outside samples.
     public mutating func pollTopEdge(outside: Bool, at time: TimeInterval) {
-        guard phase == .open else { return }
+        guard phase == .open || phase == .hub, !pinned else { return }
         if outside {
             topEdgeOutsideCount += 1
-            if topEdgeOutsideCount >= 2 {
-                close(at: time, cooldown: true)
-            }
+            if topEdgeOutsideCount >= 2 { close(at: time, byPointer: true) }
         } else {
             topEdgeOutsideCount = 0
         }
     }
 
-    private mutating func close(at time: TimeInterval, cooldown: Bool) {
-        phase = .rest
-        enterTime = nil
-        peekTime = nil
-        leftKeepAt = nil
-        restSlowSince = nil
-        topEdgeOutsideCount = 0
-        if cooldown {
-            cooldownUntil = time + HaloTokens.Island.cooldownMs / 1000
+    // MARK: - Rules
+
+    private mutating func evaluate(at time: TimeInterval) -> Phase {
+        switch phase {
+        case .rest:
+            guard let armed = armedAt, content != .expandedNotice, !blocked, !isSweep(at: time) else { break }
+            let presence = (time - armed) * 1000
+            let slow = speedEMA() < Island.gatePeekSpeedEmaPts
+            if (presence >= Island.gatePeekDwellMs && slow) || presence >= Island.gatePeekContinuousMs {
+                phase = .aware
+                awareAt = time
+                trackRest(at: time)
+                evaluateOpen(at: time)
+            }
+        case .aware:
+            if let left = leftKeepAt {
+                if (time - left) * 1000 >= Island.peekExitGraceMs { close(at: time, byPointer: true) }
+                break
+            }
+            trackRest(at: time)
+            evaluateOpen(at: time)
+        case .open, .hub:
+            // Never close while a button is pressed; the top edge holds a pointer (two polls close it).
+            guard !pinned, !buttonDown, lastLocation.y > Island.gateTopEdgeRetentionPts else { break }
+            if let left = leftKeepAt, (time - left) * 1000 >= Island.openExitGraceMs {
+                close(at: time, byPointer: true)
+            }
+        }
+        return phase
+    }
+
+    /// The dial opens on an armed 300 ms dwell, or (not over compact wings) on a rest commit: under 30 pt/s
+    /// for 100 ms, at least 80 ms after Aware. Never in click-only mode, during the cooldown or the menu
+    /// guard, or with a button down.
+    private mutating func evaluateOpen(at time: TimeInterval) {
+        guard !clickOnly, !blocked, time >= cooldownUntil, let armed = armedAt else { return }
+        if (time - armed) * 1000 >= Island.gateOpenDwellMs {
+            open(pinned: false)
+            return
+        }
+        guard content == .none, let aware = awareAt, let slow = restSlowSince else { return }
+        if (time - aware) * 1000 >= Island.gateOpenRestAfterPeekMs, (time - slow) * 1000 >= Island.gateOpenRestMs {
+            open(pinned: false)
         }
     }
 
+    private mutating func trackRest(at time: TimeInterval) {
+        if instantaneousSpeed() < Island.gateOpenRestSpeedPts {
+            if restSlowSince == nil { restSlowSince = time }
+        } else {
+            restSlowSince = nil
+        }
+    }
+
+    private var blocked: Bool { buttonDown || menuGuardActive }
+
+    private mutating func open(pinned: Bool) {
+        phase = .open
+        self.pinned = pinned
+        leftKeepAt = nil
+        topEdgeOutsideCount = 0
+    }
+
+    /// Closes to rest. A pointer-driven close of the dial or hub starts the 400 ms hover cooldown; every
+    /// close disarms, so only a fresh motion event re-arms.
+    private mutating func close(at time: TimeInterval, byPointer: Bool) {
+        if byPointer, phase == .open || phase == .hub { cooldownUntil = time + Island.cooldownMs / 1000 }
+        phase = .rest
+        pinned = false
+        armedAt = nil
+        awareAt = nil
+        restSlowSince = nil
+        topEdgeOutsideCount = 0
+    }
+
+    private mutating func pruneMoves(at time: TimeInterval) {
+        recentMoves.removeAll { (time - $0.t) * 1000 > Island.gateSweepWindowMs }
+        if recentMoves.count > 16 { recentMoves.removeFirst(recentMoves.count - 16) }
+    }
+
+    /// Within 50 ms, |vx| > 2|vy| and speed > 150 pt/s.
     private func isSweep(at time: TimeInterval) -> Bool {
-        let window = recentMoves.filter { time - $0.t <= HaloTokens.Island.gateSweepWindowMs / 1000 }
-        guard window.count >= 2 else { return false }
-        let first = window.first!
-        let last = window.last!
+        guard recentMoves.count >= 2, let first = recentMoves.first, let last = recentMoves.last else {
+            return false
+        }
         let dt = last.t - first.t
         guard dt > 1e-4 else { return false }
         let dx = last.p.x - first.p.x
         let dy = last.p.y - first.p.y
-        let speed = hypot(dx, dy) / dt
-        let vx = abs(dx / dt)
-        let vy = abs(dy / dt)
-        return vx > HaloTokens.Island.gateSweepVxOverVy * vy
-            && speed > HaloTokens.Island.gateSweepSpeedPts
+        return abs(dx) > Island.gateSweepVxOverVy * abs(dy) && hypot(dx, dy) / dt > Island.gateSweepSpeedPts
     }
 
     private func speedEMA() -> CGFloat {
@@ -233,9 +321,5 @@ public struct HoverGate: Sendable {
         let dt = b.t - a.t
         guard dt > 1e-4 else { return 0 }
         return CGFloat(hypot(b.p.x - a.p.x, b.p.y - a.p.y) / dt)
-    }
-
-    private func isTopEdgeRetained(_ sample: Sample) -> Bool {
-        sample.location.y <= HaloTokens.Island.gateTopEdgeRetentionPts
     }
 }

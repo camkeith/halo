@@ -129,9 +129,12 @@ public enum IslandFullScreenFact: Sendable, Equatable {
 }
 
 public enum IslandFullScreen {
-    /// Open is click-only while full screen, unknown, or the menu bar auto-hides. Peek still shows.
-    public static func clickOnly(_ fact: IslandFullScreenFact, menuBarAutoHides: Bool) -> Bool {
-        if menuBarAutoHides { return true }
+    /// Open is click-only while full screen, unknown, with an auto-hiding menu bar, or with "Open the notch:
+    /// On click" (improve-notch-island D10). Aware still shows.
+    public static func clickOnly(
+        _ fact: IslandFullScreenFact, menuBarAutoHides: Bool, openOnClick: Bool = false
+    ) -> Bool {
+        if menuBarAutoHides || openOnClick { return true }
         switch fact {
         case .attributeTrue: return true
         case .attributeMissing(let fullWidth): return fullWidth
@@ -152,7 +155,7 @@ public struct HoverMonitors: Sendable, Equatable {
         switch phase {
         case .rest:
             return HoverMonitors(global: false, local: false, key: false)
-        case .peek, .open:
+        case .aware, .open, .hub:
             return HoverMonitors(global: true, local: true, key: false)
         }
     }
@@ -179,7 +182,15 @@ public struct IslandPanelSpec: Sendable, Equatable {
     }
 }
 
+/// When an expanded body takes clicks (improve-notch-island D9): from 242 ms after an open starts (the
+/// `unfold` spring's 95 percent time) and never sooner than 300 ms after a layout swap. Times are on the
+/// caller's clock.
 public struct BodyClickGate: Sendable, Equatable {
+    /// `unfold`'s 95 percent time, in seconds.
+    public static let openDelay: TimeInterval = 0.242
+    /// The guard after a swap in place, in seconds.
+    public static let swapDelay: TimeInterval = 0.3
+
     public var openStarted: TimeInterval?
     public var closeAt: TimeInterval?
     public var swappedAt: TimeInterval?
@@ -190,15 +201,16 @@ public struct BodyClickGate: Sendable, Equatable {
         openStarted = nil
         closeAt = nil
         swappedAt = nil
-        perceptual = IslandSpring.settle.duration
-        swapGuard = 0.3
+        perceptual = Self.openDelay
+        swapGuard = Self.swapDelay
     }
 
     public func accepts(at time: TimeInterval, reveal: IslandReveal) -> Bool {
         guard reveal == .open || reveal == .notice else { return false }
         if let closeAt, time >= closeAt { return false }
-        if let swappedAt, time - swappedAt < swapGuard { return false }
-        if let openStarted, time - openStarted < perceptual { return false }
+        // A nanosecond of slack, so a boundary instant is not lost to floating-point subtraction.
+        if let swappedAt, time - swappedAt < swapGuard - 1e-9 { return false }
+        if let openStarted, time - openStarted < perceptual - 1e-9 { return false }
         return true
     }
 }
