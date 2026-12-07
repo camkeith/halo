@@ -283,6 +283,78 @@ import Testing
         #expect(dbfs(samples[0..<160]) > -20)
     }
 
+    // MARK: Timed readers (add-meeting-capture 3.1)
+
+    /// One 16 kHz sample in milliseconds, the tolerance of a chunk's host time.
+    static let oneSample = 1_000 / 16_000.0
+
+    /// 3 s of stepped 48 kHz cycles to a timed reader; the ramp says which input frame each sample came from.
+    private func timedRun(_ rig: HubRig) async throws -> (chunks: [TimedChunk], base: UInt64) {
+        let client = rig.hub.client()
+        let base = mach_absolute_time() - 2 * Self.period
+        try client.start()
+        let recording = TimedRecording(client.beginTimedRecording())
+        await rig.step(282, hostTimes: HubRig.times(from: base))
+        client.stop()
+        return (await recording.all(), base)
+    }
+
+    @Test func timedChunksCarryTheirFirstSampleTime() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let (chunks, base) = try await timedRun(rig)
+        try #require(chunks.count >= 29)
+        for chunk in chunks {
+            let first = try #require(chunk.samples.first)
+            let frame = Double(first) * 1_000_000
+            let expected = base + SyntheticInput.ticks(seconds: frame / HubRig.rate)
+            #expect(abs(milliseconds(from: expected, to: chunk.hostTime)) <= Self.oneSample)
+        }
+    }
+
+    @Test func timedChunksAreContiguous() async throws {
+        let rig = HubRig(signal: Self.ramp)
+        let (chunks, _) = try await timedRun(rig)
+        try #require(chunks.count >= 29)
+        #expect(chunks.allSatisfy { !$0.discontinuity })
+        #expect(chunks.dropLast().allSatisfy { $0.samples.count == MicrophoneCapture.chunkSize })
+        for (previous, next) in zip(chunks, chunks.dropFirst()) {
+            let step = milliseconds(from: previous.hostTime, to: next.hostTime)
+            #expect(abs(step - Double(previous.samples.count) * Self.oneSample) <= Self.oneSample)
+            #expect(next.samples.first! > previous.samples.last!)
+        }
+        let total = chunks.reduce(0) { $0 + $1.samples.count }
+        #expect(total > 46_000 && total <= 48_000)
+    }
+
+    @Test func aRebuildMarksTheNextChunk() async throws {
+        let rig = HubRig(signal: { _ in 0.25 })
+        let client = rig.hub.client()
+        let base = mach_absolute_time() - 2 * Self.period
+        try client.start()
+        let recording = TimedRecording(client.beginTimedRecording())
+        await rig.step(40, hostTimes: HubRig.times(from: base))
+        let before = recording.chunks.count
+        rig.input.changeFormat(sampleRate: HubRig.rate)
+        await rig.hub.settle()
+        #expect(rig.hub.diagnostics.rebuilds == [.deviceChanged])
+        // The next build starts 100 ms after the last cycle ended.
+        let resumed = base + 40 * Self.period + SyntheticInput.ticks(seconds: 0.1)
+        await rig.step(40, hostTimes: HubRig.times(from: resumed))
+        client.stop()
+        let chunks = await recording.all()
+        try #require(chunks.count > before + 2)
+        let marked = chunks.indices.filter { chunks[$0].discontinuity }
+        #expect(marked.count == 1)
+        let index = try #require(marked.first)
+        // Everything before the mark came from the first build, the marked chunk starts the second build.
+        #expect(index > 0)
+        #expect(chunks[..<index].allSatisfy { $0.hostTime < resumed })
+        #expect(abs(milliseconds(from: resumed, to: chunks[index].hostTime)) <= Self.oneSample)
+        let last = chunks[index - 1]
+        let lastEnd = last.hostTime + SyntheticInput.ticks(seconds: Double(last.samples.count) / 16_000)
+        #expect(milliseconds(from: lastEnd, to: resumed) >= 99)
+    }
+
     // MARK: Pause (5.3)
 
     @Test func aPausedReaderDropsItsAudioWhileAnotherKeepsTheInput() async throws {
