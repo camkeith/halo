@@ -1,5 +1,5 @@
 # Terms of Service
-Effective date: 2026-12-04
+Effective date: 2026-12-07
 
 These terms cover this build of Halo and this website. This build stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. It also opens an encrypted library on your Mac. Dictation text is not written into that library. There is no recovery-key screen and no Offline switch.
 
@@ -37,7 +37,7 @@ Halo also includes software components from other projects, each under its own l
 
 ## AI output can be wrong
 
-A transcript can be wrong or incomplete. Cleanup, summaries, citations and answers from Ask are not in this build. Check a transcript before you rely on it.
+A transcript can be wrong or incomplete, and cleanup can remove or change words you meant to keep. Halo keeps the words as you spoke them, so you can paste them instead. Summaries, citations and answers from Ask are not in this build. Check the text before you rely on it.
 
 ## Recording and consent
 
