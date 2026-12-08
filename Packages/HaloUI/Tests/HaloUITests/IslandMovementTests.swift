@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func matchesSwiftUISpringValueAndVelocity() {
-        let tokens: [IslandSpring] = [.detent, .retract, .settle, .morph, .wingsLead]
+        let tokens: [IslandSpring] = [.detent, .retract, .settle, .morph]
         for spring in tokens {
             let ui = Spring(duration: spring.duration, bounce: spring.bounce)
             let from = 0.0

@@ -21,7 +21,6 @@ public struct IslandSpring: Sendable, Equatable {
 
     public static let detent = IslandSpring(duration: HaloTokens.Motion.detent, bounce: 0)
     public static let retract = IslandSpring(duration: HaloTokens.Motion.retract, bounce: 0)
-    public static let wingsLead = IslandSpring(duration: HaloTokens.Motion.wingsLead, bounce: 0)
     public static let morph = IslandSpring(duration: 0.28, bounce: 0)
     /// Compact or Aware to any expanded view, and dial to hub (improve-notch-island D9): 242 / 378 ms.
     public static let unfold = IslandSpring(duration: HaloTokens.Motion.unfold, bounce: 0)

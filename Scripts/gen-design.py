@@ -150,7 +150,7 @@ def swift_source(tokens):
     motion = tokens["motion"]
     seconds = [(camel(k), v) for k, v in motion["durations"].items()]
     seconds += [("liveAttack", motion["live"]["attackMs"]), ("liveRelease", motion["live"]["releaseMs"])]
-    for spring_name in ("detent", "retract", "wingsLead", "unfold"):
+    for spring_name in ("detent", "retract", "unfold"):
         spring = motion["springs"].get(spring_name)
         if not isinstance(spring, dict) or not is_number(spring.get("duration")):
             fail("motion.springs.%s needs a numeric duration" % spring_name)
@@ -200,8 +200,8 @@ def validate_island_contrast(tokens):
         fail("contrastTests.text_on_island_hull_4.5 must cover ink/ink-2/ink-3/gold-ink/warning/error/info on island-hull")
     if set(nontext.get("fg") or []) < required_nontext or "island-hull" not in (nontext.get("bg") or []):
         fail("contrastTests.nontext_on_island_hull_3 must cover mark-light/mark-shadow/border/graphite on island-hull")
-    if "island_ghost_and_processing" not in tests:
-        fail("contrastTests.island_ghost_and_processing is required")
+    if "island_ghost" not in tests:
+        fail("contrastTests.island_ghost is required")
     hover = tests.get("dial_hover_ink_on_sidebar_selection_4.5") or {}
     if "ink" not in (hover.get("fg") or []) or "sidebar-selection" not in (hover.get("bg") or []):
         fail("contrastTests.dial_hover_ink_on_sidebar_selection_4.5 must pair ink on sidebar-selection")

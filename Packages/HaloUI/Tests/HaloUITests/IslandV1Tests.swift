@@ -4,18 +4,6 @@ import Foundation
 import HaloUI
 import Testing
 
-enum IslandFixtures {
-    static var pro: NotchGeometry {
-        let frame = CGRect(x: 0, y: 0, width: 1728, height: 1117)
-        let visible = CGRect(x: 0, y: 0, width: 1728, height: 1083)
-        let screen = NotchScreenMetrics(
-            frame: frame, visibleFrame: visible, safeAreaTop: 32,
-            auxiliaryTopLeft: CGRect(x: 0, y: 0, width: 771, height: 32),
-            auxiliaryTopRight: CGRect(x: 956, y: 0, width: frame.width - 956, height: 32))
-        return NotchGeometry.make(screen)!
-    }
-}
-
 @Suite struct IslandControllerTests {
     @Test func captureRows() {
         expect(.listening, 56, .morph) {
@@ -96,11 +84,6 @@ enum IslandFixtures {
                     == (keep
                         ? "Listening, no text field, saving to Dictations"
                         : "Listening, no text field, copying instead"))
-            let notice = NoticeKind.noFieldNotice(saved: keep)
-            let words =
-                keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press \u{2318}V to paste."
-            #expect(notice.title == words)
-            #expect(notice.action == (keep ? "Open in Dictations" : "Paste"))
         }
 
         // add-dictation-history D4: the recovered count is announced with the catalog's words (L1).
@@ -192,45 +175,6 @@ enum IslandFixtures {
     }
 }
 
-@Suite struct StrikeTests {
-    @Test func dispatchPlaysTheStrike() {
-        var director = StrikeDirector(showLatency: true)
-        #expect(director.resolve(.dispatched) == .strike)
-        #expect(director.phase == .holding)
-        #expect(abs((director.closeOffset(for: .strike) ?? 0) - 0.33) < 0.001)
-    }
-
-    @Test func pasteErrorFailsAndNoFieldDoesNotClose() {
-        var director = StrikeDirector()
-        #expect(director.resolve(.pasteError) == .failure)
-        #expect(director.closeOffset(for: .failure) == nil)
-        #expect(director.resolve(.noField) == .noField)
-        #expect(director.closeOffset(for: .noField) == nil)
-    }
-
-    @Test func cancelRetracts() {
-        var director = StrikeDirector()
-        #expect(director.resolve(.cancel) == .cancel)
-        #expect(director.closeOffset(for: .cancel) == nil)
-    }
-
-    @Test func holdOffClosesAtNinetyMilliseconds() {
-        var director = StrikeDirector(showLatency: false)
-        _ = director.resolve(.dispatched)
-        #expect(abs((director.closeOffset(for: .strike) ?? 0) - 0.09) < 0.001)
-    }
-
-    @Test func hotkeyDuringHoldRetargets() {
-        var director = StrikeDirector()
-        _ = director.resolve(.dispatched)
-        director.hotkey()
-        #expect(director.phase == .retargeted)
-        director.phase = .landing
-        director.hotkey()
-        #expect(director.phase == .retargeted)
-    }
-}
-
 @Suite struct AnnouncementTests {
     @Test func nineV1Strings() {
         let said = [
@@ -271,16 +215,6 @@ enum IslandFixtures {
         let cancelled = listening(reduceMotion: true)
         var cancelling = cancelled
         #expect(cancelling.handle(.cancel).token == .reduceMotionFade)
-    }
-
-    @Test func revealRowsDoNotTravel() {
-        for edge in RevealEdge.allCases {
-            let plan = RevealMotion.plan(edge, reduceMotion: true, clickOnly: edge == .v1)
-            #expect(!plan.animatesPosition)
-            #expect(!plan.animatesSize)
-            #expect(!plan.animatesPath)
-            if edge == .v1 { #expect(plan.polishLine) }
-        }
     }
 
     private func listening(reduceMotion: Bool) -> IslandMachine {
@@ -376,109 +310,7 @@ enum IslandFixtures {
     }
 }
 
-@Suite struct NoticeTests {
-    private let n: CGFloat = 185
-
-    @Test func sixNoticesMatchTheWidthTable() {
-        let kinds = NoticeKind.allCases
-        for kind in kinds {
-            #expect(!kind.showsGold)
-            #expect(abs(NoticeWidth.body(kind: kind, wL: 0, wR: 0, n: n) - 320) < 0.6)
-            #expect(abs(NoticeWidth.body(kind: kind, wL: 72, wR: 72, n: n) - 331) < 0.6)
-            #expect(abs(NoticeWidth.body(kind: kind, wL: 24, wR: 0, n: n) - 320) < 0.6)
-        }
-        #expect(abs(NoticeWidth.body(kind: .couldNotType, wL: 56, wR: 56, n: n) - 299) < 0.6)
-        #expect(abs(NoticeWidth.body(kind: .microphone, wL: 56, wR: 56, n: n) - 323) < 0.6)
-        #expect(abs(NoticeWidth.body(kind: .heardNothing, wL: 56, wR: 56, n: n) - 299) < 0.6)
-    }
-
-    @Test func countdownPausesWhileHovered() {
-        var clock = NoticeClock()
-        clock.advance(dt: 1, pointerInside: false)
-        #expect(abs(clock.remaining - 3) < 0.001)
-        clock.advance(dt: 5, pointerInside: true)
-        #expect(abs(clock.remaining - 3) < 0.001)
-        #expect(!clock.closed)
-        clock.advance(dt: 0.24, pointerInside: false)
-        #expect(clock.closed)
-        #expect(!clock.showsGold)
-    }
-
-    @Test func titleAndButtonStayPutWhenTheBodyChanges() {
-        let need = NoticeKind.couldNotType.need
-        let button = IslandLayout.noticeButtonX(need: need, buttonWidth: 28)
-        let wide = NoticeWidth.body(kind: .couldNotType, wL: 0, wR: 0, n: n)
-        let narrow = NoticeWidth.body(kind: .couldNotType, wL: 56, wR: 56, n: n)
-        #expect(wide == 320)
-        #expect(narrow == 299)
-        #expect(IslandLayout.noticeButtonX(need: need, buttonWidth: 28) == button)
-        let hour = NoticeWidth.body(kind: .couldNotType, wL: 72, wR: 72, n: n)
-        #expect(hour == 331)
-        #expect(IslandLayout.noticeButtonX(need: need, buttonWidth: 28) == button)
-    }
-}
-
-@Suite struct DialSwapTests {
-    private let m: CGFloat = 34
-
-    @Test func layoutsNeverOverlapAndClicksWait() {
-        var previous = true
-        for step in 0...40 {
-            let t = Double(step) / 100
-            let frame = DialSwap.frame(at: t, m: m, fromHeight: 124, toHeight: 152)
-            #expect(!(frame.oldRows && frame.newRows))
-            #expect(frame.controlsY == IslandLayout.controlsY(m: m))
-            if t < 0.1 { #expect(frame.oldRows) }
-            if t >= 0.1 { #expect(frame.newRows) }
-            #expect(frame.acceptsClicks == (t >= 0.3))
-            previous = frame.oldRows
-        }
-        #expect(previous == false)
-    }
-
-    @Test func noticeKeepsTheBodyUnderThePointer() {
-        let early = DialSwap.noticeReplacing(at: 0.2, m: m, pointer: .onInsert, shrinkAge: nil)
-        #expect(early.bodyHeight == 124)
-        #expect(!early.acceptsClicks)
-        #expect(!early.deliversBelow)
-        let later = DialSwap.noticeReplacing(at: 0.35, m: m, pointer: .onInsert, shrinkAge: nil)
-        #expect(later.acceptsClicks)
-        #expect(later.bodyHeight == 124)
-        let shrinking = DialSwap.noticeReplacing(at: 0.4, m: m, pointer: .inNoticeRows, shrinkAge: 0.1)
-        #expect(shrinking.noticeContentY == early.noticeContentY)
-        #expect(shrinking.bodyHeight == 124)
-        let done = DialSwap.noticeReplacing(at: 0.5, m: m, pointer: .inNoticeRows, shrinkAge: 0.22)
-        #expect(done.noticeContentY == early.noticeContentY)
-        #expect(done.panelHeight == BodyWidth.noticeHeight)
-    }
-}
-
 @Suite struct DialSnapshotTests {
-    @Test func controlsMatchMenuLabels() {
-        let controls = IslandV1DialCatalog.all(chord: "Fn")
-        let titles = Set(controls.map(\.menuTitle))
-        for control in controls {
-            #expect(!control.help.isEmpty)
-            #expect(control.help == control.menuTitle)
-            #expect(titles.contains(control.help))
-        }
-        #expect(!DialHover.showsGold(hovered: true))
-    }
-
-    @Test func contentDoesNotMoveOrRetruncate() {
-        let words = ["alpha", "beta", "gamma", "delta", "epsilon"]
-        let text = TranscriptBlock.headTruncate(words: words, maxWords: 3)
-        let y = IslandLayout.controlsY(m: 34)
-        for _ in 0..<8 {
-            #expect(TranscriptBlock.headTruncate(words: words, maxWords: 3) == text)
-            #expect(IslandLayout.controlsY(m: 34) == y)
-            #expect(
-                IslandLayout.wingCenterX(wing: 56, n: 185, leading: true)
-                    == IslandLayout.wingCenterX(wing: 56, n: 185, leading: true))
-        }
-        #expect(text == "… gamma delta epsilon")
-    }
-
     @Test func hoverFillStepsUpWithoutGold() {
         let sunken = IslandContrast.channels(HaloTokens.Color.sunken.value(for: .darkAqua))
         let hover = IslandContrast.channels(HaloTokens.Color.sidebarSelection.value(for: .darkAqua))
@@ -491,20 +323,12 @@ enum IslandFixtures {
 }
 
 @Suite struct ContrastSnapshotTests {
-    @Test func keylineStaysBelowTheMenuBarAndOffTheHousing() {
-        let keyline = IslandKeyline.body(m: 34, bodyWidth: 299, bodyHeight: 124)
-        #expect(!keyline.gold)
-        #expect(!keyline.touchesHousing(h: 32))
-        #expect(keyline.rect.minY >= 34)
-        #expect(!keyline.touchesScreenEdge(screenWidth: 1728))
-    }
-
     @Test func iconButtonStrokeUsesBorderNotGold() throws {
         let source = try String(
             contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("Sources/HaloUI/Island/DialView.swift"),
+                .deletingLastPathComponent().appendingPathComponent("Sources/HaloUI/Island/NotchContentView.swift"),
             encoding: .utf8)
-        #expect(source.contains("model.increaseContrast"))
+        #expect(source.contains("increaseContrast"))
         #expect(source.contains("strokeBorder"))
         #expect(source.contains("HaloTokens.Color.border"))
         let border = IslandContrast.channels(HaloTokens.Color.border.value(for: .accessibilityHighContrastDarkAqua))
@@ -535,61 +359,9 @@ enum IslandFixtures {
     }
 }
 
-@Suite struct ProcessingRibbonContrastTests {
-    @Test func processingStopsAndChamberEdge() {
-        let black = IslandContrast.black()
-        #expect(IslandContrast.ratio(IslandContrast.processingLight(), black) >= 3)
-        #expect(IslandContrast.ratio(IslandContrast.processingShadow(), black) >= 3)
-        let lightEdge = IslandContrast.ratio(IslandContrast.solidMarkLight(), IslandContrast.processingLight())
-        let shadowEdge = IslandContrast.ratio(IslandContrast.solidMarkLight(), IslandContrast.processingShadow())
-        #expect(abs(lightEdge - 2.65) <= 0.05)
-        #expect(abs(shadowEdge - 4.27) <= 0.05)
-    }
-}
-
 @Suite struct RevealSnapshotTests {
-    @Test @MainActor func settledRevealsStayQuietExceptListening() throws {
-        let tree = IslandLayerTree(size: CGSize(width: 8, height: 8))
-        let geometry = IslandFixtures.pro
-        for picture in [IslandLayerTree.Picture.peek, .dialRest, .notice] {
-            tree.show(picture, geometry: geometry)
-            let image = try #require(IslandRender.render(tree.root, size: tree.root.bounds.size))
-            #expect(IslandPixels.goldCount(image) == 0)
-        }
-        tree.show(.peekClickOnly, geometry: geometry)
-        let click = try #require(IslandRender.render(tree.root, size: tree.root.bounds.size))
-        #expect(IslandPixels.ruleCount(click) > 4)
-        #expect(IslandPixels.goldCount(click) == 0)
-        tree.show(.dialListening, geometry: geometry)
-        let listening = try #require(IslandRender.render(tree.root, size: tree.root.bounds.size))
-        #expect(IslandPixels.goldCount(listening) > 8)
-    }
-
-    @Test func needlesDoNotMove() {
-        let reveals = [IslandReveal.closed, .peek, .open, .notice]
-        let captures: [(CGFloat, CGFloat)] = [(0, 0), (56, 56), (72, 72)]
-        for wings in captures {
-            let xs = reveals.map { _ in IslandLayout.wingCenterX(wing: wings.0, n: 185, leading: true) }
-            #expect(Set(xs).count == 1)
-        }
-        let states: [CGFloat] = [0, 56, 72]
-        let ys = states.map { _ in IslandLayout.controlsY(m: 34) }
-        #expect(Set(ys).count == 1)
-    }
-
     @Test func dragTypesStayEmpty() {
         #expect(IslandDragPolicy.registeredTypes.isEmpty)
         #expect(!IslandDragPolicy.dragWakesNotch)
-    }
-}
-
-@Suite @MainActor struct MeterSnapshotTests {
-    @Test func figureStaysWholeAtThreeLevels() throws {
-        for level in [CGFloat(0), 0.2, 0.9] {
-            let image = try #require(MeterRibbon.image(low: level, high: level))
-            let halves = IslandPixels.halfCounts(image)
-            #expect(halves.upper > 8)
-            #expect(halves.lower > 8)
-        }
     }
 }

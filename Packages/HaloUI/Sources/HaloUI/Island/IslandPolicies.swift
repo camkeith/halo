@@ -228,6 +228,13 @@ public struct IslandPanelSpec: Sendable, Equatable {
     public static func sensorRect(metrics: NotchMetrics) -> CGRect { metrics.housing }
 }
 
+/// What the expanded body shows, for `BodyClickGate`: nothing, a notice or the dial.
+public enum IslandReveal: Sendable, Equatable {
+    case closed
+    case open
+    case notice
+}
+
 /// When an expanded body takes clicks (improve-notch-island D9): from 242 ms after an open starts (the
 /// `unfold` spring's 95 percent time) and never sooner than 300 ms after a layout swap. Times are on the
 /// caller's clock.
@@ -293,47 +300,13 @@ public enum IslandContrast {
         overBlack(mark, opacity: Double(HaloTokens.Island.ghostOpacity))
     }
 
-    public static func processingLight() -> (Double, Double, Double) {
-        overBlack(
-            HaloTokens.Color.markLight.value(for: .darkAqua),
-            opacity: Double(HaloTokens.Island.processingRibbonMarkLight))
-    }
-
-    public static func processingShadow() -> (Double, Double, Double) {
-        overBlack(
-            HaloTokens.Color.markShadow.value(for: .darkAqua),
-            opacity: Double(HaloTokens.Island.processingRibbonMarkShadow))
-    }
-
     public static func black() -> (Double, Double, Double) { (0, 0, 0) }
-
-    public static func solidMarkLight() -> (Double, Double, Double) {
-        channels(HaloTokens.Color.markLight.value(for: .darkAqua))
-    }
 
     private static func luminance(_ c: (Double, Double, Double)) -> Double {
         func lin(_ channel: Double) -> Double {
             channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
         }
         return 0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
-    }
-}
-
-/// Increase Contrast keyline: border-hc below the menu bar only, never gold, never on the housing.
-public struct IslandKeyline: Sendable, Equatable {
-    public var rect: CGRect
-    public var gold: Bool
-
-    public static func body(m: CGFloat, bodyWidth: CGFloat, bodyHeight: CGFloat) -> IslandKeyline {
-        let y = IslandLayout.bodyTop(m: m)
-        let rect = CGRect(x: -bodyWidth / 2, y: y, width: bodyWidth, height: bodyHeight)
-        return IslandKeyline(rect: rect, gold: false)
-    }
-
-    public func touchesHousing(h: CGFloat) -> Bool { rect.minY < h }
-
-    public func touchesScreenEdge(screenWidth: CGFloat) -> Bool {
-        rect.minX <= -screenWidth / 2 + 0.5 || rect.maxX >= screenWidth / 2 - 0.5
     }
 }
 
