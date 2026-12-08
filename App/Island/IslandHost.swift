@@ -224,7 +224,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     /// Hotkey path: the wing animation is committed and flushed before capture starts (D4).
     private func commitListeningFrame() {
-        let show = currentSurface() == .island && dictation.hideState == .shown && !locked
+        let show = DictationSurfaces.islandShows(
+            surface: currentSurface(), hideState: dictation.hideState, locked: locked, presenter: dictation.presenter)
         dictation.islandOwnsAnnouncements = show
         guard show else { return }
         if machine.capture == .listening || machine.capture == .warming { return }
@@ -253,6 +254,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         withObservationTracking {
             _ = dictation.state
             _ = dictation.hideState
+            _ = dictation.presenter
             _ = settings.showHaloIn
             _ = settings.showLatency
             _ = settings.showLastDictation
@@ -318,7 +320,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         machine.showLatency = live.showLatency
         machine.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let surface = currentSurface()
-        let showIsland = surface == .island && dictation.hideState == .shown && !locked
+        let showIsland = DictationSurfaces.islandShows(
+            surface: surface, hideState: dictation.hideState, locked: locked, presenter: dictation.presenter)
         dictation.islandOwnsAnnouncements = showIsland
         bar.setYieldsToIsland(showIsland)
         guard showIsland else {

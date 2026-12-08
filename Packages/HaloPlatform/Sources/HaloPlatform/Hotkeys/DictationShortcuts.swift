@@ -8,6 +8,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
+    /// Shows Quick Ask from any app (add-ask D12). Registered by `QuickAskShortcut`, never by `install`.
+    case quickAsk
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -17,6 +19,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
         case .teachHalo: "Teach Halo the selected word"
+        case .quickAsk: "Quick Ask"
         }
     }
 }
@@ -108,6 +111,18 @@ public final class LiveShortcuts {
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
+    /// The Quick Ask chord's registration (add-ask D12): its handler is installed only by `QuickAskShortcut`.
+    public var quickAskRegistration: QuickAskRegistration {
+        QuickAskRegistration(
+            register: { onPress in
+                KeyboardShortcuts.removeHandler(for: .quickAsk)
+                KeyboardShortcuts.onKeyDown(for: .quickAsk) { onPress() }
+            },
+            unregister: { KeyboardShortcuts.removeHandler(for: .quickAsk) },
+            hasShortcut: { KeyboardShortcuts.getShortcut(for: .quickAsk) != nil },
+            isEnabled: { KeyboardShortcuts.isEnabled(for: .quickAsk) })
+    }
+
     /// The recorded shortcuts as plain values.
     public var lookup: ShortcutLookup {
         ShortcutLookup(
@@ -181,6 +196,7 @@ extension ShortcutAction {
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
         case .teachHalo: .teachHalo
+        case .quickAsk: .quickAsk
         }
     }
 }
@@ -194,6 +210,8 @@ extension ShortcutAction {
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
         case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        // Stored as the name's initial so the dictation recorder refuses it; registered only once seen (add-ask D12).
+        case .quickAsk: .init(.k, modifiers: [.control, .command])
         }
     }
 }
@@ -207,4 +225,5 @@ extension KeyboardShortcuts.Name {
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
+    fileprivate static let quickAsk = Self("quickAsk", initial: ShortcutAction.quickAsk.defaultShortcut)
 }

@@ -183,6 +183,7 @@ enum FloatingBarStateMap {
     private func observe() {
         withObservationTracking {
             _ = dictation.state
+            _ = dictation.presenter
             sync()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -190,7 +191,8 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
-        if yieldsToIsland {
+        // The island, or the Ask composer's own capsule (add-ask D13), shows this dictation instead.
+        guard DictationSurfaces.barShows(yieldsToIsland: yieldsToIsland, presenter: dictation.presenter) else {
             present(FloatingBarModel.hidden)
             return
         }

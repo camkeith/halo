@@ -38,9 +38,11 @@ import Testing
             $0.status == .global && $0.owner == "add-dictation"
         }
         let hotkeys = rows.compactMap { InAppShortcuts.hotkey($0.chord) }
+        // Quick Ask's ⌃⌘K is add-ask's global row, not add-dictation's (add-ask D12).
+        let dictation = DictationShortcuts.defaultChords.filter { $0.key != .quickAsk }
         #expect(hotkeys.count == rows.count, "a global row has a key the recorder cannot map")
-        #expect(Set(hotkeys) == Set(DictationShortcuts.defaultChords.values))
-        #expect(hotkeys.count == DictationShortcuts.defaultChords.count)
+        #expect(Set(hotkeys) == Set(dictation.values))
+        #expect(hotkeys.count == dictation.count)
     }
 
     @Test func reservedChordFailsAndNamesItsOwner() {
