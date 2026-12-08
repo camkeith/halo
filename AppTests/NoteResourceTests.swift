@@ -52,6 +52,49 @@ import Testing
         #expect(!plan.text.contains("Pasted image"))
     }
 
+    struct RawImage: Sendable {
+        let pasteboardType: String
+        let fileExtension: String
+        let mime: String
+    }
+
+    @Test(arguments: [
+        RawImage(pasteboardType: "public.jpeg", fileExtension: "jpg", mime: "image/jpeg"),
+        RawImage(pasteboardType: "public.heic", fileExtension: "heic", mime: "image/heic"),
+        RawImage(pasteboardType: "com.compuserve.gif", fileExtension: "gif", mime: "image/gif"),
+        RawImage(pasteboardType: "org.webmproject.webp", fileExtension: "webp", mime: "image/webp"),
+    ]) func rawOnlyImageBecomesAnAttachment(_ format: RawImage) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Raw image", body: "Look: ", at: rig.instant)
+        let session = try await rig.open(id)
+        let attachments = attachments(rig)
+        let provider = NotePasteSupport(settings: rig.settings, attachments: attachments)
+        defer { withExtendedLifetime(provider) {} }
+        session.view.pasteboardProvider = provider
+        session.view.setSelectedRange(NSRange(location: 6, length: 0))
+        let type = NSPasteboard.PasteboardType(format.pasteboardType)
+        let bytes = Data("Unchanged \(format.mime) payload".utf8)
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.datas[type] = bytes
+
+        #expect(NotePaste.readableTypes.contains(type))
+        try #require(session.view.readPaste(from: pasteboard, matchStyle: false))
+        await attachments.pending?.value
+        await session.flush()
+
+        let name = "Pasted image \(Self.stamp(rig.instant)).\(format.fileExtension)"
+        let embed = "![[\(name)]]"
+        #expect(try await rig.body(id) == "Look: \(embed)")
+        #expect(
+            try await rig.store.noteTaintRuns(id: id) == [
+                TaintRun(start: 6, end: 6 + embed.utf16.count, label: .thirdParty)
+            ])
+        let saved = try #require(try await rig.store.attachmentData(name: name))
+        #expect(saved.contentType == format.mime)
+        #expect(saved.data == bytes)
+    }
+
     @Test func purge() async throws {
         let rig = try await NotesRig()
         defer { rig.close() }

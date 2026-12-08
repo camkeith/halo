@@ -190,10 +190,7 @@ import UniformTypeIdentifiers
             guard let type = contentType(forExtension: url.pathExtension) else { return .failure(.type) }
             return .success(.file(url, contentType: type))
         }
-        for (pasteType, contentType, fileExtension) in [
-            (NSPasteboard.PasteboardType.png, "image/png", "png"), (.tiff, "image/tiff", "tiff"),
-            (.pdf, "application/pdf", "pdf"),
-        ] where types.contains(pasteType) {
+        for (pasteType, contentType, fileExtension) in NotePaste.attachmentFormats where types.contains(pasteType) {
             guard let data = pasteboard.data(forType: pasteType) else { continue }
             guard data.count <= LocalStore.attachmentByteLimit else { return .failure(.size) }
             let name = pastedName(at: time, fileExtension: fileExtension)

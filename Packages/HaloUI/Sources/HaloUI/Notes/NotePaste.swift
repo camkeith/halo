@@ -1,5 +1,6 @@
 import AppKit
 import HaloNotes
+import UniformTypeIdentifiers
 
 /// The pasteboard reads a paste needs; `NSPasteboard` has them, and tests use a fake.
 public protocol NotePasteboardReading {
@@ -31,12 +32,23 @@ extension NSPasteboard: NotePasteboardReading {}
 public enum NotePaste {
     public static let taintRunsType = NSPasteboard.PasteboardType("io.github.camkeith.halo.taint-runs")
     public static let dictatedType = NSPasteboard.PasteboardType("io.github.camkeith.halo.dictated")
-    static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .pdf]
+    /// Raw attachment representations in preference order, shared by the editor and the App's reader.
+    public static let attachmentFormats:
+        [(pasteboardType: NSPasteboard.PasteboardType, mime: String, fileExtension: String)] = [
+            (.png, "image/png", "png"),
+            (.tiff, "image/tiff", "tiff"),
+            (.pdf, "application/pdf", "pdf"),
+            (.init(UTType.jpeg.identifier), "image/jpeg", "jpg"),
+            (.init(UTType.heic.identifier), "image/heic", "heic"),
+            (.init(UTType.gif.identifier), "image/gif", "gif"),
+            (.init(UTType.webP.identifier), "image/webp", "webp"),
+        ]
+    private static let attachmentTypes = attachmentFormats.map(\.pasteboardType)
 
     /// The types a note editor reads, in the order it prefers them.
     public static let readableTypes: [NSPasteboard.PasteboardType] =
         [taintRunsType, dictatedType, .fileURL]
-        + imageTypes + [.html, .string]
+        + attachmentTypes + [.html, .string]
 
     public enum Content: Equatable {
         /// Text to insert with its runs (offsets into the text, first-party omitted).
@@ -69,7 +81,7 @@ public enum NotePaste {
                 return .text(plain, runs: [])
             }
         }
-        if provider != nil, types.contains(.fileURL) || !types.isDisjoint(with: imageTypes) {
+        if provider != nil, types.contains(.fileURL) || !types.isDisjoint(with: attachmentTypes) {
             return .attachments
         }
         if let provider, provider.keepsFormatting, !matchStyle, types.contains(.html),
