@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -304,6 +305,38 @@ class OfflinePreflightTests(unittest.TestCase):
         verify_extracted(archive, "cache", self.stage)
         path.write_bytes(b"different bytes")
         with self.assertRaisesRegex(ValueError, "corrupt extracted input"):
+            verify_extracted(archive, "cache", self.stage)
+
+    def test_extracted_cache_rejects_changed_execute_bits(self):
+        from release_preflight import verify_extracted
+
+        tree = self.stage / "cache"
+        tree.mkdir()
+        path = tree / "tool"
+        path.write_bytes(b"reviewed bytes")
+        archive = self.stage / "input.zip"
+        entry = zipfile.ZipInfo("cache/tool")
+        entry.create_system = 3
+        entry.external_attr = (stat.S_IFREG | 0o644) << 16
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr(entry, b"reviewed bytes")
+        path.chmod(0o644)
+        verify_extracted(archive, "cache", self.stage)
+        path.chmod(0o744)
+        with self.assertRaisesRegex(ValueError, "corrupt extracted input"):
+            verify_extracted(archive, "cache", self.stage)
+
+    def test_extracted_cache_rejects_symlinked_root(self):
+        from release_preflight import verify_extracted
+
+        tree = self.stage / "real-cache"
+        tree.mkdir()
+        (tree / "input").write_bytes(b"reviewed bytes")
+        (self.stage / "cache").symlink_to(tree, target_is_directory=True)
+        archive = self.stage / "input.zip"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("cache/input", b"reviewed bytes")
+        with self.assertRaisesRegex(ValueError, "corrupt extracted input root"):
             verify_extracted(archive, "cache", self.stage)
 
     def test_offline_profile_denies_network(self):

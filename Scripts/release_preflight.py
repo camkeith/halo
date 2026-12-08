@@ -69,6 +69,8 @@ def verify_extracted(archive, prefix, parent):
         entries = {entry.filename: entry for entry in zipped.infolist()
                    if entry.filename.startswith(f"{prefix}/") and not entry.is_dir()}
         tree = parent / prefix
+        if tree.is_symlink():
+            raise ValueError(f"corrupt extracted input root: {tree}")
         if not tree.is_dir():
             raise ValueError(f"missing extracted input: {tree}")
         found = {path.relative_to(parent).as_posix() for path in tree.rglob("*")
@@ -84,8 +86,7 @@ def verify_extracted(archive, prefix, parent):
                 elif not path.is_symlink() and path.is_file():
                     with path.open("rb") as actual:
                         valid = digest(actual) == digest(source)
-                    if mode & 0o111:
-                        valid = valid and os.access(path, os.X_OK)
+                    valid = valid and (path.stat().st_mode & 0o111) == (mode & 0o111)
                 else:
                     valid = False
             if not valid:

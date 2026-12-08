@@ -41,6 +41,8 @@ SUITES = {
     ),
     "offline": (
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_must_match_pinned_archive",
+        "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_changed_execute_bits",
+        "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_symlinked_root",
         "test_release_fixtures.OfflinePreflightTests.test_offline_profile_denies_network",
         "test_release_fixtures.OfflinePreflightTests.test_missing_cache",
         "test_release_fixtures.OfflinePreflightTests.test_corrupt_cache",
