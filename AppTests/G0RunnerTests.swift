@@ -22,6 +22,10 @@
                         gapMilliseconds: 1_500, output: "/tmp/g0/g0.jsonl"))
             #expect(G0Plan.makeLoad("spin")?.name == "spin")
             #expect(G0Plan.makeLoad("idle")?.name == "control")
+            #expect(G0Plan.makeLoad("notes")?.name == "notes")
+            let notesJSON = Self.planJSON.replacingOccurrences(of: "\"spin\"", with: "\"notes\"")
+            let notes = try G0Plan.read(Data(notesJSON.utf8))
+            #expect(notes.load == "notes")
         }
 
         @Test func refusesAnUnusablePlan() {
@@ -61,6 +65,29 @@
             await load.stop()
             #expect(load.steps().count < steps.count)
             #expect(load.runningThreads == 0)
+        }
+
+        /// The notes load (add-notes-editor D22) seeds its store once and reindexes through the real store path, one
+        /// step per note, until stop.
+        @Test func notesLoadSeedsOnceAndReportsReindexSteps() async throws {
+            let root = FileManager.default.temporaryDirectory.appending(path: "G0RunnerTests-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let load = NotesIndexLoad(root: root, noteCount: 3, words: 200)
+            #expect(load.name == "notes")
+            let ids = try await load.prepare()
+            #expect(ids.count == 3)
+            #expect(try await load.prepare() == ids)
+            await load.start()
+            try await Task.sleep(for: .milliseconds(150))
+            await load.stop()
+            let steps = load.steps()
+            #expect(!steps.isEmpty)
+            #expect(steps.allSatisfy { $0 > 0 })
+            // A second run starts with no steps from the first and reuses the seeded notes.
+            await load.start()
+            await load.stop()
+            #expect(load.steps().count < steps.count)
+            #expect(try await load.prepare() == ids)
         }
 
         @Test func idleLoadHasNoSteps() async {

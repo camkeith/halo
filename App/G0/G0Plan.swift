@@ -3,7 +3,8 @@
 
     /// What one `make g0` run does (add-dictation-cleanup design.md D13), read from the absolute path after `-HaloG0`.
     /// `fixtures` are absolute paths of 16 kHz mono WAV files, used in turn by pair; `load` names the load condition
-    /// (`spin`, or `idle` for an idle-against-idle control run); `output` is the absolute JSON lines path.
+    /// (`spin`, `notes` for the notes index of add-notes-editor D22, or `idle` for an idle-against-idle control run);
+    /// `output` is the absolute JSON lines path.
     struct G0Plan: Codable, Equatable {
         var fixtures: [String]
         var pairs: Int
@@ -23,6 +24,7 @@
         static func makeLoad(_ name: String) -> (any G0Load)? {
             switch name {
             case "spin": SpinLoad()
+            case "notes": NotesIndexLoad()
             case "idle": IdleLoad(name: "control")
             default: nil
             }

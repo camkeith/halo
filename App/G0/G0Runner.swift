@@ -48,7 +48,7 @@
             return true
         }
 
-        private static func fail(_ reason: String) -> Never {
+        static func fail(_ reason: String) -> Never {
             print("g0 failed: \(reason)")
             exit(1)
         }
