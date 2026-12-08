@@ -15,6 +15,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SLOTS = {"light": "", "dark": "-dark", "lightHC": "-hc", "darkHC": "-hc-dark"}
 BASE_SLOTS = ("light", "dark")
 HC_BASE = {"lightHC": "light", "darkHC": "dark"}
+# Names already identified in D2 as non-isomorphic, not an approved mapping.
+O2_FRONT_MATTER_NAMES = {
+    "strata-band-a", "strata-band-a-dark", "icon-ground-top", "icon-ground-bottom", "icon-ground-dark",
+    *(f"logo-{index}" for index in range(1, 9)),
+}
 NAME = r"[a-zA-Z][a-zA-Z0-9_-]*"
 ENTRY = re.compile(rf"( *)({NAME}):(?:[ \t]+(.*)|$)")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
@@ -459,6 +464,79 @@ def read_input(path, parser, diagnostics):
     return None
 
 
+def compare_slots(design, tokens, design_path, tokens_path):
+    """Compare only same-named palette slots; O2 mappings are not evaluated."""
+    palette = tokens.colors
+    known_names = {token + suffix for token in palette for suffix in SLOTS.values()}
+    pending_names = (design.colors.keys() - known_names) & O2_FRONT_MATTER_NAMES
+    unmatched = design.colors.keys() - known_names - pending_names
+    findings = []
+    for name in sorted(unmatched):
+        token, slot = next(((name[:-len(SLOTS[slot])], slot)
+                            for slot in ("darkHC", "lightHC", "dark") if name.endswith(SLOTS[slot])),
+                           (name, "light"))
+        findings.append(Diagnostic("missing-counterpart", f"{tokens_path}:color.{token}.{slot}",
+                                   f"absent; {design_path}:colors.{name}={design.colors[name]}", 1))
+
+    matched = incomplete = 0
+    for token, slots in palette.items():
+        for slot, suffix in SLOTS.items():
+            name = token + suffix
+            design_key = f"{design_path}:colors.{name}"
+            tokens_key = f"{tokens_path}:color.{token}.{slot}"
+            expected = design.colors.get(name)
+            observed = slots.get(slot)
+            if slot in HC_BASE:
+                base = HC_BASE[slot]
+                base_name = token + SLOTS[base]
+                if expected is None:
+                    expected = design.colors.get(base_name)
+                    if expected is not None:
+                        design_key += f" (fallback: colors.{base_name})"
+                if observed is None:
+                    observed = slots.get(base)
+                    if observed is not None:
+                        tokens_key += f" (fallback: color.{token}.{base})"
+                if expected is None or observed is None:
+                    # Missing bases have their own findings; do not count this fallback as a match.
+                    incomplete += 1
+                    continue
+            if observed is None:
+                findings.append(Diagnostic("missing-base-slot", tokens_key,
+                                           f"absent; {design_key}={expected or 'absent'}", 1))
+            elif expected is None:
+                findings.append(Diagnostic("missing-counterpart", design_key,
+                                           f"absent; {tokens_key}={observed}", 1))
+            elif expected != observed:
+                findings.append(Diagnostic("slot-mismatch", tokens_key,
+                                           f"expected {design_key}={expected}; observed {observed}", 1))
+            else:
+                matched += 1
+    return findings, matched, incomplete, pending_names
+
+
+def declared_pair_availability(tokens, tokens_path):
+    """Account for missing inputs to decoded pair groups without measuring contrast."""
+    findings = []
+    expected = 0
+    for name, group in tokens.groups.items():
+        for foreground, background in group.pairs():
+            for appearance in SLOTS:
+                expected += 1
+                effective = appearance
+                if group.appearance_policy == "fixed-dark":
+                    effective = "darkHC" if appearance in HC_BASE else "dark"
+                missing = [f"color.{token}.{effective}" for token in (foreground, background)
+                           if tokens.effective_color(token, effective) is None]
+                if missing:
+                    findings.append(Diagnostic(
+                        "measurement-incomplete", f"{tokens_path}:contrastTests.{name}",
+                        f"{foreground} on {background}, {appearance} (effective {effective}), "
+                        f"{group.floor:g}:1: missing {', '.join(dict.fromkeys(missing))}", 1,
+                    ))
+    return findings, expected
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--design", type=Path, default=ROOT / "DESIGN.md")
@@ -468,18 +546,27 @@ def main(argv=None):
     design = read_input(args.design, parse_design, diagnostics)
     tokens = read_input(args.tokens, parse_tokens, diagnostics)
     if tokens is not None:
-        diagnostics.extend(issue._replace(key=f"{args.tokens}:{issue.key}") for issue in tokens.diagnostics)
-        if design is not None and tokens.colors is not None:
-            # Keep the independently known missing counterpart even when references
-            # make the overall input invalid. Full parity belongs to task 2.2.
-            for token in tokens.unknown_references:
-                if any(token + suffix in design.colors for suffix in SLOTS.values()):
-                    diagnostics.append(Diagnostic("missing-counterpart", f"{args.tokens}:color.{token}",
-                                                  f"absent; {args.design}:colors.{token} is declared", 1))
+        comparable = design is not None and tokens.colors is not None
+        # Slot comparison can give missing-base findings with both source paths and values.
+        diagnostics.extend(issue._replace(key=f"{args.tokens}:{issue.key}") for issue in tokens.diagnostics
+                           if not comparable or issue.rule != "missing-base-slot")
+        if comparable:
+            findings, matched, incomplete, pending_names = compare_slots(design, tokens, args.design, args.tokens)
+            diagnostics.extend(findings)
+            print(f"Slot parity: checked={matched + len(findings)} matched={matched} "
+                  f"failed={len(findings)} incomplete={incomplete}")
+            if pending_names:
+                print(f"Unmapped front-matter colors pending O2: {', '.join(sorted(pending_names))}")
+        if tokens.colors is not None:
+            findings, expected = declared_pair_availability(tokens, args.tokens)
+            diagnostics.extend(findings)
+            print(f"Declared pair measurements: expected={expected} measured=0 passed=0 failed=0 "
+                  f"incomplete={len(findings)} pending={expected - len(findings)}")
     status = max((issue.status for issue in diagnostics), default=0)
     if status != 2:
         # A structurally valid input is not yet a contrast pass.
-        diagnostics.append(Diagnostic("checks-pending", "contrast", "parity, coverage and measurements not run", 1))
+        diagnostics.append(Diagnostic("checks-pending", "contrast",
+                                      "O2 mappings, coverage and measurements not run", 1))
         print(f"Inputs read: {len(design.component_colors)} component color fields, "
               f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
               f"{int(tokens.bar_device is not None)} bar device declarations.")
