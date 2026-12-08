@@ -96,7 +96,7 @@ DESIGN.md says "No waveform bars anywhere" and the owner wants state shown by th
 
 1. no sound (`microphonePhase == .noSound`): the existing no-sound line with the attention glyph; the verdict is not shown, so "Too quiet" never sits beside "No sound from ...";
 2. too loud: "Too loud. Move back a little." with the attention glyph, also after "Heard you", because the step is holding (below);
-3. heard: "Heard you" with the ready glyph;
+3. heard: "Heard you" with the ready glyph, unless a loud hold is waiting for a verdict from a new device; in that case the row stays empty and the announcement stays the headline;
 4. too quiet or good: "Too quiet. Move closer or speak up." or "Sounds good.", plain, in callout ink-2, no glyph;
 5. otherwise no text.
 

@@ -847,8 +847,8 @@ import Testing
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
     }
 
-    /// A device change after "Heard you" clears the verdict; the check stays heard. While Too loud held the advance,
-    /// the step waits for a reading from the new device, then advances once it is not too loud.
+    /// Changing devices during a loud hold clears the verdict and hides the success row and announcement.
+    /// The step stays open until the new device produces a verdict that is not too loud.
     @Test func verdictResetsOnDeviceChangeAfterHeard() async {
         let clock = TestClock()
         let harness = Harness(step: .microphone, testClock: clock)
@@ -859,12 +859,16 @@ import Testing
         harness.capture.level = -80
         harness.capture.emit(.deviceChanged)
         #expect(await eventually { harness.model.state.levelVerdict == nil })
-        #expect(harness.model.state.microphonePhase == .heard)
-        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(harness.model.state.microphonePhase == .listening)
+        #expect(harness.model.state.microphoneStatus == nil)
+        #expect(harness.model.state.announcement == harness.model.state.headline)
         let changedAt = clock.now.offset
         #expect(await run(clock) { clock.now.offset >= changedAt + .seconds(2) })
         #expect(harness.model.state.currentStep == .microphone)
         harness.capture.level = -24
+        #expect(await run(clock) { harness.model.state.levelVerdict == .good })
+        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(harness.model.state.announcement == "Heard you")
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
     }
 

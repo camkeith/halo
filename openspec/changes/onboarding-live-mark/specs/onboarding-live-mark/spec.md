@@ -140,7 +140,7 @@ The Microphone step SHALL NOT advance on its own while the verdict is too loud. 
 
 #### Scenario: Device change while too loud
 - **WHEN** "Heard you" is reached while the verdict is too loud and the input device changes
-- **THEN** the step does not advance until the new device gives a verdict that is not too loud, then advances after 600 ms
+- **THEN** the verdict clears without showing or announcing "Heard you"; the step waits until the new device gives a verdict that is not too loud, then shows and announces "Heard you" and advances after 600 ms
 
 #### Scenario: VoiceOver does not hear Heard you while the row says Too loud
 - **WHEN** "Heard you" is reached while the verdict is too loud

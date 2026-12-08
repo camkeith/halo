@@ -184,13 +184,19 @@ import Observation
     var inputs: OnboardingInputs {
         OnboardingInputs(
             step: step, report: monitor.report, skipped: skipped, appName: appName,
-            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
+            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: presentedMicrophoneCheck,
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
+    }
+
+    /// Keep the check's proof for auto-advance, but don't present it while a loud hold waits for the new device.
+    private var presentedMicrophoneCheck: MicrophoneCheck.Result {
+        if microphoneCheck == .heard, levelVerdict == nil, advanceHeld { return .listening }
+        return microphoneCheck
     }
 
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
