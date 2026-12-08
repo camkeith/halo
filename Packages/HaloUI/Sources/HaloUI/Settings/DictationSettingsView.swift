@@ -40,6 +40,7 @@ public struct DictationSettingsView: View {
                 language
                 CleanupSettingsSection(state: state.cleanup, actions: actions, appIcon: appIcon)
                 microphone
+                learning
                 notch
             }
             .task {
@@ -49,6 +50,19 @@ public struct DictationSettingsView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     proxy.scrollTo(scrollTarget, anchor: .top)
                 }
+            }
+        }
+    }
+
+    private var learning: some View {
+        Section(S.learningTitle) {
+            Toggle(isOn: binding(state.learn, actions.setLearn)) {
+                Text(S.learnTitle)
+                Text(S.learnFootnote)
+            }
+            Toggle(isOn: binding(state.screenNames, actions.setScreenNames)) {
+                Text(S.screenNamesTitle)
+                Text(S.screenNamesFootnote)
             }
         }
     }

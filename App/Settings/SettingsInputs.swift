@@ -47,9 +47,15 @@ struct SettingsInputs: Equatable {
     var cleanupModel: ModelReadiness?
     var lowPower = false
 
-    /// Reads the stored settings; the rest stays as given. Without `cleanup` the cleanup values are the defaults.
+    /// The learning switches (add-personalization D16).
+    var learn = true
+    var screenNames = true
+
+    /// Reads the stored settings; the rest stays as given. Without `cleanup` the cleanup values are the defaults, and
+    /// without `personalization` both learning switches read on, their defaults.
     init(
-        settings: DictationSettings, report: HealthReport, environment: InputEnvironment,
+        settings: DictationSettings, personalization: PersonalizationSettings? = nil, report: HealthReport,
+        environment: InputEnvironment,
         listener: ListenerState = .listening, backgroundDelivery: BackgroundDelivery = .unknown,
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
         level: Double = MicrophoneCapture.floor, cleanup: CleanupSettings? = nil, apps: AppLookup = .live,
@@ -73,6 +79,8 @@ struct SettingsInputs: Equatable {
         language = settings.language
         microphone = settings.microphone
         microphoneName = settings.microphoneName
+        learn = personalization?.learn ?? true
+        screenNames = personalization?.screenNames ?? true
         if let cleanup {
             cleanupEnabled = cleanup.enabled
             cleanupStyle = cleanup.style
@@ -140,7 +148,9 @@ struct SettingsInputs: Equatable {
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
             showLastDictation: inputs.showLastDictation,
-            cleanup: cleanup(inputs, locale: locale)
+            cleanup: cleanup(inputs, locale: locale),
+            learn: inputs.learn,
+            screenNames: inputs.screenNames
         )
     }
 

@@ -40,6 +40,10 @@ In `deliver`, right after `now` is captured, and again right after the post-mode
 
 Implementation shape: a small private helper `refuseSecure(_ session:, _ target:) -> DictationOutcome` that sets `session.refusedSecure = true`, does the history hand-off and returns the outcome, called from both points, keeps `deliver` readable.
 
+Release read for the check (review fix, 2026-12-07). The release target is read whenever an app is frontmost (or the key-down app is known), even when Esc has already set `session.cancelled` or the machine finished the session with a hold reason. An Esc can arrive while the words are still being transcribed, before the release read would start; gating the read on `!session.cancelled` then left `now` nil, so a dictation released into a password field was cleaned and kept as a cancelled transcript. Only the insertion still depends on `cancelled` and `holding`: the read becomes the insertion target `now` only when neither was set before it started. The post-model re-read likewise runs its `isSecure` test whatever `session.cancelled` is; only the focus-move handling needs an uncancelled session with an insertion target (test `anEscBeforeTheReleaseReadStillRefusesAPasswordField`).
+
+Failure paths (review fix, 2026-12-07). When transcription fails (`noSpeechEngine`, `transcriptionFailed`, `microphoneUnavailable`), `deliver` awaits the key-down read and reads the release target too; when either is a password field, the session is refused through `refuseSecure` (history gets `discarded`, so no untranscribed audio is kept for Transcribe in Dictations), otherwise history gets `untranscribed` as before. `cancelKeepingTranscript`'s background failure awaits the key-down read and keeps no audio when it found a password field (tests `aSecureKeyDownReadWithAFailedTranscriptionKeepsNoAudio` and `aSecureKeyDownReadWithAFailedTranscriptionAfterEscKeepsNoAudio`).
+
 The same `start` test guards `cancelKeepingTranscript`'s background path (Esc after 300 ms while listening): when the key-down read answers a password field only after Esc, the words are discarded, not cleaned and kept as a cancelled transcript (implementation note, 2026-12-07; test `aSecureKeyDownReadThatReturnsAfterEscKeepsNothing`).
 
 The late-Esc block at the end of `deliver` (`if session.cancelled, !insertedWords`) rewrites whatever `lastTranscript` holds as `cancelled: true`, with no session id check, and then sets `outcome = .cancelled`. For a refused session `lastTranscript` is the previous, legitimate dictation (D4), so the block would mark it cancelled (and the status item would then say "Cancelled. Use Paste Last Transcript to insert it anyway."), and it would relabel the refusal. The check runs only when `!session.cancelled`, but an Esc can arrive while the release read or a model request is in flight. Rule: a secure refusal wins over a late Esc, and the late-Esc block is skipped as a whole (the `lastTranscript` rewrite and the outcome) when `session.refusedSecure` is set, so the history, the notice and the previous transcript all agree.
@@ -54,7 +58,7 @@ Alternative rejected: re-reading the focused element right before `inserter.inse
 
 The D1 check runs before `focusChanged(from:to:)`. Today a hands-free (toggle or locked) session that started in an ordinary field and ends with the focus in a password field is held as `focusChanged`, kept in history and in `LastTranscript`. After this change it is refused and discarded.
 
-Reason: Halo cannot tell whether the words spoken after the focus moved were meant for the password field. Losing one dictation the user can say again costs less than keeping a password in a searchable library. The notice says plainly that it was not kept. The lead's finding names this case ("focus moved into a password field"), but D2 reverses an existing SHALL (add-dictation's focus-change rule keeps such a session for Paste Last; see Supersedes), so the lead confirms D2 at proposal review, before section 1 of `tasks.md` starts. If the lead declines it, only the hands-free branch changes: the D1 check moves after the focus-change rule for `session.mode != .pushToTalk`, and test 1.4 expects `focusChanged` again.
+Reason: Halo cannot tell whether the words spoken after the focus moved were meant for the password field. Losing one dictation the user can say again costs less than keeping a password in a searchable library. The notice says plainly that it was not kept. The lead's finding names this case ("focus moved into a password field"), but D2 reverses an existing SHALL (add-dictation's focus-change rule keeps such a session for Paste Last; see Supersedes), so the lead confirms D2. No confirmation is recorded (review fix, 2026-12-07): section 1 implements D2 as written, and the gate stays open until the lead records a decision here. If the lead declines it, only the hands-free branch changes: the D1 check moves after the focus-change rule for `session.mode != .pushToTalk`, and test 1.4 expects `focusChanged` again.
 
 ### D3. History boundary backstop
 
@@ -150,23 +154,23 @@ None added, changed or removed. This change uses only code already in the reposi
 
 ## Integration with in-flight changes
 
-- **add-personalization** (`DictationController.deliver`, `keep`, `historyTranscribed` signatures change to `personalized`): keep the D1 check right after each target read and before cleanup and the snap pass; the refused session must not create a learning record. Conflict is textual in `deliver`; the lead resolves it at merge.
+- **add-personalization** (`DictationController.deliver`, `keep`, `historyTranscribed` signatures change to `personalized`): merged into this branch from `develop` (8094181) on 2026-12-07. The D1 checks sit right after each target read and before `personalize` (CTC revert, snap, snippets, cleanup) in `deliver` and in `cancelKeepingTranscript`; a refused session never reaches `remember`, so it creates no insertion record for learning B, and its words reach no `learned` callback (test `anEscBeforeTheReleaseReadStillRefusesAPasswordField` checks `learnedPairs`). The add/add `App/Island/IslandFixtures.swift` is one enum with both fixtures over one window helper, and `IslandHost.notice(for:)` takes the personal notice as a parameter.
 - **improve-notch-island** and **add-personalization** both add `IslandFault` and `IslandEvent` cases (`personal`); additive enum merges.
 - **update-legal-terms** rewrites `docs/legal/privacy.md`. The D12 sentence is one addition to the Context read paragraph; whichever lands second re-applies it and keeps `App/Resources/Legal/` a byte copy.
 - **add-meeting-capture** touches `FloatingBarModel` and adds notices; additive.
-- Snapshot counts in README.md and CLAUDE.md (+2 entries, +4 PNGs) are renumbered by the lead at merge. Since this branch was cut, `add-personalization` merged into `develop` (8094181), which states 196 entries and 392 PNGs; after this change the figure is 198 entries and 396 PNGs, and the CLAUDE.md status lines merge as a union (this change's line added to develop's list). At that merge the D1 check in `deliver` stays before the personalization call (CTC revert, snap, snippets, learning), as D10 requires.
+- Snapshot counts in README.md and CLAUDE.md: `develop` at 8094181 states 196 entries and 392 PNGs; with this change's two entries the figure is 198 entries and 396 PNGs (set in the merge). The CLAUDE.md status lines are a union (this change's line after develop's personalization line), and the D12 sentences are re-applied to develop's Context read paragraph.
 
 ## Risks and mitigations
 
 - **R1. The cleanup model sees the words when the field turns secure during a model request.** Only on the `fresh` re-read path. Mitigation: the request is in-memory in `HaloSpeech.xpc` and never logged or stored (add-dictation-cleanup D12); after the refusal nothing is kept. Stated in design and docs, not hidden.
 - **R2. A crash in the few milliseconds between the refusal and the discard's commit.** The `recording` row survives and recovery keeps it. Mitigation: D7 analysis (the key-down case is covered by the one-second frame rule); the window is one transaction; documented. A durable mark would not shrink it.
-- **R3. A field that turns secure after the last target read** (no re-read before the paste). Unchanged insertion behaviour; out of scope (D1 alternative).
+- **R3. A field that turns secure after the last target read** (no re-read before the paste). Unchanged insertion behaviour; out of scope (D1 alternative). A held or cancelled session is read once at release for the check and kept when that read is ordinary; a field that turns secure after it is not seen.
 - **R4. Hands-free behaviour change (D2)** may surprise a user who moved focus to a password field on purpose and expected Paste Last. Mitigation: the notice says the words were not kept, so the user knows to dictate again.
 - **R5. The island notice is wider than the others.** Mitigation: measured need with a lower-bound test, the live body sized by `BodyWidth.noticeBody` (D5), and a snapshot rendered through the same function.
 
 ## Open questions
 
-- D2 (refuse rather than hold a hands-free session ending in a password field) reverses add-dictation's focus-change SHALL; the lead confirms it at proposal review, before implementation starts (D2 states the fallback if declined).
+- D2 (refuse rather than hold a hands-free session ending in a password field) reverses add-dictation's focus-change SHALL; it is implemented as written and still awaits the lead's recorded confirmation (D2 states the one-branch fallback if declined).
 - Whether a later change should store the `notInserted` reason (a new outcome code such as `heldFocus`) so future rows can be told apart. Not needed for this fix, because secure-field rows are no longer stored at all.
 
 ## Review decisions
@@ -188,3 +192,13 @@ Plan review (2026-12-07), all findings verified against `develop` (f5c4f01) and 
 - No search index check: applied (task 2.2).
 
 No finding was rejected.
+
+Code review (2026-12-07), fixed on this branch:
+
+- Stale base, 12 conflicting files, deliver rewritten by add-personalization (raised four times): `develop` merged in; the D1 checks placed before `personalize` and `remember` (Integration); the secure controller tests pass against the personalized deliver.
+- Esc before the release read skipped the check: the release read runs for the check whatever `cancelled` and `holding` say, and so does the post-model check (D1 "Release read for the check").
+- Failure paths kept a password-field dictation's audio as untranscribed (raised three times): refused or discarded (D1 "Failure paths").
+- D2 recorded as confirmed in the proposal but open in the design and synthesis: no confirmation is recorded, so the proposal now says it is pending, matching the design, the gate in `tasks.md` and synthesis row 22a.
+- Nit, `IslandHost.Notice` Equatable unused: removed (its `Effect` stays Equatable for the mapping tests).
+- Nit, crash-after-discard test closes the store: kept. `LocalStore` has no way to drop the connection without closing it, and the discard's commit is what the test proves durable; `close` adds no write that the commit had not already made.
+- Nit, `Session.refusedSecure` duplicates the outcome: kept. The late-Esc block must tell this change's refusal from an inserter outcome with the same reason, after `keep` ran.

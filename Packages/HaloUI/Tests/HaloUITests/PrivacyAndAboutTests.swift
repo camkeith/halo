@@ -41,4 +41,27 @@ import Testing
         #expect(GeneralSettingsViewState.menuBarLine.contains("menu bar"))
         #expect(GeneralSettingsViewState.rerunConfirm.contains("models"))
     }
+
+    /// Settings › Privacy says what personalization keeps and reads (add-personalization D16, D18).
+    @Test func privacyStatesWhatPersonalizationKeeps() {
+        #expect(
+            PrivacySettingsViewState.personalizationLine
+                == "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text "
+                + "Halo reads on screen are used for that dictation only; nothing read is kept unless it ends up in "
+                + "your dictated text.")
+    }
+
+    /// About lists the word-boosting model's CC-BY-4.0 attribution as the App supplies it from the registry.
+    @MainActor @Test func aboutCreditsTheBoostingModel() {
+        let state = AboutSettingsViewState(
+            version: "0.1.0", build: "1",
+            models: [
+                AboutSettingsViewState.Credit(
+                    id: "parakeet-ctc-110m-coreml", name: "Parakeet CTC 110M",
+                    detail: "CC-BY-4.0. Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML "
+                        + "conversion by FluidInference. CC BY 4.0.")
+            ])
+        #expect(state.models.map(\.name) == ["Parakeet CTC 110M"])
+        #expect(state.models[0].detail.hasPrefix("CC-BY-4.0."))
+    }
 }

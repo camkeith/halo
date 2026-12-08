@@ -164,6 +164,9 @@ public struct DictationListView: View {
                     }
                 }
             case .toggleAIEdit: Button(item.title) { actions.toggleAIEdit(row.id) }
+            case .correct:
+                Button(item.title) { actions.requestCorrect(row.id) }
+                    .keyboardShortcut("e", modifiers: .command)
             case .delete:
                 Divider()
                 Button(item.title, role: .destructive) { pendingDelete = row.id }

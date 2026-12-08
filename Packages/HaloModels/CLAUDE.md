@@ -4,7 +4,7 @@ Model store and resource coordination for `Halo.app`. It is the only package tha
 
 Decision (design.md D2, 2026-12-02): this package is the permanent home of `ResourceCoordinator`. `add-llm-service` adds memory budgets, XPC footprint polling and the shedding ladder to that class here, talking to the services through `HaloCore`'s `ServiceClient`; it does not move it. `add-speech-service` left the class unchanged (its design.md D11).
 
-The registry (`HaloCore`'s `ModelRegistry`) tracks three models: Parakeet Ultra and s1-mini (`onboarding`, installed in that order) and Parakeet TDT v2 (`parakeet-tdt-v2-coreml`, 464 MB, the optional English fallback from `add-speech-service` D10), which is in `ModelRegistry.all` but not in `onboarding`. `ResourceCoordinator` tracks all three. `HaloSpeech.xpc` loads the installed Parakeet models itself, after re-verifying them with `ModelVerifier`; it never imports this package.
+The registry (`HaloCore`'s `ModelRegistry`) tracks four models: Parakeet Ultra and s1-mini (`onboarding`, installed in that order), Parakeet TDT v2 (`parakeet-tdt-v2-coreml`, 464 MB, the optional English fallback from `add-speech-service` D10) and Parakeet CTC 110M (`parakeet-ctc-110m-coreml`, 103 MB, word boosting from `add-personalization` D6, in `ModelRegistry.personalization`, downloaded from Settings › Dictionary or Models). The last two are in `ModelRegistry.all` but not in `onboarding`. `ResourceCoordinator` tracks all four. `HaloSpeech.xpc` loads the installed Parakeet models itself, after re-verifying them with `ModelVerifier`; it never imports this package.
 
 ## Manifest
 
@@ -23,7 +23,7 @@ The registry (`HaloCore`'s `ModelRegistry`) tracks three models: Parakeet Ultra 
 | `ModelStoreFailure` | `Sources/HaloModels/ModelStoreFailure.swift` | `integrity`, `insufficientSpace(requiredBytes:availableBytes:)`, `download(description:)`, `fileSystem(description:)`; `install` throws only this or `CancellationError` |
 | `ModelReadiness` | `Sources/HaloModels/ResourceCoordinator.swift` | `.missing`, `.downloading(completedBytes:totalBytes:)`, `.verifying`, `.ready(URL)`, `.failed(ModelStoreFailure)` |
 | `DownloadMeter` | `Sources/HaloModels/DownloadMeter.swift` | pure: `record(completedBytes:at:)` keeps (instant, bytes) samples; `bytesPerSecond` over the last 3 s and `secondsLeft(totalBytes:)`, both nil until the samples span 1 s, so the first figures are not noise; a count that goes backwards starts over (add-permissions-onboarding D8). The onboarding ledger feeds it from `ResourceCoordinator` readiness |
-| `ResourceCoordinator` | `Sources/HaloModels/ResourceCoordinator.swift` | `@MainActor @Observable`; `readiness` per `ModelSpec.ID` (default `ModelRegistry.all`, the three models, all `.missing` at start), `refresh()`, `install(_:)` (returns the install's `Task`), `cancel(_:)`, `verify(_:)`, `remove(_:)`, `redownload(_:)`, `stagedByteCount(_:)` (D9, add-app-settings) |
+| `ResourceCoordinator` | `Sources/HaloModels/ResourceCoordinator.swift` | `@MainActor @Observable`; `readiness` per `ModelSpec.ID` (default `ModelRegistry.all`, the four models, all `.missing` at start), `refresh()`, `install(_:)` (returns the install's `Task`), `cancel(_:)`, `verify(_:)`, `remove(_:)`, `redownload(_:)`, `stagedByteCount(_:)` (D9, add-app-settings) |
 
 ## Store layout (design.md D3)
 
@@ -65,7 +65,7 @@ The root is created by the first install (never at launch) and marked `isExclude
 | `ResourceCoordinatorTests` | no (`FakeModelFileSource`) | initial `.missing`, downloading then ready, one set of requests for two `install` calls, failure, cancel then resume, `refresh` (ready, missing, flipped byte, interrupted install) with zero requests, `refresh` during an install, `install` right after `cancel`, `install` during a `refresh` and two overlapping `refresh` calls on a corrupt install (32 MiB first file, so the checks overlap) each requesting only the bad file |
 | `HubResumeTests` | no (`URLProtocol` stub) | `HubModelFileSource` resumes with `Range: bytes=262144-`; every request, `HEAD` included, goes to `https://huggingface.co` at the revision with no `Authorization`, even with `HF_TOKEN` and `HF_ENDPOINT` set (the scheme's test action in `project.yml` sets both for `make test`; the test never calls `setenv`) |
 | `HubNetworkTests` | opt-in | real install of `superwhisper/s1-mini-GGUF` `NOTICE` (507 bytes) into a temporary root |
-| `RegistryPinTests` | opt-in | every `ModelRegistry.all` file (Ultra, s1-mini and v2, 42 files) against the Hub: commit, size, linked SHA-256, or a re-hash of the small non-LFS files (about 2.3 MB) |
+| `RegistryPinTests` | opt-in | every `ModelRegistry.all` file (Ultra, s1-mini, v2 and CTC 110M, 54 files) against the Hub: commit, size, linked SHA-256, or a re-hash of the small non-LFS files (about 3.8 MB) |
 
 The opt-in suites run only with `HALO_NETWORK_TESTS=1`, never in `make test` or CI:
 

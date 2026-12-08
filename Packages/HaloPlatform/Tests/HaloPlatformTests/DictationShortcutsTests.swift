@@ -36,6 +36,7 @@ struct DictationShortcutsTests {
                 .copyLastTranscript: Self.controlCommandC,
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
+        #expect(DictationShortcuts.defaultChords[.teachHalo] == nil)
     }
 
     @Test func inAppChordIsRefusedWithItsMeaning() {
@@ -84,7 +85,10 @@ struct DictationShortcutsTests {
     }
 
     @Test func actionTitles() {
-        let titles = ["Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript"]
+        let titles = [
+            "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
+            "Teach Halo the selected word",
+        ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
     }
 }

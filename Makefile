@@ -30,7 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check
+	g0 g0-check personalization-eval-data
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -203,6 +203,13 @@ infra-check:
 
 docs-check:
 	Scripts/docs-check.sh
+
+# Opt-in, network: the term-recall harness data (add-personalization D20), about 46 MB into the shared Hugging Face
+# cache, then WAVs and cases.json in build/eval/earnings22-dev. Needs uv (brew install uv); never run by CI or make test.
+personalization-eval-data:
+	@command -v uv >/dev/null || { echo "error: uv not found; install it with brew install uv" >&2; exit 1; }
+	uv run --isolated --no-project --python 3.12 --with pyarrow==26.0.1 --with huggingface_hub==2.5.0 \
+		python -I Evals/personalization/prep.py
 
 # A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
 dev-signing:

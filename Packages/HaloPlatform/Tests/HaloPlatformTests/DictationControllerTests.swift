@@ -591,7 +591,7 @@ struct DictationControllerTests {
 
     // MARK: Cleanup (add-dictation-cleanup D5, D9)
 
-    private static let terminal = FrontmostApp(
+    static let terminal = FrontmostApp(
         pid: 503, bundleID: "com.apple.Terminal", name: "Terminal", bundleURL: nil)
     private static let xcode = FrontmostApp(pid: 504, bundleID: "com.apple.dt.Xcode", name: "Xcode", bundleURL: nil)
 
@@ -644,6 +644,8 @@ struct DictationControllerTests {
         var audio = 0
         /// Session ids in `discarded` order.
         var discarded: [UUID] = []
+        /// Session ids in `untranscribed` order.
+        var untranscribed: [UUID] = []
 
         /// Weak: the controller's capture tee can still hand over audio after a test has returned.
         var sink: DictationHistorySink {
@@ -652,7 +654,8 @@ struct DictationControllerTests {
                 audio: { [weak self] _, _ in self?.audio += 1 },
                 transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
                 settled: { [weak self] _, outcome in self?.settled.append(outcome) },
-                untranscribed: { _ in }, discarded: { [weak self] id in self?.discarded.append(id) })
+                untranscribed: { [weak self] id in self?.untranscribed.append(id) },
+                discarded: { [weak self] id in self?.discarded.append(id) })
         }
     }
 
@@ -892,13 +895,17 @@ struct DictationControllerTests {
         return rig.ax.caretReads
     }
 
+    /// The caret context is part of the one context read (add-personalization D21): one AX read per dictation, and
+    /// `AccessibilityClient` has no separate caret read.
     @Test func oneCaretReadPerSession() async {
         #expect(await caretReads() == 1)
+        #expect(rig.ax.contextReads.count == 1)
         #expect(await eventually { rig.clock.sleepers == 1 })
         rig.advance(.seconds(2))
         #expect(await rig.waitForIdle())
         await dictate()
         #expect(await eventually { rig.ax.caretReads == 2 })
+        #expect(rig.ax.contextReads.count == 2)
     }
 
     @Test func noCaretReadWhenMatchingTheTextIsOff() async {
@@ -967,7 +974,7 @@ struct DictationControllerTests {
         let none = DictationController.doneLine(
             mode: .pushToTalk, outcome: ("failed", "nothingHeard"), insertion: nil, engine: nil, audioMilliseconds: 0,
             endToInsertMilliseconds: nil, pauses: 0)
-        #expect(none.hasSuffix("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none"))
+        #expect(none.contains("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none boosted=0"))
     }
 
     // MARK: Secure field at release (fix-secure-field-history)
@@ -1206,6 +1213,84 @@ struct DictationControllerTests {
         #expect(rig.cleanup.requests.isEmpty)
         #expect(rig.controller.lastTranscript == nil)
         #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// An Esc while the words are still being transcribed comes before the release read; the read still runs, so a
+    /// dictation that ends in a password field is refused, not cleaned and kept as a cancelled transcript.
+    @Test func anEscBeforeTheReleaseReadStillRefusesAPasswordField() async {
+        let started = Date()
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        let requests = rig.cleanup.requests.count
+        rig.speech.setText("secret words", forSession: 2)
+        // 19 chunks of 100 ms: an audio length no other test uses.
+        rig.microphone.chunks = 19
+        rig.speech.holdFinish()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 2") == 1 })
+        rig.escape()
+        rig.speech.releaseFinish()
+        #expect(await eventually { history.discarded.count == 1 })
+        let lines = await Self.logLines(since: started) {
+            $0.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) }
+        }
+        #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) })
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [first])
+        #expect(rig.cleanup.requests.count == requests)
+        #expect(rig.learnedPairs.isEmpty)
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        #expect(rig.world.snapshot.value.value == "Hi first note")
+    }
+
+    /// The key-down read answers a password field only after release, and the speech service has no engine: the
+    /// journaled audio is discarded, never kept to transcribe later.
+    @Test func aSecureKeyDownReadWithAFailedTranscriptionKeepsNoAudio() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.microphone.chunks = 20
+        rig.speech.holdBegin()
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(await eventually { history.audio == 20 && rig.speech.beginsWaiting == 1 && rig.ax.targetReads == 1 })
+        rig.speech.releaseBegin(throwing: .noEngine(.en))
+        rig.controller.shortcutPressed(.toggleDictation)
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        rig.ax.release()
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.untranscribed.isEmpty)
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+    }
+
+    /// The same after Esc while listening: the background finish fails, and the late secure read keeps no audio.
+    @Test func aSecureKeyDownReadWithAFailedTranscriptionAfterEscKeepsNoAudio() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.microphone.chunks = 20
+        rig.speech.holdBegin()
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        rig.ax.hold()
+        rig.controller.startListening()
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { history.audio == 20 && rig.speech.beginsWaiting == 1 && rig.ax.targetReads == 1 })
+        rig.advance(.seconds(3))
+        rig.escape()
+        rig.speech.releaseBegin(throwing: .noEngine(.en))
+        rig.ax.release()
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.untranscribed.isEmpty)
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
     }
 }
 

@@ -25,6 +25,14 @@ Halo SHALL discard, through the library's existing discard path, every dictation
 - **WHEN** the cleanup model was asked and the insertion target read again after it is a password field, whether another element took focus or the same field turned secure in place
 - **THEN** the session is refused and discarded, and history never receives its text
 
+#### Scenario: Esc before the release read
+- **WHEN** a dictation was inserted with the words "first note", the next dictation starts in an ordinary field, the focus moves to a password field, the user releases Fn and presses Esc while the words are still being transcribed
+- **THEN** the release target is still read, the session is refused as `notInserted(.secureField)` and discarded, no cleanup request is sent, and the last transcript is still "first note" and is not marked cancelled
+
+#### Scenario: Transcription fails for a password field
+- **WHEN** a dictation starts in a password field, the key-down field read returns only after release (or after Esc), and transcription then fails
+- **THEN** history receives `discarded` and never `untranscribed`, so no audio is kept to transcribe later
+
 #### Scenario: The key-down read returns after release
 - **WHEN** a dictation starts in a password field, the key-down field read returns only after the user released Fn, and the focus is in an ordinary field at release
 - **THEN** the session is refused as `notInserted(.secureField)` and discarded, nothing is typed into the ordinary field, and no cleanup request is sent

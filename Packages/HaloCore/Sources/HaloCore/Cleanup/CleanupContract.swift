@@ -79,6 +79,8 @@ public enum CleanupReason: String, Codable, Sendable {
 /// Which guard check rejected a model output (D4).
 public enum CleanupGuardTrip: String, Codable, Sendable {
     case novelWord, lostIdentifier, markdownEscape, lengthRatio, emptyOutput, lostWord, unappliedCorrection
+    /// The model dropped a dictionary term the input had (add-personalization D7).
+    case glossaryLock
 }
 
 /// The pipeline's result, app-side only; never sent over XPC.
