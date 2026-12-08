@@ -1,0 +1,258 @@
+import Foundation
+import HaloCore
+
+/// A calendar the user hid, matched by identifier, or by its account and title after a full sync changed the
+/// identifier (review E12).
+nonisolated struct HiddenCalendar: Hashable, Codable, Sendable {
+    var id: String
+    var sourceID: String
+    var title: String
+
+    init(_ calendar: CalendarInfo) {
+        id = calendar.id
+        sourceID = calendar.sourceID
+        title = calendar.title
+    }
+
+    func matches(_ calendar: CalendarInfo) -> Bool {
+        calendar.id == id || (calendar.sourceID == sourceID && calendar.title == title)
+    }
+}
+
+/// How much of each event a fetch reads (review E2): `full` for Day, Week and Month; `light` (no attendees, no notes)
+/// for Year shading and the search list.
+nonisolated enum CalendarReadDepth: Sendable {
+    case full, light
+}
+
+/// One fetch's result: the interval it covers, its generation, its occurrences sorted by start, and the calendars as
+/// read for it.
+nonisolated struct CalendarFetch: Sendable {
+    var generation: Int
+    var interval: DateInterval
+    var occurrences: [CalendarOccurrence]
+    var calendars: [CalendarInfo] = []
+}
+
+nonisolated struct CalendarFetchFailed: Error {}
+
+/// What an authorization check found: the state, and whether full access changed since the last check (by any path,
+/// so a grant through another store counts; review E6), after which the store has already called `reset()`.
+nonisolated struct CalendarAccessCheck: Sendable, Equatable {
+    var state: CalendarAccessState
+    var fullAccessChanged: Bool
+}
+
+/// The calendar's one EventKit owner (add-calendar-views D9). An actor on a serial utility queue, so EventKit's
+/// synchronous reads never block the cooperative pool (review E3). Every EventKit object stays inside it: callers get
+/// `CalendarOccurrence`, `CalendarInfo` and `CalendarEventDetail` values (E7). Logs carry counts only (D22).
+actor CalendarStore {
+    nonisolated static let queueLabel = "halo.calendar"
+
+    nonisolated let queue: DispatchSerialQueue
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private let backend: any CalendarBackend
+    private var calendarsByID: [String: CalendarInfo] = [:]
+    private var calendarsStale = true
+    private var hadFullAccess: Bool?
+    private var generation = 0
+    /// The last object each open popover's occurrence resolved to, for `refresh()` (D14).
+    private var held: [OccurrenceKey: any CalendarEventRecord] = [:]
+
+    init(backend: any CalendarBackend) {
+        self.backend = backend
+        queue = DispatchSerialQueue(label: Self.queueLabel, qos: .utility)
+    }
+
+    // MARK: Authorization
+
+    /// Reads the authorization status. When full access was gained or lost since the last check, EventKit's caches
+    /// are stale (a grant through another store leaves this one empty), so the store resets.
+    func checkAccess() -> CalendarAccessCheck {
+        let state = backend.authorizationStatus()
+        let full = state == .fullAccess
+        let changed = hadFullAccess.map { $0 != full } ?? false
+        hadFullAccess = full
+        if changed {
+            backend.reset()
+            held.removeAll()
+            calendarsStale = true
+        }
+        return CalendarAccessCheck(state: state, fullAccessChanged: changed)
+    }
+
+    /// Asks for full access, then checks, which resets after a grant (D11).
+    func requestFullAccess() async -> CalendarAccessCheck {
+        if hadFullAccess == nil { _ = checkAccess() }
+        _ = try? await backend.requestFullAccess()
+        return checkAccess()
+    }
+
+    /// The change message arrived: every EventKit object read before it is stale (review E14).
+    func storeDidChange() {
+        calendarsStale = true
+    }
+
+    func refreshSourcesIfNecessary() {
+        backend.refreshSourcesIfNecessary()
+    }
+
+    /// Registers the change observer on the main actor for every store in the process (`of: nil`, review E1), so the
+    /// store object never leaves this actor.
+    @MainActor func observeChanges(_ onChange: @escaping @MainActor () -> Void) -> any CalendarChangeObservation {
+        backend.observeChanges(onChange)
+    }
+
+    // MARK: Reads
+
+    func calendars() -> [CalendarInfo] {
+        refreshCalendarsIfStale()
+        return sortedCalendars()
+    }
+
+    /// The occurrences overlapping `interval` in the calendars not hidden. No EventKit read runs when every calendar
+    /// is hidden (eventkit M2). Each fetch takes the next generation.
+    func fetch(_ interval: DateInterval, hidden: Set<HiddenCalendar>, depth: CalendarReadDepth) throws
+        -> CalendarFetch
+    {
+        generation += 1
+        let started = ContinuousClock.now
+        refreshCalendarsIfStale()
+        let shown = calendarsByID.values.filter { calendar in !hidden.contains { $0.matches(calendar) } }.map(\.id)
+        var occurrences: [CalendarOccurrence] = []
+        if !shown.isEmpty {
+            let calendarIDs = shown.count == calendarsByID.count ? nil : shown.sorted()
+            guard let records = try? backend.events(in: interval, calendarIDs: calendarIDs) else {
+                throw CalendarFetchFailed()
+            }
+            occurrences = records.map { map($0, depth: depth) }.sorted { $0.start < $1.start }
+        }
+        let elapsed = ContinuousClock.now - started
+        let line = CalendarLogLine.fetch(
+            events: occurrences.count, milliseconds: elapsed.milliseconds, generation: generation)
+        HaloLog.calendar.info("\(line, privacy: .public)")
+        return CalendarFetch(
+            generation: generation, interval: interval, occurrences: occurrences, calendars: sortedCalendars())
+    }
+
+    /// Every occurrence overlapping `interval` in every calendar, fully read: the read meeting capture's
+    /// `CalendarLink` becomes a client of in add-calendar-links (D9 contract).
+    func occurrences(overlapping interval: DateInterval) -> [CalendarOccurrence] {
+        refreshCalendarsIfStale()
+        let records = (try? backend.events(in: interval, calendarIDs: nil)) ?? []
+        return records.map { map($0, depth: .full) }.sorted { $0.start < $1.start }
+    }
+
+    /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
+    /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
+    func detail(for occurrence: CalendarOccurrence) -> CalendarEventDetail? {
+        guard let record = locate(occurrence) else { return nil }
+        held[occurrence.key] = record
+        let fields = record.fields
+        let detail = CalendarEventMapper.detail(
+            key: CalendarEventMapper.key(fields, fetchZone: .current),
+            participants: fields.hasAttendees ? record.participants() : nil,
+            notes: fields.hasNotes ? record.notes() : nil,
+            alarms: fields.hasAlarms ? record.alarms() : [])
+        return detail
+    }
+
+    /// What an open popover's occurrence is now (D14). Deleted only when it no longer resolves and the last object's
+    /// `refresh()` is false (E2); when `refresh()` succeeds the event still exists, so it moved: a whole series moved
+    /// changes every `occurrenceDate`, and the occurrence is the one of the same item on the same day (review E4),
+    /// else the refreshed object itself.
+    func resolve(_ occurrence: CalendarOccurrence) -> PopoverResolve {
+        if let record = locate(occurrence) {
+            held[occurrence.key] = record
+            let now = map(record, depth: .full)
+            if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
+            if now.isReadOnly && !occurrence.isReadOnly { return .readOnly(now) }
+            return .present(now)
+        }
+        let last = held[occurrence.key] ?? backend.event(withIdentifier: occurrence.key.itemID)
+        guard let last, last.refresh() else {
+            held[occurrence.key] = nil
+            return .deleted
+        }
+        held[occurrence.key] = nil
+        let sameDay = sameDayOccurrence(of: occurrence)
+        return .moved(sameDay ?? map(last, depth: .full))
+    }
+
+    /// The popover for this key closed: drop its object.
+    func forget(_ key: OccurrenceKey) {
+        held[key] = nil
+    }
+
+    // MARK: Private
+
+    private func sortedCalendars() -> [CalendarInfo] {
+        calendarsByID.values.sorted { ($0.accountTitle, $0.title, $0.id) < ($1.accountTitle, $1.title, $1.id) }
+    }
+
+    private func refreshCalendarsIfStale() {
+        guard calendarsStale else { return }
+        calendarsStale = false
+        let infos = backend.calendars().map(CalendarEventMapper.calendarInfo)
+        calendarsByID = Dictionary(infos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Bulk read cost (review E2): attendees only with `hasAttendees`, notes only with `hasNotes`, never alarms; a
+    /// light read takes neither.
+    private func map(_ record: any CalendarEventRecord, depth: CalendarReadDepth) -> CalendarOccurrence {
+        let fields = record.fields
+        let full = depth == .full
+        return CalendarEventMapper.occurrence(
+            fields, calendar: calendarsByID[fields.calendarID],
+            participants: full && fields.hasAttendees ? record.participants() : nil,
+            notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: .current)
+    }
+
+    /// Exactly this occurrence (review E1): never the first occurrence EventKit returns for an identifier, found by a
+    /// fetch around its dates and its key; a dropped local identifier falls back to the external identifier with the
+    /// same occurrence date. Zero or several matches resolve to nothing.
+    private func locate(_ occurrence: CalendarOccurrence) -> (any CalendarEventRecord)? {
+        let key = occurrence.key
+        let zone = TimeZone.current
+        if case .single = key.instance, let record = backend.event(withIdentifier: key.itemID),
+            CalendarEventMapper.key(record.fields, fetchZone: zone) == key
+        {
+            return record
+        }
+        let day: TimeInterval = 86_400
+        let window = DateInterval(
+            start: min(occurrence.start, occurrence.occurrenceDate).addingTimeInterval(-day),
+            end: max(occurrence.end, occurrence.occurrenceDate).addingTimeInterval(day))
+        guard let records = try? backend.events(in: window, calendarIDs: nil) else { return nil }
+        let byKey = records.filter { CalendarEventMapper.key($0.fields, fetchZone: zone) == key }
+        if byKey.count == 1 { return byKey[0] }
+        guard byKey.isEmpty, let externalID = occurrence.externalID else { return nil }
+        let byExternal = records.filter { record in
+            record.fields.externalID == externalID
+                && CalendarEventMapper.key(record.fields, fetchZone: zone).instance == key.instance
+        }
+        return byExternal.count == 1 ? byExternal[0] : nil
+    }
+
+    /// The one occurrence of the same item on the calendar day of `occurrence`'s original date, after a series moved.
+    private func sameDayOccurrence(of occurrence: CalendarOccurrence) -> CalendarOccurrence? {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: occurrence.occurrenceDate)
+        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart),
+            let records = try? backend.events(in: DateInterval(start: dayStart, end: dayEnd), calendarIDs: nil)
+        else { return nil }
+        let matches = records.filter { $0.fields.itemID == occurrence.key.itemID }
+        guard matches.count == 1 else { return nil }
+        held[CalendarEventMapper.key(matches[0].fields, fetchZone: .current)] = matches[0]
+        return map(matches[0], depth: .full)
+    }
+}
+
+extension Duration {
+    /// Whole milliseconds, for log lines.
+    nonisolated var milliseconds: Int {
+        let (seconds, attoseconds) = components
+        return Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000)
+    }
+}

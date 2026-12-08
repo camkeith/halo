@@ -1,0 +1,149 @@
+import AppKit
+import Foundation
+import HaloCore
+import Testing
+
+@testable import Halo
+
+/// `CalendarStore`'s executor, read cost and resets (add-calendar-views D9, reviews E2, E3, E6).
+@Suite struct CalendarStoreExecutorTests {
+    private let week = DateInterval(start: FakeCalendar.date(7), end: FakeCalendar.date(14))
+
+    @Test func everyBackendReadRunsOnTheCalendarQueue() async throws {
+        let database = FakeCalendarDatabase()
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "a", start: FakeCalendar.date(8, 9), hasNotes: true, hasAttendees: true, hasAlarms: true),
+                participants: EventKitParticipants(
+                    organizer: nil, attendees: [FakeCalendar.person("Alex", email: "alex@example.com")]),
+                notes: "zoom.us/j/1", alarms: [.relative(-300)]))
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+        #expect(store.queue.label == "halo.calendar")
+        #expect(store.queue.qos == .utility)
+
+        _ = await store.checkAccess()
+        let fetch = try await store.fetch(week, hidden: [], depth: .full)
+        let event = try #require(fetch.occurrences.first)
+        _ = await store.detail(for: event)
+        _ = await store.resolve(event)
+        _ = await store.calendars()
+        _ = await store.occurrences(overlapping: week)
+
+        let (queues, mainThread) = backend.counters.withLock { ($0.readQueues, $0.mainThreadReads) }
+        #expect(!queues.isEmpty)
+        #expect(queues.allSatisfy { $0 == "halo.calendar" })
+        #expect(mainThread == 0)
+    }
+
+    @Test func aBulkFetchReadsAttendeesAndNotesOnlyWhenPresentAndNeverAlarms() async throws {
+        let database = FakeCalendarDatabase()
+        for index in 0..<40 {
+            database.add(
+                FakeCalendar.event(
+                    FakeCalendar.fields(
+                        "e\(index)", start: FakeCalendar.date(7 + index % 7, 8 + index % 9), hasAttendees: index < 3,
+                        hasAlarms: true),
+                    participants: EventKitParticipants(
+                        organizer: nil, attendees: [FakeCalendar.person("Sam", email: "sam@example.com")]),
+                    alarms: [.relative(-600)]))
+        }
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+        let fetch = try await store.fetch(week, hidden: [], depth: .full)
+        #expect(fetch.occurrences.count == 40)
+        var reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        #expect(reads == [3, 0, 0])
+
+        database.update(itemID: "e5") { $0.fields.hasNotes = true }
+        _ = try await store.fetch(week, hidden: [], depth: .full)
+        reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        #expect(reads == [6, 1, 0])
+
+        _ = try await store.fetch(week, hidden: [], depth: .light)
+        reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        #expect(reads == [6, 1, 0])
+    }
+
+    @Test func fetchesTakeIncreasingGenerationsAndCoverTheirInterval() async throws {
+        let store = CalendarStore(backend: FakeCalendarBackend())
+        let first = try await store.fetch(week, hidden: [], depth: .full)
+        let second = try await store.fetch(week, hidden: [], depth: .full)
+        #expect(second.generation == first.generation + 1)
+        #expect(first.interval == week)
+    }
+
+    @Test func hiddenCalendarsAreExcludedAndAllHiddenMeansNoFetch() async throws {
+        let home = FakeCalendar.calendar("home", title: "Home", sourceID: "local")
+        let database = FakeCalendarDatabase(calendars: [FakeCalendar.work, home])
+        database.add(
+            FakeCalendar.event(FakeCalendar.fields("w", start: FakeCalendar.date(8, 9))),
+            FakeCalendar.event(FakeCalendar.fields("h", calendar: "home", start: FakeCalendar.date(8, 10))))
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+        let infos = await store.calendars()
+        let work = try #require(infos.first { $0.id == "work" })
+
+        let shown = try await store.fetch(week, hidden: [HiddenCalendar(work)], depth: .full)
+        #expect(shown.occurrences.map(\.key.itemID) == ["h"])
+        #expect(backend.counters.withLock { $0.fetches.last?.calendarIDs } == ["home"])
+
+        let before = backend.fetchCount
+        let none = try await store.fetch(week, hidden: Set(infos.map(HiddenCalendar.init)), depth: .full)
+        #expect(none.occurrences.isEmpty)
+        #expect(backend.fetchCount == before)
+
+        // A full sync gives Work a new identifier; it stays hidden by its account and title (review E12).
+        database.state.withLock { $0.calendars[0].id = "work-2" }
+        database.update(itemID: "w") { $0.fields.calendarID = "work-2" }
+        await store.storeDidChange()
+        let resynced = try await store.fetch(week, hidden: [HiddenCalendar(work)], depth: .full)
+        #expect(resynced.occurrences.map(\.key.itemID) == ["h"])
+    }
+
+    @Test func aFailedFetchThrows() async {
+        let backend = FakeCalendarBackend()
+        backend.counters.withLock { $0.failFetches = true }
+        let store = CalendarStore(backend: backend)
+        await #expect(throws: CalendarFetchFailed.self) { try await store.fetch(week, hidden: [], depth: .full) }
+    }
+
+    @MainActor @Test func aGrantThroughASecondStoreResetsAndRefetches() async throws {
+        let database = FakeCalendarDatabase(authorization: .notDetermined)
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 9))))
+        let backend = FakeCalendarBackend(database: database)
+        let center = NotificationCenter()
+        let service = CalendarService(
+            store: CalendarStore(backend: backend), center: center, workspaceCenter: NotificationCenter())
+        await service.checkAccess()
+        #expect(service.access == .notDetermined)
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        service.show(week, scale: .days)
+        #expect(backend.fetchCount == 0)
+
+        // Meeting capture's store (add-meeting-capture) asks and is granted.
+        let other = CalendarStore(backend: FakeCalendarBackend(database: database))
+        #expect(await other.requestFullAccess().state == .fullAccess)
+
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        #expect(await eventually { backend.counters.withLock { $0.resets } == 1 })
+        #expect(await eventually { backend.fetchCount >= 1 })
+        #expect(await eventually { service.cache.occurrences.count == 1 })
+        #expect(service.access == .fullAccess)
+    }
+
+    @MainActor @Test func showMyCalendarGrantsResetsAndFetches() async {
+        let database = FakeCalendarDatabase(authorization: .notDetermined)
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 9))))
+        let backend = FakeCalendarBackend(database: database)
+        let service = CalendarService(
+            store: CalendarStore(backend: backend), center: NotificationCenter(), workspaceCenter: NotificationCenter())
+        await service.checkAccess()
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        service.show(week, scale: .days)
+        #expect(await service.requestFullAccess() == .fullAccess)
+        #expect(backend.counters.withLock { $0.resets } == 1)
+        #expect(await eventually { service.cache.occurrences.count == 1 })
+    }
+}

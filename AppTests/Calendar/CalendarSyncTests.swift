@@ -1,0 +1,363 @@
+import AppKit
+import Foundation
+import HaloCore
+import Testing
+
+@testable import Halo
+
+/// The live sync rules (add-calendar-views D9, L6, reviews E5, E6, E10, E11): the observer while visible, coalescing,
+/// refresh sources, time refetches, prefetch for the day strip, fetch generations and the 5-minute drop. Timers run
+/// on a `TestClock`; fetch delays are real, inside the fake backend.
+@MainActor @Suite struct CalendarSyncTests {
+    let database = FakeCalendarDatabase()
+    let backend: FakeCalendarBackend
+    let clock = TestClock()
+    let center = NotificationCenter()
+    let workspace = NotificationCenter()
+    let service: CalendarService
+    let week = DateInterval(start: FakeCalendar.date(7), end: FakeCalendar.date(14))
+
+    init() {
+        backend = FakeCalendarBackend(database: database)
+        let clock = clock
+        service = CalendarService(
+            store: CalendarStore(backend: backend),
+            clock: CalendarSyncClock(now: { clock.now.offset }, sleep: { try await clock.sleep(for: $0) }),
+            center: center, workspaceCenter: workspace)
+    }
+
+    private var fetches: Int { backend.fetchCount }
+    private var refreshes: Int { backend.counters.withLock { $0.sourceRefreshes } }
+
+    /// Shows Week and waits for its first fetch to apply.
+    private func appear(_ interval: DateInterval? = nil) async {
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        service.show(interval ?? week, scale: .days)
+        #expect(await eventually { service.cache.covers(interval ?? week) })
+    }
+
+    /// Lets pending main-actor work and the store queue settle.
+    private func settle() async {
+        for _ in 0..<5 {
+            await service.store.forget(OccurrenceKey(itemID: "", instance: .single))
+            await Task.yield()
+        }
+    }
+
+    private func advance(_ milliseconds: Int) {
+        clock.advance(by: .milliseconds(milliseconds))
+    }
+
+    /// Posts one change message and waits for its coalescing timer to start.
+    private func postChange() async {
+        backend.postChange()
+        #expect(await eventually { clock.sleepers == 1 })
+    }
+
+    private func days(_ count: Int, from interval: DateInterval) -> DateInterval {
+        let calendar = Calendar.current
+        return DateInterval(
+            start: calendar.date(byAdding: .day, value: count, to: interval.start)!,
+            end: calendar.date(byAdding: .day, value: count, to: interval.end)!)
+    }
+
+    // MARK: Coalescing
+
+    @Test func fiveMessagesIn100msMakeOneFetch120msAfterTheLast() async {
+        await appear()
+        let base = fetches
+        for index in 0..<5 {
+            if index > 0 { advance(25) }
+            await postChange()
+        }
+        advance(119)
+        await settle()
+        #expect(fetches == base)
+        advance(1)
+        #expect(await eventually { fetches == base + 1 })
+        await settle()
+        #expect(fetches == base + 1)
+    }
+
+    @Test func messagesEvery100msFetchWithin500msOfTheFirst() async {
+        await appear()
+        let base = fetches
+        await postChange()
+        for _ in 0..<4 {
+            advance(100)
+            await postChange()
+        }
+        // 400 ms after the first message: still coalescing.
+        await settle()
+        #expect(fetches == base)
+        advance(100)
+        #expect(await eventually { fetches == base + 1 })
+    }
+
+    @Test func aMessageDuringAFetchMakesExactlyOneMore() async {
+        await appear()
+        backend.counters.withLock { $0.fetchDelay = .milliseconds(200) }
+        let base = fetches
+        service.refreshCommand()
+        #expect(await eventually { fetches == base + 1 })
+        for _ in 0..<3 { backend.postChange() }
+        #expect(clock.sleepers == 0)
+        #expect(await eventually { fetches == base + 2 })
+        try? await Task.sleep(for: .milliseconds(450))
+        #expect(fetches == base + 2)
+    }
+
+    // MARK: Observer and visibility
+
+    @Test func theObserverRunsOnlyWhileVisible() async {
+        await appear()
+        #expect(await eventually { backend.observers.count == 1 })
+
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        #expect(backend.observers.count == 0)
+        let hiddenBase = fetches
+        backend.postChange()
+        await settle()
+        #expect(await eventually { clock.sleepers == 1 })  // only the 5-minute drop
+        #expect(fetches == hiddenBase)
+
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        #expect(await eventually { backend.observers.count == 1 })
+        #expect(await eventually { fetches == hiddenBase + 1 })
+
+        // The window is fully covered, then uncovered.
+        service.updateVisibility(sectionShown: true, windowVisible: false)
+        #expect(backend.observers.count == 0)
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        #expect(await eventually { backend.observers.count == 1 })
+        #expect(await eventually { fetches == hiddenBase + 2 })
+    }
+
+    @Test func appearingRefetchesAndShowsAChangeMadeWhileHidden() async throws {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", title: "Plan", start: FakeCalendar.date(8, 14))))
+        await appear()
+        #expect(service.cache.occurrences.values.map(\.title) == ["Plan"])
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        database.update(itemID: "a") { $0.fields.title = "Plan review" }
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        #expect(await eventually { service.cache.occurrences.values.map(\.title) == ["Plan review"] })
+    }
+
+    @Test func accessRevokedWhileRunningDropsEverything() async {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
+        await appear()
+        #expect(service.cache.occurrences.count == 1)
+        database.setAuthorization(.denied)
+        backend.postChange()
+        #expect(await eventually { service.access == .denied })
+        #expect(service.cache.occurrences.isEmpty)
+        #expect(backend.observers.count == 0)
+    }
+
+    @Test func aFailedFetchKeepsWhatIsDrawnAndTryAgainFetches() async {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
+        await appear()
+        backend.counters.withLock { $0.failFetches = true }
+        service.refreshCommand()
+        #expect(await eventually { service.fetchFailed })
+        #expect(service.cache.occurrences.count == 1)
+        backend.counters.withLock { $0.failFetches = false }
+        service.retry()
+        #expect(await eventually { !service.fetchFailed })
+    }
+
+    // MARK: Refresh sources
+
+    @Test func refreshSourcesOnActivationAppearWakeAndCommandOnly() async {
+        await appear()
+        #expect(await eventually { refreshes == 1 })
+
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await settle()
+        #expect(refreshes == 1)  // within the minute
+
+        advance(61_000)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        #expect(await eventually { refreshes == 2 })
+        advance(61_000)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(await eventually { refreshes == 3 })
+
+        service.refreshCommand()
+        service.refreshCommand()
+        #expect(await eventually { refreshes == 5 })
+
+        advance(61_000)
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        #expect(await eventually { refreshes == 6 })
+
+        // An hour of idling while visible: no timer refreshes or fetches.
+        await settle()
+        let idleFetches = fetches
+        #expect(clock.sleepers == 0)
+        advance(3_600_000)
+        await settle()
+        #expect(refreshes == 6)
+        #expect(fetches == idleFetches)
+    }
+
+    // MARK: Time
+
+    @Test func timeZoneClockAndDayChangesRefetch() async {
+        await appear()
+        var expected = fetches
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged] {
+            center.post(name: name, object: nil)
+            expected += 1
+            #expect(await eventually { fetches == expected })
+            await settle()
+        }
+        #expect(fetches == expected)
+    }
+
+    // MARK: Prefetch and the day strip
+
+    @Test func dayAndWeekKeep14DaysLoadedEachSide() async {
+        await appear()
+        let fetched = backend.counters.withLock { $0.fetches.last!.interval }
+        let calendar = Calendar.current
+        #expect(fetched.start <= calendar.date(byAdding: .day, value: -14, to: week.start)!)
+        #expect(fetched.end >= calendar.date(byAdding: .day, value: 14, to: week.end)!)
+        #expect(service.cache.covers(days(7, from: week)))
+        #expect(service.cache.covers(days(-7, from: week)))
+    }
+
+    @Test func aFetchAheadStartsAfterTheStripMoves7Days() async {
+        await appear()
+        let base = fetches
+        service.show(days(6, from: week), scale: .days)
+        await settle()
+        #expect(fetches == base)
+        service.show(days(7, from: week), scale: .days)
+        #expect(await eventually { fetches == base + 1 })
+    }
+
+    @Test func aFlickNeverShowsAColumnWithoutItsEvents() async {
+        for day in -30...60 {
+            let start = Calendar.current.date(byAdding: .day, value: day, to: FakeCalendar.date(7, 10))!
+            database.add(FakeCalendar.event(FakeCalendar.fields("d\(day)", start: start)))
+        }
+        backend.counters.withLock { $0.fetchDelay = .milliseconds(50) }
+        await appear()
+        let base = fetches
+        let target = days(14, from: week)
+        #expect(service.cache.covers(target))
+        #expect(service.cache.occurrences(in: target).count == 7)
+        service.show(target, scale: .days)
+        #expect(await eventually { fetches == base + 1 })
+    }
+
+    @Test func twoFlicksDuringSlowFetchesNeverShowAnEmptyColumnOrDropAResult() async {
+        for day in -30...80 {
+            let start = Calendar.current.date(byAdding: .day, value: day, to: FakeCalendar.date(7, 10))!
+            database.add(FakeCalendar.event(FakeCalendar.fields("d\(day)", start: start)))
+        }
+        backend.counters.withLock { $0.fetchDelay = .milliseconds(200) }
+        await appear()
+        var visible = week
+        for _ in 0..<2 {
+            // The strip snaps at most to the loaded edge (D27): the target is capped by what is loaded.
+            let edge = service.cache.loadedEnd(from: visible.start)!
+            let wanted = days(14, from: visible)
+            let room = Calendar.current.dateComponents([.day], from: visible.end, to: edge).day!
+            visible = days(min(14, max(0, room)), from: visible)
+            #expect(visible == wanted || room < 14)
+            #expect(service.cache.covers(visible))
+            #expect(service.cache.occurrences(in: visible).count == 7)
+            service.show(visible, scale: .days)
+            // The settle spring takes about 250 ms.
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        #expect(await eventually { !backend.counters.withLock { $0.fetches.isEmpty } })
+        let intervals = backend.counters.withLock { $0.fetches.map(\.interval) }
+        #expect(await eventually { intervals.allSatisfy { service.cache.covers($0) } })
+        #expect(service.cache.covers(visible))
+    }
+
+    // MARK: Generations
+
+    @Test func anOlderResultForTheSameIntervalIsIgnored() {
+        let december = DateInterval(start: FakeCalendar.date(1), end: FakeCalendar.date(31))
+        let old = occurrence("a", title: "Old", day: 8)
+        let new = occurrence("a", title: "New", day: 8)
+        var cache = CalendarOccurrenceCache()
+        let newer = cache.apply(CalendarFetch(generation: 5, interval: december, occurrences: [new]))
+        let older = cache.apply(CalendarFetch(generation: 4, interval: december, occurrences: [old]))
+        #expect(newer)
+        #expect(!older)
+        #expect(cache.occurrences.values.map(\.title) == ["New"])
+    }
+
+    @Test func anOlderResultIsMergedForDaysNoNewerFetchCovered() {
+        let december = DateInterval(start: FakeCalendar.date(1), end: FakeCalendar.date(31))
+        let lateDecember = DateInterval(start: FakeCalendar.date(15), end: FakeCalendar.date(31))
+        var cache = CalendarOccurrenceCache()
+        cache.apply(CalendarFetch(generation: 5, interval: lateDecember, occurrences: [occurrence("late", day: 20)]))
+        let older = CalendarFetch(
+            generation: 4, interval: december,
+            occurrences: [
+                occurrence("early", day: 3), occurrence("gone", day: 22), occurrence("late", title: "Stale", day: 20),
+            ])
+        let applied = cache.apply(older)
+        #expect(applied)
+        #expect(Set(cache.occurrences.keys.map(\.itemID)) == ["early", "late"])
+        #expect(cache.occurrences.values.first { $0.key.itemID == "late" }?.title == "Event")
+        #expect(cache.covers(december))
+    }
+
+    @Test func removalIsPerFetchedIntervalAndNeverMeansDeleted() {
+        var cache = CalendarOccurrenceCache()
+        let firstWeek = DateInterval(start: FakeCalendar.date(1), end: FakeCalendar.date(8))
+        let secondWeek = DateInterval(start: FakeCalendar.date(8), end: FakeCalendar.date(15))
+        cache.apply(
+            CalendarFetch(
+                generation: 1, interval: DateInterval(start: FakeCalendar.date(1), end: FakeCalendar.date(15)),
+                occurrences: [occurrence("a", day: 3), occurrence("b", day: 10)]))
+        cache.apply(CalendarFetch(generation: 2, interval: firstWeek, occurrences: []))
+        #expect(cache.occurrences.keys.map(\.itemID) == ["b"])
+        cache.apply(CalendarFetch(generation: 3, interval: secondWeek, occurrences: [occurrence("b", day: 10)]))
+        #expect(cache.occurrences.keys.map(\.itemID) == ["b"])
+    }
+
+    // MARK: Cache lifetime
+
+    @Test func eventDataIsDropped5MinutesAfterTheLastSurfaceHides() async {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
+        await appear()
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        #expect(await eventually { clock.sleepers == 1 })
+        advance(299_000)
+        await settle()
+        #expect(service.cache.occurrences.count == 1)
+        advance(1_000)
+        #expect(await eventually { service.cache.occurrences.isEmpty })
+        #expect(service.cache.loaded.isEmpty)
+    }
+
+    @Test func showingAgainWithinFiveMinutesKeepsTheCache() async {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
+        await appear()
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        #expect(await eventually { clock.sleepers == 1 })
+        advance(200_000)
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        #expect(clock.sleepers == 0)
+        advance(200_000)
+        await settle()
+        #expect(service.cache.occurrences.count == 1)
+    }
+
+    private func occurrence(_ itemID: String, title: String = "Event", day: Int) -> CalendarOccurrence {
+        CalendarOccurrence(
+            key: OccurrenceKey(itemID: itemID, instance: .single), occurrenceDate: FakeCalendar.date(day, 9),
+            calendarID: "work", color: FakeCalendar.blue, title: title, start: FakeCalendar.date(day, 9),
+            end: FakeCalendar.date(day, 10))
+    }
+}

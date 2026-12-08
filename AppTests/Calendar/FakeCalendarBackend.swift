@@ -1,0 +1,305 @@
+import Foundation
+import HaloCore
+import Synchronization
+
+@testable import Halo
+
+/// One calendar database shared by fake stores, as every `EKEventStore` in a process shares the Mac's calendar: a grant
+/// or a change made through one fake shows in the others (add-calendar-views CD 7.2). Never the real calendar.
+final class FakeCalendarDatabase: Sendable {
+    struct Event: Sendable {
+        var fields: EventKitEventFields
+        var participants = EventKitParticipants(organizer: nil, attendees: [])
+        var notes: String?
+        var alarms: [CalendarAlert] = []
+    }
+
+    struct State {
+        var authorization: CalendarAccessState = .fullAccess
+        /// What a full-access request leaves the authorization at.
+        var grant: CalendarAccessState = .fullAccess
+        var calendars: [EventKitCalendarFields] = []
+        var events: [Event] = []
+    }
+
+    let state = Mutex(State())
+
+    init(calendars: [EventKitCalendarFields] = [FakeCalendar.work], authorization: CalendarAccessState = .fullAccess) {
+        state.withLock {
+            $0.calendars = calendars
+            $0.authorization = authorization
+        }
+    }
+
+    func add(_ events: Event...) {
+        add(events)
+    }
+
+    func add(_ events: [Event]) {
+        state.withLock { $0.events.append(contentsOf: events) }
+    }
+
+    func remove(itemID: String) {
+        state.withLock { $0.events.removeAll { $0.fields.itemID == itemID } }
+    }
+
+    /// Changes every stored occurrence of `itemID`.
+    func update(itemID: String, _ body: (inout Event) -> Void) {
+        state.withLock { state in
+            for index in state.events.indices where state.events[index].fields.itemID == itemID {
+                body(&state.events[index])
+            }
+        }
+    }
+
+    func setAuthorization(_ value: CalendarAccessState) {
+        state.withLock { $0.authorization = value }
+    }
+}
+
+/// The test double for `EventKitBackend` (CD 7.2): posts changes, deletes or moves events under an open popover, flips
+/// authorization, returns read-only calendars, invitations, floating, all-day, multi-day and detached events, fails
+/// fetches and adds a configurable fetch delay. It counts every read and the queue each ran on.
+final class FakeCalendarBackend: CalendarBackend, Sendable {
+    struct Counters {
+        /// `events(in:calendarIDs:)` calls, with their intervals and calendar filters.
+        var fetches: [(interval: DateInterval, calendarIDs: [String]?)] = []
+        var identifierReads = 0
+        var calendarReads = 0
+        var attendeeReads = 0
+        var noteReads = 0
+        var alarmReads = 0
+        var resets = 0
+        var sourceRefreshes = 0
+        var accessRequests = 0
+        /// The dispatch queue label of every read.
+        var readQueues: [String] = []
+        var mainThreadReads = 0
+        var failFetches = false
+        var fetchDelay: Duration = .zero
+    }
+
+    let database: FakeCalendarDatabase
+    let counters = Mutex(Counters())
+    let observers = FakeObservers()
+
+    init(database: FakeCalendarDatabase = FakeCalendarDatabase()) {
+        self.database = database
+    }
+
+    var fetchCount: Int { counters.withLock { $0.fetches.count } }
+
+    func authorizationStatus() -> CalendarAccessState {
+        database.state.withLock { $0.authorization }
+    }
+
+    func requestFullAccess() async throws -> Bool {
+        counters.withLock { $0.accessRequests += 1 }
+        return database.state.withLock { state in
+            if state.authorization == .notDetermined { state.authorization = state.grant }
+            return state.authorization == .fullAccess
+        }
+    }
+
+    func calendars() -> [EventKitCalendarFields] {
+        noteRead { $0.calendarReads += 1 }
+        return database.state.withLock { $0.calendars }
+    }
+
+    func events(in interval: DateInterval, calendarIDs: [String]?) throws -> [any CalendarEventRecord] {
+        let (fail, delay) = counters.withLock { counters in
+            counters.fetches.append((interval, calendarIDs))
+            return (counters.failFetches, counters.fetchDelay)
+        }
+        noteRead { _ in }
+        if delay > .zero { Thread.sleep(forTimeInterval: Double(delay.milliseconds) / 1000) }
+        if fail { throw CalendarFetchFailed() }
+        let events = database.state.withLock { $0.events }
+        return
+            events
+            .filter { event in
+                (calendarIDs?.contains(event.fields.calendarID) ?? true) && Self.overlaps(event.fields, interval)
+            }
+            .sorted { $0.fields.start < $1.fields.start }
+            .map { FakeEventRecord(backend: self, fields: $0.fields) }
+    }
+
+    func event(withIdentifier itemID: String) -> (any CalendarEventRecord)? {
+        noteRead { $0.identifierReads += 1 }
+        let first = database.state.withLock { state in
+            state.events.filter { $0.fields.itemID == itemID }.min { $0.fields.start < $1.fields.start }
+        }
+        return first.map { FakeEventRecord(backend: self, fields: $0.fields) }
+    }
+
+    func refreshSourcesIfNecessary() {
+        counters.withLock { $0.sourceRefreshes += 1 }
+    }
+
+    func reset() {
+        counters.withLock { $0.resets += 1 }
+    }
+
+    @MainActor func observeChanges(_ onChange: @escaping @MainActor () -> Void) -> any CalendarChangeObservation {
+        observers.add(onChange)
+    }
+
+    /// Posts the change message to every observer, as EventKit does after any change.
+    @MainActor func postChange() {
+        observers.post()
+    }
+
+    /// Records the queue and thread of one read.
+    fileprivate func noteRead(_ body: (inout Counters) -> Void) {
+        let label = String(cString: __dispatch_queue_get_label(nil))
+        let main = Thread.isMainThread
+        counters.withLock { counters in
+            body(&counters)
+            counters.readQueues.append(label)
+            if main { counters.mainThreadReads += 1 }
+        }
+    }
+
+    fileprivate func stored(_ itemID: String, occurrenceDate: Date?) -> FakeCalendarDatabase.Event? {
+        database.state.withLock { state in
+            state.events.first { $0.fields.itemID == itemID && $0.fields.occurrenceDate == occurrenceDate }
+                ?? state.events.first { $0.fields.itemID == itemID }
+        }
+    }
+
+    static func overlaps(_ fields: EventKitEventFields, _ interval: DateInterval) -> Bool {
+        if fields.end <= fields.start { return fields.start >= interval.start && fields.start < interval.end }
+        return fields.start < interval.end && fields.end > interval.start
+    }
+}
+
+/// The change observers registered on the main actor.
+@MainActor final class FakeObservers {
+    private var handlers: [UUID: @MainActor () -> Void] = [:]
+
+    nonisolated init() {}
+
+    var count: Int { handlers.count }
+
+    func add(_ handler: @escaping @MainActor () -> Void) -> any CalendarChangeObservation {
+        let id = UUID()
+        handlers[id] = handler
+        return Token { [weak self] in self?.handlers[id] = nil }
+    }
+
+    func post() {
+        for handler in handlers.values { handler() }
+    }
+
+    final class Token: CalendarChangeObservation {
+        private var remove: (() -> Void)?
+
+        init(_ remove: @escaping () -> Void) {
+            self.remove = remove
+        }
+
+        func cancel() {
+            remove?()
+            remove = nil
+        }
+    }
+}
+
+/// One fetched fake event. Its fields are a snapshot, as an `EKEvent`'s are until `refresh()`.
+final class FakeEventRecord: CalendarEventRecord {
+    private let backend: FakeCalendarBackend
+    private(set) var fields: EventKitEventFields
+
+    init(backend: FakeCalendarBackend, fields: EventKitEventFields) {
+        self.backend = backend
+        self.fields = fields
+    }
+
+    func participants() -> EventKitParticipants {
+        backend.noteRead { $0.attendeeReads += 1 }
+        return backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.participants
+            ?? EventKitParticipants(organizer: nil, attendees: [])
+    }
+
+    func notes() -> String? {
+        backend.noteRead { $0.noteReads += 1 }
+        return backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.notes
+    }
+
+    func alarms() -> [CalendarAlert] {
+        backend.noteRead { $0.alarmReads += 1 }
+        return backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.alarms ?? []
+    }
+
+    /// True while the item exists; the fields then become the stored occurrence on the same day, else the first.
+    func refresh() -> Bool {
+        backend.noteRead { _ in }
+        let calendar = Calendar.current
+        let events = backend.database.state.withLock { state in
+            state.events.filter { $0.fields.itemID == fields.itemID }
+        }
+        guard !events.isEmpty else { return false }
+        let sameDay = events.first { calendar.isDate($0.fields.start, inSameDayAs: fields.start) }
+        fields = (sameDay ?? events.min { $0.fields.start < $1.fields.start }!).fields
+        return true
+    }
+}
+
+/// Calendars and events for the fakes.
+enum FakeCalendar {
+    static let blue = CalendarColor(
+        light: CalendarRGBA(red: 0.1, green: 0.4, blue: 0.9), dark: CalendarRGBA(red: 0.3, green: 0.6, blue: 1))
+
+    static let work = calendar("work", title: "Work")
+
+    static func calendar(
+        _ id: String, title: String, type: EventKitCalendarFields.CalendarType = .calDAV,
+        sourceID: String = "icloud", isSubscribed: Bool = false, writable: Bool = true, color: CalendarColor = blue
+    ) -> EventKitCalendarFields {
+        EventKitCalendarFields(
+            id: id, title: title, sourceID: sourceID, sourceTitle: "iCloud", sourceType: .calDAV, type: type,
+            isSubscribed: isSubscribed, allowsContentModifications: writable, color: color)
+    }
+
+    /// A local-time moment on December `day`, 2026 in the Mac's zone.
+    static func date(_ day: Int, _ hour: Int = 0, _ minute: Int = 0, month: Int = 12) -> Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    static func fields(
+        _ itemID: String, calendar: String = "work", title: String = "Event", start: Date, minutes: Int = 60,
+        end: Date? = nil, allDay: Bool = false, timeZone: TimeZone? = .current, occurrenceDate: Date? = nil,
+        repeats: Bool = false, detached: Bool = false, externalID: String? = nil, location: String? = nil,
+        url: URL? = nil, hasNotes: Bool = false, hasAttendees: Bool = false, hasAlarms: Bool = false
+    ) -> EventKitEventFields {
+        EventKitEventFields(
+            itemID: itemID, externalID: externalID ?? "ext-\(itemID)", calendarID: calendar, title: title,
+            start: start, end: end ?? start.addingTimeInterval(Double(minutes) * 60), isAllDay: allDay,
+            timeZone: allDay ? nil : timeZone, occurrenceDate: repeats || detached ? (occurrenceDate ?? start) : nil,
+            isDetached: detached, hasRecurrenceRules: repeats,
+            recurrence: repeats ? .rule(RecurrenceRuleValue(.weekly)) : nil, location: location, url: url,
+            hasNotes: hasNotes, hasAttendees: hasAttendees, hasAlarms: hasAlarms, availability: .busy, status: .none)
+    }
+
+    static func event(
+        _ fields: EventKitEventFields, participants: EventKitParticipants = .init(organizer: nil, attendees: []),
+        notes: String? = nil, alarms: [CalendarAlert] = []
+    ) -> FakeCalendarDatabase.Event {
+        FakeCalendarDatabase.Event(fields: fields, participants: participants, notes: notes, alarms: alarms)
+    }
+
+    /// A weekly series: one stored occurrence per start, each keyed by its own original date.
+    static func weekly(_ itemID: String, title: String = "Standup", starts: [Date], minutes: Int = 30)
+        -> [FakeCalendarDatabase.Event]
+    {
+        starts.map { event(fields(itemID, title: title, start: $0, minutes: minutes, repeats: true)) }
+    }
+
+    static func person(
+        _ name: String?, email: String, me: Bool = false, status: EventKitParticipantFields.Status = .accepted
+    )
+        -> EventKitParticipantFields
+    {
+        EventKitParticipantFields(name: name, url: URL(string: "mailto:\(email)"), isCurrentUser: me, status: status)
+    }
+}

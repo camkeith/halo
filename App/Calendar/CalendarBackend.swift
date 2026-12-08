@@ -1,0 +1,110 @@
+import Foundation
+import HaloCore
+
+/// The EventKit calls `CalendarStore` makes, as plain values (add-calendar-views D9). `EventKitBackend` is the only
+/// conformance in the app; tests pass `FakeCalendarBackend`. Every method but `requestFullAccess()` and
+/// `observeChanges(_:)` is called only on the store's `halo.calendar` queue.
+nonisolated protocol CalendarBackend: AnyObject, Sendable {
+    func authorizationStatus() -> CalendarAccessState
+    /// Asks for full access to events; true when granted.
+    func requestFullAccess() async throws -> Bool
+    /// Every event calendar, freshly read (EventKit objects are stale after a change message, review E14).
+    func calendars() -> [EventKitCalendarFields]
+    /// The events overlapping `interval` in the calendars with `calendarIDs` (nil: every calendar). `calendarIDs` is
+    /// never empty.
+    func events(in interval: DateInterval, calendarIDs: [String]?) throws -> [any CalendarEventRecord]
+    /// The item with this `calendarItemIdentifier`; for a repeating event, EventKit returns its first occurrence.
+    func event(withIdentifier itemID: String) -> (any CalendarEventRecord)?
+    func refreshSourcesIfNecessary()
+    func reset()
+    /// Observes the event store's change message on the main actor for every store in the process (review E1).
+    @MainActor func observeChanges(_ onChange: @escaping @MainActor () -> Void) -> any CalendarChangeObservation
+}
+
+/// One fetched event behind the store. Not `Sendable`, so the compiler keeps it inside `CalendarStore` (E7).
+nonisolated protocol CalendarEventRecord: AnyObject {
+    /// The fields every read copies; cheap to read.
+    var fields: EventKitEventFields { get }
+    /// The organizer and attendees. The store asks only when `fields.hasAttendees` (review E2).
+    func participants() -> EventKitParticipants
+    /// The notes. The store asks only when `fields.hasNotes`.
+    func notes() -> String?
+    /// The alerts. Never read in a bulk fetch.
+    func alarms() -> [CalendarAlert]
+    /// EventKit's `refresh()`: false when the event no longer exists.
+    func refresh() -> Bool
+}
+
+/// An active change observation; `cancel()` removes it.
+@MainActor protocol CalendarChangeObservation: AnyObject {
+    func cancel()
+}
+
+/// One calendar's EventKit fields, copied.
+nonisolated struct EventKitCalendarFields: Hashable, Sendable {
+    enum CalendarType: Hashable, Sendable {
+        case local, calDAV, exchange, subscription, birthday
+    }
+
+    enum SourceType: Hashable, Sendable {
+        case local, exchange, calDAV, mobileMe, subscribed, birthdays
+    }
+
+    var id: String
+    var title: String
+    var sourceID: String
+    var sourceTitle: String
+    var sourceType: SourceType
+    var type: CalendarType
+    var isSubscribed: Bool
+    var allowsContentModifications: Bool
+    /// The calendar's color resolved in the light and dark appearances.
+    var color: CalendarColor
+}
+
+/// One event occurrence's EventKit fields, copied. The notes and participants are read separately, only when the
+/// `has…` flags say they exist (review E2).
+nonisolated struct EventKitEventFields: Hashable, Sendable {
+    /// `calendarItemIdentifier`.
+    var itemID: String
+    /// `calendarItemExternalIdentifier`.
+    var externalID: String?
+    var calendarID: String
+    var title: String
+    var start: Date
+    var end: Date
+    var isAllDay: Bool
+    /// nil for a floating event.
+    var timeZone: TimeZone?
+    /// EventKit's `occurrenceDate`: documented for repeating events, kept by a detached one.
+    var occurrenceDate: Date?
+    var isDetached: Bool
+    var hasRecurrenceRules: Bool
+    var recurrence: CalendarRecurrence?
+    var location: String?
+    var url: URL?
+    var hasNotes: Bool
+    var hasAttendees: Bool
+    var hasAlarms: Bool
+    var availability: CalendarAvailability
+    var status: CalendarEventStatus
+}
+
+/// One participant's EventKit fields, copied.
+nonisolated struct EventKitParticipantFields: Hashable, Sendable {
+    enum Status: Hashable, Sendable {
+        case unknown, pending, accepted, declined, tentative, delegated, completed, inProcess
+    }
+
+    var name: String?
+    /// The participant's URL, usually `mailto:`.
+    var url: URL?
+    var isCurrentUser: Bool
+    var status: Status
+}
+
+/// An event's organizer and attendees.
+nonisolated struct EventKitParticipants: Hashable, Sendable {
+    var organizer: EventKitParticipantFields?
+    var attendees: [EventKitParticipantFields]
+}
