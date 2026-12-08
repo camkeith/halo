@@ -147,6 +147,8 @@ public struct AskPreviewCard: View {
     @State private var hovering = false
     @FocusState private var focused: Focus?
 
+    @AccessibilityFocusState private var accessibilityFocus: Focus?
+
     private enum Focus: Hashable { case body, remove }
 
     /// The room above and after a removable card for its Remove badge, which overhangs the corner by this much.
@@ -176,6 +178,8 @@ public struct AskPreviewCard: View {
             }
             .buttonStyle(.plain)
             .focused($focused, equals: .body)
+            .accessibilityFocused($accessibilityFocus, equals: .body)
+            .preference(key: AskRowFocusKey.self, value: focused != nil || accessibilityFocus != nil)
             .help(tooltip)
             .accessibilityLabel(card.accessibilityLabel)
             .accessibilityHint(card.kind == .pasted ? "Opens the text to edit" : "Opens a preview")
@@ -197,6 +201,7 @@ public struct AskPreviewCard: View {
                 }
                 .buttonStyle(.plain)
                 .focused($focused, equals: .remove)
+                .accessibilityFocused($accessibilityFocus, equals: .remove)
                 .offset(x: Self.badgeRoom, y: -Self.badgeRoom)
                 .opacity(hovering || focused != nil ? 1 : 0)
                 .help("Remove")

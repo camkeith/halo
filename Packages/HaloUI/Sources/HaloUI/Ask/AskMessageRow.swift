@@ -1,0 +1,388 @@
+import SwiftUI
+
+/// The host supplies the selected version's values. During editing these are its draft values.
+public struct AskMessageInput {
+    public var text: String
+    public var cards: [AskCardInput]
+    public var lookIn: AskComposerState.LookIn
+    public var time: String
+    public var sentTooltip: String
+    public var ordinal: Int
+    public var count: Int
+    public var queued: Bool
+
+    public init(
+        text: String, cards: [AskCardInput], lookIn: AskComposerState.LookIn, time: String,
+        sentTooltip: String, ordinal: Int = 1, count: Int = 1, queued: Bool = false
+    ) {
+        self.text = text
+        self.cards = cards
+        self.lookIn = lookIn
+        self.time = time
+        self.sentTooltip = sentTooltip
+        self.ordinal = ordinal
+        self.count = count
+        self.queued = queued
+    }
+
+    var spokenLabel: String { "You, \(text)" }
+}
+
+public enum AskMessageAction: String {
+    case copy = "Copy"
+    case edit = "Edit"
+    case addFiles = "Add Files…"
+    case cancel = "Cancel"
+    case send = "Send"
+    case previous = "Previous version"
+    case next = "Next version"
+    case sendNow = "Send Now"
+    case remove = "Remove"
+}
+
+struct AskVersions: View {
+    var ordinal: Int
+    var count: Int
+    var step: (Int) -> Void
+    var body: some View {
+        if count > 1 {
+            HStack(spacing: 4) {
+                arrow(-1)
+                Text("\(ordinal)/\(count)").monospacedDigit()
+                arrow(1)
+            }
+        }
+    }
+
+    private func arrow(_ delta: Int) -> some View {
+        let title = delta < 0 ? "Previous version" : "Next version"
+        return Button(title, systemImage: delta < 0 ? "chevron.left" : "chevron.right") { step(delta) }
+            .labelStyle(.iconOnly).askRowFocus().help(title).accessibilityValue("Version \(ordinal) of \(count)")
+            .disabled(!(1...count).contains(ordinal + delta))
+    }
+}
+
+/// Places the bubble at its final trailing edge using the width proposed in the very first layout pass.
+struct AskBubbleLayout: Layout {
+    static func width(_ available: CGFloat) -> CGFloat { min(available * 0.85, HaloTokens.Layout.bubbleMaxWidth) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? HaloTokens.Layout.bubbleMaxWidth
+        return CGSize(
+            width: width, height: subviews.first?.sizeThatFits(.init(width: Self.width(width), height: nil)).height ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing,
+            proposal: .init(width: Self.width(bounds.width), height: nil))
+    }
+}
+
+public struct AskMessageRow: View {
+    let message: AskMessageInput
+    /// A binding is present only while editing this version. Card and Look in changes also belong to that draft.
+    let editing: Binding<String>?
+    let canSend: Bool
+    let appearance: AskAppearance
+    let cards: AskCardActions
+    let toggleLookIn: (String) -> LookInMenuInput?
+    let perform: (AskMessageAction) -> Void
+    @State private var hover = false
+    @State private var focus = false
+    @State private var anchor = AskMenuAnchor()
+    @State private var copyToken: UUID?
+
+    public init(
+        message: AskMessageInput, editing: Binding<String>? = nil, canSend: Bool,
+        appearance: AskAppearance, cards: AskCardActions,
+        toggleLookIn: @escaping (String) -> LookInMenuInput?, perform: @escaping (AskMessageAction) -> Void
+    ) {
+        self.message = message
+        self.editing = editing
+        self.canSend = canSend
+        self.appearance = appearance
+        self.cards = cards
+        self.toggleLookIn = toggleLookIn
+        self.perform = perform
+    }
+
+    var edgeWidth: CGFloat { appearance.increaseContrast ? 1 : 0 }
+
+    public var body: some View {
+        AskBubbleLayout {
+            VStack(alignment: .trailing, spacing: 4) {
+                if !message.cards.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(message.cards) { card in
+                                AskPreviewCard(
+                                    card: card, removable: editing != nil, appearance: appearance, actions: cards
+                                ).askRowFocus()
+                            }
+                        }.padding(4)
+                    }.scrollIndicators(.hidden).defaultScrollAnchor(.trailing, for: .alignment)
+                }
+                Group {
+                    if let editing {
+                        VStack(alignment: .leading) {
+                            TextField("Edit your message", text: editing, axis: .vertical)
+                                .textFieldStyle(.plain)
+                                .accessibilityHint("Return sends a new version. Escape cancels.")
+                                .onSubmit { if canSend { perform(.send) } }
+                                .onExitCommand { perform(.cancel) }
+                            HStack {
+                                Button("Add Files…") { perform(.addFiles) }
+                                Button(message.lookIn.label) {
+                                    if let view = anchor.view {
+                                        LookInMenu(input: message.lookIn.menu, onToggle: toggleLookIn).popUp(
+                                            below: view)
+                                    }
+                                }.background(AskMenuAnchorView(anchor: anchor)).accessibilityValue(
+                                    message.lookIn.fullLabel)
+                                Spacer()
+                                Button("Cancel") { perform(.cancel) }
+                                Button("Send") { perform(.send) }.disabled(!canSend)
+                            }
+                        }
+                    } else {
+                        Text(message.text).haloTextStyle(HaloTokens.Typography.readingHuman).textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble))
+                .overlay {
+                    if edgeWidth > 0 {
+                        RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble).strokeBorder(
+                            AskAppearance.borderHC.color, lineWidth: edgeWidth)
+                    }
+                }
+                if message.queued {
+                    HStack {
+                        Text("Sends after this reply")
+                        Button("Send Now") { perform(.sendNow) }
+                        Button("Remove") { perform(.remove) }
+                    }
+                } else if editing == nil {
+                    HStack {
+                        AskRowActionStrip(
+                            items: [
+                                .init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark"),
+                                .init(name: "Edit", symbol: "pencil"),
+                            ], revealed: hover || focus, appearance: appearance
+                        ) { name in
+                            if name == "Copy" { copy() } else { perform(.edit) }
+                        }
+                        AskVersions(ordinal: message.ordinal, count: message.count) {
+                            perform($0 < 0 ? .previous : .next)
+                        }
+                        Text(message.time).help(message.sentTooltip)
+                    }.haloTextStyle(HaloTokens.Typography.monoMeta).frame(minHeight: 24)
+                }
+            }
+            .buttonStyle(.plain)
+            .focusable().askRowFocus().onPreferenceChange(AskRowFocusKey.self) { focus = $0 }.onHover { hover = $0 }
+            .animation(
+                appearance.animation(hover || focus ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut),
+                value: hover || focus
+            )
+            .accessibilityElement(children: .contain).accessibilityLabel(message.spokenLabel).accessibilityValue(
+                message.sentTooltip
+            )
+            .accessibilityActions { rowActions }
+            .contextMenu { rowActions }
+        }.transition(.opacity)
+    }
+
+    @ViewBuilder private var rowActions: some View {
+        if editing == nil && !message.queued {
+            Button("Copy") { copy() }
+            Button("Edit") { perform(.edit) }
+            if message.ordinal > 1 { Button("Previous version") { perform(.previous) } }
+            if message.ordinal < message.count { Button("Next version") { perform(.next) } }
+        }
+    }
+
+    private func copy() {
+        perform(.copy)
+        let token = UUID()
+        copyToken = token
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            if copyToken == token { copyToken = nil }
+        }
+    }
+}
+
+public struct AskJumpToLatest: View {
+    let jump: () -> Void
+    public init(jump: @escaping () -> Void) { self.jump = jump }
+    public var body: some View {
+        Button("Jump to latest", systemImage: "arrow.down", action: jump)
+            .labelStyle(.iconOnly).frame(width: 32, height: 32).clipShape(Circle()).help("Jump to latest (⌘↓)")
+            .keyboardShortcut(.downArrow, modifiers: .command)
+    }
+}
+
+/// Each independently focusable SwiftUI child contributes to the enclosing row's reveal.
+struct AskRowFocusKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() || value }
+}
+
+private struct AskRowFocus: ViewModifier {
+    @FocusState private var keyboard: Bool
+    @AccessibilityFocusState private var accessibility: Bool
+    func body(content: Content) -> some View {
+        content.focused($keyboard).accessibilityFocused($accessibility)
+            .transformPreference(AskRowFocusKey.self) { $0 = $0 || keyboard || accessibility }
+    }
+}
+
+extension View {
+    func askRowFocus() -> some View { modifier(AskRowFocus()) }
+}
+
+/// Keeping the native buttons in their frames also keeps the hidden actions in the keyboard loop.
+struct AskRowActionStrip: NSViewRepresentable {
+    struct Item: Equatable {
+        let name: String
+        let symbol: String?
+    }
+    let items: [Item]
+    let revealed: Bool
+    let appearance: AskAppearance
+    let invoke: (String) -> Void
+
+    func makeNSView(context: Context) -> AskRowActionGroup { AskRowActionGroup() }
+    func updateNSView(_ group: AskRowActionGroup, context: Context) {
+        group.update(items: items, revealed: revealed, appearance: appearance, invoke: invoke)
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: AskRowActionGroup, context: Context) -> CGSize? {
+        CGSize(width: items.filter { $0.symbol != nil }.count * 32, height: 32)
+    }
+}
+
+@MainActor final class AskRowActionGroup: NSView {
+    private var items: [AskRowActionStrip.Item] = []
+    private var buttons: [ActionButton] = []
+    private var revealed = false
+    private var displaySettings = AskAppearance()
+    private var invoke: ((String) -> Void)?
+    private(set) var iconsVisible = false
+
+    func update(
+        items: [AskRowActionStrip.Item], revealed: Bool, appearance: AskAppearance,
+        invoke: @escaping (String) -> Void
+    ) {
+        self.invoke = invoke
+        self.displaySettings = appearance
+        self.revealed = revealed
+        if self.items.map(\.name) != items.map(\.name) {
+            for button in buttons { button.removeFromSuperview() }
+            self.items = items
+            buttons = items.filter { $0.symbol != nil }.map { item in
+                let button = ActionButton()
+                button.title = ""
+                button.identifier = .init(item.name)
+                button.isBordered = false
+                button.imagePosition = .imageOnly
+                button.setAccessibilityLabel(item.name)
+                button.toolTip = item.name
+                button.target = self
+                button.action = #selector(press(_:))
+                addSubview(button)
+                return button
+            }
+            let menu = NSMenu()
+            for item in items {
+                let entry = menu.addItem(withTitle: item.name, action: #selector(choose(_:)), keyEquivalent: "")
+                entry.target = self
+            }
+            self.menu = menu
+            setAccessibilityElement(true)
+            setAccessibilityRole(.group)
+            setAccessibilityLabel("Message actions")
+            setAccessibilityCustomActions(
+                items.map { item in
+                    NSAccessibilityCustomAction(name: item.name) { [weak self] in
+                        self?.invoke?(item.name)
+                        return self != nil
+                    }
+                })
+        }
+        for (button, item) in zip(buttons, items.filter({ $0.symbol != nil })) {
+            guard let symbol = item.symbol else { continue }
+            button.glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
+        }
+        updateVisibility()
+        needsLayout = true
+    }
+
+    fileprivate func updateVisibility() {
+        let visible = revealed || buttons.contains { $0.keyboardFocused || $0.voiceOverFocused }
+        iconsVisible = visible
+        for button in buttons {
+            // Fade the glyph alone. Buttons retain hit areas, accessibility and keyboard eligibility.
+            let opacity: CGFloat = visible ? 1 : 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration =
+                    displaySettings.reduceMotion ? 0 : visible ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut
+                button.glyph.animator().alphaValue = opacity
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        for (index, button) in buttons.enumerated() {
+            button.frame = NSRect(x: CGFloat(index * 32), y: 0, width: 32, height: 32)
+        }
+    }
+
+    @objc private func press(_ button: NSButton) {
+        if let name = button.identifier?.rawValue { invoke?(name) }
+    }
+    @objc private func choose(_ item: NSMenuItem) { invoke?(item.title) }
+
+    final class ActionButton: NSButton {
+        class Glyph: NSImageView {
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        }
+        let glyph = Glyph()
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            glyph.contentTintColor = HaloTokens.Color.ink2.nsColor
+            glyph.setAccessibilityElement(false)
+            addSubview(glyph)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func layout() {
+            super.layout()
+            glyph.frame = bounds.insetBy(dx: 8, dy: 8)
+        }
+        fileprivate var keyboardFocused = false
+        fileprivate var voiceOverFocused = false
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            keyboardFocused = accepted
+            (superview as? AskRowActionGroup)?.updateVisibility()
+            return accepted
+        }
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned {
+                keyboardFocused = false
+                (superview as? AskRowActionGroup)?.updateVisibility()
+            }
+            return resigned
+        }
+        override func setAccessibilityFocused(_ value: Bool) {
+            super.setAccessibilityFocused(value)
+            voiceOverFocused = value
+            (superview as? AskRowActionGroup)?.updateVisibility()
+        }
+    }
+}
