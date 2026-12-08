@@ -24,5 +24,5 @@ Styled Source shows the Markdown even when the reader is not editing that line; 
 
 ## Dependencies and Impact
 
-- Only direct prerequisite: `add-notes-editor` (15a), read from unmerged `feature/add-notes-editor` at `445fecb746dc509c2489bbec237d859b37184d45`. Integrate against the accepted 15a tree; the cited pin is design evidence, not a merge or acceptance receipt.
+- Only direct prerequisite: `add-notes-editor` (15a), rechecked at `d4426399ee567d2115d5395dd0329bfce54006fb` on unmerged `feature/add-notes-editor`, two commits after the initial read. The editor, typing test and work-gate files checked in design.md are unchanged. Integrate against the accepted 15a tree; the cited pin is design evidence, not a merge or acceptance receipt.
 - Affected after the spike: `HaloUI` note rendering and tests, app note mode/menu/settings wiring, whole-window fixtures and docs. No dependency additions or pin changes, no migration slot, and no new release G0 condition. The shared ownership handoff and proposed supplementary `notes-live-preview` G0 adapter await PM and registry-owner allocation; D30 still requires evidence for any added background work.
