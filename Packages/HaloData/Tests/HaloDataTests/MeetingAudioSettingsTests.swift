@@ -46,7 +46,6 @@ import Testing
         #expect(try await store.recordingCount(subject: .meeting, subjectID: waiting) == 2)
         let record = try #require(try await store.meeting(id: done))
         #expect(!record.hasAudio)
-        #expect(!record.audioErasedByDelete)
         #expect(record.title == "Vendor call")
         #expect(try await store.search(.meeting, query: "invoice") == [done])
         await store.close()

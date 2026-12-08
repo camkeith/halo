@@ -92,7 +92,7 @@ public struct LibraryRow: Equatable, Sendable {
 }
 
 /// One note or meeting in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention`
-/// applies; a meeting's audio was already erased when it was trashed (add-meeting-capture D6).
+/// applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it (add-meeting-capture D6).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let title: String
@@ -338,7 +338,8 @@ public actor LocalStore {
             for id in ids {
                 try await self.purgeNoteNow(id: id)
             }
-            // A trashed meeting's audio was shredded when it was trashed, so there are no files to unlink.
+            // A trashed meeting keeps its audio until now: the purge deletes its recordings' rows and wrapped keys,
+            // and the files are unlinked after the full truncate.
             let paths = try await self.write { db -> [String] in
                 let meetings = try String.fetchAll(db, sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL")
                 var paths: [String] = []
@@ -1112,7 +1113,8 @@ public actor LocalStore {
     }
 
     /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of `done` meetings
-    /// (the text stays; untranscribed audio stays with its dictation or meeting), and due trashed notes and meetings.
+    /// outside Trash (the text stays; untranscribed audio stays with its dictation or meeting; a trashed meeting keeps
+    /// its audio for Restore until its purge), and due trashed notes and meetings with their audio.
     /// A `recording` dictation, a journaling meeting and their journals are never touched.
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
@@ -1163,7 +1165,7 @@ public actor LocalStore {
             let meetingAudio = """
                 FROM recording
                 WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
+                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done' AND trashed_at IS NULL)
                 """
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp])

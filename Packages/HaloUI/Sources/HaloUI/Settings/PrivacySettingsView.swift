@@ -125,7 +125,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let othersAudioTitle = "Keep call audio"
     public static let othersAudioNote = "Other people's voices from the call."
     public static let meetingsFooter =
-        "Encrypted on this Mac. Transcripts stay. Deleting a meeting erases its audio at once."
+        "Encrypted on this Mac. Transcripts stay. A deleted meeting keeps its audio in Trash for 30 days."
     public static let untilTranscribedNote =
         "Removes the audio that later passes need, such as telling voices apart."
     public static let deleteMeetingAudioTitle = "Delete All Meeting Audio…"

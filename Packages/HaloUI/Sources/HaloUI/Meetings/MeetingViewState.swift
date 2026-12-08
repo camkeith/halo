@@ -122,7 +122,6 @@ public struct MeetingViewInput: Equatable, Sendable {
     public var echo: MeetingEchoState?
     /// The meeting still has audio, so the final pass can run again.
     public var audioKept: Bool
-    public var audioErasedByDelete: Bool
     /// Resume is still offered after an automatic stop (2 minutes).
     public var canResume: Bool
     public var timeZone: TimeZone
@@ -134,7 +133,7 @@ public struct MeetingViewInput: Equatable, Sendable {
         inPerson: Bool = false, othersCaptured: Bool = true, othersLabel: String? = nil,
         segments: [MeetingSegmentInput] = [], gaps: [MeetingGapInput] = [], finalEngine: String? = nil,
         finalMilliseconds: Int? = nil, echo: MeetingEchoState? = nil, audioKept: Bool = true,
-        audioErasedByDelete: Bool = false, canResume: Bool = false, timeZone: TimeZone = .current
+        canResume: Bool = false, timeZone: TimeZone = .current
     ) {
         self.id = id
         self.title = title
@@ -156,7 +155,6 @@ public struct MeetingViewInput: Equatable, Sendable {
         self.finalMilliseconds = finalMilliseconds
         self.echo = echo
         self.audioKept = audioKept
-        self.audioErasedByDelete = audioErasedByDelete
         self.canResume = canResume
         self.timeZone = timeZone
     }
@@ -287,7 +285,8 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let renameButton = "Rename"
     public static let deleteMeeting = "Delete Meeting…"
     public static let deleteQuestion = "Delete this meeting?"
-    public static let deleteMessage = "Its audio is erased now. The transcript stays in Trash for 30 days."
+    public static let deleteMessage =
+        "It stays in Trash for 30 days with its audio and transcript, and Restore puts it back."
     public static let deleteButton = "Delete Meeting"
     public static let nothingSaid = "Nothing said yet."
     public static let jumpToLive = "Jump to live"
@@ -302,7 +301,6 @@ public struct MeetingViewState: Equatable, Sendable {
     public static let echoNotRemoved = "Echo wasn't removed: the echo remover isn't downloaded."
     public static let echoDownloadCaption = "20 MB \u{00B7} Downloads from huggingface.co"
     public static let echoDownloading = "Downloading the echo remover"
-    public static let audioErased = "Audio was erased when you deleted this meeting."
     public static let pausedGap = "Paused"
     public static let dictationGap = "You dictated here"
     public static let callAudioGap = "Halo couldn't hear the call here"
@@ -471,9 +469,6 @@ public struct MeetingViewState: Equatable, Sendable {
                 MeetingNote(text: echoNotRemoved, status: .info, action: canRedo ? .redoFinalTranscript : nil))
         case nil:
             break
-        }
-        if input.audioErasedByDelete {
-            notes.append(MeetingNote(text: audioErased, status: .info))
         }
         if case .failed(let stoppedMilliseconds) = input.phase {
             notes.append(

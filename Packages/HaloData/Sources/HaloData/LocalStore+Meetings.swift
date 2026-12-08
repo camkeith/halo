@@ -241,21 +241,20 @@ extension LocalStore {
 
     // MARK: Trash
 
-    /// Moves the meeting to Trash through the journal, hiding it from search and lists, and crypto-shreds every
-    /// recording of it in the same call: rows and wrapped keys deleted, the WAL truncated, then the files unlinked.
-    /// A meeting still journaling audio is refused.
+    /// Moves the meeting to Trash through the journal, hiding it from search and lists. Its audio stays, encrypted
+    /// and playable, so Restore puts back everything; it is crypto-shredded only by Empty Trash, Delete Now, the
+    /// 30-day Trash purge or, after Restore, its audio window (the sweep skips Trash). A meeting still journaling
+    /// audio is refused.
     public func trashMeeting(id: String, at time: Date) async throws {
         let stamp = StoreTime.string(from: time)
         try await exclusive {
-            try await self.shred(pathsSQL: Self.meetingPathsSQL, arguments: [id]) { db in
+            try await self.write { db in
                 try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
-                try db.execute(
-                    sql: "DELETE FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?", arguments: [id])
             }
         }
     }
 
-    /// Returns a trashed meeting with its transcript and returns the change set id. Its audio is gone.
+    /// Returns a trashed meeting with its title, transcript and audio, and returns the change set id.
     @discardableResult
     public func restoreMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
@@ -316,9 +315,9 @@ extension LocalStore {
         }
     }
 
-    /// How many finished meetings have audio of `track` (every track when nil) recorded at or before `date`: the
-    /// meetings a shorter window erases now (D17). Nil `date` counts every finished meeting with that audio (Until
-    /// transcribed).
+    /// How many finished meetings outside Trash have audio of `track` (every track when nil) recorded at or before
+    /// `date`: the meetings a shorter window erases now (D17; the sweep skips Trash). Nil `date` counts every such
+    /// meeting with that audio (Until transcribed).
     public func meetingAudioCount(track: MeetingTrack? = nil, createdBefore date: Date?) async throws -> Int {
         let stamp = date.map { StoreTime.string(from: $0) }
         let only = track?.rawValue
@@ -329,7 +328,8 @@ extension LocalStore {
                     sql: """
                         SELECT COUNT(DISTINCT m.id) FROM meeting m
                         JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
-                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?) AND (? IS NULL OR r.track = ?)
+                        WHERE m.state = 'done' AND m.trashed_at IS NULL AND (? IS NULL OR r.created_at <= ?)
+                          AND (? IS NULL OR r.track = ?)
                         """,
                     arguments: [stamp, stamp, only, only]) ?? 0
             }
@@ -427,17 +427,7 @@ extension LocalStore {
                         track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
                         endMs: row["end_ms"], reason: reason)
                 }
-                let trashedOnce =
-                    try Bool.fetchOne(
-                        db,
-                        sql: """
-                            SELECT EXISTS (
-                              SELECT 1 FROM change_field
-                              WHERE object_kind = 'meeting' AND object_id = ? AND field_name = 'trashed_at')
-                            """,
-                        arguments: [id]) ?? false
-                return try Self.meetingRecord(
-                    row, recordings: recordings, spans: spans, audioErased: trashedOnce && recordings.isEmpty)
+                return try Self.meetingRecord(row, recordings: recordings, spans: spans)
             }
         }
     }
@@ -593,8 +583,6 @@ extension LocalStore {
 
     // MARK: Internals
 
-    static let meetingPathsSQL = "SELECT relative_path FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?"
-
     static func journalKey(meetingID: String, track: MeetingTrack) -> String {
         "meeting:\(meetingID):\(track.rawValue)"
     }
@@ -708,7 +696,7 @@ extension LocalStore {
     }
 
     private static func meetingRecord(
-        _ row: Row, recordings: [MeetingRecordingInfo], spans: [MeetingSpan], audioErased: Bool
+        _ row: Row, recordings: [MeetingRecordingInfo], spans: [MeetingSpan]
     ) throws -> MeetingRecord {
         func date(_ column: String) -> Date? {
             let text: String? = row[column]
@@ -727,6 +715,6 @@ extension LocalStore {
             autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],
             durationMs: row["duration_ms"], finalEngine: row["final_engine"], finalMs: row["final_ms"],
             finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"], recordings: recordings,
-            spans: spans, audioErasedByDelete: audioErased)
+            spans: spans)
     }
 }

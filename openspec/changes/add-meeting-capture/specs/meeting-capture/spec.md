@@ -199,12 +199,20 @@ Each track's audio SHALL expire after its own window (owner decision 2026-12-07)
 - **WHEN** retention runs past the window for an `interrupted` meeting whose final pass has not run
 - **THEN** its audio is kept
 
-### Requirement: Trash with immediate audio shredding
-Deleting a meeting SHALL move it to Trash through the change journal (`trashed_at` set, hidden from search and lists) and SHALL crypto-shred every recording of that meeting in the same operation. Restoring SHALL return the meeting and its transcript without audio.
+### Requirement: Trash first, with the audio kept until purge
+Deleting a meeting SHALL move it to Trash through the change journal (`trashed_at` set, hidden from search and lists) and SHALL keep every recording of that meeting encrypted and playable. Restoring SHALL return the meeting, its transcript and its audio. A meeting's audio SHALL be crypto-shredded only by Empty Trash, Delete now, the 30-day Trash purge, or its audio window; the audio window sweep SHALL skip a meeting in Trash.
 
 #### Scenario: Delete then restore
 - **WHEN** the owner deletes a meeting and restores it
-- **THEN** its recordings' wrapped keys and files are gone after the delete, the restored meeting shows its transcript, and its view says "Audio was erased when you deleted this meeting."
+- **THEN** its recordings' wrapped keys and files are still there while it is in Trash and its audio reads back, and the restored meeting shows its transcript and plays its audio
+
+#### Scenario: Audio window while in Trash
+- **WHEN** a meeting's audio window passes while the meeting is in Trash
+- **THEN** its audio stays, and after Restore the next sweep erases it
+
+#### Scenario: Purge from Trash
+- **WHEN** the owner chooses Delete now or Empty Trash for a trashed meeting
+- **THEN** its recordings' wrapped keys are gone from every decrypted page after a full WAL truncate, and then its audio files are unlinked
 
 ### Requirement: Meeting purge
 Purge at 30 days or Delete now SHALL remove the meeting, its segments, spans and FTS rows through a registered `DerivedDataHandler`, and the `meeting_journal_ad` trigger SHALL null the meeting's journaled values and tombstone their change sets.

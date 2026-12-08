@@ -10,7 +10,7 @@
     /// prose, never user data.
     @MainActor enum MeetingFixtures {
         enum Page {
-            case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, restored, languageNote
+            case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, languageNote
             case echoNote
         }
 
@@ -59,11 +59,6 @@
                 return make(
                     phase: .failed(stoppedMilliseconds: 1_122_000), duration: 2_530_000,
                     segments: segments(final: false))
-            case .restored:
-                var input = make(phase: .done, duration: 2_530_000, segments: segments(final: true))
-                input.audioKept = false
-                input.audioErasedByDelete = true
-                return input
             case .languageNote:
                 var input = make(phase: .writing, duration: 1_806_000, segments: [])
                 input.title = "Tokyo office check-in"

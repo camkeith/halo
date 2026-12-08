@@ -82,8 +82,8 @@ The meeting's host SHALL be the main window's detail column: the meeting page is
 - **THEN** every Others turn label reads "Dana", the change is journaled, and Edit › Undo restores "Others"
 
 #### Scenario: Delete
-- **WHEN** the owner chooses Delete Meeting… and confirms "Delete this meeting? Its audio is erased now. The transcript stays in Trash for 30 days."
-- **THEN** the meeting moves to Trash, its audio is shredded and the meeting's host closes it
+- **WHEN** the owner chooses Delete Meeting… and confirms "Delete this meeting? It stays in Trash for 30 days with its audio and transcript, and Restore puts it back."
+- **THEN** the meeting moves to Trash with its audio still encrypted and playable, and the meeting's host closes it
 
 #### Scenario: Language change after a stop
 - **WHEN** the owner picks German in the language menu of a stopped English meeting
@@ -126,7 +126,7 @@ Each transcript row SHALL be one accessibility element ("<speaker>, <time>, <tex
 - **THEN** its first rows show within `timingBudget(.milliseconds(500))` and rows are instantiated only for the visible range plus the lazy stack's margin
 
 ### Requirement: Meeting notes and error states
-The view SHALL show, when they apply: "Only your side was recorded. Turn on Meeting audio." with Turn On; the two language notes of design.md D9; "Echo wasn't removed: the echo remover isn't downloaded." with Download (20 MB, "Downloads from huggingface.co") and then Redo Final Transcript; "Audio was erased when you deleted this meeting."; and, when the final pass failed, "Transcription stopped at <time>. Audio is safe." with Retry.
+The view SHALL show, when they apply: "Only your side was recorded. Turn on Meeting audio." with Turn On; the two language notes of design.md D9; "Echo wasn't removed: the echo remover isn't downloaded." with Download (20 MB, "Downloads from huggingface.co") and then Redo Final Transcript; and, when the final pass failed, "Transcription stopped at <time>. Audio is safe." with Retry.
 
 #### Scenario: Final pass failed
 - **WHEN** the fake service fails the repass of a meeting at 18:42 of meeting time
@@ -209,7 +209,7 @@ Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (def
 
 #### Scenario: What the policy says
 - **WHEN** the policy is read
-- **THEN** it says your side's audio is kept 30 days and the call's 7 days by default, that deleting a meeting erases its audio at once, that Delete Now and Empty Trash erase a trashed meeting's title, transcript and search entries at once, and that Settings › Meetings only checks Calendar access
+- **THEN** it says your side's audio is kept 30 days and the call's 7 days by default, that a deleted meeting keeps its audio, encrypted and playable, in Trash and Restore puts it all back, that the audio windows skip Trash, that Delete Now and Empty Trash erase a trashed meeting's title, transcript, search entries and audio at once, and that Settings › Meetings only checks Calendar access
 
 #### Scenario: Copies match
 - **WHEN** `make lint` and `make smoke` run

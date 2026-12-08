@@ -109,18 +109,25 @@ import Testing
         #expect(rows(state).map(\.showsSpeaker) == [true, true])
     }
 
+    /// Trash first (add-meeting-capture D6): the confirmation says the meeting keeps its audio in Trash and that
+    /// Restore puts it back, and no note says the audio was erased by the delete.
+    @Test func deleteConfirmationSaysTheAudioStaysInTrash() {
+        #expect(MeetingViewState.deleteQuestion == "Delete this meeting?")
+        #expect(
+            MeetingViewState.deleteMessage
+                == "It stays in Trash for 30 days with its audio and transcript, and Restore puts it back.")
+        #expect(
+            PrivacySettingsViewState.meetingsFooter
+                == "Encrypted on this Mac. Transcripts stay. A deleted meeting keeps its audio in Trash for 30 days.")
+        let restored = MeetingViewState.make(input())
+        #expect(!restored.notes.contains { $0.text.localizedCaseInsensitiveContains("erased") })
+    }
+
     @Test func noteStrings() {
         let mySide = MeetingViewState.make(input { $0.othersCaptured = false })
         #expect(mySide.notes.map(\.text) == ["Only your side was recorded. Turn on Meeting audio."])
         #expect(mySide.notes.first?.action == .turnOnMeetingAudio)
         #expect(mySide.notes.first?.action?.title == "Turn On")
-
-        let erased = MeetingViewState.make(
-            input {
-                $0.audioErasedByDelete = true
-                $0.audioKept = false
-            })
-        #expect(erased.notes.map(\.text) == ["Audio was erased when you deleted this meeting."])
 
         let echo = MeetingViewState.make(input { $0.echo = .notDownloaded })
         #expect(echo.notes.map(\.text) == ["Echo wasn't removed: the echo remover isn't downloaded."])

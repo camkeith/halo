@@ -272,7 +272,6 @@ import Testing
         let record = try #require(try await store.meeting(id: id))
         #expect(record.title == "Retro")
         #expect(!record.hasAudio)
-        #expect(!record.audioErasedByDelete)
         #expect(try await store.meetingSegments(id: id).map(\.text) == ["Ship it"])
         #expect(try await store.search(.meeting, query: "ship") == [id])
     }

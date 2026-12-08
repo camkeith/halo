@@ -110,8 +110,6 @@ public struct MeetingRecord: Equatable, Sendable {
     public let speakerOthers: String?
     public let recordings: [MeetingRecordingInfo]
     public let spans: [MeetingSpan]
-    /// True when the meeting was trashed once and no recording is left: the delete shredded its audio (D6).
-    public let audioErasedByDelete: Bool
 
     /// True when a finished recording holds at least one frame.
     public var hasAudio: Bool { recordings.contains { $0.frameCount > 0 } }

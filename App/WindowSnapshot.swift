@@ -218,7 +218,6 @@
             ("meeting-writing", { M.window(.writing) }),
             ("meeting-writing-long", { M.window(.writingLong) }),
             ("meeting-failed", { M.window(.failed) }),
-            ("meeting-restored", { M.window(.restored) }),
             ("meeting-language-note", { M.window(.languageNote) }),
             ("meeting-echo-note", { M.window(.echoNote) }),
             ("meeting-delete-confirmation", { M.window(.final, dialog: .delete) }),

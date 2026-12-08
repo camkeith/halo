@@ -169,7 +169,7 @@ extension LocalStore: MeetingPageStore {}
         }
     }
 
-    /// Delete Meeting…: Trash, the audio shredded at once (D6); the page's host closes.
+    /// Delete Meeting…: Trash with its audio kept for Restore (D6); the page's host closes.
     func delete() async {
         context.coordinator?.postPass.cancel(id)
         do {
@@ -267,8 +267,8 @@ extension LocalStore: MeetingPageStore {}
             },
             gaps: record.spans.compactMap(Self.gap),
             finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
-            finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio,
-            audioErasedByDelete: record.audioErasedByDelete, canResume: canResume, timeZone: context.timeZone)
+            finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio, canResume: canResume,
+            timeZone: context.timeZone)
     }
 
     private func option(_ language: DictationLanguage) -> MeetingLanguageOption {

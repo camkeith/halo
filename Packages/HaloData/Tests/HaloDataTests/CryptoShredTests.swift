@@ -52,7 +52,8 @@ import Testing
         #expect(try Data(contentsOf: copy).range(of: plain) == nil)
     }
 
-    @Test func trashingAMeetingShredsBothTracks() async throws {
+    /// Trash first (add-meeting-capture D6): trashing keeps both tracks encrypted and playable; Empty Trash shreds them.
+    @Test func trashingAMeetingKeepsBothTracksAndEmptyTrashShredsThem() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
@@ -68,6 +69,16 @@ import Testing
             copies.append((copy, try #require(try await wrappedKey(store, recordingID: recording.id))))
         }
         try await store.trashMeeting(id: id, at: Date())
+        let pagesInTrash = try await decryptedPages(store)
+        for (index, recording) in recordings.enumerated() {
+            #expect(contains(copies[index].1, in: pagesInTrash))
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: fixture.root.appending(path: "Audio/\(recording.id).haloaudio").path))
+            #expect(try await store.readSamples(recordingID: recording.id).count == 32_000)
+        }
+
+        try await store.emptyTrash()
         let counts = try await store.walTruncateCounts()
         #expect(counts.walFrameCount == 0)
         #expect(counts.checkpointedFrameCount == 0)

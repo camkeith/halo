@@ -6,8 +6,9 @@ import Testing
 @testable import HaloData
 
 @Suite struct MeetingTrashTests {
-    /// Spec "Delete then restore" and "Trashed meeting is hidden".
-    @Test func trashShredsTheAudioAndRestoreReturnsTheTranscript() async throws {
+    /// Spec "Delete then restore" and "Trashed meeting is hidden": Trash first (D6). The audio stays encrypted and
+    /// playable while the meeting is in Trash, and Restore puts back the title, the transcript and the audio.
+    @Test func trashKeepsTheAudioAndRestoreReturnsEverything() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
@@ -23,32 +24,26 @@ import Testing
         let files = record.recordings.map { fixture.root.appending(path: "Audio/\($0.id).haloaudio") }
         #expect(files.count == 2)
         var blobs: [Data] = []
+        var audio: [String: [Float]] = [:]
         for recording in record.recordings {
             blobs.append(try #require(try await wrappedKey(store, recordingID: recording.id)))
+            audio[recording.id] = try await store.readSamples(recordingID: recording.id)
         }
-        let before = try await decryptedPages(store)
-        #expect(blobs.allSatisfy { contains($0, in: before) })
 
         try await store.trashMeeting(id: id, at: Date())
-        let counts = try await store.walTruncateCounts()
-        #expect(counts.walFrameCount == 0)
-        #expect(counts.checkpointedFrameCount == 0)
-        for file in files {
-            #expect(!FileManager.default.fileExists(atPath: file.path))
-        }
-        let pages = try await decryptedPages(store)
-        for blob in blobs {
-            #expect(!contains(blob, in: pages))
-        }
-        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
         #expect(try await store.search(.meeting, query: "vendor").isEmpty)
         #expect(try await store.search(.meeting, query: "invoice").isEmpty)
         #expect(try await store.libraryRows(.meeting).map(\.id) == [kept])
         let trashed = try #require(try await store.meeting(id: id))
         #expect(trashed.trashedAt != nil)
-        #expect(trashed.audioErasedByDelete)
-        // The other meeting's audio is untouched.
-        #expect(try await store.recordingCount(subject: .meeting, subjectID: kept) == 2)
+        #expect(trashed.hasAudio)
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        #expect(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        let pages = try await decryptedPages(store)
+        #expect(blobs.allSatisfy { contains($0, in: pages) })
+        for recording in trashed.recordings {
+            #expect(try await store.readSamples(recordingID: recording.id) == audio[recording.id])
+        }
 
         try await store.restoreMeeting(id: id, at: Date())
         #expect(try await store.search(.meeting, query: "vendor") == [id])
@@ -56,12 +51,63 @@ import Testing
         #expect(Set(try await store.libraryRows(.meeting).map(\.id)) == [id, kept])
         let restored = try #require(try await store.meeting(id: id))
         #expect(restored.trashedAt == nil)
-        #expect(!restored.hasAudio)
-        #expect(restored.audioErasedByDelete)
+        #expect(restored.hasAudio)
+        #expect(Set(restored.recordings.map(\.id)) == Set(record.recordings.map(\.id)))
+        for recording in restored.recordings {
+            #expect(try await store.readSamples(recordingID: recording.id) == audio[recording.id])
+        }
         #expect(try await store.meetingSegments(id: id).map(\.text) == ["The invoice is attached"])
         await #expect(throws: StoreError.invalidJournal) {
             try await store.restoreMeeting(id: id, at: Date())
         }
+    }
+
+    /// Trash first (D6): the audio sweep skips a meeting in Trash, so a window that passes while it waits there
+    /// erases nothing and the shortening count leaves it out; after Restore the next sweep applies the window.
+    @Test func audioRetentionSkipsTrash() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = try meetingDate("2026-03-01T09:00:00Z")
+        let id = try await finishedMeeting(store, at: start, title: "Vendor call")
+        try await store.trashMeeting(id: id, at: start.addingTimeInterval(86_400))
+        let later = start.addingTimeInterval(8 * 86_400)
+        try await store.applyMeetingRetention(audioSeconds: 7 * 86_400, untilTranscribed: false, at: later)
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        #expect(try await store.meetingAudioCount(createdBefore: later) == 0)
+
+        try await store.restoreMeeting(id: id, at: later)
+        #expect(try await store.meetingAudioCount(createdBefore: later) == 1)
+        try await store.runRetention(at: later)
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
+        #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
+        #expect(try await store.meeting(id: id)?.title == "Vendor call")
+    }
+
+    /// Delete Now on a trashed meeting crypto-shreds its audio: wrapped keys gone from every decrypted page, the WAL
+    /// truncated, then the files unlinked.
+    @Test func deleteNowShredsATrashedMeetingsAudio() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Date(), seconds: 2, title: "Vendor call")
+        let record = try #require(try await store.meeting(id: id))
+        let files = record.recordings.map { fixture.root.appending(path: "Audio/\($0.id).haloaudio") }
+        var blobs: [Data] = []
+        for recording in record.recordings {
+            blobs.append(try #require(try await wrappedKey(store, recordingID: recording.id)))
+        }
+        try await store.trashMeeting(id: id, at: Date())
+        try await store.deleteMeetingNow(id: id)
+        let counts = try await store.walTruncateCounts()
+        #expect(counts.walFrameCount == 0)
+        #expect(counts.checkpointedFrameCount == 0)
+        #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        let pages = try await decryptedPages(store)
+        #expect(blobs.allSatisfy { !contains($0, in: pages) })
+        #expect(try await store.meeting(id: id) == nil)
     }
 
     @Test func aJournalingMeetingCannotBeTrashedOrDeleted() async throws {
