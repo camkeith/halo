@@ -680,13 +680,13 @@ public struct CustomRangePopover: View {
                     Text("From")
                         .haloTextStyle(HaloTokens.Typography.body)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
-                    DateField(label: "From", date: $range.from)
+                    StepperDateField(label: "From", date: $range.from)
                 }
                 GridRow {
                     Text("To")
                         .haloTextStyle(HaloTokens.Typography.body)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
-                    DateField(label: "To", date: $range.to)
+                    StepperDateField(label: "To", date: $range.to)
                 }
             }
             .environment(\.calendar, calendar)
@@ -711,7 +711,7 @@ public struct CustomRangePopover: View {
 
 /// A date field with a visible boundary (DESIGN.md Inputs: a field's edge meets 3:1): the system's stepper field,
 /// whose bezel does, where the plain field style draws a borderless well (1.77:1 light, 2.32:1 dark).
-private struct DateField: View {
+private struct StepperDateField: View {
     let label: String
     @Binding var date: Date
 

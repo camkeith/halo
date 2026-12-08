@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import HaloUI
@@ -71,5 +72,30 @@ import Testing
         let contrast = MonthGridModel(grid: grid, today: F.now, increaseContrast: true)
         #expect(contrast.todayRingWidth == 2)
         #expect(contrast.strokesFills)
+    }
+
+    /// NO TRUNCATION (D12): in a container narrower than "Thu, Dec 4, 2025, 11:30 AM PST" the field wraps to a
+    /// second line and grows past its 28 pt minimum, rather than cutting its words.
+    @MainActor @Test func narrowFieldWrapsToTwoLines() throws {
+        let value = F.date(2025, 12, 4, 11, 30, in: "America/Los_Angeles")
+        let context = DatePickerContext.fixed(now: F.now, calendar: F.calendar())
+        let words = DateEntryFormat.text(
+            value, hasTime: true, timeZone: F.losAngeles, calendar: F.calendar(), now: F.now)
+        #expect(words == "Thu, Dec 4, 2025, 11:30 AM PST")
+
+        func height(width: CGFloat?) throws -> CGFloat {
+            let field = DateField("Start", selection: .constant(value), timeZone: F.losAngeles, context: context)
+                .frame(width: width)
+                .fixedSize(horizontal: width == nil, vertical: true)
+            let renderer = ImageRenderer(content: field)
+            renderer.scale = 1
+            return CGFloat(try #require(renderer.cgImage).height)
+        }
+
+        let wide = try height(width: nil)
+        let narrow = try height(width: 150)
+        #expect(wide == DatePickerLayout.fieldMinHeight)
+        #expect(narrow > DatePickerLayout.fieldMinHeight)
+        #expect(narrow >= HaloTokens.Typography.body.lineHeight * 2)
     }
 }

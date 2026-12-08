@@ -136,7 +136,7 @@ public enum DateEntryFormat {
 
     /// The zone's name on the value's own date when it differs from the Mac's: short ("PST", "PDT", "GMT-8" on
     /// en_GB) or spelled out ("Pacific Daylight Time").
-    private static func zoneName(_ zone: TimeZone, for date: Date, calendar: Calendar, short: Bool) -> String? {
+    static func zoneName(_ zone: TimeZone, for date: Date, calendar: Calendar, short: Bool) -> String? {
         guard zone != calendar.timeZone else { return nil }
         let daylight = zone.isDaylightSavingTime(for: date)
         let style: NSTimeZone.NameStyle =

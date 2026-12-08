@@ -25,15 +25,32 @@ public struct ColorToken: Sendable, Equatable {
             let names: [NSAppearance.Name] = [
                 .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
             ]
-            let rgb = token.value(for: appearance.bestMatch(from: names) ?? .aqua)
-            return NSColor(
-                srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
-                green: CGFloat((rgb >> 8) & 0xff) / 255,
-                blue: CGFloat(rgb & 0xff) / 255,
-                alpha: 1
-            )
+            return Self.srgb(token.value(for: appearance.bestMatch(from: names) ?? .aqua))
         }
     }
 
     public var color: Color { Color(nsColor: nsColor) }
+
+    /// The token with its High Contrast value when `highContrast` is on, in the light or dark appearance the view
+    /// best matches (add-date-picker D13: Increase Contrast is an explicit input, because the High Contrast
+    /// appearances resolve to plain aqua and darkAqua). Off, it is `color`.
+    public func color(highContrast: Bool) -> Color {
+        guard highContrast else { return color }
+        let token = self
+        return Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                return Self.srgb(
+                    token.value(for: dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua))
+            })
+    }
+
+    private static func srgb(_ rgb: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
+            green: CGFloat((rgb >> 8) & 0xff) / 255,
+            blue: CGFloat(rgb & 0xff) / 255,
+            alpha: 1
+        )
+    }
 }
