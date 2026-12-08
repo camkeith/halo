@@ -56,6 +56,33 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test(arguments: [false, true])
+    func earlyPauseOrWritingShowsFrozenElapsedTime(writes: Bool) throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        let id = UUID()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.toggle, sessionID: id)
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
+
+        clock.now = 12.75
+        rig.update {
+            $0.state = writes ? .finalizing(sessionID: id) : .paused(.toggle, sessionID: id)
+        }
+        #expect(try #require(rig.canvas.commits.last?.content).trailing == .text("00:02"))
+
+        clock.now = 20
+        rig.update { $0.increaseContrast.toggle() }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))
+        if !writes {
+            rig.update { $0.state = .finalizing(sessionID: id) }
+            #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))
+        }
+    }
+
     @Test func dialGateOpeningRetestsStillPointer() async throws {
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)

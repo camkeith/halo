@@ -286,7 +286,7 @@ public struct NotchContentView: View {
         case .text(let text):
             Text(text)
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
-                .foregroundStyle(tint.color)
+                .foregroundStyle(timerTint ?? tint.color)
                 .fixedSize()
         case .symbol(let name):
             Image(systemName: name)
@@ -297,6 +297,13 @@ public struct NotchContentView: View {
                 .transition(.opacity)
                 .accessibilityHidden(true)
         }
+    }
+
+    private var timerTint: Color? {
+        if case .live(let model) = state.leading, case .paused = model.kind {
+            return HaloTokens.Color.ink3.color
+        }
+        return nil
     }
 
     private func statusFigure(_ figure: StatusFigure) -> some View {

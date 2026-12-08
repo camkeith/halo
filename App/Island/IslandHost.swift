@@ -171,6 +171,7 @@ struct NotchEnvironment: Equatable {
     private var settleTask: Task<Void, Never>?
     private var hoverTask: Task<Void, Never>?
     private var elapsedTask: Task<Void, Never>?
+    private var elapsedStartedAt: TimeInterval?
     private var focusTask: Task<Void, Never>?
     /// C1 is the last frame before Halo hides: the queue learns `hidden` once it has shown and left.
     private var c1Showing = false
@@ -341,6 +342,7 @@ struct NotchEnvironment: Equatable {
         let name = snapshot.focus?.appName ?? machine.appName
         switch state {
         case .idle:
+            stopElapsed()
             switch machine.capture {
             case .warming, .listening, .paused:
                 machine.handle(.cancel)
@@ -365,25 +367,23 @@ struct NotchEnvironment: Equatable {
             if machine.capture == .listening || machine.capture == .warming {
                 machine.handle(.pause)
             }
+            stopElapsed(freeze: true)
             stepWing(.paused)
-            elapsedTask?.cancel()
-            elapsedTask = nil
         case .finalizing:
             if machine.capture == .listening || machine.capture == .paused || machine.capture == .warming {
                 machine.handle(.release(over150ms: true))
             }
+            stopElapsed(freeze: true)
             stepWing(.finalizing)
-            elapsedTask?.cancel()
-            elapsedTask = nil
             scheduleWritingStreak()
         case .inserted(_, let app):
+            stopElapsed()
             guard machine.capture != .rest, machine.capture != .ready else { return }
             machine.handle(.pasteDispatched(latencySeconds: latencySeconds(), appName: app))
             stepWing(.inserted)
             beginReadyHold()
         case .failed:
-            elapsedTask?.cancel()
-            elapsedTask = nil
+            stopElapsed()
             machine.handle(.ended)
             stepWing(.idle)
         }
@@ -445,6 +445,7 @@ struct NotchEnvironment: Equatable {
     private func armElapsed() {
         guard elapsedTask == nil else { return }
         let started = deps.clock()
+        elapsedStartedAt = started
         elapsedTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -454,6 +455,16 @@ struct NotchEnvironment: Equatable {
                 self.render()
             }
         }
+    }
+
+    private func stopElapsed(freeze: Bool = false) {
+        // Capture the transition time, not the last one-second display sample.
+        if freeze, let started = elapsedStartedAt {
+            machine.handle(.tick(elapsed: deps.clock() - started))
+        }
+        elapsedStartedAt = nil
+        elapsedTask?.cancel()
+        elapsedTask = nil
     }
 
     /// The microphone stayed digitally silent (S4): the reading turns to `mic.slash`.
@@ -1190,7 +1201,7 @@ struct NotchEnvironment: Equatable {
             case .pending, .unknown, .figure, .empty: return machine.capture == .warming ? .text(timer) : nil
             }
         case .paused, .writing:
-            return machine.elapsed >= 5 ? .text(timer) : nil
+            return .text(timer)
         case .ready:
             guard snapshot.settings.showLatency, let latency = latencySeconds() else { return nil }
             return .text(TimerFormat.latency(latency))
