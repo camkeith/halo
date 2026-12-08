@@ -29,6 +29,11 @@ import Testing
         let app = NSApplication.shared
         app.setValue(true, forKey: "accessibilityEnabled")
         app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
+        // The flags are process-wide: put them back so later suites run without an assistive client.
+        defer {
+            app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
+            app.setValue(false, forKey: "accessibilityEnabled")
+        }
         let hosting = NSHostingView(rootView: PlateView(state: state, actions: OnboardingActions()))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 640), styleMask: [.titled], backing: .buffered,

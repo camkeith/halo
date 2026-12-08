@@ -105,6 +105,9 @@ import Testing
         #expect(heardLoud?.text == "Too loud. Move back a little.")
         #expect(heardLoud?.glyph == .attention)
         #expect(heardLoud?.announcesItself == true)
+        // VoiceOver never hears "Heard you" while the row says Too loud; it hears it once the hold clears.
+        #expect(microphone(.heard, verdict: .tooLoud).announcement == microphone(.listening).announcement)
+        #expect(microphone(.heard, verdict: .good).announcement == "Heard you")
 
         let heardGood = microphone(.heard, verdict: .good).microphoneStatus
         #expect(heardGood?.text == "Heard you")

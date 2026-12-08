@@ -28,6 +28,14 @@ The live mark SHALL scale its ribbon, layer box, fill mask, centerline and strea
 - **WHEN** the glossy mark and the live mark are drawn in the plate's 96 pt frame
 - **THEN** their ink bounding boxes, measured from the real view's layers and the glossy bitmap, agree within 1 pt on every edge
 
+#### Scenario: The live ribbon has the glossy mark's weight
+- **WHEN** the live mark's ribbon is taller than 32 pt, as on the plate
+- **THEN** it is the thick master's silhouette (the ribbon with its inner faces, the glossy mark's base path), not the bar's 18 pt ribbon scaled up, and in the plate's 96 pt frame the pixels it covers overlap the glossy mark's by more than 95 percent (intersection over union)
+
+#### Scenario: The bar keeps its ribbon
+- **WHEN** the live mark's ribbon is 32 pt or shorter, as in the bar's 18 pt well
+- **THEN** it draws the sampled ribbon exactly as before
+
 ### Requirement: The live mark follows its colour scheme
 The live mark SHALL resolve its ink and gold colours from the SwiftUI colour scheme of the view that hosts it, not only from its window's appearance.
 
@@ -124,11 +132,19 @@ The status row SHALL reserve its height from the moment the meter shows, and its
 - **THEN** VoiceOver announces "Too loud. Move back a little." once
 
 ### Requirement: Too loud holds the automatic advance
-The Microphone step SHALL NOT advance on its own while the verdict is too loud. Continue SHALL stay available. When the verdict leaves too loud with the check heard, the step SHALL advance once after 600 ms.
+The Microphone step SHALL NOT advance on its own while the verdict is too loud. Continue SHALL stay available. When the verdict leaves too loud with the check heard, the step SHALL advance once after 600 ms. A device change during that hold SHALL clear the verdict without advancing; the step SHALL wait for a verdict from the new device that is not too loud.
 
 #### Scenario: Continue while too loud
 - **WHEN** "Heard you" is reached while the verdict is too loud and the user presses Continue
 - **THEN** the step advances
+
+#### Scenario: Device change while too loud
+- **WHEN** "Heard you" is reached while the verdict is too loud and the input device changes
+- **THEN** the step does not advance until the new device gives a verdict that is not too loud, then advances after 600 ms
+
+#### Scenario: VoiceOver does not hear Heard you while the row says Too loud
+- **WHEN** "Heard you" is reached while the verdict is too loud
+- **THEN** the window does not announce "Heard you"; the row announces Too loud, and "Heard you" is announced once the verdict leaves too loud
 
 #### Scenario: Heard at a good level
 - **WHEN** "Heard you" is reached while the verdict is good

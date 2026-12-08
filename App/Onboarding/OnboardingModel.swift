@@ -83,6 +83,8 @@ import Observation
     @ObservationIgnored private var capture: (any MicrophoneCapturing)?
     @ObservationIgnored private var check = MicrophoneCheck()
     @ObservationIgnored private var tracker = MicrophoneLevelTracker()
+    /// True while Too loud holds the Microphone step's automatic advance after "Heard you" (onboarding-live-mark D6).
+    @ObservationIgnored private var advanceHeld = false
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
@@ -801,6 +803,7 @@ import Observation
         check = MicrophoneCheck()
         tracker.reset()
         levelVerdict = nil
+        advanceHeld = false
         microphoneCheck = .listening
         let events = capture.events
         eventsTask = Task { [weak self] in
@@ -827,6 +830,7 @@ import Observation
         level = MicrophoneCapture.floor
         tracker.reset()
         levelVerdict = nil
+        advanceHeld = false
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
@@ -877,20 +881,23 @@ import Observation
         microphoneCheck = result
         // "Heard you" stamps, then the step advances unless the level is too loud; Continue stays available (D5,
         // D10; onboarding-live-mark D6).
-        if result == .heard, step == .microphone, levelVerdict != .tooLoud { scheduleAdvance() }
+        guard result == .heard, step == .microphone else { return }
+        if levelVerdict == .tooLoud { advanceHeld = true } else { scheduleAdvance() }
     }
 
-    /// Stores the verdict. After "Heard you" on Microphone, too loud holds the automatic advance and leaving too
-    /// loud schedules it once (onboarding-live-mark D6).
+    /// Stores the verdict. After "Heard you" on Microphone, too loud holds the automatic advance, and the next verdict
+    /// that is not too loud schedules it once. A device change clears the verdict without releasing the hold, so the
+    /// step waits for a reading from the new device (onboarding-live-mark D6).
     private func setLevelVerdict(_ verdict: LevelVerdict?) {
         guard verdict != levelVerdict else { return }
-        let wasLoud = levelVerdict == .tooLoud
         levelVerdict = verdict
         guard step == .microphone, microphoneCheck == .heard else { return }
         if verdict == .tooLoud {
             advanceTask?.cancel()
             advanceTask = nil
-        } else if wasLoud {
+            advanceHeld = true
+        } else if advanceHeld, verdict != nil {
+            advanceHeld = false
             scheduleAdvance()
         }
     }

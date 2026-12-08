@@ -310,10 +310,15 @@ final class HourglassMarkView: NSView {
         applyColors(gold: true)
     }
 
+    /// Above this ribbon height the mark draws the thick master's silhouette (ribbon and inner faces), so a large
+    /// live mark has the glossy mark's weight; the brand keeps its optical small renditions up to 32 pt.
+    static let silhouetteAbove: CGFloat = 32
+
     /// The ribbon, its masks and the centerline at `ribbonHeight`, scaled from the 18 pt samples.
     private func applyGeometry() {
         var scale = CGAffineTransform(scaleX: scaleFactor, y: scaleFactor)
-        let ribbon = HourglassPath.ribbon().copy(using: &scale)
+        let outline = ribbonHeight > Self.silhouetteAbove ? HourglassPath.silhouette() : nil
+        let ribbon = (outline ?? HourglassPath.ribbon()).copy(using: &scale)
         let line = HourglassPath.centerline().copy(using: &scale)
         CATransaction.begin()
         CATransaction.setDisableActions(true)

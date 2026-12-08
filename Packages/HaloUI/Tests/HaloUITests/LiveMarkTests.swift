@@ -211,6 +211,33 @@ import Testing
         #expect(abs(live.maxY - glossy.maxY) <= 1, "bottom \(live.maxY) vs \(glossy.maxY)")
     }
 
+    /// The plate's live ribbon has the glossy mark's weight, not only its box: the two cover the same pixels.
+    @Test func liveRibbonHasTheGlossyWeight() throws {
+        let image = try #require(HaloBrand.glossyMark)
+        let glossy = try #require(coverage { _ in image.draw(in: NSRect(x: 0, y: 0, width: 96, height: 96)) })
+        let view = plateView()
+        let path = try #require(view.ink.path)
+        let origin = view.host.frame.origin
+        let live = try #require(
+            coverage { context in
+                context.translateBy(x: origin.x, y: origin.y)
+                context.addPath(path)
+                context.fillPath()
+            })
+        let both = zip(glossy, live).filter { $0 && $1 }.count
+        let either = zip(glossy, live).filter { $0 || $1 }.count
+        let overlap = Double(both) / Double(max(either, 1))
+        #expect(overlap > 0.95, "overlap \(overlap)")
+    }
+
+    @Test func barHeightKeepsTheSampledRibbon() throws {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        #expect(try #require(view.ink.path) == HourglassPath.ribbon())
+        let silhouette = try #require(HourglassPath.silhouette())
+        #expect(abs(silhouette.boundingBoxOfPath.height - 18) < 0.001)
+        #expect(abs(silhouette.boundingBoxOfPath.midX - 9) < 0.001)
+    }
+
     // MARK: Rendition and colour scheme (task 2.5)
 
     @Test func renditionChoosesByHeight() {
@@ -304,6 +331,25 @@ import Testing
             if let match = find(type, in: child) { return match }
         }
         return nil
+    }
+
+    /// Which pixels have alpha above one half after `draw` paints a 96 pt frame at 4x.
+    private func coverage(_ draw: (CGContext) -> Void) -> [Bool]? {
+        guard
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 384, pixelsHigh: 384, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        rep.size = NSSize(width: 96, height: 96)
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        draw(context.cgContext)
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = rep.bitmapData else { return nil }
+        let row = rep.bytesPerRow
+        return (0..<(384 * 384)).map { data[($0 / 384) * row + ($0 % 384) * 4 + 3] > 127 }
     }
 
     /// The glossy mark's ink box in a 96 pt frame drawn at 4x, top-left origin, in points.

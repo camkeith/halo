@@ -977,6 +977,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var announcement: String? {
         switch currentStep {
         case .microphone where microphoneShowsProof:
+            // While Too loud holds the step the status row says so; "Heard you" waits until it clears (D6).
+            if microphonePhase == .heard, levelVerdict == .tooLoud { return headline }
             return proofLine ?? headline
         case .tryIt:
             switch tryPhase {
