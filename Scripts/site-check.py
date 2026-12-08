@@ -1,4 +1,4 @@
-"""Check the built website and its sources (add-website design.md D36).
+"""Check the built website and its sources (add-website design.md D36, add-asr-benchmarks D12).
 
 usage: SITE_URL=<origin>/ python3 -I Scripts/site-check.py      (stdlib only, Python 3.9+)
 
@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -31,6 +32,7 @@ TOKENS = ROOT / "Design" / "System" / "tokens.json"
 BRAND_SOURCES = [ROOT / "Design" / "Brand" / "logo", ROOT / "Design" / "Brand" / "Glyphs"]
 FONT_SOURCES = ROOT / "Packages" / "HaloUI" / "Sources" / "HaloUI" / "Resources" / "Fonts"
 DEPLOY_SCRIPT = ROOT / "Scripts" / "site-deploy.sh"
+RESULTS = ROOT / "docs" / "benchmarks" / "results.json"
 
 REPOSITORY = "https://github.com/camkeith/halo"
 SVG_NAMESPACES = {"http" + "://www.w3.org/2000/svg", "http" + "://www.w3.org/1999/xlink"}
@@ -55,6 +57,14 @@ BUDGET_NON_JS = 450 * KB  # everything but JavaScript on the features page
 BUDGET_NON_JS_OTHER = 300 * KB  # privacy, terms and 404
 BUDGET_JS_GZIP = 110 * KB  # the features page, gzip -9 (D31)
 NOT_LOADED = {"og.png", "apple-touch-icon.png"}  # metadata targets a page never loads
+
+FOOTER_LINE = (
+    "Figures in the demonstrations are examples, not measurements; "
+    "figures under Benchmarks are measurements, explained in How Halo is measured."
+)
+BENCH_PAGE = "benchmarks/index.html"
+BENCH_PHRASES = ("lower is better", "before cleanup", "no network use")
+SIGNED = re.compile(r"(?<![\w.])[+\-" + chr(0x2212) + r"]\d+\.\d+")
 
 URL = re.compile(r"(xmlns(?::[\w-]+)?\s*=\s*[\"'])?(https?://[^\s\"'<>()\[\]{}\\`]+)")
 PROTOCOL_RELATIVE = re.compile(
@@ -141,6 +151,7 @@ def source_files() -> list[Path]:
     files = [p for base in (SRC, PUBLIC) for p in sorted(base.rglob("*")) if p.is_file()]
     files.append(WEB / "astro.config.mjs")
     files += sorted((ROOT / "docs" / "legal").glob("*.md"))
+    files += sorted((ROOT / "docs" / "benchmarks").glob("*.md"))
     if INFRA.is_dir():
         for p in sorted(INFRA.rglob("*")):
             parts = p.relative_to(INFRA).parts
@@ -203,7 +214,7 @@ def check_phrases(path: Path, text: str, competitors: bool) -> None:
         fail(path, line_of(text, m.start()), f'banned phrase "{m.group(0)}"')
     if competitors:
         for m in COMPETITORS.finditer(text):
-            fail(path, line_of(text, m.start()), f'third-party name "{m.group(0)}" on the features or 404 page')
+            fail(path, line_of(text, m.start()), f'third-party name "{m.group(0)}" on the features, benchmarks or 404 page')
 
 
 def blank(m: re.Match) -> str:
@@ -294,6 +305,8 @@ class Page(HTMLParser):
         self.elements: list[dict] = []
         self.inline: list[tuple[str, str, int]] = []  # (script or style, content, line)
         self.texts: list[tuple[str, int, bool]] = []  # (text, line, inside data-availability)
+        self.bench_texts: list[str] = []  # visible text inside the element with id="benchmarks"
+        self.measured: list[tuple[str, str, int]] = []  # (data-measured pointer, text, line)
         text = path.read_text(encoding="utf-8")
         self.text = text
         self.feed(text)
@@ -317,6 +330,7 @@ class Page(HTMLParser):
             "parent": parent,
             "hidden": bool(parent and parent["hidden"]) or a.get("aria-hidden") == "true",
             "availability": bool(parent and parent["availability"]) or "data-availability" in a,
+            "bench": bool(parent and parent["bench"]) or a.get("id") == "benchmarks",
             "text": [],
             "named": False,
         }
@@ -342,16 +356,22 @@ class Page(HTMLParser):
             return
         top = self.stack[-1]
         for node in self.stack:
-            if "data-latency-ms" in node["attrs"] or node is top and node["tag"] in ("script", "style", "title"):
+            if any(k in node["attrs"] for k in ("data-latency-ms", "data-measured")) or (
+                node is top and node["tag"] in ("script", "style", "title")
+            ):
                 node["text"].append(data)
         if top["tag"] not in ("script", "style") and data.strip():
             self.texts.append((data, self.getpos()[0], top["availability"]))
+            if top["bench"]:
+                self.bench_texts.append(data)
 
     def _finish(self, node):
         tag, a, line = node["tag"], node["attrs"], node["line"]
         text = "".join(node["text"])
         if tag in ("script", "style") and "src" not in a:
             self.inline.append((tag, text, line))
+        if "data-measured" in a:  # rule (a), checked in check_benchmarks
+            self.measured.append((a["data-measured"], text, line))
         if "data-latency-ms" in a:  # rule 9
             value = a["data-latency-ms"]
             shown = re.sub("[" + chr(0xA0) + chr(0x202F) + "]", " ", text)
@@ -595,7 +615,9 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
             if not allowed_repository(m.group(2)):
                 fail(path, line, f"absolute URL {m.group(2)} in inline code")
     check_em_dash(path, p.text)
-    check_phrases(path, p.text, competitors=is_index or is_404)
+    check_phrases(path, p.text, competitors=is_index or is_404 or name == BENCH_PAGE)
+    if FOOTER_LINE not in visible_text(p.texts):
+        fail(path, 1, f'missing the footer line "{FOOTER_LINE}"')
 
     # Rule 10: metadata.
     html = next((n for n in p.elements if n["tag"] == "html"), None)
@@ -672,6 +694,153 @@ def check_page(path: Path, site_url: str, availability: str, ground: dict) -> tu
     return summary, js
 
 
+def visible_text(texts) -> str:
+    """The text nodes joined as the browser shows them inline, whitespace collapsed."""
+    return re.sub(r"\s+", " ", "".join(t[0] if isinstance(t, tuple) else t for t in texts))
+
+
+# ---------------------------------------------------------------- benchmarks (add-asr-benchmarks D12)
+
+
+def fixed(value: float, places: int) -> str:
+    """Number.prototype.toFixed for a non-negative number: half up on the exact binary value."""
+    return str(Decimal(value).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+
+
+def format_measured(pointer: str, value) -> str | None:
+    """Mirrors format() in website/src/lib/benchmarks.ts; None when the value is not shown."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    key = pointer.rsplit("/", 1)[-1]
+    if key.startswith("wer") or pointer.startswith("/reference/sets/"):
+        return fixed(value, 2) + "%"
+    if key in ("hours", "rtfx"):
+        return fixed(value, 1)
+    if "/loadAverage/" in pointer:
+        return fixed(value, 2)
+    return f"{int(fixed(value, 0)):,}"
+
+
+MISSING = object()
+
+
+def resolve_pointer(document, pointer: str):
+    """The value at a JSON pointer (RFC 6901), or MISSING."""
+    if not pointer.startswith("/"):
+        return MISSING
+    value = document
+    for part in pointer.split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        elif isinstance(value, list) and key.isdigit() and int(key) < len(value):
+            value = value[int(key)]
+        else:
+            return MISSING
+    return value
+
+
+def tables_of(p: Page, scope) -> list[tuple[dict, list[dict]]]:
+    """Each table in scope with the elements whose nearest table ancestor it is."""
+    def owner(node):
+        node = node["parent"]
+        while node and node["tag"] != "table":
+            node = node["parent"]
+        return node
+
+    tables = [n for n in p.elements if n["tag"] == "table" and scope(n)]
+    inside = {id(t): [] for t in tables}
+    for n in p.elements:
+        t = owner(n)
+        if t is not None and id(t) in inside:
+            inside[id(t)].append(n)
+    return [(t, inside[id(t)]) for t in tables]
+
+
+def check_tables(p: Page, scope, regions: bool, where: str) -> None:
+    """Rule (f): a caption and scoped th cells; on /benchmarks/, a focusable captioned region."""
+    tables = tables_of(p, scope)
+    if not tables:
+        fail(p.path, 1, f"no table in {where}")
+    for table, cells in tables:
+        captions = [n for n in cells if n["tag"] == "caption"]
+        if not captions:
+            fail(p.path, table["line"], f"table without a caption in {where}")
+        headers = [n for n in cells if n["tag"] == "th"]
+        if not headers:
+            fail(p.path, table["line"], f"table without th cells in {where}")
+        for th in headers:
+            if th["attrs"].get("scope") not in ("col", "row", "colgroup", "rowgroup"):
+                fail(p.path, th["line"], f"th without scope in {where}")
+        if regions:
+            a = table["parent"]["attrs"] if table["parent"] else {}
+            label = a.get("aria-labelledby", "")
+            if a.get("role") != "region" or a.get("tabindex") != "0" or not label:
+                fail(p.path, table["line"], 'table whose parent lacks role="region", tabindex="0" or aria-labelledby')
+            elif not any(n["attrs"].get("id") in label.split() for n in captions):
+                fail(p.path, table["line"], "table region's aria-labelledby must name its caption")
+
+
+def check_benchmarks() -> None:
+    """Rules (a) to (h) of add-asr-benchmarks D12 over the built features and benchmarks pages."""
+    index, bench, served = DIST / "index.html", DIST / BENCH_PAGE, DIST / "benchmarks" / "results.json"
+    canonical = RESULTS.read_bytes()
+    # (d) the served file is the committed one, byte for byte.
+    if not served.is_file():
+        fail(served, 1, "missing; the site serves docs/benchmarks/results.json at /benchmarks/results.json")
+    elif served.read_bytes() != canonical:
+        fail(served, 1, "differs from docs/benchmarks/results.json (built with HALO_BENCH_RESULTS?)")
+    # The figures are checked against the file the site was built from, which (d) ties to docs.
+    try:
+        results = json.loads((served if served.is_file() else RESULTS).read_text(encoding="utf-8"))
+    except ValueError as error:
+        fail(served, 1, f"not valid JSON: {error}")
+        return
+    if not bench.is_file():
+        fail(bench, 1, "missing; How Halo is measured is built from docs/benchmarks/methodology.md")
+        return
+    features, method = page(index), page(bench)
+    if not any(n["attrs"].get("id") == "benchmarks" for n in features.elements):
+        fail(index, 1, 'no Benchmarks section (id="benchmarks")')
+    # (a) every figure resolves its pointer and shows the formatted value.
+    for p in (features, method):
+        for pointer, text, line in p.measured:
+            value = resolve_pointer(results, pointer)
+            expected = None if value is MISSING else format_measured(pointer, value)
+            shown = re.sub(r"\s+", " ", text).strip()
+            if expected is None:
+                fail(p.path, line, f"data-measured {pointer} names no number or text in the results file")
+            elif shown != expected:
+                fail(p.path, line, f'data-measured {pointer} shows "{shown}", the results file gives "{expected}"')
+    # (b) the date and the Mac on both; (e) the required phrases in the section.
+    section, whole = visible_text(features.bench_texts), visible_text(method.texts)
+    for value, label in ((results.get("measured"), "measured date"), ((results.get("mac") or {}).get("chip"), "mac.chip")):
+        if not isinstance(value, str) or value not in section:
+            fail(index, 1, f"the Benchmarks section does not show the {label} {value!r}")
+        if not isinstance(value, str) or value not in whole:
+            fail(bench, 1, f"How Halo is measured does not show the {label} {value!r}")
+    for phrase in BENCH_PHRASES:
+        if phrase not in section:
+            fail(index, 1, f'the Benchmarks section does not say "{phrase}"')
+    # (f) table semantics.
+    check_tables(features, lambda n: n["bench"], regions=False, where="the Benchmarks section")
+    check_tables(method, lambda n: True, regions=True, where="How Halo is measured")
+    # (g) differences in words, never a bare signed number.
+    for text, line, _ in method.texts:
+        for m in SIGNED.finditer(text):
+            fail(bench, line, f'bare signed difference "{m.group(0)}" (write it in words)')
+    # (h) no demonstration is faster than the smallest published p50.
+    p50s = [f.get("p50") for f in results.get("latency") or [] if isinstance(f.get("p50"), (int, float))]
+    if p50s:
+        floor = min(p50s)
+        for n in features.elements:
+            value = n["attrs"].get("data-latency-ms")
+            if value is not None and value.isdigit() and int(value) < floor:
+                fail(index, n["line"], f"hallmark data-latency-ms={value} is faster than the smallest published p50 {floor:g} ms")
+
+
 def check_csp(html_pages: list[Path]) -> None:
     """Rule 11: the CSP file allows only 'self', 'none' and the hashes the built pages use."""
     if not CSP_FILE.is_file():
@@ -728,6 +897,7 @@ def check_dist(site_url: str, availability: str, ground: dict) -> list[str]:
         if path.relative_to(DIST).as_posix() == "index.html":
             total_js = js
     check_csp(html_pages)
+    check_benchmarks()
     summaries.append(f"javascript total (features page, gzip -9): {total_js:,} B of {BUDGET_JS_GZIP:,} B")
     return summaries
 

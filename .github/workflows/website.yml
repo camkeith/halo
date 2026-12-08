@@ -8,6 +8,7 @@ on:
       - "website/**"
       - "infra/website/**"
       - "docs/legal/**"
+      - "docs/benchmarks/**"
       - "Design/System/tokens.json"
       - "Design/Brand/**"
       - "Scripts/gen-design.py"

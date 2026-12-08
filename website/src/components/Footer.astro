@@ -1,5 +1,6 @@
 ---
-// The shared footer (add-website D4): availability, the action, the four lines and the links.
+// The shared footer (add-website D4, add-asr-benchmarks D12): availability, the action, the four
+// lines and the links.
 import Link from './Link.astro';
 import { availability, repository } from '../site';
 ---
@@ -15,11 +16,12 @@ import { availability, repository } from '../site';
     </div>
     <div class="footer-notes">
       <p>For Apple silicon Macs with macOS 26 or later.</p>
-      <p>The demonstrations on this page are illustrations; the figures in them are examples, not measurements.</p>
+      <p>Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in <Link href="/benchmarks/">How Halo is measured</Link>.</p>
       <p>This page sets no cookies and loads nothing from other sites.</p>
       <p><Link href="/fonts/OFL-Archivo.txt">Archivo</Link> and <Link href="/fonts/OFL-MartianMono.txt">Martian Mono</Link> are used under the SIL Open Font License 1.1.</p>
     </div>
     <ul class="footer-links">
+      <li><Link href="/#benchmarks">Benchmarks</Link></li>
       <li><Link href="/privacy/">Privacy</Link></li>
       <li><Link href="/terms/">Terms</Link></li>
       <li><Link href={repository}>Source on GitHub</Link></li>

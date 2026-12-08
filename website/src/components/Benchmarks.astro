@@ -1,0 +1,58 @@
+---
+// The features page's Benchmarks section (add-asr-benchmarks D12): static markup, no island and no
+// script. Every figure comes from docs/benchmarks/results.json through lib/benchmarks.ts and carries
+// data-measured, the JSON pointer site-check resolves. Neutral stone and graphite only: a
+// measurement is neither listening nor provenance, so nothing here is gold.
+import Link from './Link.astro';
+import { quotedLatency, results, show } from '../lib/benchmarks';
+
+const rows = [
+  { name: 'Dictation-length speech', description: 'clips of 15 s or less from three of the sets', base: '/short' },
+  ...results.sets.map((set, i) => ({ name: set.name, description: set.description, base: `/sets/${i}` })),
+];
+const latency = quotedLatency();
+const latencyBase = latency ? `/latency/${results.latency?.indexOf(latency)}` : '';
+---
+<section id="benchmarks" class="band band-sunken benchmarks" aria-labelledby="benchmarks-title">
+  <div class="frame grid">
+    <div class="copy">
+      <h2 id="benchmarks-title">Measured, not promised.</h2>
+      <p>Halo's speech recognition, scored on public English test sets the same way the published leaderboard scores them, on a Mac, with the figures and the commands to repeat them in How Halo is measured.</p>
+    </div>
+    <div class="bench-wrap">
+      <table class="bench-table">
+        <caption>
+          Speech recognition before cleanup, as the speech model wrote it, so it compares with the published score for the same model. Run entirely on the Mac, with no network use. Measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span>, <span data-measured="/mac/memoryGB">{show('/mac/memoryGB')}</span> GB, macOS <span data-measured="/mac/macOS">{show('/mac/macOS')}</span>, <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>; scored with the Open ASR Leaderboard's normalizer. Anyone can repeat it with the commands in <Link href="/benchmarks/">How Halo is measured</Link>.
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Speech</th>
+            <th scope="col" class="num">Words wrong, lower is better (<abbr title="word error rate">WER</abbr>)</th>
+            <th scope="col" class="num">Clips</th>
+            <th scope="col" class="num">Hours</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr>
+              <th scope="row"><span class="bench-name">{row.name}</span> <span class="bench-desc">{row.description}</span></th>
+              <td class="num fig fig-strong" data-measured={`${row.base}/werRaw`}>{show(`${row.base}/werRaw`)}</td>
+              <td class="num fig" data-measured={`${row.base}/clips`}>{show(`${row.base}/clips`)}</td>
+              <td class="num fig" data-measured={`${row.base}/hours`}>{show(`${row.base}/hours`)}</td>
+            </tr>
+          ))}
+        </tbody>
+        {latency && (
+          <tbody>
+            <tr>
+              <th scope="row"><span class="bench-name">End of speech to text in the app</span></th>
+              <td colspan="3" class="bench-latency">
+                <span class="fig fig-strong" data-measured={`${latencyBase}/p50`}>{show(`${latencyBase}/p50`)}</span> ms typical, <span class="fig" data-measured={`${latencyBase}/p95`}>{show(`${latencyBase}/p95`)}</span> ms for the slowest 1 in 20, <span class="fig" data-measured={`${latencyBase}/inserted`}>{show(`${latencyBase}/inserted`)}</span> trials, audio from a file into TextEdit (direct write).
+              </td>
+            </tr>
+          </tbody>
+        )}
+      </table>
+    </div>
+  </div>
+</section>
