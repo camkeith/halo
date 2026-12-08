@@ -43,3 +43,8 @@ public struct ColorToken: Sendable, Equatable {
 extension BlockRGB {
     var color: Color { Color(red: red, green: green, blue: blue) }
 }
+
+extension CalendarSwatch {
+    /// The swatch's color for an appearance, for a sidebar or popover swatch.
+    public func color(dark isDark: Bool) -> Color { rgb(dark: isDark).color }
+}

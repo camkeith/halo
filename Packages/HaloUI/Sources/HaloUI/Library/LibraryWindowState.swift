@@ -227,6 +227,9 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// is the count of rows shown (an owner can list fewer items than the library, for example while history is
     /// off).
     public var ownerRowDates: [LibrarySection: [Date]]
+    /// The toolbar subtitle an owned section writes itself, such as Calendar's count for its period
+    /// (add-calendar-views D3).
+    public var ownerSubtitles: [LibrarySection: String] = [:]
     /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
     public var showFineness: Bool
     /// The one-time notice at the window's bottom edge, or nil.
@@ -419,6 +422,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
     /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
+        // An owner that counts its own period (Calendar: "14 events this week") reports the whole line.
+        if path.isEmpty, !isSearching, ownedSections.contains(section), let text = ownerSubtitles[section] {
+            return text
+        }
         guard load == .ready else { return "" }
         if isSearching {
             guard let search else { return "" }
