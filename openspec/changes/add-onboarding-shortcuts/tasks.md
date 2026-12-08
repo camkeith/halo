@@ -130,7 +130,8 @@ Desk review follow-up (2026-12-08, D20): the Dictations empty state now uses the
 
 ## 12. Final checks
 
-- [ ] 12.1 Lint. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-onboarding-shortcuts && make lint` exits 0.
+- [x] 12.1 Lint. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-onboarding-shortcuts && make lint` exits 0.
+  Verified (2026-12-08): `make lint` exited 0, with `SVG: 32/32 pass; icon.json: 1/1 pass` and all 13 source guards reporting `ok`.
 - [ ] 12.2 Build. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-onboarding-shortcuts && make build 2>&1 | tail -3 | grep -q 'BUILD SUCCEEDED' && echo ok` prints `ok`.
 - [ ] 12.3 Smoke, on the plain build before tests. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-onboarding-shortcuts && make smoke` exits 0.
 - [ ] 12.4 Full suite. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-onboarding-shortcuts && rm -rf build/Test.xcresult && env -u TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS make test; xcrun xcresulttool get test-results summary --path build/Test.xcresult > build/summary.json && grep -q '^  "result" : "Passed"' build/summary.json && xcrun xcresulttool get test-results tests --path build/Test.xcresult > build/tests.json && /usr/bin/python3 -I Scripts/xcresult-suites.py --no-skips build/tests.json PracticeKeyReaderTests ShortcutPracticeTests OnboardingFlowTests OnboardingModelTests OnboardingStateTests TryItSessionTests DiagnosticsReportTests ShortcutSheetInputsTests ShortcutSheetWindowTests ShortcutCollisionTests StatusItemTests SettingsWindowTests && grep -q '^  "failedTests" : 0,' build/summary.json && echo ok` prints `ok`.
