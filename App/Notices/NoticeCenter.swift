@@ -1,0 +1,340 @@
+import AppKit
+import CoreGraphics
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+import QuartzCore
+
+/// The floating bar as `NoticeCenter` drives it: the notice the bar draws, or nil.
+@MainActor protocol NoticeBarSink: AnyObject {
+    func setNotice(_ notice: HaloNotice?)
+}
+
+/// Halo's one notice center (improve-notch-island D16). It owns the `NoticeQueue`, feeds it through `NoticeMapping`
+/// from dictation outcomes, health, model readiness, launch recovery and the store opening, and hands the visible
+/// notice to the surface it was posted for: the notch renderer reads `queue`, the floating bar gets `setNotice`. It
+/// keeps the status item's 120 s notice line, runs the one-shot notice timer and the return-from-idle poll, shows
+/// the one-time tip, and is the only App poster of notice announcements besides `DictationsModel`'s retry.
+@MainActor final class NoticeCenter {
+    /// What a notice's action does (task 9.2). Live: `AppDelegate`; tests pass fakes.
+    struct Effects {
+        /// Privacy & Security at a pane; System Settings comes forward.
+        var openPane: @MainActor (SystemSettingsPane) -> Void = { _ in }
+        /// Settings › Models; activates Halo.
+        var openModels: @MainActor () -> Void = {}
+        /// Dictations, on that dictation when given; activates Halo.
+        var openDictations: @MainActor (String?) -> Void = { _ in }
+        var restartSpeech: @MainActor () -> Void = {}
+        var downloadModel: @MainActor (ModelSpec.ID) -> Void = { _ in }
+        var quitAndReopen: @MainActor () -> Void = {}
+        /// The microphone menu (D12) at the pointer.
+        var chooseMicrophone: @MainActor () -> Void = {}
+        var pasteLast: @MainActor () -> Void = {}
+        var showHalo: @MainActor () -> Void = {}
+        /// D10's in-place history retry of a dictation; the new last transcript on success, nil on failure. Never
+        /// activates Halo.
+        var retry: @MainActor (UUID) async -> LastTranscript? = { _ in nil }
+        /// The retried words become the last transcript, so Paste Last inserts them.
+        var adopt: @MainActor (LastTranscript) -> Void = { _ in }
+        /// The frontmost app's name for D13's "Paste into <app>".
+        var frontmostApp: @MainActor () -> String? = { nil }
+    }
+
+    struct Dependencies {
+        var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
+        var announce: @MainActor (HaloNotice.Announcement) -> Void = NoticeCenter.postAnnouncement
+        /// Seconds since the user's last input, read once a second only while `NoticeQueue.needsIdlePolling`.
+        var idleSeconds: @MainActor () -> TimeInterval = NoticeCenter.liveIdleSeconds
+        var defaults: UserDefaults = .standard
+        /// Keys whose fact a visible Halo window already shows (onboarding's ledger, Settings › Models, Dictations).
+        var shownByHaloWindow: @MainActor () -> Set<String> = { [] }
+        /// The bound Show Halo Controls chord for T1; nil keeps the tip back until one is bound.
+        var tipChord: @MainActor () -> String? = { nil }
+        var effects = Effects()
+    }
+
+    /// T1 was shown once (D16).
+    static let tipShownKey = "dictation.notch.tipShown"
+    /// `kCGAnyInputEventType` is a C macro Swift does not import; `~0` is the same value.
+    static let anyInputEventType = CGEventType(rawValue: ~0)!
+
+    private(set) var queue: NoticeQueue
+    /// The notch renderer redraws after a change the center made on its own (a post, a timer, the bar's action).
+    var onChange: (@MainActor () -> Void)?
+    weak var bar: (any NoticeBarSink)?
+    weak var status: (any NotchStatusSink)?
+    /// Halo's status item is parked behind the housing (D7 (4)).
+    var statusItemHidden = false
+
+    private var deps: Dependencies
+    private var noticeTask: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
+    private var barNotice: HaloNotice?
+    /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
+    private var latestSession: UUID?
+    private var failedSession: UUID?
+    private var recoveredID: String?
+    private var health: NoticeMapping.Health?
+    private var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+    /// Models seen downloading this session: only their ready posts M2 or M6.
+    private var downloaded: Set<ModelSpec.ID> = []
+
+    init(_ deps: Dependencies = Dependencies()) {
+        self.deps = deps
+        queue = NoticeQueue(tipShown: deps.defaults.bool(forKey: Self.tipShownKey))
+    }
+
+    // MARK: Inputs
+
+    /// Posts one notice. `redraw` false when the notch renderer posts from inside its own frame and draws next.
+    func post(_ notice: HaloNotice, redraw: Bool = true) {
+        refreshWindows()
+        queue.post(notice, at: deps.clock())
+        if redraw { changed() } else { sync() }
+    }
+
+    /// The notice's condition no longer holds.
+    func resolve(key: String) {
+        queue.resolve(key: key, at: deps.clock())
+        changed()
+    }
+
+    /// A dictation settled: its outcome's row, if any (D1 to D12, B1, B2, B4, B5).
+    func dictationEnded(_ outcome: DictationOutcome, sessionID: UUID, context: NoticeMapping.Context) {
+        latestSession = sessionID
+        if outcome == .failed(.transcriptionFailed) { failedSession = sessionID }
+        guard let notice = NoticeMapping.notice(for: outcome, context: context) else { return }
+        post(notice)
+    }
+
+    /// A dictation ended in Ready on the notch: T1, once ever (D16).
+    func readyOnNotch(redraw: Bool = true) {
+        guard !queue.tipShown, let chord = deps.tipChord() else { return }
+        post(NoticeCatalog.t1(chord: chord), redraw: redraw)
+    }
+
+    /// H1 to H4 for problems new since the last report (every problem at launch), only while `needsAttention`.
+    func health(_ new: NoticeMapping.Health, needsAttention: Bool) {
+        let diff = NoticeMapping.health(from: health, to: new, needsAttention: needsAttention)
+        health = new
+        apply(diff)
+    }
+
+    /// M2 to M6 from a readiness change.
+    func readiness(_ new: [ModelSpec.ID: ModelReadiness]) {
+        for (id, state) in new {
+            switch state {
+            case .downloading, .verifying: downloaded.insert(id)
+            case .missing, .ready, .failed: break
+            }
+        }
+        let diff = NoticeMapping.readiness(
+            from: readiness, to: new, downloaded: downloaded,
+            name: { id in ModelRegistry.all.first { $0.id == id }?.displayName ?? id })
+        readiness = new
+        apply(diff)
+    }
+
+    /// Launch recovery finished (L1); its Open selects the newest recovered dictation.
+    func recovered(count: Int, newestID: String) {
+        recoveredID = newestID
+        post(NoticeCatalog.l1(count: count))
+    }
+
+    /// The library opened (H5 resolves) or could not open (H5).
+    func storeOpened(_ opened: Bool) {
+        if opened { resolve(key: NoticeCatalog.h5().key) } else { post(NoticeCatalog.h5()) }
+    }
+
+    /// The Mac woke: the same P2 key may show once more.
+    func wake() {
+        queue.wake()
+    }
+
+    private func apply(_ diff: NoticeMapping.Diff) {
+        guard !diff.posts.isEmpty || !diff.resolved.isEmpty else { return }
+        let now = deps.clock()
+        refreshWindows()
+        for key in diff.resolved { queue.resolve(key: key, at: now) }
+        for notice in diff.posts { queue.post(notice, at: now) }
+        changed()
+    }
+
+    // MARK: The notch renderer's calls (it redraws itself)
+
+    /// The renderer's conditions; the Halo window suppression is the center's.
+    func apply(_ conditions: NoticeQueue.Conditions) {
+        var conditions = conditions
+        conditions.shownByHaloWindow = deps.shownByHaloWindow()
+        queue.update(conditions, at: deps.clock())
+        sync()
+    }
+
+    /// The dictation key went down: a visible notice retracts in the same frame.
+    func hotkeyDown() {
+        queue.hotkeyDown(at: deps.clock())
+        sync()
+    }
+
+    func setHovering(_ hovering: Bool) {
+        queue.setHovering(hovering, at: deps.clock())
+        sync()
+    }
+
+    func expand() {
+        queue.expand(at: deps.clock())
+        sync()
+    }
+
+    func close() {
+        queue.close(at: deps.clock())
+        sync()
+    }
+
+    /// An announcement that is not a notice's: Hide While Presenting turning on (D8).
+    func announce(_ text: String) {
+        deps.announce(.init(text: text, priority: .medium))
+    }
+
+    // MARK: Actions (task 9.2)
+
+    /// The user chose the notice's action: it closes, then its effect runs.
+    func act(on notice: HaloNotice) {
+        if queue.visible?.notice == notice {
+            queue.close(at: deps.clock())
+            changed()
+        }
+        guard let action = notice.action else { return }
+        switch action.effect {
+        case .openPrivacy: deps.effects.openPane(Self.pane(for: notice.row))
+        case .openModels: deps.effects.openModels()
+        case .chooseMicrophone: deps.effects.chooseMicrophone()
+        case .restartSpeech: deps.effects.restartSpeech()
+        case .pasteLast: deps.effects.pasteLast()
+        case .openLastDictation:
+            let session = notice.row == .d10 ? failedSession : latestSession
+            deps.effects.openDictations(session.map(DictationHistory.key))
+        case .openDictations: deps.effects.openDictations(nil)
+        case .openRecovered: deps.effects.openDictations(recoveredID)
+        case .retryTranscription: Task { await self.retry() }
+        case .showHalo: deps.effects.showHalo()
+        case .quitAndReopen: deps.effects.quitAndReopen()
+        case .downloadModel:
+            let prefix = NoticeCatalog.modelKey("")
+            guard notice.key.hasPrefix(prefix) else { return }
+            deps.effects.downloadModel(String(notice.key.dropFirst(prefix.count)))
+        }
+    }
+
+    /// D10's Retry: the history pass in place. Success posts D13 with Paste; failure posts D10's `retried` form,
+    /// whose action opens the dictation in Dictations. A dictation settled since keeps the retried words in
+    /// Dictations only.
+    func retry() async {
+        guard let session = failedSession else { return }
+        guard let words = await deps.effects.retry(session) else {
+            post(NoticeCatalog.d10(retried: true))
+            return
+        }
+        guard latestSession == session else { return }
+        failedSession = nil
+        deps.effects.adopt(words)
+        post(NoticeCatalog.d13(app: deps.effects.frontmostApp() ?? "the current app"))
+    }
+
+    /// The Privacy & Security pane each Open Privacy & Security row needs.
+    static func pane(for row: HaloNotice.Row) -> SystemSettingsPane {
+        switch row {
+        case .d4, .d5, .h3: .typing
+        case .h2: .inputMonitoring
+        default: .microphone
+        }
+    }
+
+    /// Where a notice homed in the menu line or Halo Needs Attention goes while the status item is hidden (D7 (4)).
+    func homeFallback(for notice: HaloNotice) -> StatusItemPlacement.Fallback? {
+        StatusItemPlacement.fallback(for: notice, statusItemHidden: statusItemHidden)
+    }
+
+    // MARK: Output
+
+    private func refreshWindows() {
+        var conditions = queue.conditions
+        let shown = deps.shownByHaloWindow()
+        guard conditions.shownByHaloWindow != shown else { return }
+        conditions.shownByHaloWindow = shown
+        queue.update(conditions, at: deps.clock())
+    }
+
+    /// A change the renderer did not make: sync, then the notch redraws.
+    private func changed() {
+        sync()
+        onChange?()
+    }
+
+    /// Hands the state out: announcements once each, the bar's notice, the menu line, the tip flag and the timers.
+    private func sync() {
+        for announcement in queue.takeAnnouncements() { deps.announce(announcement) }
+        let now = deps.clock()
+        let forBar = queue.visible.flatMap { $0.surface == .floatingBar ? $0.notice : nil }
+        if forBar != barNotice {
+            barNotice = forBar
+            bar?.setNotice(forBar)
+        }
+        status?.setNoticeLine(queue.menuLine(at: now).map(NoticeMapping.line))
+        if queue.tipShown, !deps.defaults.bool(forKey: Self.tipShownKey) {
+            deps.defaults.set(true, forKey: Self.tipShownKey)
+        }
+        armTimer(now: now)
+        armIdlePoll()
+    }
+
+    private func armTimer(now: TimeInterval) {
+        noticeTask?.cancel()
+        noticeTask = nil
+        guard let deadline = queue.nextDeadline else { return }
+        let delay = max(0, deadline - now)
+        noticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.queue.tick(at: self.deps.clock())
+            self.changed()
+        }
+    }
+
+    /// Once a second, only while a P2 shown during idle waits for the user's return.
+    private func armIdlePoll() {
+        guard queue.needsIdlePolling else {
+            idleTask?.cancel()
+            idleTask = nil
+            return
+        }
+        guard idleTask == nil else { return }
+        idleTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                self.queue.tick(at: self.deps.clock(), idleSeconds: self.deps.idleSeconds())
+                guard self.queue.needsIdlePolling else {
+                    self.idleTask = nil
+                    self.changed()
+                    return
+                }
+                self.changed()
+            }
+        }
+    }
+
+    // MARK: Live
+
+    static func liveIdleSeconds() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEventType)
+    }
+
+    static func postAnnouncement(_ announcement: HaloNotice.Announcement) {
+        let priority: NSAccessibilityPriorityLevel = announcement.priority == .high ? .high : .medium
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: announcement.text, .priority: priority.rawValue])
+    }
+}

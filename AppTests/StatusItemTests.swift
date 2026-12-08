@@ -249,22 +249,13 @@ import Testing
             #expect(
                 Content.make(dictation, now: Self.now).notice
                     == (keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press ⌘V to paste."))
-            let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
             #expect(
-                FloatingBarStateMap.inputKind(state, context: .init(saved: keep))
-                    == .notice(keep ? NoticeCatalog.d2() : NoticeCatalog.d3()))
+                NoticeMapping.notice(for: outcome, context: .init(saved: keep))
+                    == (keep ? NoticeCatalog.d2() : NoticeCatalog.d3()))
         }
-    }
-
-    @Test func openRequestsTheSessionOrTheNewestRecovered() {
-        let session = UUID()
-        #expect(
-            FloatingBarStateMap.openID(for: .openLastDictation, lastSession: session, recoveredID: nil)
-                == session.uuidString.lowercased())
-        #expect(FloatingBarStateMap.openID(for: .pasteLast, lastSession: session, recoveredID: nil) == nil)
-        #expect(
-            FloatingBarStateMap.openID(for: .openRecovered, lastSession: session, recoveredID: "newest") == "newest")
-        #expect(FloatingBarStateMap.openID(for: .chooseMicrophone, lastSession: session, recoveredID: "x") == nil)
+        // The bar draws a failure's notice from `NoticeCenter`, not from the state.
+        let state = DictationState.failed(.copiedInstead(.noTextField, appName: nil))
+        #expect(FloatingBarStateMap.inputKind(state) == .idle)
     }
 
     // MARK: Recovered dictations (add-dictation-history D4, task 9.2)

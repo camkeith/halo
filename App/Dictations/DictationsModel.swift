@@ -378,6 +378,16 @@ extension LocalStore: DictationsStore {}
         await runTranscription(id: id, engine: nil)
     }
 
+    /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with Automatic routing,
+    /// silent here because `NoticeCenter` announces its result. The stored dictation on success, nil on failure.
+    func retryInPlace(id: String) async -> DictationRecord? {
+        await runTranscription(id: id, engine: nil, announces: false)
+        guard transcriptions[id] == nil, let store, let record = try? await store.dictation(id: id),
+            !record.shownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return record
+    }
+
     func copy(id: String) async {
         let text: String?
         if let record, record.id == id {
@@ -493,7 +503,8 @@ extension LocalStore: DictationsStore {}
         detailFineness = fineness
     }
 
-    private func runTranscription(id: String, engine: SpeechEngineID?) async {
+    private func runTranscription(id: String, engine: SpeechEngineID?, announces: Bool = true) async {
+        func announce(_ text: String) { if announces { environment.announce(text) } }
         // Marked running before the first await, so a second request for this item is refused at once.
         guard let store, !isRunning(id) else { return }
         let previous = transcriptions[id]
@@ -505,7 +516,7 @@ extension LocalStore: DictationsStore {}
             return
         }
         let failedName = engine?.displayName ?? found.engine.flatMap(SpeechEngineID.init)?.displayName ?? "Halo"
-        environment.announce(DictationsCopy.transcribing)
+        announce(DictationsCopy.transcribing)
         let result: Result<Transcript, DictationRetry.Failure>
         do {
             let samples = try await store.readSamples(recordingID: recordingID)
@@ -517,7 +528,7 @@ extension LocalStore: DictationsStore {}
             !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             transcriptions[id] = .failed(engine: failedName)
-            environment.announce(DictationsCopy.retryFailed(engine: failedName))
+            announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
             return
         }
@@ -534,12 +545,12 @@ extension LocalStore: DictationsStore {}
         } catch {
             HaloLog.app.notice("history retry failed reason=\(DictationHistory.reason(error), privacy: .public)")
             transcriptions[id] = .failed(engine: failedName)
-            environment.announce(DictationsCopy.retryFailed(engine: failedName))
+            announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
             return
         }
         transcriptions[id] = nil
-        environment.announce(DictationsCopy.transcribed)
+        announce(DictationsCopy.transcribed)
         await history?.post(.changed(id: id))
         await refresh(id: id)
     }

@@ -146,6 +146,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
     }
 
+    /// The window is on screen showing the pane `label` (`NoticeCenter`'s suppression, improve-notch-island D16).
+    func showsTab(_ label: String) -> Bool {
+        guard let window, window.isVisible, let tabs = window.contentViewController as? NSTabViewController,
+            tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex)
+        else { return false }
+        return tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == label
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         isKey = true
         sources.refreshHealth()

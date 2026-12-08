@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var floatingBar: FloatingBarController?
     /// The notch island; created with dictation, so a test host never orders its panels front.
     private var island: IslandLiveLink?
+    /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
+    private var notices: NoticeCenter?
+    private var wakeObserver: NSObjectProtocol?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
     private var speechStatus: SpeechServiceStatus?
     private var healthMonitor: HealthMonitor?
@@ -184,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
             libraryModel.storeOpenFailed()
+            notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
         }
@@ -194,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.store.notice("store seed failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         #endif
+        notices?.storeOpened(true)
         // The library first, so Home draws without waiting for the Dictations model's full reload.
         await libraryModel.storeOpened()
         await storeDidOpen(store)
@@ -240,14 +245,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
     }
 
-    /// The one recovered notice of this launch (D4): the island's when it is the surface, otherwise the bar's.
+    /// The one recovered notice of this launch (D4), on whichever surface `NoticeCenter` posts it for.
     private func showRecovered(count: Int, newestID: String) {
-        guard let floatingBar else { return }
-        if floatingBar.showsOnIsland {
-            island?.host.post(NoticeCatalog.l1(count: count))
-        } else {
-            floatingBar.showRecovered(count: count, newestID: newestID)
-        }
+        notices?.recovered(count: count, newestID: newestID)
     }
 
     /// Opens the main window on Dictations, selecting `id` when given.
@@ -632,29 +632,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cancelDictation: { controller.cancelFromMenu() }),
             shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
-        let bar = FloatingBarController(
-            dictation: controller,
-            context: { NoticeMapping.Context(saved: keeps(), audioKept: keeps()) },
-            perform: { [weak self] notice, id in self?.runNoticeEffect(notice.action?.effect, id: id) })
+        let notices = makeNotices(wiring)
+        self.notices = notices
+        let bar = FloatingBarController(dictation: controller, notices: notices)
         floatingBar = bar
+        notices.bar = bar
+        notices.status = statusItemController
         let status = statusItemController
         let island = IslandLiveLink(
             IslandLiveLink.Sources(
                 controller: controller, settings: settings, bar: bar, status: status,
                 speech: { [weak self] in self?.speechStatus }, keepsDictations: keeps,
                 shortcuts: DictationShortcuts.live.lookup,
-                perform: { [weak self] action in self?.performDialAction(action) },
-                noticeAction: { [weak self] notice in
-                    let id = FloatingBarStateMap.openID(
-                        for: notice.action?.effect ?? .openDictations,
-                        lastSession: controller.lastTranscript?.sessionID,
-                        recoveredID: self?.recovery?.newestRecoveredID)
-                    self?.runNoticeEffect(notice.action?.effect, id: id)
-                }))
+                perform: { [weak self] action in self?.performDialAction(action) }, notices: notices))
         self.island = island
         bar.start()
         island.start()
         observeDictation()
+        observeNoticeHealth()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak notices] _ in
+            MainActor.assumeIsolated { notices?.wake() }
+        }
     }
 
     /// A dial control (improve-notch-island D12, D21): the status menu's actions, never activating Halo.
@@ -671,7 +671,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .pasteLastAsSpoken: controller.pasteLast(asSpoken: true)
         case .copyLastAsSpoken: controller.copyLast(asSpoken: true)
         case .openDictations: openDictations(selecting: controller.lastTranscript?.sessionID.map(DictationHistory.key))
-        case .showMore, .chooseMicrophone, .toggleAIEdit:
+        case .chooseMicrophone:
+            showMicrophoneMenu()
+        case .showMore, .toggleAIEdit:
             // Until More's own menu (task 10.3) the full status menu carries these rows.
             statusItemController?.popUpMenu(at: NSEvent.mouseLocation)
         case .toggleRecent, .closeNotice, .notice, .showPendingNotice:
@@ -679,24 +681,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A notice's action (improve-notch-island D16). Task 9.2 routes each effect through `NoticeCenter`.
-    private func runNoticeEffect(_ effect: HaloNotice.Action.Effect?, id: String?) {
-        switch effect {
-        case .openLastDictation, .openRecovered, .openDictations, .retryTranscription:
-            openDictations(selecting: id)
-        case .pasteLast:
-            dictation?.controller.pasteLast()
-        case .openModels, .downloadModel:
-            showSettings(tab: "Models")
-        case .chooseMicrophone:
-            showSettings(tab: "Dictation")
-        case .openPrivacy, .restartSpeech, .quitAndReopen:
-            showDiagnostics(nil)
-        case .showHalo:
-            dictation?.controller.setHideState(.shown)
-        case nil:
-            break
+    /// The microphone menu (D12) at the pointer.
+    private func showMicrophoneMenu() {
+        guard let dictation else { return }
+        MicrophoneMenu(settings: dictation.settings, devices: InputDevice.all()).popUp(at: NSEvent.mouseLocation)
+    }
+
+    /// `NoticeCenter` with every notice action's effect (improve-notch-island D16, task 9.2). Only Open Models, Open
+    /// in Dictations and Open Dictations activate Halo; Open Privacy & Security brings System Settings forward.
+    private func makeNotices(_ wiring: DictationWiring) -> NoticeCenter {
+        let controller = wiring.controller
+        var effects = NoticeCenter.Effects()
+        effects.openPane = { $0.open() }
+        effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
+        effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
+        effects.restartSpeech = { [weak self] in self?.restartSpeech() }
+        effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }
+        effects.quitAndReopen = { Relaunch.quitAndReopen() }
+        effects.chooseMicrophone = { [weak self] in self?.showMicrophoneMenu() }
+        effects.pasteLast = { controller.pasteLast() }
+        effects.showHalo = { controller.setHideState(.shown) }
+        effects.retry = { [weak self] session in await self?.retryInPlace(session) }
+        effects.adopt = { controller.adoptRetriedTranscript($0) }
+        effects.frontmostApp = {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            else { return nil }
+            return app.localizedName
         }
+        var deps = NoticeCenter.Dependencies()
+        deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
+        deps.effects = effects
+        return NoticeCenter(deps)
+    }
+
+    /// D10's in-place Retry: the history pass on the failed dictation, without activating Halo; the retried words
+    /// as the last transcript on success.
+    private func retryInPlace(_ session: UUID) async -> LastTranscript? {
+        guard let dictations, let record = await dictations.retryInPlace(id: DictationHistory.key(session)) else {
+            return nil
+        }
+        return LastTranscript(
+            text: record.shownText, rawText: record.rawText, language: DictationsModel.language(record.language),
+            time: Date(), cancelled: false, sessionID: session)
+    }
+
+    /// B5's Try again: asks the speech service to start and load its models again.
+    private func restartSpeech() {
+        guard let speechClient else { return }
+        Task {
+            guard let status = try? await speechClient.prepare() else { return }
+            speechStatus = status
+            await retry?.noteStatus(status)
+            updateDictationStatus()
+        }
+    }
+
+    /// The notice keys a visible Halo window already shows (D16): onboarding's ledger and Settings › Models show
+    /// the models, Dictations shows recovered dictations and the library's state.
+    private func noticeKeysShownByWindows() -> Set<String> {
+        var keys: Set<String> = []
+        let models = Set(ModelRegistry.all.map { NoticeCatalog.modelKey($0.id) } + [NoticeCatalog.m6(count: 2).key])
+        let onboarding = NSApp.windows.contains {
+            $0.identifier == OnboardingWindowController.identifier && $0.isVisible
+        }
+        if onboarding || settingsWindowController?.showsTab("Models") == true { keys.formUnion(models) }
+        if let window = mainWindowController?.window, window.isVisible,
+            libraryModel.state.destination == .section(.dictations)
+        {
+            keys.insert(NoticeCatalog.l1(count: 1).key)
+            keys.insert(NoticeCatalog.h5().key)
+        }
+        return keys
+    }
+
+    /// Health and readiness changes become H1 to H4 and M2 to M6 (D16); H rows only once onboarding is complete and
+    /// "Halo Needs Attention" would show.
+    private func observeNoticeHealth() {
+        withObservationTracking {
+            pushNoticeHealth()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeNoticeHealth() }
+        }
+    }
+
+    private func pushNoticeHealth() {
+        guard let healthMonitor, let notices, let dictation else { return }
+        let report = healthMonitor.report
+        let readiness = resourceCoordinator?.readiness ?? [:]
+        let attention =
+            progress.completed
+            && needsAttention(
+                report: report, readiness: readiness, skipped: progress.skipped,
+                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.installOrder)
+        notices.health(
+            NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
+            needsAttention: attention)
+        notices.readiness(readiness)
     }
 
     private func observeDictation() {

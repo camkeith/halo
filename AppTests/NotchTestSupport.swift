@@ -84,6 +84,7 @@ import HaloUI
     let status = FakeNotchStatus()
     let pointer = NotchTestPointer()
     let host: IslandHost
+    let notices: NoticeCenter
     let announcements: AnnouncementLog
     let metrics = NotchMetrics.thisMac
 
@@ -91,12 +92,26 @@ import HaloUI
         var texts: [String] = []
     }
 
-    init(flush: @escaping @MainActor () -> Void = {}, gaps: MenuBarGaps? = nil) {
+    /// `effects` are the notice actions' fakes; `defaults` a suite-named domain (never the App's own).
+    init(
+        flush: @escaping @MainActor () -> Void = {}, gaps: MenuBarGaps? = nil,
+        effects: NoticeCenter.Effects = NoticeCenter.Effects(), tipChord: String? = nil,
+        defaults: UserDefaults = NotchRig.scratchDefaults()
+    ) {
         let canvas = canvas
         let log = AnnouncementLog()
         announcements = log
-        var deps = IslandHost.Dependencies(makeCanvas: { _, _ in canvas }, bar: bar, status: status)
-        deps.announce = { log.texts.append($0.text) }
+        var center = NoticeCenter.Dependencies()
+        center.announce = { log.texts.append($0.text) }
+        center.idleSeconds = { 0 }
+        center.defaults = defaults
+        center.tipChord = { tipChord }
+        center.effects = effects
+        let notices = NoticeCenter(center)
+        notices.status = status
+        self.notices = notices
+        var deps = IslandHost.Dependencies(
+            makeCanvas: { _, _ in canvas }, bar: bar, status: status, notices: notices)
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
         deps.flush = flush
@@ -108,6 +123,14 @@ import HaloUI
         snapshot.metrics = metrics
         snapshot.reduceMotion = true
         host.update(snapshot)
+    }
+
+    /// A fresh suite-named defaults domain.
+    static func scratchDefaults() -> UserDefaults {
+        let name = "halo.tests.notch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 
     /// Applies one change to the renderer's snapshot.

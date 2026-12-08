@@ -1,0 +1,394 @@
+import AppKit
+import HaloCore
+import HaloModels
+import HaloPlatform
+import HaloUI
+import QuartzCore
+import Testing
+
+@testable import Halo
+
+/// `NoticeCenter` and `NoticeMapping` (improve-notch-island D16, tasks 9.1 and 9.2): every action's effect through
+/// fakes, the in-place Retry, one notice for both renderers, one announcement each, and the mapping tables.
+@MainActor @Suite struct NoticeCenterTests {
+    /// Every effect the center runs, in order, and the words a fake inserter pasted.
+    @MainActor final class EffectLog {
+        var calls: [String] = []
+        var adopted: LastTranscript?
+        var inserted: [String] = []
+        var retryResult: LastTranscript?
+
+        /// The effects that bring Halo forward (Show Halo only unhides the notch and the bar).
+        static let activatesHalo: Set<String> = ["openModels", "openDictations"]
+
+        var effects: NoticeCenter.Effects {
+            var effects = NoticeCenter.Effects()
+            effects.openPane = { [self] in calls.append("openPane \($0.rawValue)") }
+            effects.openModels = { [self] in calls.append("openModels") }
+            effects.openDictations = { [self] in calls.append("openDictations \($0 ?? "-")") }
+            effects.restartSpeech = { [self] in calls.append("restartSpeech") }
+            effects.downloadModel = { [self] in calls.append("downloadModel \($0)") }
+            effects.quitAndReopen = { [self] in calls.append("quitAndReopen") }
+            effects.chooseMicrophone = { [self] in calls.append("chooseMicrophone") }
+            effects.pasteLast = { [self] in
+                calls.append("pasteLast")
+                if let adopted { inserted.append(adopted.text) }
+            }
+            effects.showHalo = { [self] in calls.append("showHalo") }
+            effects.retry = { [self] _ in
+                calls.append("retry")
+                return retryResult
+            }
+            effects.adopt = { [self] in adopted = $0 }
+            effects.frontmostApp = { "Mail" }
+            return effects
+        }
+    }
+
+    @MainActor final class FakeNoticeBar: NoticeBarSink {
+        var notices: [HaloNotice?] = []
+        func setNotice(_ notice: HaloNotice?) { notices.append(notice) }
+    }
+
+    private static let session = UUID()
+
+    /// The visible notice's action button, as the dial sends it.
+    private static func chooseAction(_ rig: NotchRig) {
+        guard let effect = rig.host.queue.visible?.notice.action?.effect else {
+            Issue.record("no visible notice with an action")
+            return
+        }
+        rig.host.perform(.notice(effect))
+    }
+    private static let ultra = ModelRegistry.parakeetUltra.id
+    private static let cleanup = ModelRegistry.s1MiniQ4KM.id
+
+    // MARK: Actions (task 9.2)
+
+    /// Every catalog row with an action, and the effect it must run.
+    private static var actionRows: [(HaloNotice, String)] {
+        let key = DictationHistory.key(session)
+        return [
+            (NoticeCatalog.b1(), "openPane microphone"),
+            (NoticeCatalog.b2(device: "USB Microphone"), "chooseMicrophone"),
+            (NoticeCatalog.b4(modelName: "Parakeet Ultra", percent: 62), "openModels"),
+            (NoticeCatalog.b5(), "restartSpeech"),
+            (NoticeCatalog.d1(app: "Notes"), "pasteLast"),
+            (NoticeCatalog.d2(), "openDictations \(key)"),
+            (NoticeCatalog.d4(), "openPane typing"),
+            (NoticeCatalog.d5(app: "Figma"), "openPane typing"),
+            (NoticeCatalog.d6(), "pasteLast"),
+            (NoticeCatalog.d7(), "pasteLast"),
+            (NoticeCatalog.d8(), "pasteLast"),
+            (NoticeCatalog.d10(retried: true), "openDictations \(key)"),
+            (NoticeCatalog.d12(), "chooseMicrophone"),
+            (NoticeCatalog.d13(app: "Mail"), "pasteLast"),
+            (NoticeCatalog.c1(untilRelaunch: false), "showHalo"),
+            (NoticeCatalog.h1(), "openPane microphone"),
+            (NoticeCatalog.h2(), "openPane inputMonitoring"),
+            (NoticeCatalog.h3(), "openPane typing"),
+            (NoticeCatalog.h4(), "quitAndReopen"),
+            (NoticeCatalog.h5(), "openDictations -"),
+            (NoticeCatalog.l1(count: 2), "openDictations newest"),
+            (
+                NoticeCatalog.m3(modelID: ultra, modelName: "Parakeet Ultra", failureSentence: "The download stopped."),
+                "downloadModel \(ultra)"
+            ),
+            (NoticeCatalog.m4(modelID: ultra, modelName: "Parakeet Ultra", neededGB: 2.1, freeGB: 0.4), "openModels"),
+            (NoticeCatalog.m5(modelID: cleanup, modelName: "S1-mini"), "downloadModel \(cleanup)"),
+        ]
+    }
+
+    @Test func everyRowsActionRunsItsEffect() async {
+        for (notice, expected) in Self.actionRows {
+            let log = EffectLog()
+            let rig = NotchRig(effects: log.effects)
+            // The dictation an Open selects: the transcription that failed (D10) and the newest recovered one.
+            rig.notices.dictationEnded(
+                .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+            rig.notices.recovered(count: 2, newestID: "newest")
+            rig.notices.act(on: notice)
+            #expect(log.calls == [expected], "row \(notice.row.rawValue)")
+            // Only an action that says it activates Halo runs an effect that brings Halo forward.
+            let activates = log.calls.contains { EffectLog.activatesHalo.contains(String($0.split(separator: " ")[0])) }
+            #expect(activates == (notice.action?.activates == .halo), "row \(notice.row.rawValue)")
+            if notice.action?.activates == .systemSettings {
+                #expect(log.calls.first?.hasPrefix("openPane") == true)
+            }
+        }
+    }
+
+    @Test func rowsWithoutAnActionRunNothing() {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        let rows = [
+            NoticeCatalog.d3(), NoticeCatalog.d9(), NoticeCatalog.d11(), NoticeCatalog.t1(chord: "⌃⇧⌘N"),
+            NoticeCatalog.m2(modelID: Self.ultra, modelName: "Parakeet Ultra"), NoticeCatalog.m6(count: 2),
+            NoticeCatalog.c2(),
+        ]
+        for notice in rows { rig.notices.act(on: notice) }
+        #expect(log.calls.isEmpty)
+    }
+
+    @Test func choosingTheVisibleNoticesActionClosesIt() {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        #expect(rig.host.queue.visible?.notice.row == .d1)
+        Self.chooseAction(rig)
+        #expect(log.calls == ["pasteLast"])
+        #expect(rig.host.queue.visible == nil)
+    }
+
+    @Test func retrySucceedsInPlaceAndPasteInsertsTheNewWords() async {
+        let log = EffectLog()
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: Self.session)
+        log.retryResult = words
+        let rig = NotchRig(effects: log.effects)
+        rig.notices.dictationEnded(
+            .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+        let d10 = rig.host.queue.visible?.notice
+        #expect(d10?.row == .d10)
+        #expect(d10?.action?.effect == .retryTranscription)
+        #expect(d10?.action?.activates == HaloNotice.Action.Activation.none)
+        Self.chooseAction(rig)
+        #expect(await eventually { rig.host.queue.visible?.notice.row == .d13 })
+        let d13 = rig.host.queue.visible?.notice
+        #expect(d13?.action?.verb == "Paste into Mail")
+        #expect(log.adopted == words)
+        #expect(!log.calls.contains { EffectLog.activatesHalo.contains(String($0.split(separator: " ")[0])) })
+        Self.chooseAction(rig)
+        #expect(log.inserted == ["Retried words."])
+        #expect(log.calls == ["retry", "pasteLast"])
+    }
+
+    @Test func retryFailureOffersOpenInDictations() async {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        rig.notices.dictationEnded(
+            .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+        Self.chooseAction(rig)
+        #expect(await eventually { rig.host.queue.visible?.notice.action?.effect == .openLastDictation })
+        #expect(rig.host.queue.visible?.notice == NoticeCatalog.d10(retried: true))
+        #expect(log.adopted == nil)
+        Self.chooseAction(rig)
+        #expect(log.calls == ["retry", "openDictations \(DictationHistory.key(Self.session))"])
+    }
+
+    @Test func aDictationSettledSinceKeepsTheRetriedWordsInDictations() async {
+        let log = EffectLog()
+        log.retryResult = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false)
+        let rig = NotchRig(effects: log.effects)
+        rig.notices.dictationEnded(
+            .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+        rig.notices.dictationEnded(.inserted(.verified), sessionID: UUID(), context: .init())
+        await rig.notices.retry()
+        #expect(log.adopted == nil)
+        #expect(rig.host.queue.visible?.notice.row != .d13)
+    }
+
+    // MARK: Hotkey, renderers and announcements (task 9.1)
+
+    @Test func hotkeyWithoutMicrophonePostsB1() {
+        let rig = NotchRig()
+        rig.host.hotkey(modelCold: false, microphoneReady: false, appName: nil)
+        #expect(rig.host.queue.visible?.notice.row == .b1)
+        let ready = NotchRig()
+        ready.host.hotkey(modelCold: false, microphoneReady: true, appName: nil)
+        #expect(ready.host.queue.visible == nil)
+    }
+
+    @Test func theBarAndTheNotchDrawTheSameNotice() {
+        let notice = NoticeCatalog.d5(app: "Figma")
+        let notch = NotchRig()
+        notch.host.post(notice)
+        guard case .notice(let drawn)? = notch.canvas.commits.last?.content.body else {
+            Issue.record("the notch drew no notice")
+            return
+        }
+        let barRig = NotchRig()
+        let bar = FakeNoticeBar()
+        barRig.notices.bar = bar
+        barRig.update { $0.surface = .floatingBar }
+        barRig.host.post(notice)
+        #expect(bar.notices.last == notice)
+        #expect(drawn == notice)
+        #expect(barRig.host.queue.visible?.surface == .floatingBar)
+        // The notch draws nothing for the bar's notice.
+        #expect(!barRig.canvas.isShown)
+    }
+
+    @Test func eachNoticeIsAnnouncedOnce() {
+        let rig = NotchRig()
+        let notice = NoticeCatalog.d1(app: "Notes")
+        rig.host.post(notice)
+        rig.update { $0.reduceMotion = false }
+        rig.update { $0.increaseContrast = true }
+        rig.notices.setHovering(true)
+        rig.notices.setHovering(false)
+        #expect(rig.announcements.texts.filter { $0 == notice.announce.text }.count == 1)
+    }
+
+    @Test func theTipShowsOnceAndIsRemembered() {
+        let defaults = NotchRig.scratchDefaults()
+        let rig = NotchRig(tipChord: "⌃⇧⌘N", defaults: defaults)
+        rig.notices.readyOnNotch()
+        #expect(rig.host.queue.visible?.notice.row == .t1)
+        #expect(defaults.bool(forKey: NoticeCenter.tipShownKey))
+        let again = NotchRig(tipChord: "⌃⇧⌘N", defaults: defaults)
+        again.notices.readyOnNotch()
+        #expect(again.host.queue.visible == nil)
+        // No bound chord yet: the tip waits.
+        let unbound = NotchRig()
+        unbound.notices.readyOnNotch()
+        #expect(unbound.host.queue.visible == nil)
+    }
+
+    @Test func aHaloWindowShowingTheFactSuppressesTheNotice() {
+        var deps = NoticeCenter.Dependencies()
+        deps.announce = { _ in }
+        deps.defaults = NotchRig.scratchDefaults()
+        deps.shownByHaloWindow = { [NoticeCatalog.l1(count: 1).key] }
+        let center = NoticeCenter(deps)
+        center.recovered(count: 1, newestID: "x")
+        #expect(center.queue.visible == nil)
+        #expect(center.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+    }
+
+    // MARK: Mapping (D16, task 8.2's `NoticeMapping`)
+
+    @Test func everyOutcomeMapsToItsRow() {
+        typealias Context = NoticeMapping.Context
+        let cases: [(DictationOutcome, Context, HaloNotice.Row?, String?, String?)] = [
+            (.inserted(.verified), Context(), nil, nil, nil),
+            (.inserted(.unverified), Context(), nil, nil, nil),
+            (.cancelled, Context(), nil, nil, nil),
+            (.discarded, Context(), nil, nil, nil),
+            (
+                .failed(.copiedInstead(.couldNotType, appName: "Notes")), Context(), .d1, "outcome",
+                "Couldn't type into Notes."
+            ),
+            (
+                .failed(.copiedInstead(.noTextField, appName: nil)), Context(saved: true), .d2, "outcome",
+                "No text field."
+            ),
+            (
+                .failed(.copiedInstead(.noTextField, appName: nil)), Context(saved: false), .d3, "outcome",
+                "No text field."
+            ),
+            (.failed(.copiedInstead(.typingOff, appName: "Notes")), Context(), .d4, "outcome", "Halo can't type yet."),
+            (
+                .failed(.copiedInstead(.appNotAllowed, appName: "Figma")), Context(), .d5, "outcome",
+                "Halo can't type into Figma."
+            ),
+            (.failed(.notInserted(.focusChanged, appName: "Notes")), Context(), .d6, "outcome", "Not inserted."),
+            (.failed(.notInserted(.pausedTooLong, appName: nil)), Context(), .d7, "outcome", "Not inserted."),
+            (.failed(.notInserted(.interrupted, appName: nil)), Context(), .d8, "outcome", "Not inserted."),
+            (
+                .failed(.notInserted(.secureField, appName: nil)), Context(), .d9, "outcome",
+                "Not typed into a password field."
+            ),
+            (
+                .failed(.microphoneUnavailable), Context(microphoneAllowed: true), .b2, "blocker",
+                "Microphone unavailable."
+            ),
+            (
+                .failed(.microphoneUnavailable), Context(microphoneAllowed: false), .b1, "blocker",
+                "Halo can't hear you yet."
+            ),
+            (
+                .failed(.noSpeechEngine), Context(speech: .notReady(modelName: "Parakeet Ultra", percent: 62)), .b4,
+                "blocker", "The speech model isn't ready."
+            ),
+            (.failed(.noSpeechEngine), Context(speech: .serviceFailed), .b5, "blocker", "Speech couldn't start."),
+            (.failed(.transcriptionFailed), Context(audioKept: true), .d10, "outcome", "Couldn't transcribe."),
+            (.failed(.transcriptionFailed), Context(audioKept: false), .d11, "outcome", "Couldn't transcribe that."),
+            (.failed(.nothingHeard), Context(), .d12, "outcome", "Halo heard nothing."),
+        ]
+        for (outcome, context, row, key, title) in cases {
+            let notice = NoticeMapping.notice(for: outcome, context: context)
+            #expect(notice?.row == row, "\(outcome)")
+            #expect(notice?.key == key, "\(outcome)")
+            #expect(notice?.title == title, "\(outcome)")
+        }
+    }
+
+    @Test func figmaNotAllowedGivesD5InFull() throws {
+        let notice = try #require(
+            NoticeMapping.notice(for: .failed(.copiedInstead(.appNotAllowed, appName: "Figma"))))
+        #expect(notice.title == "Halo can't type into Figma.")
+        #expect(notice.detail == "Copied. Allow it in System Settings.")
+        #expect(notice.role == .warning)
+        #expect(notice.role.badgeSymbol == "exclamationmark.triangle.fill")
+        #expect(notice.trailing == .symbol("doc.on.clipboard"))
+        #expect(notice.action?.verb == "Open Privacy & Security")
+        #expect(notice.action?.effect == .openPrivacy)
+        #expect(notice.action?.activates == .systemSettings)
+        #expect(NoticeCenter.pane(for: notice.row) == .typing)
+    }
+
+    @Test func healthPostsOnlyWhenHaloNeedsAttention() {
+        let broken = NoticeMapping.Health(
+            microphone: .denied, hotkeyMissing: true, typingOff: true, listenerFailed: true)
+        let clear = NoticeMapping.Health(
+            microphone: .granted, hotkeyMissing: false, typingOff: false, listenerFailed: false)
+        #expect(NoticeMapping.health(from: nil, to: broken, needsAttention: false).posts.isEmpty)
+        let posted = NoticeMapping.health(from: nil, to: broken, needsAttention: true).posts.map(\.row)
+        #expect(posted == [.h1, .h2, .h3, .h4])
+        #expect(NoticeMapping.health(from: clear, to: broken, needsAttention: true).posts.map(\.row) == posted)
+        // A problem already reported does not post again.
+        #expect(NoticeMapping.health(from: broken, to: broken, needsAttention: true).posts.isEmpty)
+        let resolved = NoticeMapping.health(from: broken, to: clear, needsAttention: true).resolved
+        #expect(resolved == ["health.microphone", "health.fn", "health.typing", "health.reopen"])
+
+        let rig = NotchRig()
+        rig.notices.health(broken, needsAttention: false)
+        #expect(rig.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+        let attention = NotchRig()
+        attention.notices.health(broken, needsAttention: true)
+        #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime())?.tier == .p2)
+        attention.notices.health(clear, needsAttention: true)
+        #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+    }
+
+    @Test func readinessPostsM2ToM6() {
+        let url = URL(fileURLWithPath: "/tmp/model")
+        let downloading = ModelReadiness.downloading(completedBytes: 1, totalBytes: 2)
+        let name: (ModelSpec.ID) -> String = { $0 == Self.ultra ? "Parakeet Ultra" : "S1-mini" }
+        func rows(_ old: [ModelSpec.ID: ModelReadiness], _ new: [ModelSpec.ID: ModelReadiness]) -> [HaloNotice.Row] {
+            NoticeMapping.readiness(from: old, to: new, downloaded: [Self.ultra, Self.cleanup], name: name).posts.map(
+                \.row)
+        }
+        #expect(rows([Self.ultra: downloading], [Self.ultra: .ready(url)]) == [.m2])
+        #expect(
+            rows(
+                [Self.ultra: downloading, Self.cleanup: downloading],
+                [Self.ultra: .ready(url), Self.cleanup: .ready(url)]) == [.m6])
+        #expect(rows([Self.ultra: downloading], [Self.ultra: .failed(.download(description: "x"))]) == [.m3])
+        #expect(
+            rows(
+                [Self.ultra: downloading],
+                [Self.ultra: .failed(.insufficientSpace(requiredBytes: 3_000_000_000, availableBytes: 1))]) == [.m4])
+        #expect(
+            rows(
+                [Self.ultra: .verifying],
+                [Self.ultra: .failed(.integrity(.sizeMismatch(path: "a", expected: 1, actual: 2)))]) == [.m5])
+        // A launch's verification never posts: the model was not seen downloading.
+        #expect(
+            NoticeMapping.readiness(from: [:], to: [Self.ultra: .ready(url)], downloaded: [], name: name).posts
+                .isEmpty)
+    }
+
+    @Test func aDownloadSuccessClearsAQueuedM3() {
+        let rig = NotchRig()
+        let url = URL(fileURLWithPath: "/tmp/model")
+        rig.notices.readiness([Self.ultra: .downloading(completedBytes: 1, totalBytes: 2)])
+        rig.notices.readiness([Self.ultra: .failed(.download(description: "x"))])
+        #expect(rig.host.queue.statusFigure(at: CACurrentMediaTime())?.row == .m3)
+        rig.notices.readiness([Self.ultra: .downloading(completedBytes: 1, totalBytes: 2)])
+        rig.notices.readiness([Self.ultra: .ready(url)])
+        #expect(rig.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+        #expect(rig.host.queue.visible?.notice.row != .m3)
+    }
+}

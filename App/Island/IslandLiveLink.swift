@@ -18,7 +18,8 @@ import HaloUI
         var keepsDictations: @MainActor () -> Bool
         var shortcuts: ShortcutLookup
         var perform: @MainActor (DialAction) -> Void
-        var noticeAction: @MainActor (HaloNotice) -> Void
+        /// The notices' owner (D16): dictation outcomes go to it from the settled signal.
+        var notices: NoticeCenter
     }
 
     let host: IslandHost
@@ -64,9 +65,8 @@ import HaloUI
                             MainActor.assumeIsolated { status?.popUpMenu(at: NSEvent.mouseLocation) }
                         }
                     })
-            }, bar: sources.bar, status: status)
+            }, bar: sources.bar, status: status, notices: sources.notices)
         deps.perform = sources.perform
-        deps.noticeAction = sources.noticeAction
         deps.secondaryClick = { point in status?.popUpMenu(at: point) }
         deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
         let host = IslandHost(deps)
@@ -85,8 +85,9 @@ import HaloUI
         signalsTask = Task { @MainActor [weak self] in
             for await signal in controller.signals() {
                 guard let self else { return }
-                if case .settled(_, _, let milliseconds, let engine, let cleanup) = signal {
+                if case .settled(let session, let outcome, let milliseconds, let engine, let cleanup) = signal {
                     self.hallmark = Self.hallmark(engine: engine, milliseconds: milliseconds, cleanupModel: cleanup)
+                    self.sources.notices.dictationEnded(outcome, sessionID: session, context: self.noticeContext())
                 }
             }
         }
@@ -187,11 +188,18 @@ import HaloUI
             toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
             pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)))
         snapshot.hallmark = hallmark
-        snapshot.noticeContext = NoticeMapping.Context(
-            saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-            device: microphone ?? "The microphone", speech: noticeSpeech(), audioKept: keeps)
+        snapshot.noticeContext = noticeContext()
         host.update(snapshot)
         armSilence(capturing: IslandHost.capturing(controller.state), microphone: microphone)
+    }
+
+    /// The facts a dictation outcome's notice needs, read when it settles.
+    private func noticeContext() -> NoticeMapping.Context {
+        let keeps = sources.keepsDictations()
+        let microphone = sources.settings.microphoneName ?? InputDevice.current()?.name
+        return NoticeMapping.Context(
+            saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            device: microphone ?? "The microphone", speech: noticeSpeech(), audioKept: keeps)
     }
 
     private func noticeSpeech() -> NoticeMapping.Speech {
@@ -288,6 +296,7 @@ import HaloUI
         if hidden != statusItemHidden {
             statusItemHidden = hidden
             StatusItemPlacement.current.hidden = hidden
+            sources.notices.statusItemHidden = hidden
         }
         host.setStatusItemHidden(hidden)
         gaps.refresh(metrics: metrics)

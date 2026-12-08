@@ -105,8 +105,8 @@ struct NotchEnvironment: Equatable {
         var makeCanvas: @MainActor (NotchMetrics, NotchContentActions) -> NotchCanvas
         var bar: NotchBarSink?
         var status: NotchStatusSink?
-        /// Posts one announcement (D16, D18).
-        var announce: @MainActor (HaloNotice.Announcement) -> Void = IslandHost.postAnnouncement
+        /// The notice queue's owner and the one poster of notice announcements (D16).
+        var notices: NoticeCenter
         var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
         var date: @MainActor () -> Date = { Date() }
         var pointer: @MainActor () -> NotchPointer = { .live() }
@@ -117,8 +117,6 @@ struct NotchEnvironment: Equatable {
         var signposter = HaloLog.signposter
         /// A dial control (`StatusItemController.Actions` behind it).
         var perform: @MainActor (DialAction) -> Void = { _ in }
-        /// A notice's action (`HaloNotice.Action.Effect`).
-        var noticeAction: @MainActor (HaloNotice) -> Void = { _ in }
         /// A secondary click on the black, or on the housing at rest: the status menu at the notch.
         var secondaryClick: @MainActor (CGPoint) -> Void = { _ in }
         /// The periodic menu bar gaps read runs only while a compact wing or Aware shows (D6).
@@ -133,7 +131,8 @@ struct NotchEnvironment: Equatable {
     private var deps: Dependencies
     private var machine = IslandMachine()
     private var hover = HoverGate()
-    private(set) var queue = NoticeQueue()
+    /// The notices, owned by `NoticeCenter`.
+    var queue: NoticeQueue { deps.notices.queue }
     private var clickGate = BodyClickGate()
     private var wing = FloatingBarModel.hidden
     private(set) var canvas: NotchCanvas?
@@ -150,7 +149,6 @@ struct NotchEnvironment: Equatable {
     /// Ready's hold, then the wings land.
     private var readyTask: Task<Void, Never>?
     private var writingTask: Task<Void, Never>?
-    private var noticeTask: Task<Void, Never>?
     private var gateTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     private var hoverTask: Task<Void, Never>?
@@ -162,6 +160,7 @@ struct NotchEnvironment: Equatable {
 
     init(_ deps: Dependencies) {
         self.deps = deps
+        deps.notices.onChange = { [weak self] in self?.render() }
     }
 
     // MARK: Inputs
@@ -192,12 +191,12 @@ struct NotchEnvironment: Equatable {
         let signpost = deps.signposter.beginInterval("notchFirstFrame", id: deps.signposter.makeSignpostID())
         defer { deps.signposter.endInterval("notchFirstFrame", signpost) }
         let now = deps.clock()
-        queue.hotkeyDown(at: now)
+        deps.notices.hotkeyDown()
         hover.dismiss(at: now)
         openedByClick = false
         readyTask?.cancel()
         let step = machine.handle(.hotkey(modelCold: modelCold, microphoneReady: microphoneReady, appName: appName))
-        if let notice = step.notice { post(notice) }
+        if let notice = step.notice { deps.notices.post(notice, redraw: false) }
         if step.capture == .warming || step.capture == .listening {
             stepWing(.listening(labeled: false))
             armFocus()
@@ -207,10 +206,9 @@ struct NotchEnvironment: Equatable {
         deps.flush()
     }
 
-    /// A Halo notice for the notch (`NoticeCenter`'s input, D16).
+    /// Posts a Halo notice through `NoticeCenter` (D16), which redraws.
     func post(_ notice: HaloNotice) {
-        queue.post(notice, at: deps.clock())
-        render()
+        deps.notices.post(notice)
     }
 
     /// Halo's status item is parked behind the housing (D7).
@@ -239,7 +237,6 @@ struct NotchEnvironment: Equatable {
     }
 
     private func hideChanged(from old: CaptureHideState, to new: CaptureHideState) {
-        let now = deps.clock()
         c1Showing = false
         c1Seen = false
         if new == .hiddenWhilePresenting {
@@ -249,21 +246,21 @@ struct NotchEnvironment: Equatable {
             committed = nil
             committedContent = nil
             hitTester?.setShape(nil, bands: [], metrics: snapshot.metrics ?? .thisMac)
-            deps.announce(.init(text: Self.presentingOn, priority: .medium))
+            deps.notices.announce(Self.presentingOn)
         } else if old == .hiddenWhilePresenting, new == .shown {
             // C2 carries the one "showing again" announcement (D8).
             var c2 = NoticeCatalog.c2()
             c2.announce = .init(text: Self.presentingOff, priority: .medium)
             syncConditions()
-            queue.post(c2, at: now)
+            deps.notices.post(c2, redraw: false)
         } else if old == .hiddenWhilePresenting {
-            deps.announce(.init(text: Self.presentingOff, priority: .medium))
+            deps.notices.announce(Self.presentingOff)
         }
         if new == .hiddenForOneHour || new == .hiddenUntilNextLaunch {
             // C1 is the last frame; the queue learns `hidden` once it has left.
             c1Showing = true
             syncConditions()
-            queue.post(NoticeCatalog.c1(untilRelaunch: new == .hiddenUntilNextLaunch), at: now)
+            deps.notices.post(NoticeCatalog.c1(untilRelaunch: new == .hiddenUntilNextLaunch), redraw: false)
         }
         if new == .shown, machine.capture == .hidden {
             machine.handle(.show)
@@ -294,7 +291,7 @@ struct NotchEnvironment: Equatable {
         conditions.dialOpen = hover.phase == .open || hover.phase == .hub
         conditions.surface = env.surface == .island ? .notch : .floatingBar
         snapshot.settings.apply(to: &conditions)
-        queue.update(conditions, at: deps.clock())
+        deps.notices.apply(conditions)
     }
 
     // MARK: Dictation
@@ -343,14 +340,11 @@ struct NotchEnvironment: Equatable {
             machine.handle(.pasteDispatched(latencySeconds: latencySeconds(), appName: app))
             stepWing(.inserted)
             beginReadyHold()
-        case .failed(let failure):
+        case .failed:
             elapsedTask?.cancel()
             elapsedTask = nil
             machine.handle(.ended)
             stepWing(.idle)
-            if environment.surface == .island {
-                queue.post(NoticeMapping.notice(for: failure, context: snapshot.noticeContext), at: deps.clock())
-            }
         }
     }
 
@@ -379,6 +373,8 @@ struct NotchEnvironment: Equatable {
             guard let self, !Task.isCancelled, self.machine.capture == .ready else { return }
             self.machine.handle(.holdFinished)
             self.stepWing(.idle)
+            // T1 unfolds from the landing wings, once ever (D16).
+            if self.environment.notchShowsCapture { self.deps.notices.readyOnNotch(redraw: false) }
             self.render(cause: .landing)
         }
     }
@@ -456,7 +452,7 @@ struct NotchEnvironment: Equatable {
         hover.pointerMoved(sample)
         hovered = control(at: pointer.location)
         if let visible = queue.visible, visible.form == .expanded {
-            queue.setHovering(hover.armed && hitTester?.contains(pointer.location) == true, at: now)
+            deps.notices.setHovering(hover.armed && hitTester?.contains(pointer.location) == true)
         }
         armHoverTicks()
         hoverChanged(from: before, at: now)
@@ -487,7 +483,7 @@ struct NotchEnvironment: Equatable {
         if expanded {
             guard region != .target || inExpandedBand(pointer.location) else { return }
             if let visible = queue.visible, visible.form == .expanded {
-                queue.close(at: now)
+                deps.notices.close()
             } else {
                 hover.click(at: now)
             }
@@ -496,7 +492,7 @@ struct NotchEnvironment: Equatable {
         }
         guard region == .target else { return }
         if let visible = queue.visible, visible.form == .compact {
-            queue.expand(at: now)
+            deps.notices.expand()
         } else {
             openedByClick = true
             hover.click(at: now)
@@ -542,7 +538,7 @@ struct NotchEnvironment: Equatable {
         let after = hover.phase
         if after == .open, before != .open, let visible = queue.visible, visible.form == .compact {
             // A dwell over a compact notice opens the notice, not the dial.
-            queue.expand(at: now)
+            deps.notices.expand()
             hover.dismiss(at: now)
         }
         if after != before || committedContent?.hoveredControl != hovered {
@@ -600,12 +596,9 @@ struct NotchEnvironment: Equatable {
         let now = deps.clock()
         switch action {
         case .closeNotice:
-            queue.close(at: now)
+            deps.notices.close()
         case .notice:
-            if let notice = queue.visible?.notice {
-                deps.noticeAction(notice)
-                queue.close(at: now)
-            }
+            if let notice = queue.visible?.notice { deps.notices.act(on: notice) }
         case .toggleRecent:
             let signpost = deps.signposter.beginInterval("notchHubOpen", id: deps.signposter.makeSignpostID())
             hover.recentClicked(at: now)
@@ -613,7 +606,7 @@ struct NotchEnvironment: Equatable {
             deps.signposter.endInterval("notchHubOpen", signpost)
             return
         case .showPendingNotice:
-            queue.expand(at: now)
+            deps.notices.expand()
         default:
             deps.perform(action)
             if case .startDictation = action { hover.dismiss(at: now) }
@@ -633,12 +626,9 @@ struct NotchEnvironment: Equatable {
         #endif
         let now = deps.clock()
         syncConditions()
-        for announcement in queue.takeAnnouncements() { deps.announce(announcement) }
         let env = environment
         deps.bar?.setPresentation(env.bar)
         deps.status?.setPresentingBadge(env.presenting)
-        deps.status?.setNoticeLine(queue.menuLine(at: now).map(NoticeMapping.line))
-        armNoticeTimer()
         guard env.notchDraws, let metrics = snapshot.metrics else {
             hideAll()
             return
@@ -741,18 +731,6 @@ struct NotchEnvironment: Equatable {
             guard let self, !Task.isCancelled else { return }
             self.canvas?.settle()
             self.hitTester?.retest()
-        }
-    }
-
-    private func armNoticeTimer() {
-        noticeTask?.cancel()
-        guard let deadline = queue.nextDeadline else { return }
-        let delay = max(0, deadline - deps.clock())
-        noticeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled else { return }
-            self.queue.tick(at: self.deps.clock())
-            self.render()
         }
     }
 
@@ -1084,13 +1062,6 @@ struct NotchEnvironment: Equatable {
         func number(_ value: CGFloat) -> String { String(format: "%g", Double(value)) }
         return
             "notch metrics N=\(number(metrics.n)) cx=\(number(metrics.cx)) H=\(number(metrics.h)) M=\(number(metrics.m))"
-    }
-
-    static func postAnnouncement(_ announcement: HaloNotice.Announcement) {
-        let priority: NSAccessibilityPriorityLevel = announcement.priority == .high ? .high : .medium
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: announcement.text, .priority: priority.rawValue])
     }
 
     /// Whether a level-101 pop-up menu is on screen (the menu guard). A window-list read: never on the hotkey path.

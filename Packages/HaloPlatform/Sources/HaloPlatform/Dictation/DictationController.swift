@@ -704,8 +704,8 @@ public struct InputEnvironment: Sendable, Equatable {
         }
     }
 
-    /// "Listening", "Dictation paused", "Text inserted into <App>", "Couldn't type here. Copied instead." (D11,
-    /// DESIGN.md "Accessibility").
+    /// "Listening", "Dictation paused", "Text inserted into <App>" (D11, DESIGN.md "Accessibility"). A failure's
+    /// words are its notice's, which the App's notice center announces once (improve-notch-island D16).
     private func announce(from previous: DictationState, to next: DictationState) {
         if islandOwnsAnnouncements { return }
         switch next {
@@ -716,8 +716,6 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer.announce("Dictation paused")
         case .inserted(_, let appName):
             announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
-        case .failed(.copiedInstead):
-            announcer.announce("Couldn't type here. Copied instead.")
         case .idle, .finalizing, .failed:
             break
         }
@@ -1116,6 +1114,20 @@ public struct InputEnvironment: Sendable, Equatable {
     public func replaceLastTranscript(id: UUID, text: String) {
         guard lastTranscript?.sessionID == id else { return }
         lastTranscript?.text = text
+    }
+
+    /// A notice's in-place Retry transcribed the last dictation after its transcription failed
+    /// (improve-notch-island D10): its words become the last transcript, so Paste Last inserts them, and the failure
+    /// is no longer the last outcome. Ignored while a dictation runs or once another dictation has settled.
+    public func adoptRetriedTranscript(_ transcript: LastTranscript) {
+        switch state {
+        case .listening, .paused, .finalizing: return
+        case .idle, .inserted, .failed: break
+        }
+        guard lastOutcome == .failed(.transcriptionFailed) else { return }
+        lastTranscript = transcript
+        lastOutcome = nil
+        lastOutcomeDate = nil
     }
 
     // MARK: History hand-off (add-dictation-history D3)

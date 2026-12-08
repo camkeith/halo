@@ -21,11 +21,9 @@ enum FloatingBarStateMap {
         case captureOnly
     }
 
-    /// `context` carries the facts a failure's notice needs (`NoticeMapping`).
-    static func inputKind(
-        _ state: DictationState, context: NoticeMapping.Context = NoticeMapping.Context(),
-        presentation: Presentation = .shows
-    ) -> FloatingBarInput.Kind {
+    /// The bar's kind for a dictation state. A failure draws nothing here: its notice comes from `NoticeCenter`
+    /// (improve-notch-island D16).
+    static func inputKind(_ state: DictationState, presentation: Presentation = .shows) -> FloatingBarInput.Kind {
         switch presentation {
         case .yieldsToIsland, .hidden:
             return .idle
@@ -43,7 +41,7 @@ enum FloatingBarStateMap {
         case .paused: return .paused
         case .finalizing: return .finalizing
         case .inserted: return .inserted
-        case .failed(let failure): return .notice(NoticeMapping.notice(for: failure, context: context))
+        case .failed: return .idle
         }
     }
 
@@ -55,48 +53,25 @@ enum FloatingBarStateMap {
             nil
         }
     }
-
-    /// The dictation an Open action selects: the last dictation (its session) or the newest recovered dictation.
-    /// Nil for every other effect.
-    static func openID(
-        for effect: HaloNotice.Action.Effect, lastSession: UUID?, recoveredID: String?
-    ) -> String? {
-        switch effect {
-        case .openLastDictation: lastSession.map(DictationHistory.key)
-        case .openRecovered: recoveredID
-        default: nil
-        }
-    }
 }
 
 /// Shows the floating bar for the live dictation controller. It never becomes key and never announces:
-/// `DictationController` already speaks the state.
+/// `DictationController` speaks the state and `NoticeCenter` the notices.
 @MainActor final class FloatingBarController {
-    /// How long a notice the bar shows on its own (the recovered notice) stays: L1's life (D16).
-    static let noticeSeconds = Duration.seconds(NoticeCatalog.l1(count: 1).life)
-
     private let dictation: DictationController
-    /// The facts a failure's notice needs, read when it appears (`NoticeMapping`).
-    private let context: @MainActor () -> NoticeMapping.Context
-    /// Runs a notice's action (`NoticeEffects`), with the dictation an Open selects.
-    private let perform: @MainActor (HaloNotice, String?) -> Void
-    /// A notice shown while dictation is idle (the recovered notice, D4), and the dictation its Open selects.
-    private var ownNotice: (notice: HaloNotice, id: String?)?
-    private var ownNoticeTask: Task<Void, Never>?
+    /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
+    private let notices: NoticeCenter
+    /// The notice `NoticeCenter` shows on the bar, nil when none.
+    private var notice: HaloNotice?
     private var model = FloatingBarModel.hidden
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
 
-    init(
-        dictation: DictationController,
-        context: @escaping @MainActor () -> NoticeMapping.Context = { NoticeMapping.Context() },
-        perform: @escaping @MainActor (HaloNotice, String?) -> Void = { _, _ in }
-    ) {
+    init(dictation: DictationController, notices: NoticeCenter) {
         self.dictation = dictation
-        self.context = context
-        self.perform = perform
+        self.notices = notices
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
@@ -117,24 +92,6 @@ enum FloatingBarStateMap {
 
     /// Whether the island, not the bar, shows dictation now.
     var showsOnIsland: Bool { presentation == .yieldsToIsland }
-
-    /// Shows the recovered notice once while dictation is idle, announced to VoiceOver (no dictation speaks for
-    /// it); a dictation that starts replaces it (D4).
-    func showRecovered(count: Int, newestID: String) {
-        let notice = NoticeCatalog.l1(count: count)
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: notice.announce.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        ownNotice = (notice, newestID)
-        ownNoticeTask?.cancel()
-        ownNoticeTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.noticeSeconds)
-            guard !Task.isCancelled else { return }
-            self?.ownNotice = nil
-            self?.sync()
-        }
-        sync()
-    }
 
     func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
         guard self.presentation != presentation else { return }
@@ -157,10 +114,9 @@ enum FloatingBarStateMap {
             return
         }
         let state = dictation.state
-        if case .idle = state {} else { ownNotice = nil }
         let kind: FloatingBarInput.Kind =
-            if let ownNotice, presentation == .shows { .notice(ownNotice.notice) } else {
-                FloatingBarStateMap.inputKind(state, context: context(), presentation: presentation)
+            if let notice, presentation == .shows { .notice(notice) } else {
+                FloatingBarStateMap.inputKind(state, presentation: presentation)
             }
         let input = FloatingBarInput(
             kind: kind,
@@ -232,14 +188,10 @@ enum FloatingBarStateMap {
             at: input.at)
     }
 
-    /// The notice's action: an Open selects its dictation; every effect runs through `perform`.
+    /// The notice's action, through `NoticeCenter`, which closes the notice and runs its effect.
     private func runNoticeAction() {
-        guard case .notice(let notice) = model.kind, let effect = notice.action?.effect else { return }
-        let id = FloatingBarStateMap.openID(
-            for: effect, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
-        ownNotice = nil
-        perform(notice, id)
-        sync()
+        guard case .notice(let notice) = model.kind else { return }
+        notices.act(on: notice)
     }
 
     private func hideCurrent() {
@@ -409,5 +361,13 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         let bar = bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
         guard bar.contains(local) else { return nil }
         return super.hitTest(point)
+    }
+}
+
+extension FloatingBarController: NoticeBarSink {
+    func setNotice(_ notice: HaloNotice?) {
+        guard self.notice != notice else { return }
+        self.notice = notice
+        sync()
     }
 }

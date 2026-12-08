@@ -543,8 +543,22 @@ struct DictationControllerTests {
         #expect(
             rig.announcements == [
                 "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
-                "Couldn't type here. Copied instead.",
             ])
+    }
+
+    @Test func aRetriedTranscriptReplacesOnlyAFailedTranscription() async {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { controller.lastOutcome == .failed(.transcriptionFailed) })
+        let words = LastTranscript(text: "Retried words.", language: .en, time: Date(), cancelled: false)
+        controller.adoptRetriedTranscript(words)
+        #expect(controller.lastTranscript == words)
+        #expect(controller.lastOutcome == nil)
+        // Once the failure is no longer the last outcome, a later retry changes nothing.
+        controller.adoptRetriedTranscript(LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false))
+        #expect(controller.lastTranscript == words)
     }
 
     @Test func keyToAudioUsesTheTimebase() async {

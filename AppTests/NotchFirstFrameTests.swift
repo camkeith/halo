@@ -64,7 +64,11 @@ import Testing
     private func makeHost(_ canvas: ContentCanvas, stall: @escaping @MainActor () -> Void) -> IslandHost {
         let pointer = NotchTestPointer()
         pointer.location = CGPoint(x: metrics.cx + 500, y: metrics.top - 400)
-        var deps = IslandHost.Dependencies(makeCanvas: { _, _ in canvas }, bar: nil, status: nil)
+        var center = NoticeCenter.Dependencies()
+        center.announce = { _ in }
+        center.defaults = NotchRig.scratchDefaults()
+        var deps = IslandHost.Dependencies(
+            makeCanvas: { _, _ in canvas }, bar: nil, status: nil, notices: NoticeCenter(center))
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
         deps.popUpMenuOnScreen = { false }
