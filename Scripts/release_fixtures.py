@@ -31,6 +31,7 @@ SUITES = {
         "test_release_fixtures.LanePolicyTests.test_rejects_service_link_and_nested_test_bundle",
         "test_release_fixtures.LanePolicyTests.test_plain_lanes_reject_test_runtime_linkage",
         "test_release_fixtures.LanePolicyTests.test_requires_distribution_link_and_helpers",
+        "test_release_fixtures.LanePolicyTests.test_plain_lanes_reject_unlinked_test_runtime_images",
         "test_release_fixtures.LanePolicyTests.test_rejects_debug_entry_points_and_update_metadata",
     ),
     "lanes": (

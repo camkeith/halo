@@ -264,6 +264,15 @@ class LanePolicyTests(unittest.TestCase):
         self.assertIn("Halo: missing Sparkle linkage", self.problems("Distribution", fixture))
         self.assertIn(f"{helper}: missing bundle", self.problems("Distribution", fixture))
 
+    def test_plain_lanes_reject_unlinked_test_runtime_images(self):
+        for lane in ("Debug", "Release", "Distribution"):
+            for library in ("libXCTestBundleInject.dylib", "libXCTestSwiftSupport.dylib"):
+                with self.subTest(lane=lane, library=library):
+                    fixture = self.fixture(lane)
+                    image = f"Contents/Frameworks/{library}"
+                    fixture[2][image] = ([], "")
+                    self.assertIn(f"{image}: unexpected test runtime image", self.problems(lane, fixture))
+
     def test_rejects_debug_entry_points_and_update_metadata(self):
         fixture = self.fixture("Release")
         fixture[0]["Halo"]["SUFeedURL"] = "https://example.invalid/appcast.xml"
