@@ -99,8 +99,8 @@ import Testing
     }
 
     @Test func menuSubtitles() {
-        #expect(sheet().menuSubtitle == "Hold Fn · double-tap to lock")
-        #expect(sheet(key: .rightCommand, behavior: .tap).menuSubtitle == "Tap Right Command to start and stop")
-        #expect(sheet(key: .controlOption).menuSubtitle == "Hold Control and Option · double-tap to lock")
+        #expect(sheet().menuSubtitle == "Hold Fn\ndouble-tap to lock")
+        #expect(sheet(key: .rightCommand, behavior: .tap).menuSubtitle == "Tap Right Command\nto start and stop")
+        #expect(sheet(key: .controlOption).menuSubtitle == "Hold Control and Option\ndouble-tap to lock")
     }
 }

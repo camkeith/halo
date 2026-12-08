@@ -152,6 +152,7 @@ import Testing
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")
         #expect(S.cancelValue == "Esc, while dictating")
+        #expect(S.showAllShortcutsTitle == "Show All Shortcuts…")
         #expect(state { $0.key = .rightCommand }.keyBehaviorTitle == "Right Command key")
         #expect(state { $0.key = .controlOption }.keyBehaviorTitle == "Control and Option keys")
     }

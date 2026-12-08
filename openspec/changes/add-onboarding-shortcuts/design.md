@@ -155,13 +155,15 @@ It opens from Help › Keyboard Shortcuts with Command-/ (a new `.bound` row in 
 
 `StatusItemController.Menu.update` shows a key on every dictation item that has one:
 
-- Start or Stop Dictation: the recorded Toggle chord when there is one, and the subtitle (`NSMenuItem.subtitle`, macOS 14.4 and later) "Hold <key> · double-tap to lock", or "Tap <key> to start and stop" for tap behavior, from `ShortcutSheet` (the instructed key, D20).
+- Start or Stop Dictation: the recorded Toggle chord when there is one, and the subtitle (`NSMenuItem.subtitle`, macOS 14.4 and later) on two lines, "Hold <key>" then "double-tap to lock", or "Tap <key>" then "to start and stop" for tap behavior, from `ShortcutSheet` (the instructed key, D20).
 - Pause or Resume Dictation: the pause chord (the item shows only during a locked session, when the chord works).
 - Cancel dictation: Esc.
 - Paste Last and Copy Last: unchanged.
 - A new "Keyboard Shortcuts…" item after "Settings…".
 
-These key equivalents are what the global shortcuts do; while the menu is open, pressing one runs the same action. `StatusItemTests` asserts the longest subtitle ("Hold Control and Option · double-tap to lock", "Tap Right Command to start and stop") measured in the menu's font fits the width the other items already give the menu, so no subtitle widens or truncates it.
+These key equivalents are what the global shortcuts do; while the menu is open, pressing one runs the same action. `StatusItemTests` asserts, for every key and behavior, that the menu with the subtitle is no wider than without it, measured by the menu's own layout (`NSMenu.size`), so no subtitle widens or truncates it.
+
+Amended in task 8.2 (2026-12-07): the planned one-line subtitle "Hold <key> · double-tap to lock" widens the menu on macOS 26.1. Measured with `NSMenu.size` on the menu's items (base width 320 pt), it reaches 360 pt for Control and Option, 344 pt for Right Command, and the tap form "Tap Control and Option to start and stop" 338 pt; only the Fn forms fit. Breaking at the natural pause keeps every word and fits every key at 320 pt, so the subtitle is two lines. The item is one line taller; nothing else changes.
 
 ### D14. Try it follows the stored key
 

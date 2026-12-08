@@ -336,6 +336,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let cancelTitle = "Cancel"
     public static let cancelValue = "Esc, while dictating"
     public static let openKeyboardSettingsTitle = "Open Keyboard Settings"
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D12).
+    public static let showAllShortcutsTitle = "Show All Shortcuts…"
 
     /// "Fn key": the behavior picker's label; "Control and Option keys" for the pair.
     public var keyBehaviorTitle: String { key == .controlOption ? "\(key.name) keys" : "\(key.name) key" }
@@ -655,6 +657,8 @@ public struct DictationSettingsActions: Sendable {
     public var removeRulesOnlyApp: @MainActor @Sendable (String) -> Void
     public var restoreRulesOnlyDefaults: @MainActor @Sendable () -> Void
     public var downloadCleanupModel: @MainActor @Sendable () -> Void
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D12).
+    public var showAllShortcuts: @MainActor @Sendable () -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -676,7 +680,8 @@ public struct DictationSettingsActions: Sendable {
         addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
         removeRulesOnlyApp: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restoreRulesOnlyDefaults: @escaping @MainActor @Sendable () -> Void = {},
-        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {}
+        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {},
+        showAllShortcuts: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -698,5 +703,6 @@ public struct DictationSettingsActions: Sendable {
         self.removeRulesOnlyApp = removeRulesOnlyApp
         self.restoreRulesOnlyDefaults = restoreRulesOnlyDefaults
         self.downloadCleanupModel = downloadCleanupModel
+        self.showAllShortcuts = showAllShortcuts
     }
 }

@@ -86,6 +86,8 @@ public enum LibraryShortcuts {
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).
+    public static let keyboardShortcuts = KeyChord("/", .command)
 
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
@@ -126,6 +128,7 @@ public enum LibraryShortcuts {
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
         add(moveToTrash, "Move to Trash", owner, notes)
+        add(keyboardShortcuts, "Keyboard Shortcuts", "add-onboarding-shortcuts", .bound)
 
         // The standard items the main menu already has.
         add(KeyChord("s", [.control, .command]), "Show Sidebar", "macOS", .system)

@@ -51,6 +51,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Finds the "Keep my wording in" apps.
         var apps: AppLookup
         var lowPower: LowPowerState
+        /// Opens the Keyboard Shortcuts window in front of Settings (add-onboarding-shortcuts D12).
+        var showKeyboardShortcuts: @MainActor () -> Void = {}
     }
 
     struct Tab {
@@ -230,7 +232,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             addRulesOnlyApp: { [weak self] in self?.chooseRulesOnlyApp() },
             removeRulesOnlyApp: { cleanup.remove($0) },
             restoreRulesOnlyDefaults: { cleanup.restoreDefaultRulesOnly() },
-            downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) })
+            downloadCleanupModel: { [weak self] in self?.sources.downloadModel(ModelRegistry.s1MiniQ4KM.id) },
+            showAllShortcuts: { [weak self] in self?.sources.showKeyboardShortcuts() })
     }
 
     /// "Add App…": a file panel limited to applications, starting in /Applications, as a sheet on the window. The

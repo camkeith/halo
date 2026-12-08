@@ -72,19 +72,19 @@ The menu bar menu SHALL show a key equivalent on every dictation item that has o
 
 ### Requirement: Start Dictation subtitle
 
-The Start or Stop Dictation item's subtitle SHALL read "Hold <key> · double-tap to lock", or "Tap <key> to start and stop" with tap behavior, naming the key the sheet names. No subtitle SHALL widen the menu.
+The Start or Stop Dictation item's subtitle SHALL read, on two lines, "Hold <key>" then "double-tap to lock", or "Tap <key>" then "to start and stop" with tap behavior, naming the key the sheet names. No subtitle SHALL widen the menu.
 
 #### Scenario: Default subtitle
 - **WHEN** the menu is built with the defaults
-- **THEN** the Start Dictation subtitle reads "Hold Fn · double-tap to lock"
+- **THEN** the Start Dictation subtitle reads "Hold Fn" then "double-tap to lock"
 
 #### Scenario: Right Command with tap behavior
 - **WHEN** the key is Right Command with tap behavior
-- **THEN** the Start Dictation subtitle reads "Tap Right Command to start and stop"
+- **THEN** the Start Dictation subtitle reads "Tap Right Command" then "to start and stop"
 
 #### Scenario: Longest subtitle fits
 - **WHEN** the key is Control and Option with hold behavior
-- **THEN** the subtitle "Hold Control and Option · double-tap to lock" is no wider than the menu's other items
+- **THEN** the menu with the subtitle "Hold Control and Option" then "double-tap to lock" is no wider than the menu without it
 
 ### Requirement: Settings link
 

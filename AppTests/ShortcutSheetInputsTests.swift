@@ -53,7 +53,7 @@ import Testing
         #expect(Self.labels(Self.row(sheet, "pasteLastTranscript")?.caps ?? []) == [["control", "command", "V"]])
         #expect(Self.labels(Self.row(sheet, "copyLastTranscript")?.caps ?? []) == [["control", "command", "C"]])
         #expect(Self.row(sheet, "toggleDictation") == nil)
-        #expect(sheet.menuSubtitle == "Hold Fn · double-tap to lock")
+        #expect(sheet.menuSubtitle == "Hold Fn\ndouble-tap to lock")
 
         let bound = LibraryShortcuts.table(registry: .shipping).filter { $0.status == .bound && $0.scope == .menu }
         #expect(sheet.window.map(\.label) == bound.map(\.meaning))
@@ -96,7 +96,7 @@ import Testing
         let sheet = Self.sheet(settings, globeActs: true)
         #expect(Self.labels(Self.row(sheet, "hold")?.caps ?? []) == [["control", "option"]])
         #expect(Self.labels(Self.row(sheet, "lock")?.caps ?? []) == [["control", "option", "×2"]])
-        #expect(sheet.menuSubtitle == "Hold Control and Option · double-tap to lock")
+        #expect(sheet.menuSubtitle == "Hold Control and Option\ndouble-tap to lock")
     }
 
     @Test func tapBehaviorWithRightCommand() {
@@ -107,6 +107,6 @@ import Testing
         #expect(Self.row(sheet, "hold")?.label == "Tap to start and stop")
         #expect(Self.labels(Self.row(sheet, "hold")?.caps ?? []) == [["right command"]])
         #expect(Self.row(sheet, "lock") == nil)
-        #expect(sheet.menuSubtitle == "Tap Right Command to start and stop")
+        #expect(sheet.menuSubtitle == "Tap Right Command\nto start and stop")
     }
 }

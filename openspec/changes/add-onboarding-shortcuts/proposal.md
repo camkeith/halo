@@ -29,7 +29,7 @@ Wispr Flow's setup includes a shortcut test ("press the displayed keys") and a p
 - **Diagnostics follows the key.** The hotkey row is named after the key, and the Globe row needs attention only while the key is Fn.
 - **Shortcuts are discoverable after onboarding:**
   - Help › Keyboard Shortcuts (⌘/) opens a cheat sheet window. It lists the dictation shortcuts with the user's actual keys and the Halo window shortcuts this build binds, from the same tables the menus and the collision check use. A button opens Settings › Dictation.
-  - The menu bar menu shows a key on every dictation item that has one: Start or Stop Dictation (the recorded Toggle chord, with "Hold Fn · double-tap to lock" as the item's subtitle), Pause, Cancel (⎋), Paste Last and Copy Last. It gains a "Keyboard Shortcuts…" item.
+  - The menu bar menu shows a key on every dictation item that has one: Start or Stop Dictation (the recorded Toggle chord, with "Hold Fn" and "double-tap to lock" as the item's two-line subtitle), Pause, Cancel (⎋), Paste Last and Copy Last. It gains a "Keyboard Shortcuts…" item.
   - Settings › Dictation's Shortcuts section gains Show All Shortcuts…, which opens the same window. Its key picker gains Control + Option.
 - **Snapshots** for every new state: each Shortcuts step state, the Complete summary, the cheat sheet window, the Settings pane with Control + Option, and Try it with another key. All are reviewed in light and dark, with a first-time-user review of each task.
 

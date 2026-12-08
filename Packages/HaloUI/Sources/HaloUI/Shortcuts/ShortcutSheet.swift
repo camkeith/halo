@@ -101,13 +101,15 @@ public struct ShortcutSheet: Sendable, Equatable {
         return ShortcutSheet(dictation: rows, window: window, menuSubtitle: menuSubtitle(key: key, behavior: behavior))
     }
 
-    /// "Hold Fn · double-tap to lock", or "Tap Right Command to start and stop" for tap behavior.
+    /// "Hold Fn", then "double-tap to lock" on a second line, or "Tap Right Command", then "to start and stop", for
+    /// tap behavior. Two lines, because on one line the longer keys widen the menu by up to 40 pt (D13, measured
+    /// with `NSMenu.size` on macOS 26.1).
     public static func menuSubtitle(
         key: DictationSettingsViewState.Key, behavior: DictationSettingsViewState.KeyBehavior
     ) -> String {
         switch behavior {
-        case .hold: "Hold \(key.name) · double-tap to lock"
-        case .tap: "Tap \(key.name) to start and stop"
+        case .hold: "Hold \(key.name)\ndouble-tap to lock"
+        case .tap: "Tap \(key.name)\nto start and stop"
         }
     }
 }

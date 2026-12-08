@@ -1212,7 +1212,7 @@ import Testing
         #expect(step.instructedKey == .rightOption)
         #expect(step.rows.first?.caps.map(\.label) == ["right option"])
         #expect(step.cards.first { $0.key == .rightOption }?.selected == true)
-        #expect(step.sheet.menuSubtitle == "Hold Right Option · double-tap to lock")
+        #expect(step.sheet.menuSubtitle == "Hold Right Option\ndouble-tap to lock")
     }
 
     @Test func keyboardShortcutsButtonCallsTheApp() {

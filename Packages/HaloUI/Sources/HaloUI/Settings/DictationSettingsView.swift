@@ -93,6 +93,11 @@ public struct DictationSettingsView: View {
                 }
             }
             LabeledContent(S.cancelTitle, value: S.cancelValue)
+            // A push button: a borderless button in a grouped form draws in a secondary color that reads as disabled.
+            HStack {
+                Button(S.showAllShortcutsTitle, action: actions.showAllShortcuts)
+                Spacer(minLength: 0)
+            }
         }
     }
 
