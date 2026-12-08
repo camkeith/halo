@@ -4,7 +4,11 @@
 
 ### Requirement: One encrypted temporal graph with citable evidence
 
-Halo SHALL extend the app-only encrypted Notes graph with entities, aliases, addresses, mentions, co-occurrences, `activity_day`, distinct pairs and suppressions. Edges SHALL use only A, B, C and E in the shared `graph_node`, `edge` and `edge_evidence` model, with typed predicates, exact eligible evidence and maximum input taint. Validity and record/expiry clocks SHALL be separate, preserving original zone and date phrase where applicable. Dates SHALL be attributes, not nodes.
+Halo SHALL extend the encrypted Notes graph with entities, aliases, addresses, mentions, co-occurrences, `activity_day`, distinct pairs and suppressions. The app-only writer SHALL use `graph_node`, `edge` and `edge_evidence`, with typed predicates, exact evidence and maximum input taint. Validity and record/expiry clocks SHALL be separate, preserving original zone and date phrase. Dates SHALL be attributes, not nodes.
+
+#### Scenario: An edge writer attempts to use the reserved layer
+- **WHEN** an app caller proposes a layer D edge before 19b
+- **THEN** this change's graph API rejects the write and leaves the shared table unchanged; its writers accept only A, B, C and E
 
 #### Scenario: An old note was changed after the anchor date
 - **WHEN** an assertion is present in March, is removed in April, and is restored in June
@@ -16,11 +20,19 @@ Halo SHALL extend the app-only encrypted Notes graph with entities, aliases, add
 
 ### Requirement: Deterministic resolution separates links from authority
 
-The resolver SHALL link on exact evidence-backed identity, compatible unique names, confirmed aliases or confirmed addresses. It SHALL preserve ties and distinct-pair rules. `NLTagger` SHALL propose spans, not select identities. Fuzzy matches SHALL remain unconfirmed, and first names SHALL require a unique compatible attendee or eligible top contact. Durable merges/splits SHALL be explicit and undoable.
+The resolver SHALL use exact evidence-backed IDs, unique compatible names, confirmed aliases or confirmed addresses. It SHALL preserve ties and distinct pairs. `NLTagger` SHALL propose spans, not identities. Fuzzy matches SHALL remain unconfirmed. Merges/splits SHALL be explicit and undoable.
+
+#### Scenario: Resolve a first name without a full-name match
+- **WHEN** a mention supplies only a first name
+- **THEN** it links to one compatible in-episode attendee; with zero compatible attendees it may link to one eligible Contacts candidate only under the deterministic rule approved and frozen in O2
 
 #### Scenario: A name is spelled two ways and the meeting has two similar people
 - **WHEN** a finalized segment refers to a plausible ASR variant, two compatible matches exist, and the owner has previously marked them distinct
 - **THEN** neither identity is selected or merged; a salient review can show the original span and candidates, and reindexing honors the distinct pair
+
+#### Scenario: A Contacts candidate cannot break an attendee tie
+- **WHEN** two in-episode attendees match the same first name and one Contacts-seeded Person otherwise meets the approved fallback rule
+- **THEN** the mention stays unresolved and the Contacts fallback does not run
 
 #### Scenario: A lookalike address appears in an invitation or imported note
 - **WHEN** an unconfirmed attendee/import address helps disambiguate a compatible occurrence, or conflicts with another identity's address
@@ -28,11 +40,15 @@ The resolver SHALL link on exact evidence-backed identity, compatible unique nam
 
 ### Requirement: Calendar history and Contacts require separate opt-in
 
-Build your brain SHALL offer skippable, independent Calendar history and Contacts options; People SHALL also offer Contacts. Both read-only adapters SHALL require local system permission and source consent, obey their approved field and record scopes, and offer Forget. Calendar data SHALL be mixed and Contacts data third-party.
+Build your brain SHALL offer skippable, independent Calendar history and Contacts options; People SHALL also offer Contacts. Both read-only adapters SHALL require system permission, source consent and the shared Vault recovery gate, obey approved field and record scopes, and offer Forget. Calendar data SHALL be mixed and Contacts data third-party.
 
 #### Scenario: Existing Calendar permission but no graph grant
 - **WHEN** the owner opens Home after granting Calendar access to Meetings and skips both offers
 - **THEN** no graph provider reads, prompts or jobs occur, and Notes and other eligible graph sources remain available
+
+#### Scenario: Source opt-in is blocked by recovery verification
+- **WHEN** the owner requests Calendar or Contacts backfill and the shared recovery gate is unsatisfied
+- **THEN** the offer shows recovery is required, no provider read, graph source write or job occurs, and existing reads and Forget remain available
 
 #### Scenario: Recurring events and a recording
 - **WHEN** two eligible occurrences of one scoped recurring series fall in the last 12 months and a recorded meeting carries the exact key of one occurrence
@@ -41,11 +57,15 @@ Build your brain SHALL offer skippable, independent Calendar history and Contact
 
 #### Scenario: Partial access and Forget
 - **WHEN** Contacts yields a limited grant or permission is lost mid-backfill, and the owner Forgets the source
-- **THEN** no provider read outside the permitted set occurs, queued work cannot republish removed data, source-only names, aliases and `MEMBER_OF` evidence are removed, and independent owner entities and original Contacts/Calendar records are untouched
+- **THEN** no provider read outside the permitted set occurs, queued work cannot republish removed data, source-only names, aliases and any approved Contacts-derived `MEMBER_OF` evidence are removed, and independent owner entities and original Contacts/Calendar records are untouched
 
 #### Scenario: Extra data is available from an authorized source
-- **WHEN** providers return event notes, other invitees' responses, or fields beyond approved Contacts identity and organization data
-- **THEN** those fields are not read into the graph; any separately approved Contacts email has isolated provenance and does not widen graph output
+- **WHEN** a provider has event notes, other invitees' responses, or Contacts fields outside the O1-approved projection
+- **THEN** Halo does not request or ingest those fields; any separately approved Contacts email has isolated provenance and does not widen graph output
+
+#### Scenario: Contacts scope has not been widened
+- **WHEN** Contacts is enabled with the names-only scope
+- **THEN** Halo requests only names and does not emit Contacts-derived `MEMBER_OF` unless O1 explicitly approves the minimum organization field and its use
 
 ### Requirement: Graph seeding reuses committed source writers
 
@@ -62,6 +82,11 @@ Halo SHALL resumably seed entities and layer B from eligible committed notes and
 ### Requirement: Effective state and journaled relationship edits
 
 Halo SHALL journal layer E edits with stable identities, dependencies, `author` and optional `turnID`, without exposing agent dispatch. Accepted single-valued state SHALL not overlap per subject, predicate and scope. Replace and End SHALL preserve history. Tainted input SHALL NOT auto-close an owner edge; propose a bound review action instead. Undo/Redo SHALL respect later edits and removal of evidence.
+
+#### Scenario: A voice label binds to an existing Person
+- **WHEN** the authorized row 16c consumer resolves a confirmed Person and explicitly binds a label to that Person under the expected revisions
+- **THEN** the identity binding is journaled and undoable while its evidence survives, without creating a voice profile, storing a centroid or bypassing row 16c consent
+- **AND** Forget invalidates dependent bindings and stale Undo cannot restore them; ambiguous or unconfirmed Person lookup cannot be bound
 
 #### Scenario: A source tries to replace the current owner
 - **WHEN** a tainted meeting suggests changing a single-valued responsibility already set by the owner
