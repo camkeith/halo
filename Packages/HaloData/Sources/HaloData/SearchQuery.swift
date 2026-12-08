@@ -64,9 +64,9 @@ public struct SearchQuery: Equatable, Sendable {
 
     static func dateProblem(_ field: String) -> String { "\(field): takes a date like 2026-12-01." }
 
-    /// Notes, meetings, dictations: the order of result groups and of every list of kinds.
+    /// Notes, meetings, dictations, chats: the order of result groups and of every list of kinds.
     static func orderedKinds(_ kinds: Set<SearchScope>) -> [SearchScope] {
-        [.note, .meeting, .dictation].filter(kinds.contains)
+        [.note, .meeting, .dictation, .chat].filter(kinds.contains)
     }
 
     /// The FTS5 text for `kind`, the negated FTS5 texts, and the filters, or nil when the kind cannot match.
@@ -82,7 +82,7 @@ public struct SearchQuery: Equatable, Sendable {
         for filter in filters where !filter.negated {
             switch filter.kind {
             case .tag, .path: if kind != .note { return nil }
-            case .audio: if kind == .note { return nil }
+            case .audio: if kind == .note || kind == .chat { return nil }
             case .type, .after, .before: break
             }
         }
@@ -104,6 +104,7 @@ public struct SearchQuery: Equatable, Sendable {
             case (.title, .dictation), (.content, .meeting): return nil
             case (.title, _): return "{title} : " + quoted
             case (.content, .note): return "{body} : " + quoted
+            case (.content, .chat): return "{your_words halo_words} : " + quoted
             case (.content, _): return "{raw_text cleaned_text} : " + quoted
             }
         case .and(let children):

@@ -1,0 +1,148 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+@Suite struct AskTrashTests {
+    @Test func trashUndoAndPutBackKeepTheChat() async throws {
+        try await withAskStore { store, _ in
+            let chat = try await askChat(store, text: "Pricing review")
+            let trashed = try await store.trashConversation(id: chat.id, at: askEpoch.addingTimeInterval(10))
+            #expect(try await store.changeMessage(id: trashed) == "Moved a chat to Trash \"Pricing review\"")
+            #expect(ChangeMessage.undoName(forKey: "trashed-chat") == "Move Chat to Trash")
+            let undo = try await store.undoChangeSet(id: trashed, at: askEpoch.addingTimeInterval(20))
+            #expect(undo.state == .undone)
+            #expect(try await store.trashRows().isEmpty)
+            // Redo moves it back to Trash, dated by the redo.
+            let redo = try await store.undoChangeSet(
+                id: try #require(undo.recordedChangeSetID), at: askEpoch.addingTimeInterval(30))
+            #expect(redo.state == .undone)
+            let rows = try await store.trashRows()
+            #expect(rows.map(\.kind) == [.chat])
+            #expect(rows.first?.trashedAt == askEpoch.addingTimeInterval(30))
+
+            let restored = try await store.restoreConversation(id: chat.id, at: askEpoch.addingTimeInterval(40))
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.recentConversations(limit: 5).map(\.id) == [chat.id])
+            #expect(ChangeMessage.undoName(forKey: "restored-chat") == "Put Back Chat")
+            try await store.undoChangeSet(id: restored, at: askEpoch.addingTimeInterval(50))
+            #expect(try await store.trashRows().first?.trashedAt == askEpoch.addingTimeInterval(50))
+            await #expect(throws: StoreError.invalidJournal) {
+                try await store.trashConversation(id: chat.id, at: askEpoch)
+            }
+        }
+    }
+
+    @Test func trashRowsListNotesAndChatsNewestFirst() async throws {
+        try await withAskStore { store, _ in
+            let note = try await store.insertNote(title: "Groceries", body: "milk", createdAt: askEpoch)
+            let chat = try await askChat(store, text: "What did I promise Dev?")
+            try await store.trashNote(id: note, at: askEpoch.addingTimeInterval(10))
+            try await store.trashConversation(id: chat.id, at: askEpoch.addingTimeInterval(20))
+            let rows = try await store.trashRows()
+            #expect(rows.map(\.id) == [chat.id, note])
+            #expect(rows.map(\.kind) == [.chat, .note])
+            #expect(rows.map(\.title) == ["What did I promise Dev?", "Groceries"])
+            #expect(rows[0].eraseAt == askEpoch.addingTimeInterval(20 + 30 * 86_400))
+        }
+    }
+
+    @Test func thePurgeAfterThirtyDaysRemovesTheChatAndItsOrphanedContent() async throws {
+        try await withAskStore { store, fixture in
+            let shared = askDraft("shared contents")
+            let own = askDraft("own contents")
+            let gone = try await askChat(store, text: "gone", drafts: [(shared, "a.txt"), (own, "b.txt")])
+            let kept = try await askChat(store, text: "kept", drafts: [(shared, "a.txt")])
+            try await store.trashConversation(id: gone.id, at: askEpoch)
+            #expect(attachmentFiles(fixture).count == 2)
+
+            try await store.runRetention(at: askEpoch.addingTimeInterval(29 * 86_400))
+            #expect(try await store.trashRows().count == 1)
+
+            try await store.runRetention(at: askEpoch.addingTimeInterval(30 * 86_400))
+            #expect(try await store.trashRows().isEmpty)
+            #expect(try await store.conversation(id: gone.id) == nil)
+            #expect(try await store.blob(hash: own.hash) == nil)
+            #expect(try await store.blobData(hash: shared.hash) == Data("shared contents".utf8))
+            #expect(attachmentFiles(fixture).count == 1)
+            #expect(try await store.conversation(id: kept.id) != nil)
+            for table in ["ask_turn", "ask_version", "ask_reply", "ask_version_attachment", "ask_fts"] {
+                #expect(try await askCount(store, table) == 1, "\(table)")
+            }
+            let counts = try await store.walTruncateCounts()
+            #expect(counts.walFrameCount == 0)
+        }
+    }
+
+    @Test func emptyTrashAndDeleteNowPurgeChatsAndTombstoneTheirSets() async throws {
+        try await withAskStore { store, fixture in
+            let file = askDraft("bytes")
+            let first = try await askChat(store, text: "first", drafts: [(file, "f.txt")])
+            let second = try await askChat(store, text: "second")
+            let renamed = try #require(
+                try await store.renameConversation(id: first.id, title: "Secret plan", at: askEpoch))
+            let trashed = try await store.trashConversation(id: first.id, at: askEpoch)
+            try await store.emptyTrash()
+            #expect(try await store.conversation(id: first.id) == nil)
+            #expect(attachmentFiles(fixture).isEmpty)
+            #expect(try await store.undoChangeSet(id: trashed, at: askEpoch).state == .tombstone)
+            #expect(try await store.undoChangeSet(id: renamed, at: askEpoch).state == .tombstone)
+            let values = try await store.withDatabase { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT COALESCE(before_value, '') || COALESCE(after_value, '') FROM change_field
+                        WHERE object_kind = 'ask_conversation'
+                        """)
+            }
+            #expect(values.allSatisfy { !$0.contains("Secret plan") })
+
+            try await store.deleteConversationNow(id: second.id)
+            #expect(try await store.recentConversations(limit: 5).isEmpty)
+            await #expect(throws: StoreError.invalidChat) { try await store.deleteConversationNow(id: second.id) }
+        }
+    }
+
+    @Test func renameIsJournaledAndReindexed() async throws {
+        try await withAskStore { store, _ in
+            let chat = try await askChat(store, text: "first title")
+            #expect(try await store.renameConversation(id: chat.id, title: "first title", at: askEpoch) == nil)
+            await #expect(throws: StoreError.invalidText) {
+                try await store.renameConversation(id: chat.id, title: "   ", at: askEpoch)
+            }
+            let set = try #require(
+                try await store.renameConversation(id: chat.id, title: "  Quokkarename  ", at: askEpoch))
+            #expect(try await store.conversation(id: chat.id)?.title == "Quokkarename")
+            #expect(try await store.search(.chat, query: "quokkarename") == [chat.id])
+            #expect(try await store.changeMessage(id: set) == "Renamed a chat \"Quokkarename\"")
+            #expect(ChangeMessage.undoName(forKey: "renamed-chat") == "Rename Chat")
+            let undo = try await store.undoChangeSet(id: set, at: askEpoch)
+            #expect(undo.keptFields.isEmpty)
+            #expect(try await store.conversation(id: chat.id)?.title == "first title")
+            #expect(try await store.search(.chat, query: "quokkarename").isEmpty)
+            #expect(
+                try await store.changeMessage(id: try #require(undo.recordedChangeSetID))
+                    == "Undid a chat change \"first title\"")
+        }
+    }
+
+    @Test func undoingABranchMovesTheNewChatToTrash() async throws {
+        try await withAskStore { store, _ in
+            let chat = try await askChat(store, text: "branch me")
+            let version = try #require(chat.selectedPath().first)
+            let branch = try await store.branchConversation(throughVersionID: version.id, at: askEpoch)
+            let set = try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT id FROM change_set WHERE message_key = 'branched-chat'")
+            }
+            let id = try #require(set)
+            #expect(ChangeMessage.undoName(forKey: "branched-chat") == "Branch into New Chat")
+            try await store.undoChangeSet(id: id, at: askEpoch.addingTimeInterval(5))
+            let rows = try await store.trashRows()
+            #expect(rows.map(\.id) == [branch])
+            #expect(rows.first?.trashedAt == askEpoch.addingTimeInterval(5))
+            #expect(try await store.recentConversations(limit: 5).map(\.id) == [chat.id])
+        }
+    }
+}

@@ -1,0 +1,159 @@
+import CryptoKit
+import Foundation
+import HaloCore
+
+/// An attachment of a draft that has not been sent (add-ask D3 rule 3): its content, hash and metadata in memory
+/// only. A send writes it to the library when the version names its hash and no stored content has that hash yet.
+public struct AskDraftAttachment: Sendable {
+    public enum Content: Sendable {
+        case data(Data)
+        /// A large file read from the owner's file when the message is sent, never copied before.
+        case file(URL)
+    }
+
+    /// SHA-256 of the content, lowercase hex.
+    public let hash: String
+    public let content: Content
+    public let byteCount: Int
+    /// The reader's kind code (`pdf`, `image`, `text`, `pasted`, ...).
+    public var kind: String
+    public var uti: String?
+    public var extractedText: String?
+    public var pageCount: Int?
+    public var lineCount: Int?
+    /// PNG, at most 96 by 96 points at 2x.
+    public var thumbnail: Data?
+
+    public init(
+        data: Data, kind: String, uti: String? = nil, extractedText: String? = nil, pageCount: Int? = nil,
+        lineCount: Int? = nil, thumbnail: Data? = nil
+    ) {
+        self.hash = Self.hex(SHA256.hash(data: data))
+        self.content = .data(data)
+        self.byteCount = data.count
+        self.kind = kind
+        self.uti = uti
+        self.extractedText = extractedText
+        self.pageCount = pageCount
+        self.lineCount = lineCount
+        self.thumbnail = thumbnail
+    }
+
+    /// Hashes the file in 1 MB reads, so its bytes are never held in memory here.
+    public init(
+        fileURL: URL, kind: String, uti: String? = nil, extractedText: String? = nil, pageCount: Int? = nil,
+        lineCount: Int? = nil, thumbnail: Data? = nil
+    ) throws {
+        var hasher = SHA256()
+        var count = 0
+        do {
+            let handle = try FileHandle(forReadingFrom: fileURL)
+            defer { try? handle.close() }
+            while let chunk = try handle.read(upToCount: AttachmentFile.defaultFrameBytes), !chunk.isEmpty {
+                hasher.update(data: chunk)
+                count += chunk.count
+            }
+        } catch {
+            throw StoreError.invalidAttachment
+        }
+        self.hash = Self.hex(hasher.finalize())
+        self.content = .file(fileURL)
+        self.byteCount = count
+        self.kind = kind
+        self.uti = uti
+        self.extractedText = extractedText
+        self.pageCount = pageCount
+        self.lineCount = lineCount
+        self.thumbnail = thumbnail
+    }
+
+    private static func hex(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Stored attachment content's metadata. The file id and the wrapped key never leave the store.
+public struct AskBlob: Equatable, Sendable {
+    public let hash: String
+    public let kind: String
+    public let uti: String?
+    public let byteCount: Int
+    public let extractedText: String?
+    public let pageCount: Int?
+    public let lineCount: Int?
+    public let thumbnail: Data?
+    public let createdAt: Date
+}
+
+/// One chat as Recent, the chat list and Trash read it. `latestState` is the state of the reply at the end of the
+/// selected path, or nil before the first reply starts.
+public struct AskConversationRow: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let createdAt: Date
+    public let updatedAt: Date
+    public let trashedAt: Date?
+    public let lastModelID: String?
+    public let latestState: AskReplyState?
+}
+
+/// What a reply looked at (D8): the kinds searched, the passages shown and the items they came from.
+public struct AskEvidenceRecord: Equatable, Sendable {
+    public var kinds: [String]
+    public var passages: Int
+    public var items: Int
+
+    public init(kinds: [String], passages: Int, items: Int) {
+        self.kinds = kinds
+        self.passages = passages
+        self.items = items
+    }
+}
+
+/// One numbered passage a reply showed (D8). `excerpt` and `title` are copies of the source; both are cleared and
+/// `excerptRemoved` is set when the source is deleted (D14 derived data).
+public struct AskSourceRecord: Equatable, Sendable {
+    public var number: Int
+    /// `dictation`, `note`, `meeting`, `chat` or `attachment`.
+    public var kind: String
+    public var itemID: String
+    /// UTF-16 offsets of the cited words in the item's text.
+    public var spanStart: Int?
+    public var spanEnd: Int?
+    public var excerpt: String?
+    public var excerptRemoved: Bool
+    public var title: String?
+    public var itemDate: Date?
+
+    public init(
+        number: Int, kind: String, itemID: String, spanStart: Int? = nil, spanEnd: Int? = nil, excerpt: String? = nil,
+        excerptRemoved: Bool = false, title: String? = nil, itemDate: Date? = nil
+    ) {
+        self.number = number
+        self.kind = kind
+        self.itemID = itemID
+        self.spanStart = spanStart
+        self.spanEnd = spanEnd
+        self.excerpt = excerpt
+        self.excerptRemoved = excerptRemoved
+        self.title = title
+        self.itemDate = itemDate
+    }
+}
+
+/// The parts of a stored reply that `AskReply` does not carry.
+public struct AskReplyDetails: Equatable, Sendable {
+    public let replyID: String
+    public let versionID: String
+    public let durationMilliseconds: Int?
+    /// A failure code (`AskLogLine.FailureReason`, or `interrupted` for a reply cut off by a quit).
+    public let failure: String?
+    public let evidence: AskEvidenceRecord?
+    public let sources: [AskSourceRecord]
+}
+
+/// What `trashRows()` lists.
+public enum TrashKind: String, Equatable, Sendable {
+    case note
+    case chat
+}

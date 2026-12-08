@@ -259,7 +259,7 @@ final class LibraryWindowModel {
                 let results = try await search(query, Set(kinds.map(Self.scope)), range, calendar)
                 guard let self, !results.isCancelled, generation == self.searchGeneration else { return }
                 self.state.search = SearchResultsState(
-                    query: text, groups: results.groups.map(Self.group), problems: results.problems,
+                    query: text, groups: results.groups.compactMap(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
                     calendar: calendar, now: self.state.now)
             } catch is CancellationError {
@@ -581,20 +581,23 @@ final class LibraryWindowModel {
 
     static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.map(scope)) }
 
-    private static func kind(_ scope: SearchScope) -> ItemKind {
+    /// Nil for chats: the library window does not search them until Ask's section ships its item kind.
+    private static func kind(_ scope: SearchScope) -> ItemKind? {
         switch scope {
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
+        case .chat: nil
         }
     }
 
-    private static func group(_ group: SearchGroup) -> SearchGroupValue {
-        SearchGroupValue(
-            kind: kind(group.kind),
+    private static func group(_ group: SearchGroup) -> SearchGroupValue? {
+        guard let kind = kind(group.kind) else { return nil }
+        return SearchGroupValue(
+            kind: kind,
             hits: group.hits.map { hit in
                 SearchHitValue(
-                    id: hit.id, kind: kind(hit.kind), title: hit.title, createdAt: hit.createdAt, excerpt: hit.excerpt)
+                    id: hit.id, kind: kind, title: hit.title, createdAt: hit.createdAt, excerpt: hit.excerpt)
             },
             total: group.total)
     }

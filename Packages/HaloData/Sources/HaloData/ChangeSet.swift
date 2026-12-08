@@ -330,6 +330,9 @@ enum ChangeJournal {
         for group in groups where group.kind == "note" {
             try reversal.revertNote(id: group.id, fields: group.fields)
         }
+        for group in groups where group.kind == AskJournal.objectKind {
+            try reversal.revertChat(id: group.id, fields: group.fields)
+        }
         for group in groups where group.kind == "folder" {
             try reversal.deleteFolder(id: group.id, fields: group.fields)
         }
@@ -467,6 +470,12 @@ enum ChangeJournal {
         let refs: String = row["message_refs"]
         let data = Data(refs.utf8)
         if let notes = try? JSONDecoder().decode([ObjectRef].self, from: data) {
+            if let chat = notes.first(where: { $0.kind == AskJournal.objectKind }) {
+                let title = try String.fetchOne(
+                    db, sql: "SELECT title FROM ask_conversation WHERE id = ?", arguments: [chat.id])
+                let chatKey = key == "undone" ? "undone-chat" : key
+                return try ChangeMessage.text(key: chatKey, noteExists: title != nil, title: title)
+            }
             var noteExists = false
             var title: String?
             if let noteID = notes.first(where: { $0.kind == "note" })?.id,
@@ -549,6 +558,7 @@ enum ChangeJournal {
         "note": ["title", "body", "folder", "tags", "trashed_at"],
         "folder": ["name", "parent"],
         "tag": ["path"],
+        AskJournal.objectKind: ["title", "trashed_at"],
     ]
 
     private static func storedFields(_ db: Database, changeSetID: String) throws -> [Field] {
@@ -638,7 +648,7 @@ enum ChangeJournal {
         return Field(kind: source.kind, objectID: source.objectID, name: source.kind == "note" ? "title" : source.name)
     }
 
-    private static func insertSet(
+    static func insertSet(
         _ db: Database,
         refs: String,
         author: ChangeAuthor,
@@ -993,6 +1003,42 @@ extension ChangeJournal {
             }
         }
 
+        /// A chat's `title` and `trashed_at` are column writes, reverted only while they hold what the change wrote. A
+        /// chat that goes back to Trash is dated by this undo, so its 30 days start again (add-ask D14).
+        mutating func revertChat(id: String, fields: [Field]) throws {
+            guard
+                let chat = try Row.fetchOne(
+                    db, sql: "SELECT title, trashed_at FROM ask_conversation WHERE id = ?", arguments: [id])
+            else { throw StoreError.invalidJournal }
+            let title: String = chat["title"]
+            let trashedAt: String? = chat["trashed_at"]
+            let kind = AskJournal.objectKind
+            for field in fields {
+                switch field.name {
+                case "title":
+                    guard field.afterValue == title, let before = field.beforeValue else {
+                        keep("title")
+                        continue
+                    }
+                    try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [before, id])
+                    inverse.append(
+                        Field(kind: kind, objectID: id, name: "title", beforeValue: title, afterValue: before))
+                case "trashed_at":
+                    guard field.afterValue == trashedAt else {
+                        keep("trashed_at")
+                        continue
+                    }
+                    let target = field.beforeValue == nil ? nil : createdAt
+                    try db.execute(
+                        sql: "UPDATE ask_conversation SET trashed_at = ? WHERE id = ?", arguments: [target, id])
+                    inverse.append(
+                        Field(kind: kind, objectID: id, name: "trashed_at", beforeValue: trashedAt, afterValue: target))
+                default:
+                    continue
+                }
+            }
+        }
+
         private func folder(_ id: String) throws -> (name: String, parentID: String?)? {
             guard
                 let row = try Row.fetchOne(
@@ -1020,6 +1066,9 @@ extension UndoResult {
 
 /// Change-set sentences and, for personalization keys, the Edit menu's undo names (add-personalization D16).
 public enum ChangeMessage {
+    /// The message keys of journaled chat writes (add-ask D14).
+    public static let chatKeys: [String] = ["trashed-chat", "restored-chat", "renamed-chat", "branched-chat"]
+
     /// The message keys of journaled dictionary, alias and snippet writes.
     public static let personalizationKeys: [String] = [
         "added-word", "edited-word", "starred-word", "removed-word", "learned-words", "taught-word",
@@ -1043,6 +1092,10 @@ public enum ChangeMessage {
         case "edited-snippet": "Edit Snippet"
         case "removed-snippet": "Remove Snippet"
         case "imported-snippets": "Import Snippets"
+        case "trashed-chat": "Move Chat to Trash"
+        case "restored-chat": "Put Back Chat"
+        case "renamed-chat": "Rename Chat"
+        case "branched-chat": "Branch into New Chat"
         default: nil
         }
     }
@@ -1096,6 +1149,11 @@ public enum ChangeMessage {
         case "edited-snippet": "Edited a snippet"
         case "removed-snippet": "Removed a snippet"
         case "imported-snippets": "Imported snippets"
+        case "trashed-chat": "Moved a chat to Trash"
+        case "restored-chat": "Put back a chat"
+        case "renamed-chat": "Renamed a chat"
+        case "branched-chat": "Branched a chat into a new chat"
+        case "undone-chat": "Undid a chat change"
         default: throw StoreError.invalidJournal
         }
     }

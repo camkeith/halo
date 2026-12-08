@@ -20,6 +20,11 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case duplicate(existingTerm: String)
     /// A term, alias or trigger with no letter or digit, or over its length limit.
     case invalidText
+    /// An Ask attachment file that is missing, cut short or fails its tag, or a version that names content with no
+    /// stored row and no draft.
+    case invalidAttachment
+    /// No Ask chat or version with that id, or one not on the selected path where one is required.
+    case invalidChat
 
     var reason: String {
         switch self {
@@ -40,6 +45,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .tagExists: "tagExists"
         case .duplicate: "duplicate"
         case .invalidText: "invalidText"
+        case .invalidAttachment: "invalidAttachment"
+        case .invalidChat: "invalidChat"
         }
     }
 

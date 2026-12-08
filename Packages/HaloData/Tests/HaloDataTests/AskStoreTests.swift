@@ -1,0 +1,307 @@
+import Foundation
+import GRDB
+import HaloCore
+import Testing
+
+@testable import HaloData
+
+@Suite struct AskStoreTests {
+    /// Brief case 1: an edit drops one of two files and is sent; switching back shows both files and the first answer.
+    @Test func editRemovesOneOfTwoFilesAndSwitchingBackShowsBoth() async throws {
+        try await withAskStore { store, fixture in
+            let plan = askDraft("plan contents")
+            let notes = askDraft("notes contents")
+            var thread = try await askChat(
+                store, text: "compare these", drafts: [(plan, "plan.txt"), (notes, "notes.txt")],
+                answer: "first answer")
+            let first = try #require(thread.selectedPath().first)
+            let editedEdit = thread.edit(
+                versionID: first.id, text: "compare these", attachments: [askRef(plan, "plan.txt")],
+                at: askEpoch.addingTimeInterval(60))
+            let edited = try #require(editedEdit)
+            try await store.addVersion(turnID: edited.turnID, version: edited, attachments: [], select: true)
+            try await askAnswer(store, versionID: edited.id, text: "second answer")
+
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread.selectedPath().map(\.attachments.count) == [1])
+            #expect(thread.selectedPath().first?.reply?.text == "second answer")
+            #expect(thread.versionLabel(turnID: edited.turnID) == "2/2")
+
+            try await store.selectVersion(id: first.id)
+            thread = try #require(try await store.conversation(id: thread.id))
+            let shown = try #require(thread.selectedPath().first)
+            #expect(shown.id == first.id)
+            #expect(shown.attachments.map(\.name) == ["plan.txt", "notes.txt"])
+            #expect(shown.reply?.text == "first answer")
+            #expect(try await store.blobData(hash: notes.hash) == Data("notes contents".utf8))
+            #expect(attachmentFiles(fixture).count == 2)
+        }
+    }
+
+    /// Brief case 2: an edit adds a file; switching back does not show it.
+    @Test func editAddsAFileAndSwitchingBackDoesNotShowIt() async throws {
+        try await withAskStore { store, fixture in
+            let plan = askDraft("plan contents")
+            var thread = try await askChat(store, text: "read this", drafts: [(plan, "plan.txt")])
+            let first = try #require(thread.selectedPath().first)
+            let extra = askDraft("budget contents")
+            let editedEdit = thread.edit(
+                versionID: first.id, text: "read this",
+                attachments: [askRef(plan, "plan.txt"), askRef(extra, "budget.txt")], at: askEpoch)
+            let edited = try #require(editedEdit)
+            try await store.addVersion(turnID: edited.turnID, version: edited, attachments: [extra], select: true)
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread.selectedPath().first?.attachments.map(\.name) == ["plan.txt", "budget.txt"])
+
+            try await store.selectVersion(id: first.id)
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread.selectedPath().first?.attachments.map(\.name) == ["plan.txt"])
+            #expect(try await askCount(store, "ask_blob") == 2)
+            #expect(attachmentFiles(fixture).count == 2)
+        }
+    }
+
+    /// Brief case 3: Trash then Undo restores every version with its attachments.
+    @Test func trashAndUndoRestoreEveryVersionWithItsAttachments() async throws {
+        try await withAskStore { store, fixture in
+            let a = askDraft("a contents")
+            let b = askDraft("b contents")
+            let c = askDraft("c contents")
+            var thread = try await askChat(store, text: "three files", drafts: [(a, "a.txt"), (b, "b.txt")])
+            let first = try #require(thread.selectedPath().first)
+            let editedEdit = thread.edit(
+                versionID: first.id, text: "three files", attachments: [askRef(c, "c.txt")], at: askEpoch)
+            let edited = try #require(editedEdit)
+            try await store.addVersion(turnID: edited.turnID, version: edited, attachments: [c], select: true)
+            try await askAnswer(store, versionID: edited.id, text: "second")
+            let before = try #require(try await store.conversation(id: thread.id))
+
+            let set = try await store.trashConversation(id: thread.id, at: askEpoch.addingTimeInterval(10))
+            #expect(try await store.recentConversations(limit: 10).isEmpty)
+            #expect(try await store.trashRows().map(\.kind) == [.chat])
+            try await store.undoChangeSet(id: set, at: askEpoch.addingTimeInterval(20))
+
+            #expect(try await store.recentConversations(limit: 10).map(\.id) == [thread.id])
+            #expect(try await store.trashRows().isEmpty)
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread == before)
+            #expect(thread.turns[0].versions.map(\.attachments.count) == [2, 1])
+            #expect(thread.turns[0].versions.compactMap(\.reply?.text) == ["answer", "second"])
+            for draft in [a, b, c] {
+                #expect(try await store.blobData(hash: draft.hash).isEmpty == false)
+            }
+            #expect(attachmentFiles(fixture).count == 3)
+        }
+    }
+
+    @Test func theSamePDFInTwoChatsIsOneRowAndOneFile() async throws {
+        try await withAskStore { store, fixture in
+            let pdf = AskDraftAttachment(data: Data("%PDF-1.7 fixture".utf8), kind: "pdf", pageCount: 14)
+            let first = try await askChat(store, text: "first", drafts: [(pdf, "Q3 plan.pdf")])
+            let second = try await askChat(store, text: "second", drafts: [(pdf, "copy.pdf")])
+            #expect(try await askCount(store, "ask_blob") == 1)
+            #expect(attachmentFiles(fixture).count == 1)
+            #expect(try await askCount(store, "ask_version_attachment") == 2)
+
+            // A link another chat holds keeps the content when one chat is deleted for good.
+            try await store.deleteConversationNow(id: first.id)
+            #expect(try await askCount(store, "ask_blob") == 1)
+            #expect(attachmentFiles(fixture).count == 1)
+            #expect(try await store.blob(hash: pdf.hash)?.pageCount == 14)
+            #expect(try await store.blobData(hash: pdf.hash) == Data("%PDF-1.7 fixture".utf8))
+
+            // Deleting the last link removes the row and the file.
+            try await store.deleteConversationNow(id: second.id)
+            #expect(try await askCount(store, "ask_blob") == 0)
+            #expect(attachmentFiles(fixture).isEmpty)
+            #expect(try await store.blob(hash: pdf.hash) == nil)
+            await #expect(throws: StoreError.invalidAttachment) { try await store.blobData(hash: pdf.hash) }
+        }
+    }
+
+    @Test func aCardRemovedBeforeSendingLeavesNoRowAndNoFile() async throws {
+        try await withAskStore { store, fixture in
+            let kept = askDraft("kept")
+            let removed = askDraft("removed before send")
+            let thread = AskThread.start(
+                text: "one file", attachments: [askRef(kept, "kept.txt")], lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(firstVersion: version, attachments: [kept, removed], at: askEpoch)
+            #expect(try await store.blob(hash: removed.hash) == nil)
+            #expect(try await askCount(store, "ask_blob") == 1)
+            #expect(attachmentFiles(fixture).count == 1)
+        }
+    }
+
+    @Test func aFailedSendRemovesTheFilesItWrote() async throws {
+        try await withAskStore { store, fixture in
+            let draft = askDraft("never committed")
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "lost", sentAt: askEpoch, lookIn: askScope(),
+                attachments: [askRef(draft, "lost.txt")])
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.appendTurn(
+                    conversationID: "missing", parentVersionID: nil, version: version, attachments: [draft])
+            }
+            #expect(attachmentFiles(fixture).isEmpty)
+            let blobs = try await askCount(store, "ask_blob")
+            #expect(blobs == 0)
+            // A version naming content with no stored row and no draft writes nothing.
+            await #expect(throws: StoreError.invalidAttachment) {
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+            }
+            let chats = try await askCount(store, "ask_conversation")
+            #expect(chats == 0)
+        }
+    }
+
+    @Test func aFileThatChangedAfterAttachingIsRefused() async throws {
+        try await withAskStore { store, fixture in
+            let source = fixture.support.appending(path: "owner-file.txt")
+            try Data("as attached".utf8).write(to: source)
+            let draft = try AskDraftAttachment(fileURL: source, kind: "text")
+            try Data("edited later".utf8).write(to: source)
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "read it", sentAt: askEpoch, lookIn: askScope(),
+                attachments: [askRef(draft, "owner-file.txt")])
+            await #expect(throws: StoreError.invalidAttachment) {
+                try await store.createConversation(firstVersion: version, attachments: [draft], at: askEpoch)
+            }
+            #expect(attachmentFiles(fixture).isEmpty)
+        }
+    }
+
+    @Test func theOpenSweepRemovesUncommittedFilesAndKeepsStoredOnes() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let draft = askDraft("stored")
+        try await askChat(store, text: "keep", drafts: [(draft, "stored.txt")])
+        let stored = attachmentFiles(fixture)
+        // A file written for a send whose transaction never committed.
+        let orphan = fixture.root.appending(path: "Attachments/\(UUID().uuidString.lowercased()).haloatt")
+        try Data("orphan".utf8).write(to: orphan)
+        #expect(attachmentFiles(fixture).count == 2)
+        await store.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(attachmentFiles(fixture) == stored)
+        #expect(try await reopened.blobData(hash: draft.hash) == Data("stored".utf8))
+        await reopened.close()
+    }
+
+    @Test func markInterruptedRepliesStopsEveryUnfinishedReply() async throws {
+        try await withAskStore { store, _ in
+            var replies: [String] = []
+            for text in ["one", "two"] {
+                let thread = AskThread.start(text: text, lookIn: askScope(), at: askEpoch)
+                let version = try #require(thread.selectedPath().first)
+                try await store.createConversation(firstVersion: version, attachments: [], at: askEpoch)
+                let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+                try await store.updateReplyText(id: reply, text: "partial \(text)")
+                replies.append(reply)
+            }
+            try await askChat(store, text: "finished")
+            #expect(try await store.markInterruptedReplies(at: askEpoch.addingTimeInterval(5)) == 2)
+            let states = try await store.withDatabase { db in
+                try Row.fetchAll(db, sql: "SELECT state, text, failure FROM ask_reply ORDER BY text").map {
+                    [$0["state"], $0["text"], $0["failure"]] as [String?]
+                }
+            }
+            #expect(
+                states == [
+                    ["done", "answer", nil], ["stopped", "partial one", "interrupted"],
+                    ["stopped", "partial two", "interrupted"],
+                ])
+            #expect(try await store.markInterruptedReplies(at: askEpoch) == 0)
+        }
+    }
+
+    @Test func aBranchSharesContentAndLeavesTheSourceChatUnchanged() async throws {
+        try await withAskStore { store, fixture in
+            let file = askDraft("shared")
+            var thread = try await askChat(store, text: "start here", drafts: [(file, "shared.txt")])
+            let first = try #require(thread.selectedPath().first)
+            let follow = thread.append(text: "and then", lookIn: askScope(), at: askEpoch.addingTimeInterval(30))
+            try await store.appendTurn(
+                conversationID: thread.id, parentVersionID: first.id, version: follow, attachments: [])
+            try await askAnswer(store, versionID: follow.id, text: "follow answer")
+            let reply = try #require(try await store.replyDetails(conversationID: thread.id)[first.id])
+            #expect(reply.durationMilliseconds == 1_200)
+            thread = try #require(try await store.conversation(id: thread.id))
+            let before = thread
+
+            let branch = try await store.branchConversation(
+                throughVersionID: first.id, at: askEpoch.addingTimeInterval(60))
+            let copy = try #require(try await store.conversation(id: branch))
+            #expect(copy.title == "start here")
+            #expect(copy.selectedPath().map(\.text) == ["start here"])
+            #expect(copy.selectedPath().first?.reply?.text == "answer")
+            #expect(copy.selectedPath().first?.attachments == first.attachments)
+            #expect(copy.selectedPath().first?.id != first.id)
+            #expect(try await store.conversation(id: thread.id) == before)
+            #expect(try await askCount(store, "ask_blob") == 1)
+            #expect(attachmentFiles(fixture).count == 1)
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.branchConversation(throughVersionID: "missing", at: askEpoch)
+            }
+        }
+    }
+
+    @Test func turnsHangOffTheVersionTheyFollow() async throws {
+        try await withAskStore { store, _ in
+            var thread = try await askChat(store, text: "first")
+            let a = try #require(thread.selectedPath().first)
+            let bEdit = thread.edit(versionID: a.id, text: "first, edited", at: askEpoch)
+            let b = try #require(bEdit)
+            try await store.addVersion(turnID: b.turnID, version: b, attachments: [], select: true)
+            let later = thread.append(text: "after b", lookIn: askScope(), at: askEpoch)
+            try await store.appendTurn(
+                conversationID: thread.id, parentVersionID: b.id, version: later, attachments: [])
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread.selectedPath().map(\.text) == ["first, edited", "after b"])
+            try await store.selectVersion(id: a.id)
+            thread = try #require(try await store.conversation(id: thread.id))
+            #expect(thread.selectedPath().map(\.text) == ["first"])
+            // A version already followed by a turn takes no second one.
+            let again = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "twice", sentAt: askEpoch, lookIn: askScope())
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.appendTurn(
+                    conversationID: thread.id, parentVersionID: b.id, version: again, attachments: [])
+            }
+        }
+    }
+
+    @Test func recentChatsListActivityAndTheLatestReplyState() async throws {
+        try await withAskStore { store, _ in
+            let old = try await askChat(store, text: "old", at: askEpoch)
+            let thread = AskThread.start(text: "new", lookIn: askScope(), at: askEpoch.addingTimeInterval(100))
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(
+                id: thread.id, firstVersion: version, attachments: [], at: askEpoch.addingTimeInterval(100))
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch.addingTimeInterval(100))
+            try await store.updateReplyText(id: reply, text: "so far")
+            let rows = try await store.recentConversations(limit: 10)
+            #expect(rows.map(\.id) == [thread.id, old.id])
+            #expect(rows.map(\.latestState) == [.writing, .done])
+            #expect(rows.last?.lastModelID == "mlx-community/Qwen3.5-9B-4bit")
+            let page = try await store.allConversations(before: rows[0], limit: 10)
+            #expect(page.map(\.id) == [old.id])
+        }
+    }
+
+    @Test func storageBytesCountRowsAndFiles() async throws {
+        try await withAskStore { store, fixture in
+            #expect(try await store.askStorageBytes() == 0)
+            let big = AskDraftAttachment(data: Data(repeating: 3, count: 200_000), kind: "other")
+            try await askChat(store, text: "size", drafts: [(big, "big.bin")])
+            let file = fixture.root.appending(path: "Attachments/\(try #require(attachmentFiles(fixture).first))")
+            let bytes = try await store.askStorageBytes()
+            #expect(bytes > Int64(fileSize(file)))
+            #expect(bytes < Int64(fileSize(file)) + 10_000)
+        }
+    }
+}
