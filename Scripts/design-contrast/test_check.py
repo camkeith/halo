@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 import runpy
 import shlex
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -984,5 +986,106 @@ class CLITests(unittest.TestCase):
         self.assertIn(b"invalid-json:", stderr)
 
 
+class LiveEvidenceTests(FixtureTests):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        self.packet = directory / "packet"
+        self.repo = directory / "fixture repo"
+        self.checker = self.repo / "Scripts/design-contrast/check.py"
+        self.harness = self.checker.with_name("test_check.py")
+        self.checker.parent.mkdir(parents=True)
+        for path in (CHECKER, Path(__file__).resolve(), CHECKER.with_name("live_evidence.py")):
+            shutil.copyfile(path, self.checker.with_name(path.name))
+        self.design = self.repo / "DESIGN.md"
+        self.tokens = self.repo / "Design/System/tokens.json"
+        self.tokens.parent.mkdir(parents=True)
+        self.design.write_text(DESIGN, encoding="utf-8")
+        self.tokens.write_text(json.dumps(fixture_tokens()), encoding="utf-8")
+        self.git("init", "--quiet")
+        self.git("add", "--", "DESIGN.md", "Design/System/tokens.json")
+        self.revision = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                 "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
+                                 "-m", "fixture")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                              text=True, check=True, timeout=15).stdout.strip()
+
+    def mode(self, flag, path_flag, revision=None):
+        return subprocess.run(
+            ["/usr/bin/python3", "-I", "-S", str(self.harness), flag,
+             "--revision", revision or self.revision, path_flag, str(self.packet)],
+            cwd=self.packet.parent, capture_output=True, text=True, timeout=30,
+        )
+
+    def capture(self):
+        result = self.mode("--capture-live", "--output")
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("not accepted", result.stdout)
+        return result
+
+    def test_capture_preserves_pinned_inputs_identity_and_direct_checker_result(self):
+        self.capture()
+        direct = subprocess.run(["/usr/bin/python3", "-I", "-S", str(self.checker)],
+                                cwd=self.repo, capture_output=True, timeout=15)
+        record = json.loads((self.packet / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["revision"], self.revision)
+        self.assertEqual(set(record["inputs"]), {"DESIGN.md", "Design/System/tokens.json"})
+        self.assertEqual(record["checker_status"], direct.returncode)
+        self.assertEqual((self.packet / "stdout.txt").read_bytes(), direct.stdout)
+        self.assertEqual((self.packet / "stderr.txt").read_bytes(), direct.stderr)
+
+    def test_readback_distinguishes_reproduced_findings_from_acceptance(self):
+        self.capture()
+        result = self.mode("--verify-live", "--packet")
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("Readback matched; not accepted", result.stdout)
+
+    def test_readback_rejects_omitted_inventory_and_changed_report(self):
+        self.capture()
+        report = self.packet / "stdout.txt"
+        original = report.read_bytes()
+        for change, expected in (
+            (b"\n".join(line for line in original.split(b"\n") if not line.startswith(b"Ribbon checks:")),
+             "Ribbon checks"),
+            (original.replace(b"Ribbon checks: expected=8", b"Ribbon checks: expected=7"),
+             "Ribbon checks inventory does not reconcile"),
+            (original.replace(b"no hard floor", b"changed advisory"), "stdout.txt differs"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertNotEqual(change, original)
+                report.write_bytes(change)
+                result = self.mode("--verify-live", "--packet")
+                self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+                self.assertIn(expected, result.stderr)
+
+    def test_capture_rejects_local_input_drift(self):
+        self.design.write_text(DESIGN + "extra prose\n", encoding="utf-8")
+        result = self.mode("--capture-live", "--output")
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("input revision", result.stderr)
+        self.assertFalse(self.packet.exists())
+
+    def test_capture_preserves_crashes_as_rejected_evidence(self):
+        self.checker.write_text('raise RuntimeError("fixture crash")\n', encoding="utf-8")
+        result = self.mode("--capture-live", "--output")
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("traceback", result.stderr)
+        self.assertIn(b"RuntimeError: fixture crash", (self.packet / "stderr.txt").read_bytes())
+
+    def test_capture_preserves_exit_two_as_rejected_evidence(self):
+        self.checker.write_text('import sys\nsys.exit(2)\n', encoding="utf-8")
+        result = self.mode("--capture-live", "--output")
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("checker exit 2", result.stderr)
+        record = json.loads((self.packet / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["checker_status"], 2)
+
+
 if __name__ == "__main__":
+    if {"--capture-live", "--verify-live"} & set(sys.argv[1:]):
+        evidence_main = runpy.run_path(str(CHECKER.with_name("live_evidence.py")))["main"]
+        sys.exit(evidence_main(sys.argv[1:]))
     unittest.main()
