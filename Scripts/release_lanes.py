@@ -27,6 +27,7 @@ SPARKLE_IMAGES = {f"{SPARKLE_VERSION}/{name}" for name in (
     "XPCServices/Installer.xpc/Contents/MacOS/Installer",
     "XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
 )}
+TEST_FRAMEWORKS = {"XCTest.framework", "Testing.framework"}
 XCTEST = "XCTestConfigurationFilePath"
 DEBUG_ENTRY = re.compile(r"-Halo[A-Z][A-Za-z0-9]*|HaloLegacyCapture")
 UPDATE_KEYS = {
@@ -136,8 +137,10 @@ def lane_problems(lane, metadata, nested, images):
                 problems.append("Halo: missing Sparkle linkage")
         elif not name.startswith(f"{SPARKLE}/") and any("Sparkle.framework/" in link for link in links):
             problems.append(f"{name}: unexpected Sparkle linkage")
-        if any("XCTest.framework/" in link for link in links):
-            problems.append(f"{name}: unexpected XCTest linkage")
+        for link in links:
+            parts = link.split("/")
+            if TEST_FRAMEWORKS.intersection(parts) or parts[-1] == "libXCTestSwiftSupport.dylib":
+                problems.append(f"{name}: unexpected test runtime linkage: {link}")
         if shipping and XCTEST in strings:
             problems.append(f"{name}: compiled {XCTEST}")
         if not debug:

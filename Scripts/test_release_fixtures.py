@@ -243,6 +243,19 @@ class LanePolicyTests(unittest.TestCase):
         self.assertIn(f"{image}: unexpected Sparkle linkage", problems)
         self.assertIn(f"{nested_test}: unexpected test bundle", problems)
 
+    def test_plain_lanes_reject_test_runtime_linkage(self):
+        for lane in ("Debug", "Release", "Distribution"):
+            for link in (
+                "@rpath/XCTest.framework/Versions/A/XCTest",
+                "@rpath/libXCTestSwiftSupport.dylib",
+                "@rpath/Testing.framework/Versions/A/Testing",
+            ):
+                with self.subTest(lane=lane, link=link):
+                    fixture = self.fixture(lane)
+                    links, markers = fixture[2]["Halo"]
+                    fixture[2]["Halo"] = ([*links, link], markers)
+                    self.assertIn(f"Halo: unexpected test runtime linkage: {link}", self.problems(lane, fixture))
+
     def test_requires_distribution_link_and_helpers(self):
         fixture = self.fixture("Distribution")
         fixture[2]["Halo"] = ([], "")
