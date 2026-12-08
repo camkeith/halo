@@ -56,6 +56,38 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test func coldStartWaitsUntilFiveSecondsWhenFocusTimesOut() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.host.hotkey(modelCold: true, microphoneReady: true, appName: "Notes")
+        #expect(rig.host.capture == .warming)
+        #expect(try #require(rig.canvas.commits.last?.content).trailing == nil)
+
+        clock.now = 10.1
+        rig.host.focusReadDeadlineReached()
+        #expect(rig.canvas.commits.last?.content.trailing == nil)
+        clock.now = 14.999
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content.trailing == nil)
+        clock.now = 15
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:05"))
+    }
+
+    @Test(arguments: [false, true])
+    func coldStartShowsTheResolvedDestination(hasField: Bool) throws {
+        let rig = NotchRig(clock: { 10 })
+        rig.host.hotkey(modelCold: true, microphoneReady: true, appName: "Notes")
+        #expect(try #require(rig.canvas.commits.last?.content).trailing == nil)
+
+        rig.update {
+            $0.noticeContext.saved = true
+            $0.focus = HotkeyFocusSnapshot(hasTextField: hasField, appName: "Notes", isSecure: false)
+        }
+        let symbol = hasField ? "character.cursor.ibeam" : "tray.and.arrow.down"
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol(symbol))
+    }
+
     @Test(arguments: [false, true])
     func earlyPauseOrWritingShowsFrozenElapsedTime(writes: Bool) throws {
         let clock = MenuProbe()

@@ -425,13 +425,17 @@ struct NotchEnvironment: Equatable {
         focusTask?.cancel()
         focusTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled else { return }
-            guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
-            if self.machine.destination == .pending {
-                self.machine.handle(.focusTimedOut)
-                self.render()
-            }
+            guard !Task.isCancelled else { return }
+            self?.focusReadDeadlineReached()
         }
+    }
+
+    func focusReadDeadlineReached() {
+        guard machine.capture == .listening || machine.capture == .warming, machine.destination == .pending else {
+            return
+        }
+        machine.handle(.focusTimedOut)
+        render()
     }
 
     private func resolveFocus() {
@@ -451,10 +455,15 @@ struct NotchEnvironment: Equatable {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
-                self.machine.handle(.tick(elapsed: self.deps.clock() - started))
-                self.render()
+                self.captureElapsedTick()
             }
         }
+    }
+
+    func captureElapsedTick() {
+        guard let started = elapsedStartedAt else { return }
+        machine.handle(.tick(elapsed: deps.clock() - started))
+        render()
     }
 
     private func stopElapsed(freeze: Bool = false) {
@@ -1198,7 +1207,7 @@ struct NotchEnvironment: Equatable {
             case .tray: return .symbol("tray.and.arrow.down")
             case .noInput: return .symbol("mic.slash")
             case .timer: return .text(timer)
-            case .pending, .unknown, .figure, .empty: return machine.capture == .warming ? .text(timer) : nil
+            case .pending, .unknown, .figure, .empty: return nil
             }
         case .paused, .writing:
             return .text(timer)

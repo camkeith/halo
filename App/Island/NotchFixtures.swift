@@ -127,7 +127,7 @@
                     metrics: metrics, shape: .aware(notice: true), leading: .still(badge: h2.role),
                     trailing: h2.trailing.map(IslandHost.trailing))
             case "capture-warming":
-                return capture(wing(.listening(labeled: false), fill: 0), .text(TimerFormat.dictation(0)))
+                return capture(wing(.listening(labeled: false), fill: 0), nil)
             case "capture-listening-low":
                 return capture(wing(.listening(labeled: false), fill: 0.25), field)
             case "capture-listening-high":
