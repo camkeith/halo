@@ -2,6 +2,7 @@ import Foundation
 
 /// Line Myers diff used to undo a body field. A newline stays on the line that had one.
 /// A missed after-sequence is left in place. It is not spliced into the line.
+/// Lines match by UTF-8 bytes, not by Swift String's canonical equivalence.
 enum LineMerge {
     struct Result {
         var body: String
@@ -24,7 +25,7 @@ enum LineMerge {
         let merged = try merge(
             applied.pieces, before: before, beforeLabels: beforeLabels, current: current,
             currentLabels: currentLabels)
-        if currentBody == afterBody && merged.body != beforeBody {
+        if currentBody.utf8.elementsEqual(afterBody.utf8) && !merged.body.utf8.elementsEqual(beforeBody.utf8) {
             throw StoreError.invalidJournal
         }
         return Result(body: merged.body, runs: merged.runs, kept: applied.kept)
@@ -69,7 +70,7 @@ enum LineMerge {
             lines.append(
                 TextLine(text: String(body[lineStart..<body.endIndex]), utf16Start: lineUTF, utf16End: cursorUTF))
         }
-        guard lines.map(\.text).joined() == body, cursorUTF == body.utf16.count else {
+        guard lines.map(\.text).joined().utf8.elementsEqual(body.utf8), cursorUTF == body.utf16.count else {
             throw StoreError.invalidJournal
         }
         for line in lines {
@@ -119,13 +120,13 @@ enum LineMerge {
 
     /// Copies current lines through the next matching anchor. A missing anchor leaves the cursor where it is.
     private static func consume(_ text: String, in lines: [TextLine], cursor: inout Int, pieces: inout [Piece]) {
-        if cursor < lines.count, lines[cursor].text == text {
+        if cursor < lines.count, lines[cursor].text.utf8.elementsEqual(text.utf8) {
             pieces.append(.current(cursor))
             cursor += 1
             return
         }
         let rest = lines[cursor...]
-        guard let found = rest.firstIndex(where: { $0.text == text }) else { return }
+        guard let found = rest.firstIndex(where: { $0.text.utf8.elementsEqual(text.utf8) }) else { return }
         for line in cursor..<found {
             pieces.append(.current(line))
         }
@@ -142,7 +143,7 @@ enum LineMerge {
         while start <= last {
             var matches = true
             for offset in 0..<width {
-                if lines[start + offset].text != sequence[offset] {
+                if !lines[start + offset].text.utf8.elementsEqual(sequence[offset].utf8) {
                     matches = false
                     break
                 }
@@ -224,7 +225,7 @@ enum LineMerge {
                 }
                 var x = down ? try point(endpoints, diagonal + 1) : try point(endpoints, diagonal - 1) + 1
                 var y = x - diagonal
-                while x < countA && y < countB && before[x] == after[y] {
+                while x < countA && y < countB && before[x].utf8.elementsEqual(after[y].utf8) {
                     x += 1
                     y += 1
                 }
@@ -264,7 +265,9 @@ enum LineMerge {
             while x > previousX && y > previousY {
                 x -= 1
                 y -= 1
-                guard x >= 0, y >= 0, before[x] == after[y] else { throw StoreError.invalidJournal }
+                guard x >= 0, y >= 0, before[x].utf8.elementsEqual(after[y].utf8) else {
+                    throw StoreError.invalidJournal
+                }
                 reversed.append(.equal(before[x]))
             }
             if depth > 0 {

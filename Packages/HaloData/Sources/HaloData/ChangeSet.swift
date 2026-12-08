@@ -199,7 +199,8 @@ enum ChangeJournal {
         if titleChanged, trashedAt == nil {
             try NoteTitles.requireFree(db, title: title, excluding: noteID)
         }
-        let bodyChanged = currentBody != body
+        // Swift String equality treats different Unicode normalizations as equal; note bodies keep their bytes.
+        let bodyChanged = !currentBody.utf8.elementsEqual(body.utf8)
         let previousRuns = try TaintRuns.load(db, versionID: currentVersion)
         let nextRuns: [TaintRun]
         if exactRuns {
@@ -1176,7 +1177,7 @@ extension ChangeJournal {
                 merged.title = try NoteTitles.available(db, title: merged.title, excluding: noteID)
             }
             for name in merged.keptFields { keep(name) }
-            let bodyChanged = merged.body != body || merged.runs != merged.previousRuns
+            let bodyChanged = !merged.body.utf8.elementsEqual(body.utf8) || merged.runs != merged.previousRuns
             if bodyChanged {
                 guard let version else { throw StoreError.invalidJournal }
                 let afterID = try SectionManifest.insertVersion(

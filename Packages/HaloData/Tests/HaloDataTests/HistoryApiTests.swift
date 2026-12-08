@@ -69,6 +69,49 @@ import Testing
         }
     }
 
+    @Test func normalizationOnlyEditKeepsExactBytesThroughHistory() async throws {
+        try await withIndexedStore { store, _ in
+            let composed = "Intro\ncaf\u{00E9}\nEnd"
+            let decomposed = "Intro\ncafe\u{0301}\nEnd"
+            let start = try storeInstant("2026-12-01T10:00:00Z")
+            let note = try await store.createNote(title: "N", body: composed, at: start)
+            let original = try #require(try await store.noteVersions(id: note).first)
+
+            try await store.commitNote(
+                id: note, title: "N", body: decomposed, author: .owner, runs: [], at: start.addingTimeInterval(1))
+            let versions = try await store.noteVersions(id: note)
+            #expect(versions.count == 2)
+            let saved = try #require(versions.first)
+            let savedText = try #require(try await store.noteVersionText(versionID: saved.versionID))
+            #expect(Array(savedText.utf8) == Array(decomposed.utf8))
+            #expect(try await store.noteBody(id: note).map { Array($0.utf8) } == Array(decomposed.utf8))
+
+            let restore = try await store.restoreNoteVersion(
+                id: note, versionID: original.versionID, at: start.addingTimeInterval(2))
+            #expect(try await store.noteBody(id: note).map { Array($0.utf8) } == Array(composed.utf8))
+
+            let undo = try await store.undoChangeSet(id: restore, at: start.addingTimeInterval(3))
+            #expect(try await store.noteBody(id: note).map { Array($0.utf8) } == Array(decomposed.utf8))
+            #expect(try await store.noteTaintRuns(id: note) == [])
+
+            let inverse = try #require(undo.recordedChangeSetID)
+            _ = try await store.undoChangeSet(id: inverse, at: start.addingTimeInterval(4))
+            #expect(try await store.noteBody(id: note).map { Array($0.utf8) } == Array(composed.utf8))
+        }
+    }
+
+    @Test func lineDiffDistinguishesNormalizationOnlyChanges() {
+        let composed = "caf\u{00E9}"
+        let decomposed = "cafe\u{0301}"
+        let lines = LineDiff.lines(before: composed, after: decomposed)
+        guard lines.count == 2, case .removed(let old) = lines[0], case .added(let new) = lines[1] else {
+            Issue.record("Expected a removed line and an added line")
+            return
+        }
+        #expect(Array(old.utf8) == Array(composed.utf8))
+        #expect(Array(new.utf8) == Array(decomposed.utf8))
+    }
+
     @Test func aVersionOfAnotherNoteIsRefused() async throws {
         try await withIndexedStore { store, _ in
             let first = try await store.createNote(title: "A", body: "a", at: Date())
