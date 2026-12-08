@@ -1,0 +1,218 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+
+/// The day strip's horizontal state (D27), shared by the hours, the day header and the all-day strip, so the three
+/// move as one: the strip's window, its offset from column 0 and the column width.
+@MainActor @Observable final class CalendarStripState {
+    var window: DayStripWindow
+    var offset: CGFloat = 0
+    var columnWidth: CGFloat = 120
+    var viewport: CGFloat = 840
+    /// True while the strip moves sideways: hover pauses and popovers close.
+    var isMoving = false
+    /// Counts Reduce Motion fades; the columns fade once per change.
+    var fades = 0
+
+    init(window: DayStripWindow) {
+        self.window = window
+    }
+
+    var realized: ClosedRange<Int> {
+        window.realized(offset: offset, viewport: viewport, columnWidth: max(1, columnWidth))
+    }
+
+    var realizedDays: [Date] { realized.map { window.date(atColumn: $0) } }
+
+    /// The x of a realized column's leading edge, in the column area.
+    func x(ofColumn column: Int) -> CGFloat { CGFloat(column) * columnWidth - offset }
+}
+
+/// Everything a grid view needs from the section, read once per body.
+struct CalendarGridContext {
+    var grid: CalendarWeekGrid
+    var occurrences: [OccurrenceKey: CalendarOccurrence]
+    var selection: CalendarObjectKey?
+    var isFocused: Bool
+    var now: Date
+    var increaseContrast: Bool
+    var select: (CalendarObjectKey?) -> Void
+    var openMore: (CalendarGridFocus) -> Void
+}
+
+/// The hours of the realized days (D4): each column's grounds and rules, its blocks and "+N more" blocks, placed by
+/// the strip's offset. Lives in the vertical scroll view's document, to the right of the fixed gutter.
+struct CalendarHoursView: View {
+    let context: CalendarGridContext
+    let strip: CalendarStripState
+
+    var body: some View {
+        let layout = context.grid.layout
+        let titleSize = EventBlockFontMeasure.titleSize(forHourHeight: layout.hourHeight)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(context.grid.days.enumerated()), id: \.element) { index, day in
+                let column = strip.window.column(of: day)
+                CalendarDayColumnView(
+                    context: context, dayIndex: index, titleSize: titleSize, width: strip.columnWidth,
+                    height: layout.dayHeight
+                )
+                .offset(x: strip.x(ofColumn: column))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: layout.dayHeight, maxHeight: layout.dayHeight, alignment: .topLeading)
+        .clipped()
+    }
+}
+
+/// One day column on the hours grid.
+struct CalendarDayColumnView: View {
+    let context: CalendarGridContext
+    let dayIndex: Int
+    let titleSize: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let grid = context.grid
+        let day = grid.layout.days[dayIndex]
+        let calendar = grid.calendar
+        ZStack(alignment: .topLeading) {
+            DayColumnGroundView(
+                isToday: calendar.isDate(day.date, inSameDayAs: context.now), dayStart: grid.settings.dayStart,
+                dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight)
+            ForEach(day.blocks, id: \.key) { block in
+                if let occurrence = context.occurrences[block.key] {
+                    let selected = context.selection == .event(block.key)
+                    EventBlockView(
+                        content: CalendarBlockContent.content(occurrence, calendar: calendar),
+                        state: CalendarBlockContent.state(
+                            occurrence, now: context.now, selected: selected, focused: context.isFocused),
+                        swatch: CalendarBlockContent.swatch(occurrence.color), size: block.frame.size,
+                        titleSize: titleSize, increaseContrast: context.increaseContrast
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture { context.select(.event(block.key)) }
+                    .offset(x: block.frame.minX, y: block.frame.minY)
+                }
+            }
+            ForEach(day.more, id: \.cluster) { more in
+                if let first = more.hidden.first {
+                    let stop = CalendarGridFocus.more(day: day.date, first: first)
+                    CalendarMoreBlockView(label: more.label, size: more.frame.size, isFocused: false)
+                        .contentShape(Rectangle())
+                        .onTapGesture { context.openMore(stop) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(more.label)
+                        .accessibilityAddTraits(.isButton)
+                        .offset(x: more.frame.minX, y: more.frame.minY)
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture { context.select(nil) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+}
+
+/// The pinned day header and all-day strip (D4), moving with the strip: each day's weekday and number (today's
+/// number on a graphite disc), and the all-day bars with "+N more" per column and the open and close control.
+struct CalendarDayHeaderView: View {
+    static let dayRowHeight: CGFloat = 36
+    static let allDayRowHeight: CGFloat = 22
+
+    let context: CalendarGridContext
+    let strip: CalendarStripState
+    @Binding var allDayOpen: Bool
+
+    var body: some View {
+        let grid = context.grid
+        let allDay = grid.layout.allDay
+        let calendar = grid.calendar
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                ForEach(grid.days, id: \.self) { day in
+                    dayTitle(day, calendar: calendar)
+                        .frame(width: strip.columnWidth, height: Self.dayRowHeight)
+                        .offset(x: strip.x(ofColumn: strip.window.column(of: day)))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: Self.dayRowHeight, maxHeight: Self.dayRowHeight, alignment: .leading)
+            .clipped()
+            if allDay.rowCount > 0 {
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(allDay.segments.enumerated()), id: \.offset) { _, segment in
+                        allDayBar(segment)
+                    }
+                    ForEach(Array(grid.days.enumerated()), id: \.offset) { index, day in
+                        if let label = allDay.moreLabel(column: index) {
+                            Button(label) { allDayOpen = true }
+                                .buttonStyle(.plain)
+                                .haloTextStyle(HaloTokens.Typography.caption)
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                                .frame(width: strip.columnWidth - 4, height: Self.allDayRowHeight, alignment: .leading)
+                                .padding(.leading, HaloTokens.Spacing.xs)
+                                .offset(
+                                    x: strip.x(ofColumn: strip.window.column(of: day)),
+                                    y: CGFloat(allDay.visibleRowCount - 1) * Self.allDayRowHeight)
+                        }
+                    }
+                }
+                .frame(
+                    maxWidth: .infinity, minHeight: CGFloat(allDay.visibleRowCount) * Self.allDayRowHeight,
+                    alignment: .topLeading
+                )
+                .clipped()
+                .overlay(alignment: .bottomTrailing) {
+                    if allDay.canOpen && allDay.isOpen {
+                        Button("Show Less") { allDayOpen = false }
+                            .buttonStyle(.plain)
+                            .haloTextStyle(HaloTokens.Typography.caption)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                            .padding(.trailing, HaloTokens.Spacing.sm)
+                    }
+                }
+            }
+            Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1)
+        }
+    }
+
+    private func dayTitle(_ day: Date, calendar: Calendar) -> some View {
+        let isToday = calendar.isDate(day, inSameDayAs: context.now)
+        let number = calendar.component(.day, from: day)
+        return HStack(spacing: HaloTokens.Spacing.xs) {
+            Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            Text("\(number)")
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(isToday ? HaloTokens.Color.surface.color : HaloTokens.Color.ink.color)
+                .frame(minWidth: 22, minHeight: 22)
+                .background(isToday ? HaloTokens.Color.graphite.color : .clear, in: Circle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+
+    @ViewBuilder private func allDayBar(_ segment: TimeGridAllDaySegment<OccurrenceKey>) -> some View {
+        if let occurrence = context.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
+            let day = context.grid.days[segment.firstColumn]
+            let width = CGFloat(segment.columnCount) * strip.columnWidth - 2
+            let selected = context.selection == .event(segment.key)
+            EventBlockView(
+                content: CalendarBlockContent.content(occurrence, calendar: context.grid.calendar),
+                state: CalendarBlockContent.state(
+                    occurrence, now: context.now, selected: selected, focused: context.isFocused),
+                swatch: CalendarBlockContent.swatch(occurrence.color),
+                size: CGSize(width: width, height: Self.allDayRowHeight - 2),
+                titleSize: HaloTokens.Typography.callout.size, increaseContrast: context.increaseContrast
+            )
+            .onTapGesture { context.select(.event(segment.key)) }
+            .offset(
+                x: strip.x(ofColumn: strip.window.column(of: day)) + 1,
+                y: CGFloat(segment.row) * Self.allDayRowHeight + 1)
+        }
+    }
+}

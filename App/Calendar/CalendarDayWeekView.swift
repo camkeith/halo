@@ -1,0 +1,206 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+
+/// Day and Week on the continuous day strip (D4, D27): the pinned day header and all-day strip over the hours, the
+/// fixed 56 pt gutter, and the columns placed by the strip's offset. The strip settles on whole days (or weeks) and
+/// the section's period follows it.
+struct CalendarDayWeekView: View {
+    @Bindable var model: CalendarModel
+    let settings: CalendarSettings
+    let calendar: Calendar
+    let now: Date
+    let isFocused: Bool
+    @State private var strip: CalendarStripState
+    @State private var fadeOpacity: Double = 1
+
+    init(model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool) {
+        self.model = model
+        self.settings = settings
+        self.calendar = calendar
+        self.now = now
+        self.isFocused = isFocused
+        _strip = State(
+            initialValue: CalendarStripState(
+                window: DayStripWindow(
+                    around: model.period.interval.start, weekdaysOnly: settings.weekdaysOnly, calendar: calendar)))
+    }
+
+    private var periodColumns: Int {
+        model.period.view == .day ? 1 : (settings.weekdaysOnly ? 5 : 7)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let area = max(1, proxy.size.width - TimeGutterView.width)
+            let columnWidth = (area / CGFloat(periodColumns)).rounded(.down)
+            let context = gridContext(columnWidth: columnWidth)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: TimeGutterView.width)
+                    CalendarDayHeaderView(context: context, strip: strip, allDayOpen: $model.allDayExpanded)
+                }
+                CalendarStripRepresentable(
+                    model: model, strip: strip, context: context, settings: settings, calendar: calendar,
+                    columnWidth: columnWidth, periodColumns: periodColumns, viewport: area)
+            }
+            .opacity(fadeOpacity)
+        }
+        .onChange(of: strip.fades) {
+            // Reduce Motion: the columns never slide; the new days fade in once (D27).
+            fadeOpacity = 0
+            withAnimation(.easeOut(duration: 0.12)) { fadeOpacity = 1 }
+        }
+        .background(HaloTokens.Color.ground.color)
+    }
+
+    private func gridContext(columnWidth: CGFloat) -> CalendarGridContext {
+        let days = strip.realizedDays
+        let interval = CalendarWeekGrid.interval(of: days, calendar: calendar)
+        let items = model.occurrences.values.filter { $0.end > interval.start && $0.start < interval.end }
+        let grid = CalendarWeekGrid(
+            days: days, occurrences: Array(items), calendar: calendar, settings: settings,
+            dayWidth: max(1, columnWidth - 8), allDayOpen: model.allDayExpanded)
+        return CalendarGridContext(
+            grid: grid, occurrences: model.occurrences, selection: model.selection, isFocused: isFocused, now: now,
+            increaseContrast: model.increaseContrast,
+            select: { key in
+                model.selection = key
+                if key == nil { model.openPopover = nil }
+            },
+            openMore: { _ in })
+    }
+}
+
+/// Hosts `DayStripScrollView`: the gutter and the hours in its document, its offset written to the shared strip
+/// state, and the section's period moved when the strip settles or an outside command moves the period.
+struct CalendarStripRepresentable: NSViewRepresentable {
+    let model: CalendarModel
+    let strip: CalendarStripState
+    let context: CalendarGridContext
+    let settings: CalendarSettings
+    let calendar: Calendar
+    let columnWidth: CGFloat
+    let periodColumns: Int
+    let viewport: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> DayStripScrollView {
+        let view = DayStripScrollView(frame: .zero)
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = []
+        view.documentView = host
+        let coordinator = context.coordinator
+        view.onOffset = { [weak strip] offset in
+            guard let strip else { return }
+            strip.offset = offset
+            coordinator.crossed(offset: offset, strip: strip)
+        }
+        view.onMoving = { [weak strip] moving in
+            strip?.isMoving = moving
+            if moving { coordinator.model?.openPopover = nil }
+            if !moving, let strip { coordinator.settled(strip: strip) }
+        }
+        view.onFade = { [weak strip] in strip?.fades += 1 }
+        coordinator.view = view
+        return view
+    }
+
+    func updateNSView(_ view: DayStripScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.model = model
+        coordinator.periodColumns = periodColumns
+        coordinator.calendar = calendar
+        let hourHeight = settings.hourHeight
+        view.configuration = DayStripScrollView.Configuration(
+            columnWidth: columnWidth,
+            unit: DayStripSnap.unit(
+                dayView: model.period.view == .day, swipeByWeek: settings.swipeByWeek, window: strip.window,
+                firstWeekday: calendar.firstWeekday),
+            maxColumns: DayStripSnap.maxColumns(weekdaysOnly: settings.weekdaysOnly), periodColumns: periodColumns,
+            reduceMotion: model.reduceMotion)
+        let layoutChanged = strip.columnWidth != columnWidth || strip.viewport != viewport
+        strip.columnWidth = columnWidth
+        strip.viewport = viewport
+        if let host = view.documentView as? NSHostingView<AnyView> {
+            host.rootView = AnyView(
+                HStack(spacing: 0) {
+                    TimeGutterView(hourHeight: hourHeight, calendar: calendar, hiddenHour: nil)
+                    CalendarHoursView(context: self.context, strip: strip)
+                })
+            let size = NSSize(width: max(1, view.contentSize.width), height: hourHeight * 24)
+            if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
+        }
+        coordinator.follow(period: model.period, strip: strip, layoutChanged: layoutChanged)
+        coordinator.applyScrollAnchor(model.scrollAnchor, hourHeight: hourHeight)
+    }
+
+    @MainActor final class Coordinator {
+        weak var view: DayStripScrollView?
+        weak var model: CalendarModel?
+        var periodColumns = 7
+        var calendar = Calendar.current
+        private var shownPeriod: CalendarPeriod?
+        private var lastColumn: Int?
+        private var anchoredPeriod: Date?
+
+        /// Puts the strip on the model's period: at once the first time, on a layout change or beyond the prefetch;
+        /// else along the strip.
+        func follow(period: CalendarPeriod, strip: CalendarStripState, layoutChanged: Bool) {
+            guard let view else { return }
+            let column = strip.window.column(of: period.interval.start)
+            let target = CGFloat(column) * strip.columnWidth
+            defer { shownPeriod = period }
+            if shownPeriod == nil || layoutChanged || shownPeriod?.view != period.view {
+                view.jump(to: target)
+                strip.offset = target
+                lastColumn = column
+                return
+            }
+            guard shownPeriod != period, !view.isMoving || view.settleTarget != target else { return }
+            let current = Int(((view.settleTarget ?? view.offset) / strip.columnWidth).rounded())
+            let distance = column - current
+            guard distance != 0 else { return }
+            if abs(distance) > DayStripSnap.maxDays * 4 {
+                view.jump(to: target)
+                strip.offset = target
+                strip.fades += 1
+            } else {
+                view.move(byColumns: distance)
+            }
+        }
+
+        /// Once per column the strip crosses: the strip position moves (the header's live title reads it).
+        func crossed(offset: CGFloat, strip: CalendarStripState) {
+            let column = Int((offset / max(1, strip.columnWidth)).rounded())
+            guard column != lastColumn else { return }
+            lastColumn = column
+            model?.stripPosition = CalendarStripPosition(
+                leadingDay: strip.window.date(atColumn: column),
+                fraction: Double(offset / max(1, strip.columnWidth)) - Double(column))
+        }
+
+        /// The strip stopped: the section's period becomes the days it shows.
+        func settled(strip: CalendarStripState) {
+            guard let model else { return }
+            let column = Int((strip.offset / max(1, strip.columnWidth)).rounded())
+            let days = (column..<(column + periodColumns)).map { strip.window.date(atColumn: $0) }
+            let period = CalendarPeriod(
+                view: model.period.view, interval: CalendarWeekGrid.interval(of: days, calendar: calendar))
+            model.stripPosition = CalendarStripPosition(leadingDay: days[0])
+            shownPeriod = period
+            model.show(period)
+        }
+
+        /// Scrolls the hours to the anchor's minute once per period shown first (D10).
+        func applyScrollAnchor(_ anchor: CalendarScrollAnchor, hourHeight: CGFloat) {
+            guard let view, anchoredPeriod == nil else { return }
+            anchoredPeriod = anchor.periodStart
+            let y = CGFloat(anchor.minute) / 60 * hourHeight
+            view.contentView.scroll(to: NSPoint(x: 0, y: y))
+            view.reflectScrolledClipView(view.contentView)
+        }
+    }
+}

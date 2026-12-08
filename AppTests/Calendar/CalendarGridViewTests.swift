@@ -1,0 +1,161 @@
+import AppKit
+import Foundation
+import HaloCore
+import HaloUI
+import SwiftUI
+import Testing
+
+@testable import Halo
+
+/// Day and Week on the strip (add-calendar-views D4, D28): the days a period shows, the column grounds, the focus
+/// order with "+N more" blocks, and the all-day strip's remembered open state. Fake data only.
+@MainActor @Suite struct CalendarGridViewTests {
+    private let calendar = Calendar.current
+
+    private func occurrence(_ id: String, day: Int, hour: Int, minute: Int = 0, minutes: Int = 60, allDay: Bool = false)
+        -> CalendarOccurrence
+    {
+        let start = FakeCalendar.date(day, allDay ? 0 : hour, allDay ? 0 : minute)
+        let end =
+            allDay
+            ? calendar.date(byAdding: .day, value: 1, to: start)! : start.addingTimeInterval(Double(minutes) * 60)
+        return CalendarOccurrence(
+            key: OccurrenceKey(itemID: id, instance: .single), occurrenceDate: start, calendarID: "work",
+            color: FakeCalendar.blue, title: id, start: start, end: end, isAllDay: allDay)
+    }
+
+    private func weekPeriod() -> CalendarPeriod {
+        CalendarPeriod(view: .week, interval: CalendarModelHarness.week)
+    }
+
+    @Test func aFiveDayWeekShowsWeekdaysOnly() {
+        var settings = CalendarSettings()
+        settings.firstWeekday = 2
+        let seven = CalendarWeekGrid.days(for: weekPeriod(), settings: settings, calendar: settings.calendar())
+        #expect(seven.count == 7)
+        #expect(seven.first == FakeCalendar.date(7))
+        settings.daysPerWeek = 5
+        let five = CalendarWeekGrid.days(for: weekPeriod(), settings: settings, calendar: settings.calendar())
+        #expect(five == (7...11).map { FakeCalendar.date($0) })
+        #expect(five.allSatisfy { !calendar.isDateInWeekend($0) })
+        // A Sunday-first week starts on December 6.
+        settings.daysPerWeek = 7
+        settings.firstWeekday = 1
+        let sunday = CalendarWeekGrid.days(for: weekPeriod(), settings: settings, calendar: settings.calendar())
+        #expect(sunday.first == FakeCalendar.date(6))
+        // Day view shows its one day.
+        let day = CalendarPeriod(view: .day, interval: DateInterval(start: FakeCalendar.date(9), duration: 86_400))
+        #expect(CalendarWeekGrid.days(for: day, settings: settings, calendar: calendar) == [FakeCalendar.date(9)])
+    }
+
+    @Test func todaysColumnIsSurfaceInsideWorkingHoursOnly() {
+        let settings = CalendarSettings()
+        let days = (7...13).map { FakeCalendar.date($0) }
+        let grid = CalendarWeekGrid(
+            days: days, occurrences: [], calendar: calendar, settings: settings, dayWidth: 120, allDayOpen: false)
+        let now = FakeCalendar.date(9, 11)
+        let today = grid.grounds(column: 2, now: now)
+        #expect(today.map(\.minutes) == [0..<480, 480..<1080, 1080..<1440])
+        #expect(today.map(\.token) == [HaloTokens.Color.sunken, HaloTokens.Color.surface, HaloTokens.Color.sunken])
+        // Every other day: ground inside the day start and end, sunken outside, weekends not dimmed.
+        for column in [0, 1, 3, 5, 6] {
+            let bands = grid.grounds(column: column, now: now)
+            #expect(bands.map(\.token) == [HaloTokens.Color.sunken, HaloTokens.Color.ground, HaloTokens.Color.sunken])
+        }
+        // Working hours move with Settings.
+        var early = settings
+        early.dayStart = 6 * 60
+        early.dayEnd = 20 * 60
+        let moved = CalendarWeekGrid(
+            days: days, occurrences: [], calendar: calendar, settings: early, dayWidth: 120, allDayOpen: false)
+        #expect(moved.grounds(column: 2, now: now).map(\.minutes) == [0..<360, 360..<1200, 1200..<1440])
+    }
+
+    @Test func aMoreBlockIsAFocusStopInTimeOrder() throws {
+        let day = FakeCalendar.date(8)
+        let items = [
+            occurrence("early", day: 8, hour: 9, minutes: 30),
+            occurrence("a", day: 8, hour: 10), occurrence("b", day: 8, hour: 10), occurrence("c", day: 8, hour: 10),
+            occurrence("d", day: 8, hour: 10), occurrence("late", day: 8, hour: 14),
+        ]
+        // 130 pt holds two readable columns; the rest of the cluster is one "+N more" block.
+        let grid = CalendarWeekGrid(
+            days: [day], occurrences: items, calendar: calendar, settings: CalendarSettings(), dayWidth: 130,
+            allDayOpen: false)
+        let more = try #require(grid.layout.days[0].more.first)
+        #expect(more.label == "+\(more.hidden.count) more")
+        let order = grid.focusOrder
+        let moreStop = try #require(order.firstIndex { if case .more = $0 { true } else { false } })
+        #expect(order.first == .event(CalendarModelHarness.key("early")))
+        #expect(order.last == .event(CalendarModelHarness.key("late")))
+        #expect(moreStop > 0 && moreStop < order.count - 1)
+        // Every event is reachable: drawn as a block, or hidden behind the "+N more" block.
+        let blocks = Set(grid.layout.days[0].blocks.map(\.key))
+        #expect(blocks.union(more.hidden) == Set(items.map(\.key)))
+    }
+
+    @Test func declinedEventsAreLeftOutUnlessShown() {
+        var declined = occurrence("no", day: 8, hour: 10)
+        declined.ownStatus = .declined
+        var settings = CalendarSettings()
+        let hidden = CalendarWeekGrid(
+            days: [FakeCalendar.date(8)], occurrences: [declined], calendar: calendar, settings: settings,
+            dayWidth: 120, allDayOpen: false)
+        #expect(hidden.layout.days[0].blocks.isEmpty)
+        settings.showDeclined = true
+        let shown = CalendarWeekGrid(
+            days: [FakeCalendar.date(8)], occurrences: [declined], calendar: calendar, settings: settings,
+            dayWidth: 120, allDayOpen: false)
+        #expect(shown.layout.days[0].blocks.count == 1)
+    }
+
+    @Test func theAllDayStripKeepsItsOpenStateAcrossAPeriodChangeAndAReload() async {
+        let harness = CalendarModelHarness(events: [CalendarModelHarness.event("standup", day: 8, hour: 9)])
+        let model = harness.model
+        #expect(await harness.drawn(["standup"]))
+        let days = (7...13).map { FakeCalendar.date($0) }
+        let allDay = (0..<5).map { occurrence("holiday\($0)", day: 8, hour: 0, allDay: true) }
+        let closed = CalendarWeekGrid(
+            days: days, occurrences: allDay, calendar: calendar, settings: CalendarSettings(), dayWidth: 120,
+            allDayOpen: model.allDayExpanded)
+        #expect(closed.layout.allDay.canOpen)
+        #expect(closed.layout.allDay.moreLabel(column: 1) != nil)
+
+        model.allDayExpanded = true
+        let next = CalendarSection.period(
+            .week, containing: FakeCalendar.date(15), settings: CalendarSettings(), calendar: calendar)
+        model.show(next)
+        harness.refetch()
+        await harness.refetchAndSettle()
+        #expect(model.allDayExpanded)
+        let open = CalendarWeekGrid(
+            days: days, occurrences: allDay, calendar: calendar, settings: CalendarSettings(), dayWidth: 120,
+            allDayOpen: model.allDayExpanded)
+        #expect(open.layout.allDay.isOpen)
+        #expect(open.layout.allDay.moreLabel(column: 1) == nil)
+        #expect(open.layout.allDay.visibleRowCount == open.layout.allDay.rowCount)
+    }
+
+    @Test func dayAndWeekDrawInAHostingView() async {
+        let harness = CalendarModelHarness(events: [
+            CalendarModelHarness.event("review", day: 8, hour: 10),
+            CalendarModelHarness.event("lunch", day: 9, hour: 12),
+        ])
+        #expect(await harness.drawn(["review", "lunch"]))
+        let view = NSHostingView(
+            rootView: CalendarDayWeekView(
+                model: harness.model, settings: CalendarSettings(), calendar: calendar, now: FakeCalendar.date(9, 11),
+                isFocused: true))
+        view.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        view.layoutSubtreeIfNeeded()
+        let strip = findStrip(in: view)
+        #expect(strip != nil)
+        #expect(strip?.documentView?.frame.height == CalendarSettings().hourHeight * 24)
+    }
+
+    private func findStrip(in view: NSView) -> DayStripScrollView? {
+        if let strip = view as? DayStripScrollView { return strip }
+        for subview in view.subviews { if let found = findStrip(in: subview) { return found } }
+        return nil
+    }
+}

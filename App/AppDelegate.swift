@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    private var calendarSection: CalendarSection?
     /// The dictionary and snippets over the open library (add-personalization D3); nil until it opens.
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
@@ -821,11 +822,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
         let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
+            mainWindowController
+            ?? MainWindowController(model: libraryModel, dictations: dictations, calendar: makeCalendarSection())
         mainWindowController = controller
         controller.show()
         NSApp.activate()
         Task { await libraryModel.reload() }
+    }
+
+    /// The Calendar section (add-calendar-views D2): EventKit behind the store, Halo's calendar settings, the
+    /// interim minute clock, the default router (unrouted actions hidden) and the system date picker. Made with the
+    /// main window, so a launch into onboarding never touches EventKit.
+    private func makeCalendarSection() -> CalendarSection {
+        if let calendarSection { return calendarSection }
+        let settingsStore = CalendarSettingsStore(defaults: .standard)
+        let calendar = settingsStore.load().calendar()
+        let service = CalendarService(store: CalendarStore(backend: EventKitBackend()))
+        let model = CalendarModel(
+            service: service,
+            period: CalendarSection.period(
+                .week, containing: Date(), settings: settingsStore.load(), calendar: calendar))
+        let section = CalendarSection(
+            model: model, settingsStore: settingsStore, clock: LocalMinuteClock(),
+            router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: libraryModel),
+            datePicker: SystemCalendarDatePickerProvider(), calendar: .autoupdatingCurrent)
+        libraryModel.host.calendarCommand = { [weak section] command in section?.perform(command) }
+        calendarSection = section
+        return section
     }
 
     // MARK: Library menu commands (add-library-views D14)

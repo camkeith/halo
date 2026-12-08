@@ -37,3 +37,9 @@ public struct ColorToken: Sendable, Equatable {
 
     public var color: Color { Color(nsColor: nsColor) }
 }
+
+/// A calendar's color, or a fill composited from it (add-calendar-views D5): user data drawn exactly as given, the
+/// one color in the calendar that is not a token.
+extension BlockRGB {
+    var color: Color { Color(red: red, green: green, blue: blue) }
+}

@@ -1,0 +1,273 @@
+import AppKit
+import SwiftUI
+
+/// A calendar color for both appearances, as the block, the swatch and the popover's calendar row draw it (D5, L11).
+/// User data, shown exactly as given, only on stripes, tints and swatches.
+public struct CalendarSwatch: Hashable, Sendable {
+    public var light: BlockRGB
+    public var dark: BlockRGB
+
+    public init(light: BlockRGB, dark: BlockRGB) {
+        self.light = light
+        self.dark = dark
+    }
+
+    public func rgb(dark isDark: Bool) -> BlockRGB { isDark ? dark : light }
+}
+
+extension EventBlockTextRole {
+    /// The font the block draws a role in, the one `EventBlockFontMeasure` measures.
+    func font(titleSize: CGFloat) -> Font {
+        let scale = titleSize / HaloTokens.Typography.callout.size
+        switch self {
+        case .title: return .system(size: titleSize, weight: .semibold)
+        case .time:
+            let mono = HaloTokens.Typography.monoMeta
+            return Font(CTFontCreateCopyWithAttributes(HaloFonts.ctFont(for: mono), mono.size * scale, nil, nil))
+        case .location: return .system(size: HaloTokens.Typography.caption.size * scale)
+        }
+    }
+}
+
+/// One event block (D5, D28): the tint (split at the now line while in progress), the 3 pt stripe (4 pt with
+/// Increase Contrast), the tentative hatch, the status and selection outlines, and the text and glyphs exactly where
+/// `EventBlockText` placed them, so a glyph is never drawn over text. The tooltip and VoiceOver label hold
+/// everything.
+public struct EventBlockView: View {
+    let content: EventBlockContent
+    let state: EventBlockState
+    let swatch: CalendarSwatch
+    let size: CGSize
+    let titleSize: CGFloat
+    let increaseContrast: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        content: EventBlockContent, state: EventBlockState, swatch: CalendarSwatch, size: CGSize, titleSize: CGFloat,
+        increaseContrast: Bool
+    ) {
+        self.content = content
+        self.state = state
+        self.swatch = swatch
+        self.size = size
+        self.titleSize = titleSize
+        self.increaseContrast = increaseContrast
+    }
+
+    private var appearance: BlockAppearance {
+        switch (colorScheme == .dark, increaseContrast) {
+        case (false, false): .light
+        case (true, false): .dark
+        case (false, true): .lightIncreasedContrast
+        case (true, true): .darkIncreasedContrast
+        }
+    }
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let rendering = state.rendering(color: swatch.rgb(dark: isDark), appearance: appearance)
+        var shown = content
+        shown.caption = rendering.caption ?? rendering.timeLeft
+        let text = EventBlockText(content: shown, size: size, measure: EventBlockFontMeasure(titleSize: titleSize))
+        let radius = HaloTokens.Radius.md
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            fill(rendering)
+            if rendering.hasHatch { Hatch().stroke(swatch.rgb(dark: isDark).color.opacity(0.35), lineWidth: 1) }
+            Rectangle()
+                .fill(swatch.rgb(dark: isDark).color)
+                .frame(width: increaseContrast ? 4 : 3)
+            ForEach(Array(text.lines.enumerated()), id: \.offset) { _, line in
+                lineView(line, rendering: rendering)
+            }
+            ForEach(Array(text.glyphs.enumerated()), id: \.offset) { _, placement in
+                Image(systemName: placement.glyph.symbol)
+                    .font(EventBlockTextRole.time.font(titleSize: titleSize))
+                    .foregroundStyle(rendering.secondary.color)
+                    .frame(width: placement.rect.width, height: placement.rect.height)
+                    .offset(x: placement.rect.minX, y: placement.rect.minY)
+                    .accessibilityHidden(true)
+            }
+            if rendering.hasReplyDot {
+                Circle()
+                    .stroke(HaloTokens.Color.ink.color, lineWidth: 1)
+                    .frame(width: 6, height: 6)
+                    .offset(x: size.width - 10, y: 4)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipShape(shape)
+        .overlay(statusOutline(rendering, shape: shape))
+        .overlay(
+            shape.strokeBorder(
+                rendering.selection.token?.color ?? (increaseContrast ? HaloTokens.Color.border.color : .clear),
+                lineWidth: rendering.selection == .none ? (increaseContrast ? 1 : 0) : rendering.selection.width)
+        )
+        .help(text.tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text.accessibilityLabel)
+    }
+
+    @ViewBuilder private func fill(_ rendering: EventBlockRendering) -> some View {
+        if let split = rendering.split, rendering.beforeNowTint != nil {
+            VStack(spacing: 0) {
+                (rendering.fill(at: 0)?.color ?? .clear).frame(height: size.height * split)
+                (rendering.fill(at: 1)?.color ?? .clear)
+            }
+        } else {
+            rendering.fill(at: 0)?.color ?? Color.clear
+        }
+    }
+
+    @ViewBuilder private func statusOutline(_ rendering: EventBlockRendering, shape: RoundedRectangle) -> some View {
+        let isDark = colorScheme == .dark
+        switch rendering.statusOutline {
+        case .none: EmptyView()
+        case .solid: shape.strokeBorder(swatch.rgb(dark: isDark).color, lineWidth: 1)
+        case .dashed:
+            shape.strokeBorder(swatch.rgb(dark: isDark).color, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        }
+    }
+
+    private func lineView(_ line: EventBlockText.Line, rendering: EventBlockRendering) -> some View {
+        let role: EventBlockTextRole =
+            switch line.kind {
+            case .title: .title
+            case .time, .caption: .time
+            case .location: .location
+            }
+        return Text(line.text)
+            .font(role.font(titleSize: titleSize))
+            .strikethrough(line.kind == .title && rendering.isTitleStruck)
+            .foregroundStyle(line.kind == .title ? rendering.title.color : rendering.secondary.color)
+            .lineLimit(1)
+            .fixedSize()
+            .offset(x: line.rect.minX, y: line.rect.minY)
+    }
+}
+
+/// The tentative 45 degree hatch.
+private struct Hatch: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        var x = -rect.height
+        while x < rect.width {
+            path.move(to: CGPoint(x: x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+            x += 6
+        }
+        return path
+    }
+}
+
+/// A cluster's "+N more" block (D28): `sunken`, a 1 pt `border` outline, the label in callout ink-2 wrapping "+2"
+/// over "more" when it must, the hover fill step.
+public struct CalendarMoreBlockView: View {
+    let label: String
+    let size: CGSize
+    let isFocused: Bool
+
+    @State private var hovered = false
+
+    public init(label: String, size: CGSize, isFocused: Bool) {
+        self.label = label
+        self.size = size
+        self.isFocused = isFocused
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
+        Text(label)
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .multilineTextAlignment(.center)
+            .padding(HaloTokens.Spacing.xs)
+            .frame(width: size.width, height: size.height)
+            .background(
+                (hovered ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken).color, in: shape
+            )
+            .overlay(
+                shape.strokeBorder(
+                    (isFocused ? HaloTokens.Color.graphite : HaloTokens.Color.border).color,
+                    lineWidth: isFocused ? 2 : 1)
+            )
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: hovering ? 0.12 : 0.16)) { hovered = hovering }
+            }
+    }
+}
+
+/// A day column's ground and rules (CD 2.2, U3): `sunken` outside the day start and end, `surface` for today inside
+/// them, `ground` otherwise, hour rules in `rule` and half-hour rules in `rule` at 50 percent, drawn as one canvas.
+public struct DayColumnGroundView: View {
+    let isToday: Bool
+    let dayStart: Int
+    let dayEnd: Int
+    let hourHeight: CGFloat
+
+    public init(isToday: Bool, dayStart: Int, dayEnd: Int, hourHeight: CGFloat) {
+        self.isToday = isToday
+        self.dayStart = dayStart
+        self.dayEnd = dayEnd
+        self.hourHeight = hourHeight
+    }
+
+    public var body: some View {
+        let bands = CalendarColumnGround.bands(isToday: isToday, dayStart: dayStart, dayEnd: dayEnd)
+        let rule = HaloTokens.Color.rule.color
+        Canvas { context, size in
+            for band in bands {
+                let rect = CGRect(
+                    x: 0, y: CGFloat(band.minutes.lowerBound) / 60 * hourHeight, width: size.width,
+                    height: CGFloat(band.minutes.count) / 60 * hourHeight)
+                context.fill(Path(rect), with: .color(band.token.color))
+            }
+            for hour in 0..<24 {
+                let y = CGFloat(hour) * hourHeight
+                context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(rule))
+                context.fill(
+                    Path(CGRect(x: 0, y: y + hourHeight / 2, width: size.width, height: 1)),
+                    with: .color(rule.opacity(0.5)))
+            }
+            // The column's leading edge.
+            context.fill(Path(CGRect(x: 0, y: 0, width: 1, height: size.height)), with: .color(rule))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The 56 pt time gutter (D4): hour labels in Martian Mono 11 ink-3 in the Mac's hour cycle, the hour the now pill
+/// covers left out.
+public struct TimeGutterView: View {
+    public static let width: CGFloat = 56
+
+    let hourHeight: CGFloat
+    let calendar: Calendar
+    let hiddenHour: Int?
+
+    public init(hourHeight: CGFloat, calendar: Calendar, hiddenHour: Int?) {
+        self.hourHeight = hourHeight
+        self.calendar = calendar
+        self.hiddenHour = hiddenHour
+    }
+
+    public var body: some View {
+        let day = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
+        ZStack(alignment: .topTrailing) {
+            ForEach(1..<24, id: \.self) { hour in
+                if hour != hiddenHour, let date = calendar.date(byAdding: .hour, value: hour, to: day) {
+                    Text(CalendarTimeText.time(date, calendar: calendar))
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .foregroundStyle(HaloTokens.Color.ink3.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.trailing, HaloTokens.Spacing.sm)
+                        .offset(y: CGFloat(hour) * hourHeight - 7)
+                }
+            }
+        }
+        .frame(width: Self.width, height: hourHeight * 24, alignment: .topTrailing)
+        .accessibilityHidden(true)
+    }
+}

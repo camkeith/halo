@@ -129,4 +129,13 @@ public enum CalendarColumnGround {
         guard minute >= dayStart, minute < dayEnd else { return HaloTokens.Color.sunken }
         return isToday ? HaloTokens.Color.surface : HaloTokens.Color.ground
     }
+
+    /// A column's grounds as minute ranges, top to bottom.
+    public static func bands(isToday: Bool, dayStart: Int, dayEnd: Int) -> [(minutes: Range<Int>, token: ColorToken)] {
+        let start = min(max(0, dayStart), 1440)
+        let end = min(max(start, dayEnd), 1440)
+        let inside = token(isToday: isToday, minute: start, dayStart: start, dayEnd: end)
+        return [(0..<start, HaloTokens.Color.sunken), (start..<end, inside), (end..<1440, HaloTokens.Color.sunken)]
+            .filter { !$0.0.isEmpty }
+    }
 }
