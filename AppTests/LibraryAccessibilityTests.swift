@@ -25,26 +25,28 @@ import Testing
         let (window, elements) = try await shownTree(state, name: "rows-\(mode.rawValue)")
         defer { window.close() }
 
-        // Rows the collection has drawn; a row scrolled out of view has no cells yet. The sidebar is not checked.
-        let rows = elements.filter { $0.role == "AXRow" && !$0.inner.isEmpty && !$0.path.contains("(Sidebar)") }
-        let itemRows = rows.filter { !$0.isHeader }
-        #expect(!itemRows.isEmpty, "no item rows; \(summary(elements))")
-        for row in itemRows {
-            let labels = row.inner.filter { $0.wholeMatch(of: Self.rowLabel) != nil }
-            #expect(labels.count == 1, "row has \(labels.count) item labels: \(row.inner)")
-            if mode == .timeline {
-                // The Timeline row is one element: nothing else in it speaks.
-                #expect(row.inner.count == 1, "row speaks more than one element: \(row.inner)")
+        withOffSpaceKnownIssue(window) {
+            // Rows the collection has drawn; a row scrolled out of view has no cells yet. The sidebar is not checked.
+            let rows = elements.filter { $0.role == "AXRow" && !$0.inner.isEmpty && !$0.path.contains("(Sidebar)") }
+            let itemRows = rows.filter { !$0.isHeader }
+            #expect(!itemRows.isEmpty, "no item rows; \(summary(elements))")
+            for row in itemRows {
+                let labels = row.inner.filter { $0.wholeMatch(of: Self.rowLabel) != nil }
+                #expect(labels.count == 1, "row has \(labels.count) item labels: \(row.inner)")
+                if mode == .timeline {
+                    // The Timeline row is one element: nothing else in it speaks.
+                    #expect(row.inner.count == 1, "row speaks more than one element: \(row.inner)")
+                }
             }
+            // Every spoken label is one the state draws.
+            let expected = Set(
+                mode == .list
+                    ? state.listRows.map(\.accessibilityLabel)
+                    : state.timelineDays.flatMap { $0.rows.map(\.accessibilityLabel) })
+            let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
+            #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
+            assertButtonsHaveTitles(elements)
         }
-        // Every spoken label is one the state draws.
-        let expected = Set(
-            mode == .list
-                ? state.listRows.map(\.accessibilityLabel)
-                : state.timelineDays.flatMap { $0.rows.map(\.accessibilityLabel) })
-        let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
-        #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
-        assertButtonsHaveTitles(elements)
     }
 
     @Test func dayCellsAreOneLabeledElement() async throws {
@@ -52,18 +54,32 @@ import Testing
         let (window, elements) = try await shownTree(state, name: "calendar-month")
         defer { window.close() }
 
-        let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
-        #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
-        for day in days {
-            #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
-            #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
+        withOffSpaceKnownIssue(window) {
+            let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
+            #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
+            for day in days {
+                #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
+                #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
+            }
+            let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
+            #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
+            assertButtonsHaveTitles(elements)
         }
-        let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
-        #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
-        assertButtonsHaveTitles(elements)
     }
 
     // MARK: Helpers
+
+    /// AppKit lists only the windows on the active Space in the AX tree. When another app is in full screen on the
+    /// development Mac, the test window opens on a different Space and the tree is empty; the expectations then
+    /// record a known issue instead of failing, and run in full whenever the window is on the active Space.
+    private func withOffSpaceKnownIssue(_ window: NSWindow, _ body: () -> Void) {
+        let offSpace = !window.isOnActiveSpace
+        withKnownIssue("the window is not on the active Space", isIntermittent: true) {
+            body()
+        } when: {
+            offSpace
+        }
+    }
 
     /// Shows `state` in a window and reads its accessibility tree through the AX API.
     private func shownTree(_ state: LibraryWindowState, name: String) async throws -> (NSWindow, [AXNode]) {
