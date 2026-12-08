@@ -328,6 +328,7 @@ import Testing
                 throw SpeechServiceError.sessionNotFound
             },
             testClock: TestClock? = nil,
+            advanceDelay: Duration = .milliseconds(10),
             meterInterval: Duration = .milliseconds(10),
             captureError: (any Error)? = nil,
             defaultLanguage: DictationLanguage = .en,
@@ -360,7 +361,7 @@ import Testing
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
-                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval,
+                advanceDelay: advanceDelay, staleDelay: staleDelay, meterInterval: meterInterval,
                 memoryBytes: 16 * HardwareModelTiers.gibibyte)
             model.windowDidShow()
         }
@@ -824,16 +825,17 @@ import Testing
 
     /// The same start, then a good level: the verdict leaves too loud once the loud samples are a second old, and
     /// the step advances once `advanceDelay` later.
-    @Test func tooLoudReleasesTheAdvance() async {
+    @Test func tooLoudReleasesTheAdvance() async throws {
         let clock = TestClock()
-        let harness = Harness(step: .microphone, testClock: clock)
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
         defer { harness.cleanUp() }
         harness.capture.level = -8
-        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
         harness.capture.level = -24
         let releasedAt = clock.now.offset
-        #expect(await run(clock) { harness.model.state.currentStep == .typing })
-        #expect(clock.now.offset >= releasedAt + .seconds(1) + .milliseconds(10))
+        try #require(await run(clock) { harness.model.state.levelVerdict == .good })
+        #expect(clock.now.offset >= releasedAt + .seconds(1))
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
     }
 
     /// A good level keeps the existing path: "Heard you", then the step advances.
@@ -849,9 +851,9 @@ import Testing
 
     /// Changing devices during a loud hold clears the verdict and hides the success row and announcement.
     /// The step stays open until the new device produces a verdict that is not too loud.
-    @Test func verdictResetsOnDeviceChangeAfterHeard() async {
+    @Test func verdictResetsOnDeviceChangeAfterHeard() async throws {
         let clock = TestClock()
-        let harness = Harness(step: .microphone, testClock: clock)
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
         defer { harness.cleanUp() }
         harness.capture.level = -8
         #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
@@ -866,10 +868,20 @@ import Testing
         #expect(await run(clock) { clock.now.offset >= changedAt + .seconds(2) })
         #expect(harness.model.state.currentStep == .microphone)
         harness.capture.level = -24
-        #expect(await run(clock) { harness.model.state.levelVerdict == .good })
+        try #require(await run(clock) { harness.model.state.levelVerdict == .good })
         #expect(harness.model.state.microphoneStatus?.text == "Heard you")
         #expect(harness.model.state.announcement == "Heard you")
-        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
+    }
+
+    private func expectAdvanceAfterLoudHold(_ harness: Harness, clock: TestClock) async throws {
+        // Wait without moving the clock so the meter and the single advance task both register their sleeps.
+        try #require(await eventually { clock.sleepers == 2 })
+        clock.advance(by: .milliseconds(599))
+        try #require(await eventually { clock.sleepers == 2 || harness.model.state.currentStep != .microphone })
+        #expect(harness.model.state.currentStep == .microphone)
+        clock.advance(by: .milliseconds(1))
+        #expect(await eventually { harness.model.state.currentStep == .typing })
     }
 
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.
