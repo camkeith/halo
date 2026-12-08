@@ -305,10 +305,14 @@
             return state
         }
 
-        /// The fixture registry with notes and meetings among the dictations: dot, square and ring.
+        /// The fixture registry plus Meetings (what `add-meeting-capture` turns on), with notes and meetings among
+        /// the dictations: dot, square and ring.
         @MainActor static var railKinds: LibraryWindowState {
             railState(
-                state(), dictations: railSeeds,
+                state(
+                    registry: LibrarySectionRegistry(
+                        shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])),
+                dictations: railSeeds,
                 notes: [
                     LibraryItem(
                         id: "rail-note-1", title: "Release checklist", createdAt: local(day: 0, hour: 10, minute: 30),
@@ -344,12 +348,11 @@
             return state
         }
 
-        /// Calendar, Week, on the week of 30 November to 6 December 2026: the longest header title.
+        /// Calendar, Week, on the week that spans two months (29 November to 5 December 2026 in `en_US`, whose weeks
+        /// start on Sunday): the longest header title.
         @MainActor static var calendarWeekSpan: LibraryWindowState {
             var state = shipped(mode: .calendar, period: .week)
-            state.lens.range = DateInterval(
-                start: calendar.startOfDay(for: local(day: -4, hour: 12, minute: 0)),
-                end: calendar.startOfDay(for: local(day: 3, hour: 12, minute: 0)))
+            state.lens.range = calendar.dateInterval(of: .weekOfYear, for: now)
             state.railSeenThrough = snapshot.dictations.map(\.createdAt).max()
             return state
         }

@@ -41,12 +41,11 @@ struct LibraryTimelineView: View {
             }
             .opacity(positioned ? 1 : 0)
             .libraryListChrome()
+            // The list's frame is already the readable area: `safeAreaInset` below insets it by Home's header and
+            // the Lens bar, and the toolbar's safe area is outside it, though its safe area reports the same top
+            // again. Subtracting that top as well put the center 71 pt low (snapshot review).
             .onGeometryChange(for: CGRect.self) { geometry in
-                let frame = geometry.frame(in: .global)
-                let insets = geometry.safeAreaInsets
-                return CGRect(
-                    x: frame.minX, y: frame.minY + insets.top, width: frame.width,
-                    height: max(0, frame.height - insets.top - insets.bottom))
+                geometry.frame(in: .global)
             } action: {
                 visibleArea = $0
             }
@@ -118,6 +117,9 @@ struct LibraryTimelineView: View {
                 nowHeight = $0
             }
             .accessibilityFocused($nowFocused)
+            // Outermost, or the list does not see them through the modifiers above.
+            .listRowInsets(LedgerInsets.row)
+            .listRowSeparator(.hidden)
         case .runway:
             RailRunwayRow(height: max(0, visibleArea.height / 2 - nowHeight / 2))
         }
@@ -141,17 +143,21 @@ struct LibraryTimelineView: View {
         Task { @MainActor in
             let rail = state.timelineRail
             let restore = state.timelineTopID.flatMap { id in rail.entries.contains { $0.id == id } ? id : nil }
-            withTransaction(Self.still) {
-                if let restore {
-                    proxy.scrollTo(restore, anchor: .top)
-                } else if rail.containsNow {
-                    proxy.scrollTo(RailEntry.nowID, anchor: .center)
-                } else if let last = rail.entries.last {
-                    proxy.scrollTo(last.id, anchor: .bottom)
+            // Twice: the first scroll lays out the rows it passes at their real heights, which moves the target, so
+            // the second lands exactly (K3). The list is hidden until then.
+            for _ in 0..<2 {
+                withTransaction(Self.still) {
+                    if let restore {
+                        proxy.scrollTo(restore, anchor: .top)
+                    } else if rail.containsNow {
+                        proxy.scrollTo(RailEntry.nowID, anchor: .center)
+                    } else if let last = rail.entries.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
                 }
+                // One more turn, so the scroll has applied before any row shows or pages.
+                await Task.yield()
             }
-            // One more turn, so the scroll has applied before any row shows or pages.
-            await Task.yield()
             let delays = visit && restore == nil ? drawInDelays(rail) : [:]
             drawIn = delays
             positioned = true
@@ -341,6 +347,9 @@ private struct RailFilter: Equatable {
     struct PinnedDay: Equatable {
         let header: String
         let date: String
+        /// How far the table insets each cell from its edges (half its intercell spacing), so the pinned day lines
+        /// up with the header rows it stands for.
+        let cellInset: CGFloat
     }
     /// The now line's frame in window coordinates, for follow now (D2).
     @ObservationIgnored var nowFrame: CGRect?
@@ -370,12 +379,32 @@ private struct RailFilter: Equatable {
             scrollView: scrollView, table: table, id: rail.entries[row].id, lead: table.rect(ofRow: row).minY - top)
     }
 
+    /// The height the pinned day covers under the top inset: the header's line and its padding.
+    static let pinnedBand: CGFloat = 36
+
     /// Pins the day of the entry at the top of the readable area once its own header has scrolled under the top
-    /// inset (D7). Called from the scroll action, never from a body, and writes only a change.
+    /// inset (D7). While a day header passes under the pinned band, nothing is pinned, so the overlay never covers
+    /// a header half drawn. Called from the scroll action, never from a body, and writes only a change.
     func updatePinnedDay(in rail: TimelineRail) {
-        let day = readingAnchor(in: rail).flatMap { rail.pinnedDay(visible: [$0.id]) }
-        let pinned = day.map { PinnedDay(header: $0.header, date: $0.date) }
+        var pinned: PinnedDay?
+        if let anchor = readingAnchor(in: rail), !headerInBand(anchor, rail: rail),
+            let day = rail.pinnedDay(visible: [anchor.id])
+        {
+            pinned = PinnedDay(
+                header: day.header, date: day.date, cellInset: anchor.table.intercellSpacing.width / 2)
+        }
         if pinned != pinnedDay { pinnedDay = pinned }
+    }
+
+    /// Whether a day header's row lies in the band the pinned day covers.
+    private func headerInBand(_ anchor: Anchor, rail: TimelineRail) -> Bool {
+        let top = anchor.scrollView.contentView.bounds.minY + anchor.scrollView.contentInsets.top
+        let rows = anchor.table.rows(
+            in: CGRect(x: anchor.table.bounds.minX, y: top, width: anchor.table.bounds.width, height: Self.pinnedBand))
+        return (rows.lowerBound..<rows.upperBound).contains { index in
+            guard rail.entries.indices.contains(index), case .day = rail.entries[index].kind else { return false }
+            return true
+        }
     }
 }
 
@@ -561,48 +590,44 @@ struct RailNowRow: View {
     let live: Bool
     let linksAbove: Bool
 
-    /// The rule starts this far before the content inset, so a short dash leads into the time as on the ledger.
+    /// The rule starts this far before the row's times, so a short dash leads into the time as on the ledger.
     private static let lead = HaloTokens.Spacing.md
 
     var body: some View {
         let ink = (live ? HaloTokens.Color.goldInk : HaloTokens.Color.ink2).color
-        ZStack(alignment: .leading) {
-            Rectangle()
-                .fill(ink)
-                .frame(height: 1)
-            Text(time)
-                .haloTextStyle(HaloTokens.Typography.monoMeta)
-                .monospacedDigit()
-                .foregroundStyle(ink)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, HaloTokens.Spacing.xs)
-                .background(HaloTokens.Color.ground.color)
-                .padding(.leading, Self.lead - HaloTokens.Spacing.xs)
-        }
-        .padding(.vertical, HaloTokens.Spacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            GeometryReader { proxy in
-                RailSegments(
-                    x: Self.lead + RailGeometry.centerX, markTop: proxy.size.height / 2, markBottom: 0,
-                    above: linksAbove, below: false
-                )
-                .stroke(HaloTokens.Color.ink3.color, lineWidth: 1)
+        // The row has the ledger's insets, so the time sits in the rows' time column and the rail link on the rail;
+        // the rule and the link are drawn behind, the rule reaching `lead` before the time.
+        Text(time)
+            .haloTextStyle(HaloTokens.Typography.monoMeta)
+            .monospacedDigit()
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, HaloTokens.Spacing.xs)
+            .background(HaloTokens.Color.ground.color)
+            .offset(x: -HaloTokens.Spacing.xs)
+            .padding(.vertical, HaloTokens.Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                GeometryReader { proxy in
+                    let mid = proxy.size.height / 2
+                    Path { path in
+                        path.move(to: CGPoint(x: -Self.lead, y: mid))
+                        path.addLine(to: CGPoint(x: proxy.size.width, y: mid))
+                    }
+                    .stroke(ink, lineWidth: 1)
+                    RailSegments(
+                        x: RailGeometry.centerX, markTop: mid, markBottom: 0, above: linksAbove, below: false
+                    )
+                    .stroke(HaloTokens.Color.ink3.color, lineWidth: 1)
+                }
+                .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
-        }
-        .listRowInsets(
-            EdgeInsets(
-                top: 0, leading: HaloTokens.Layout.contentInset - Self.lead, bottom: 0,
-                trailing: HaloTokens.Layout.contentInset)
-        )
-        .listRowSeparator(.hidden)
-        .selectionDisabled()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Now")
-        .accessibilityValue(time)
-        .accessibilityAddTraits(.isStaticText)
+            .selectionDisabled()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Now")
+            .accessibilityValue(time)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
 
@@ -622,7 +647,8 @@ struct RailRunwayRow: View {
 }
 
 /// The day that owns the top row, pinned under the Lens bar once its own header has scrolled away (D7): an overlay
-/// on opaque `ground` with a `rule` hairline below, so the inset's height never changes. Hidden from VoiceOver.
+/// on opaque `ground` with a `rule` hairline below between the content insets, set where the list's header rows
+/// set their words, so the inset's height never changes. Hidden from VoiceOver.
 private struct PinnedDayOverlay: View {
     let rail: TimelineRail
     let viewport: RailViewport
@@ -631,13 +657,15 @@ private struct PinnedDayOverlay: View {
 
     var body: some View {
         if positioned, let day = viewport.pinnedDay {
+            let inset = HaloTokens.Layout.contentInset + day.cellInset
             DayHeaderLabel(header: day.header, date: day.date)
-                .padding(.horizontal, HaloTokens.Layout.contentInset)
+                .padding(.horizontal, inset)
                 .padding(.vertical, HaloTokens.Spacing.sm)
                 .frame(maxWidth: .infinity)
                 .background(HaloTokens.Color.ground.color)
                 .overlay(alignment: .bottom) {
                     HaloTokens.Color.rule.color.frame(height: 1 / max(1, displayScale))
+                        .padding(.horizontal, inset)
                 }
                 .accessibilityHidden(true)
         }
