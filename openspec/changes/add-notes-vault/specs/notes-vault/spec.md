@@ -14,7 +14,8 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 - **GIVEN** two source folders contain `Plan.md`, a referring note links to the nearest Plan, and the library already has a live note named Plan
 - **WHEN** the owner imports the folder
 - **THEN** Halo resolves the source link before applying folder-path title suffixes, preserves its anchor and label, and links to the intended imported note without changing the library's existing Plan
-- **AND** a tied or otherwise unresolved source link is reported and does not silently attach to the library's Plan
+- **AND** an unresolved or tied occurrence is reported and remains unresolved through reindex, restore, reopen, retry and rename unless the owner edits it; a pending occurrence resolves only to its intended committed ID, with no fallback to titles, aliases, Trash or attachment names
+- **AND** two path-qualified occurrences with the same basename can resolve independently, with syntax-specific edits and all unrelated bytes unchanged
 
 #### Scenario: Apple Notes attachments and unsupported content
 - **GIVEN** an Apple Notes Markdown export beside its attachment folder, alongside supported note properties, unknown YAML and Obsidian plugin content
@@ -25,24 +26,47 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 - **WHEN** an import ends after some but not all batches committed
 - **THEN** committed rows have complete journal, attachment and index state; an uncommitted batch leaves no visible half-note
 - **AND** the completion or interrupted state says how many notes actually imported and no job resumes access to the folder on launch
+- **AND** explicit retry within the live reviewed operation skips its committed entry IDs; after relaunch a new folder pick and review is a fresh import with a duplication warning, not a resume
+
+#### Scenario: Source has only opaque files
+- **GIVEN** an accepted source contains an opaque `.canvas` and no notes
+- **WHEN** import commits and Halo reopens and sweeps encrypted files
+- **THEN** the exact bytes remain source-owned without a dummy note, index entry or renderer and are recoverable by the approved portable asset policy
+- **AND** Forget removes the unreferenced key and ciphertext after the checkpoint
 
 ### Requirement: Imported provenance and source controls
 
-Imported content SHALL be third-party by default. Only a separate owner action MAY mark eligible note text in the confirmed batch as the owner's writing, bound to the exact approved files and bytes. Clipped notes SHALL remain third-party. Imported metadata and derived records SHALL preserve source provenance. Sources SHALL show actionable import states and allow a confirmed Forget this source that does not touch the original folder.
+Imported content SHALL default to third-party. Only a separate, byte-bound batch approval MAY mark eligible note text as the owner's writing. Halo SHALL record clipping origin independently of editable metadata and keep clipping-derived spans, their derivations and imported attachments third-party. Sources SHALL show import states and offer confirmed Forget without touching originals.
 
 #### Scenario: Trust is not inherited from the folder or file
 - **GIVEN** the owner approves an import batch as their writing, a new file appears, an approved file changes, and a clipping claims to be first-party
 - **WHEN** ingestion compares the content against the approved batch
 - **THEN** changed and new files require new review, the clipping remains third-party, and imported IDs and authorship claims never bypass the owner's confirmation or overwrite an existing note
 
+#### Scenario: Editing clipping metadata does not grant trust
+- **WHEN** the owner deletes a clipping's `source:` property, reopens it and tries Mark as My Own Writing or restores its history
+- **THEN** imported clipping spans, embeds and derived evidence keep their provenance and attachment taint, and newly typed owner text keeps its own provenance
+
 #### Scenario: Forget after editing
 - **GIVEN** imported notes include one subsequently edited by the owner, and a native note links to an imported note
 - **WHEN** the owner confirms Forget this source after seeing the scope
 - **THEN** the imported copies, affected versions and derived records are purged under the existing purge rules, the native note remains and its stale relation is cleared or becomes unresolved, and the original files and independently kept exports are untouched
+- **AND** a change to the previewed membership or current versions before purge requires fresh confirmation
+
+#### Scenario: A surviving note still uses an imported attachment
+- **GIVEN** an imported note owns attachments referenced by native notes, including one referenced only by a retained version
+- **WHEN** Halo purges the owner individually or by Forget
+- **THEN** the same transaction preserves attachment identities and assigns valid surviving ownership without rewriting keys, ciphertext or surviving evidence; both references decrypt to their original bytes after reopen
+- **AND** when the last surviving reference expires or is purged, the stale key and ciphertext are removed under the normal checkpoint/sweep rule
 
 ### Requirement: First-run import and recovery confirmation
 
-Halo SHALL offer the optional “Build your brain” import sheet on first opening Home, including “Bring in Apple Notes” help. Unless already confirmed for the current library, Halo SHALL require correct recovery-key confirmation before the first Notes content write or import. Confirmation SHALL protect the existing encrypted library without changing its layout, and the owner SHALL be able to recover it with the key when the keychain copy of its database keys is absent.
+On first Home, Halo SHALL offer recovery verification, import and both Apple Notes help routes in a skippable sheet. Vault SHALL supply one shared envelope-bound gate before the first persistent Notes write or import, including existing libraries. The gate SHALL NOT block reads or deletion of accessible data. Halo SHALL recover existing data with the correct recovery key if keychain keys are absent.
+
+#### Scenario: Verify recovery on first Home without importing
+- **WHEN** the owner confirms the current recovery key from first Home without importing or creating a note
+- **THEN** Halo verifies both envelope keys against the open library, durably records confirmation before retiring the pending secret and makes no note or import job
+- **AND** opening help or rendering content never fetches resources or launches a browser automatically; any explicit labelled outbound action requires the shared Offline policy to allow it
 
 #### Scenario: Skip Home sheet and then import
 - **WHEN** the owner skips the first-run sheet and later chooses Import Markdown Notes
@@ -52,12 +76,16 @@ Halo SHALL offer the optional “Build your brain” import sheet on first openi
 #### Scenario: First automatic Today append
 - **GIVEN** recovery confirmation is outstanding
 - **WHEN** a no-field dictation would otherwise create or update Today
-- **THEN** no Notes write or recovery dialog occurs on key-up, and the ordinary allowed Dictations or copy outcome remains available
+- **THEN** the notice does not advertise Today, no Notes write or recovery dialog occurs on key-up, and the ordinary allowed Dictations or copy outcome remains available without bypassing secure-field restrictions
 
 #### Scenario: Restore without the old keychain
 - **GIVEN** a copy of an encrypted library with notes, versions and attachments but without its keychain keys
 - **WHEN** the owner enters the correct recovery secret
-- **THEN** Halo restores access to those contents; a wrong key or missing database neither replaces them nor writes new keys
+- **THEN** Halo validates the existing ciphertext before persisting replacement keys, restores access to those contents and can confirm the supplied secret without a pending copy; a wrong key, swapped envelope or missing database neither replaces data nor writes new keys
+
+#### Scenario: Open unconfirmed library has no pending secret
+- **WHEN** the pending copy is unavailable and the open library keys are valid
+- **THEN** Halo accepts a matching known secret or offers only the explicitly approved, restart-safe reissue path, with unchanged data/audio keys and a warning that older backups still require their original secret
 
 ### Requirement: Vault filesystem confinement and ownership
 
@@ -68,13 +96,19 @@ Import and export SHALL resolve file operations under the selected directory des
 - **WHEN** Halo scans or exports the vault
 - **THEN** it never reads or writes outside the opened root, rejects unsafe input or maps output to distinct safe names, and no checkout interprets a generated tree entry as a Git control path
 
+#### Scenario: Protected root or unavailable placeholder under the selected folder
+- **WHEN** the selected folder contains a protected library tree and a placeholder that cannot be read without downloading
+- **THEN** Halo excludes the protected tree by opened object identity, skips the placeholder, reads no protected payload and issues no download or write
+- **AND** it refuses an output or staging directory inside protected storage
+
 #### Scenario: Copy of a manifest or external edit
 - **WHEN** a destination presents a manifest copied from another export or has a Halo-written file edited externally
 - **THEN** Halo leaves those bytes and unrelated files alone, does not report a successful update, and offers a fresh export folder
 
 #### Scenario: Destination volume interrupted during publication
 - **WHEN** the destination disappears while an update is being published
-- **THEN** Halo reports possible leftovers and does not mark the new generation complete; on explicit retry it can clean or replace only files whose prior or pending ownership is proven
+- **THEN** Halo retains both full authenticated manifests, reports possible leftovers and does not mark the new generation complete; on explicit re-pick it verifies actual bytes and changes only proven owned data without restoring invalidated plaintext
+- **AND** if complete atomic replacement is unavailable without endangering unrelated entries, Halo leaves the destination unchanged and offers a fresh export
 
 ### Requirement: Explicit Obsidian vault export
 
@@ -87,7 +121,7 @@ Halo SHALL write a current Markdown vault snapshot and referenced eligible attac
 
 #### Scenario: Purge invalidates pending output
 - **WHEN** a note or eligible historical version is removed after an export read but before final publication
-- **THEN** Halo invalidates the pending generation rather than publishing it as a successful snapshot and can retry from eligible data
+- **THEN** the eligibility check and visibility change serialize against the mutation so the invalidated generation never becomes visible; Halo cleans only proven owned staging and reports any unreachable remnants before retry from eligible data
 
 ### Requirement: Optional portable Git history
 
@@ -100,7 +134,7 @@ When explicitly selected, Halo SHALL export eligible retained note history as a 
 
 #### Scenario: Packed repository at scale
 - **WHEN** the writer exports 10,000 nested notes with 50,000 retained versions
-- **THEN** the repository clones, passes strict Git integrity checks, and occupies no more than twice the size of a native Git packed reference of the same history
+- **THEN** the repository clones and passes strict Git integrity checks, all objects including unreachable ones pass purged/redacted sentinel checks, and its expected retained inventory occupies no more than twice the size of a native Git packed reference of exactly that inventory
 
 ### Requirement: Export everything as portable logical data
 
@@ -109,7 +143,7 @@ Halo SHALL export owner-authored logical tables as documented, versioned UTF-8 J
 #### Scenario: Complete logical export of this build
 - **GIVEN** a library with notes, versions, folders, tags, retained user data and encrypted internal bookkeeping
 - **WHEN** the owner confirms Export everything to a selected folder
-- **THEN** the declared logical files parse, counts match, attachments are portable and origin is represented; removed or expired rows, staged audio, credentials, key material and derived indexes are not in the output
+- **THEN** the output follows the approved field/eligibility matrix, with correct counts and references, named versions, template and daily metadata, typed properties, version provenance and portable assets; removed or expired rows, audio, unapproved dictation fields, credentials, key material and derived indexes are absent
 - **AND** absent feature producers do not result in fake meetings, graph relations or Ask threads
 
 ### Requirement: Exchange does not slow dictation
@@ -119,4 +153,5 @@ Import, indexing and export SHALL use bounded cancellable work off the main and 
 #### Scenario: Dictation during vault work
 - **GIVEN** an exchange job is exercising its real synthetic file or store path
 - **WHEN** dictation starts
-- **THEN** no new exchange work begins under the raised guard, in-flight work yields within the documented bounds, and the paired run meets the synthesis latency and background-step limits without database lock waits
+- **THEN** no new exchange work begins under the raised guard, in-flight work yields within the documented bounds, and complete paired observations prove the latency, cleanup, step, drain and zero database-lock-wait limits
+- **AND** real import, history-off Markdown export and managed re-export, AC/idle history packing and JSONL each show nonzero eligible work independently; missing measurements or a paused-only load fail
