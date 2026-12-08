@@ -105,6 +105,7 @@ public struct IslandMachine: Sendable, Equatable {
     public var capture: IslandCapture
     public var elapsed: TimeInterval
     public var destination: IslandDestination
+    private var destinationBeforeSilence: IslandDestination?
     public var showLatency: Bool
     public var reduceMotion: Bool
     public var appName: String?
@@ -147,6 +148,7 @@ public struct IslandMachine: Sendable, Equatable {
                 return step
             }
             appName = name
+            destinationBeforeSilence = nil
             if capture == .ready {
                 return retargetListening()
             }
@@ -220,12 +222,16 @@ public struct IslandMachine: Sendable, Equatable {
             return current(token: .none, announcement: said.text, destination: .unknown)
         case .silence(let microphone):
             guard capture == .listening else { return current(token: .none) }
+            if destination != .noInput { destinationBeforeSilence = destination }
             destination = .noInput
             let said = IslandAnnouncer.noInput(microphone: microphone)
             return current(token: .quick, announcement: said.text, destination: .noInput)
         case .silenceCleared:
-            guard destination == .noInput else { return current(token: .none) }
-            let next: IslandDestination = elapsed >= 5 ? .timer : .field
+            guard destination == .noInput, let previous = destinationBeforeSilence else {
+                return current(token: .none)
+            }
+            destinationBeforeSilence = nil
+            let next: IslandDestination = elapsed >= 5 ? .timer : previous
             destination = next
             return current(token: .quick, destination: next)
         case .hide:

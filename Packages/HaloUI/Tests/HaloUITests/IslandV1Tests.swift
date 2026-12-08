@@ -149,6 +149,22 @@ import Testing
         #expect(timer.destination == .timer)
     }
 
+    @Test(arguments: [IslandDestination.pending, .field, .tray, .unknown], [4.0, 5.0])
+    func silenceClearingRestoresTheListeningReading(destination: IslandDestination, elapsed: TimeInterval) {
+        var machine = listening()
+        switch destination {
+        case .field: machine.handle(.focusResolved(hasField: true))
+        case .tray: machine.handle(.focusResolved(hasField: false))
+        case .unknown: machine.handle(.focusTimedOut)
+        default: break
+        }
+        #expect(machine.handle(.tick(elapsed: 2.6)).destination == destination)
+        #expect(machine.handle(.silence(microphone: "Test input")).destination == .noInput)
+        #expect(machine.handle(.silence(microphone: "Test input")).destination == .noInput)
+        #expect(machine.handle(.tick(elapsed: elapsed)).destination == .noInput)
+        #expect(machine.handle(.silenceCleared).destination == (elapsed >= 5 ? .timer : destination))
+    }
+
     @Test @MainActor func flushPrecedesCapture() {
         var order: [String] = []
         IslandMachine.commitHotkey(flush: { order.append("flush") }, capture: { order.append("capture") })
