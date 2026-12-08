@@ -36,10 +36,10 @@ Halo SHALL import owner-selected Obsidian vaults and Markdown folders, including
 
 ### Requirement: Imported provenance and source controls
 
-Imported content SHALL default to third-party. Only a separate, byte-bound batch approval MAY mark eligible note text as the owner's writing. Halo SHALL record clipping origin independently of editable metadata and keep clipping-derived spans, their derivations and imported attachments third-party. Sources SHALL show import states and offer confirmed Forget without touching originals.
+Subject to O4, the recommended import-trust default is third-party, with an unchecked option for separate, byte-bound batch approval of eligible note text only. Halo SHALL record clipping origin independently of editable metadata and keep clipping-derived spans, their derivations and imported attachments third-party. Sources SHALL show import states. Subject to O4, recommend confirmed Forget for imported copies, including later edits, without touching originals.
 
 #### Scenario: Trust is not inherited from the folder or file
-- **GIVEN** the owner approves an import batch as their writing, a new file appears, an approved file changes, and a clipping claims to be first-party
+- **GIVEN** the recommended O4 opt-in is approved, the owner approves an import batch as their writing, a new file appears, an approved file changes, and a clipping claims to be first-party
 - **WHEN** ingestion compares the content against the approved batch
 - **THEN** changed and new files require new review, the clipping remains third-party, and imported IDs and authorship claims never bypass the owner's confirmation or overwrite an existing note
 
@@ -48,7 +48,7 @@ Imported content SHALL default to third-party. Only a separate, byte-bound batch
 - **THEN** imported clipping spans, embeds and derived evidence keep their provenance and attachment taint, and newly typed owner text keeps its own provenance
 
 #### Scenario: Forget after editing
-- **GIVEN** imported notes include one subsequently edited by the owner, and a native note links to an imported note
+- **GIVEN** the recommended O4 Forget policy is approved, imported notes include one subsequently edited by the owner, and a native note links to an imported note
 - **WHEN** the owner confirms Forget this source after seeing the scope
 - **THEN** the imported copies, affected versions and derived records are purged under the existing purge rules, the native note remains and its stale relation is cleared or becomes unresolved, and the original files and independently kept exports are untouched
 - **AND** a change to the previewed membership or current versions before purge requires fresh confirmation
@@ -61,20 +61,22 @@ Imported content SHALL default to third-party. Only a separate, byte-bound batch
 
 ### Requirement: First-run import and recovery confirmation
 
-On first Home, Halo SHALL offer recovery verification, import and both Apple Notes help routes in a skippable sheet. Vault SHALL supply one shared envelope-bound gate before the first persistent Notes write or import, including existing libraries. The gate SHALL NOT block reads or deletion of accessible data. Halo SHALL recover existing data with the correct recovery key if keychain keys are absent.
+Subject to O1, the recommended default is a skippable first Home sheet with independent offers for recovery verification, import and both Apple Notes help routes, and one shared envelope-bound gate before the first persistent Notes write or import, including in existing libraries. Under that default, the gate SHALL NOT block reads or deletion of accessible data. Halo SHALL recover existing data with the correct recovery key if keychain keys are absent.
 
 #### Scenario: Verify recovery on first Home without importing
+- **GIVEN** the recommended O1 recovery flow is approved
 - **WHEN** the owner confirms the current recovery key from first Home without importing or creating a note
 - **THEN** Halo verifies both envelope keys against the open library, durably records confirmation before retiring the pending secret and makes no note or import job
 - **AND** opening help or rendering content never fetches resources or launches a browser automatically; any explicit labelled outbound action requires the shared Offline policy to allow it
 
 #### Scenario: Skip Home sheet and then import
+- **GIVEN** the recommended O1 recovery flow is approved
 - **WHEN** the owner skips the first-run sheet and later chooses Import Markdown Notes
 - **THEN** the skipped sheet did not create any notes or grant access; Halo requests recovery confirmation if needed and cancelling it makes no import or new note
 - **AND** reading existing notes, dictation and deleting existing data remain available
 
 #### Scenario: First automatic Today append
-- **GIVEN** recovery confirmation is outstanding
+- **GIVEN** the recommended O1 write gate is approved and recovery confirmation is outstanding
 - **WHEN** a no-field dictation would otherwise create or update Today
 - **THEN** the notice does not advertise Today, no Notes write or recovery dialog occurs on key-up, and the ordinary allowed Dictations or copy outcome remains available without bypassing secure-field restrictions
 
