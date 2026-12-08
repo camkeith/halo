@@ -1,0 +1,239 @@
+import Darwin
+import Foundation
+
+nonisolated final class VaultRoot {
+    private let directory: Descriptor
+    private let identity: Identity
+    private let boundary: Identity
+    private let protectedDirectories: [Descriptor]
+    private let excluded: Set<Identity>
+    private let staging: Bool
+    private let flags: @Sendable (stat) -> UInt32
+
+    // The caller supplies the app's protected library, container and internal roots.
+    // Keep those directories open too, so their identities cannot be recycled mid-operation.
+    convenience init(
+        picked: URL, protecting protectedURLs: [URL],
+        inspectFlags: @escaping @Sendable (stat) -> UInt32 = { $0.st_flags }
+    ) throws {
+        let name = picked.lastPathComponent
+        guard name == "/" || (VaultPathPolicy.isInputComponent(name) && !VaultPathPolicy.isPackage(name)) else {
+            throw VaultPathError.invalidPath
+        }
+        let (directory, protectedDirectories) = try Self.withoutMaterializing {
+            (try Self.openDirectory(picked), try protectedURLs.map(Self.openDirectory))
+        }
+        try self.init(
+            directory, boundary: nil, protecting: protectedDirectories, staging: false, inspectFlags: inspectFlags)
+    }
+
+    private init(
+        _ directory: Descriptor, boundary: Identity?, protecting protectedDirectories: [Descriptor],
+        staging: Bool, inspectFlags: @escaping @Sendable (stat) -> UInt32
+    ) throws {
+        let info = try Self.status(directory)
+        self.directory = directory
+        identity = Identity(info)
+        self.boundary = boundary ?? identity
+        self.protectedDirectories = protectedDirectories
+        excluded = try Set(protectedDirectories.map { Identity(try Self.status($0)) })
+        self.staging = staging
+        flags = inspectFlags
+        try Self.withoutMaterializing {
+            try checkFilesystem(directory)
+            try validateAncestry(of: directory)
+        }
+    }
+
+    /// Inspect metadata without opening the final object for payload access.
+    @discardableResult
+    func inspect(_ path: String) throws -> stat {
+        try Self.withoutMaterializing {
+            let (parent, name) = try parentAndName(path)
+            let info = try metadata(name, in: parent)
+            if Self.isDirectory(info) {
+                return try Self.status(openChildDirectory(name, in: parent))
+            }
+            try requireOrdinaryFile(info)
+            return info
+        }
+    }
+
+    /// The borrowed descriptor is valid only during the synchronous callback.
+    func withReadableFile<T>(_ path: String, _ body: (Int32) throws -> T) throws -> T {
+        try Self.withoutMaterializing {
+            let (parent, name) = try parentAndName(path)
+            let before = try metadata(name, in: parent)
+            try requireOrdinaryFile(before)
+            let file = try Descriptor(openat(parent.fd, name, O_RDONLY | O_NONBLOCK | O_NOCTTY | Self.noLinks))
+            let after = try Self.status(file)
+            try checkAvailability(after)
+            try requireOrdinaryFile(after)
+            guard Identity(before) == Identity(after) else { throw VaultPathError.unsupportedObject }
+            try validateAncestry(of: parent)
+            return try withExtendedLifetime(file) { try body(file.fd) }
+        }
+    }
+
+    /// Create a new private directory, never adopt or overwrite an existing entry.
+    func makeStaging(in parentPath: String? = nil) throws -> (name: String, root: VaultRoot) {
+        try Self.withoutMaterializing {
+            let parent = try parentPath.map { try walk(VaultPathPolicy.components($0)) } ?? directory
+            try validateAncestry(of: parent)
+            let name = ".halo-vault-stage-\(UUID().uuidString.lowercased())"
+            guard mkdirat(parent.fd, name, 0o700) == 0 else { throw VaultPathError.io }
+            let opened = try openChildDirectory(name, in: parent)
+            let info = try Self.status(opened)
+            guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
+                throw VaultPathError.unsupportedObject
+            }
+            return (
+                name,
+                try VaultRoot(
+                    opened, boundary: boundary, protecting: protectedDirectories, staging: true, inspectFlags: flags)
+            )
+        }
+    }
+
+    /// A write capability is available only for a staging root, and only for a new portable file.
+    func withNewFile<T>(_ path: String, _ body: (Int32) throws -> T) throws -> T {
+        guard staging, try VaultPathPolicy.components(path).allSatisfy(VaultNameAllocator.isPortable) else {
+            throw VaultPathError.invalidPath
+        }
+        return try Self.withoutMaterializing {
+            let (parent, name) = try parentAndName(path)
+            try validateAncestry(of: parent)
+            let file = try Descriptor(
+                openat(parent.fd, name, O_WRONLY | O_CREAT | O_EXCL | Self.noLinks, mode_t(0o600)))
+            try requireOrdinaryFile(Self.status(file))
+            try validateAncestry(of: parent)
+            return try withExtendedLifetime(file) { try body(file.fd) }
+        }
+    }
+
+    private func parentAndName(_ path: String) throws -> (Descriptor, String) {
+        let parts = try VaultPathPolicy.components(path)
+        guard let name = parts.last else { throw VaultPathError.invalidPath }
+        return (try walk(parts.dropLast()), name)
+    }
+
+    private func walk(_ parts: some Sequence<String>) throws -> Descriptor {
+        try validateAncestry(of: directory)
+        var current = directory
+        for part in parts { current = try openChildDirectory(part, in: current) }
+        return current
+    }
+
+    private func metadata(_ name: String, in parent: Descriptor) throws -> stat {
+        var info = stat()
+        guard fstatat(parent.fd, name, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 else { throw VaultPathError.io }
+        try checkAvailability(info)
+        return info
+    }
+
+    private func openChildDirectory(_ name: String, in parent: Descriptor) throws -> Descriptor {
+        guard !VaultPathPolicy.isPackage(name) else { throw VaultPathError.unsupportedObject }
+        let before = try metadata(name, in: parent)
+        guard !excluded.contains(Identity(before)) else { throw VaultPathError.protectedStorage }
+        guard Self.isDirectory(before) else { throw VaultPathError.unsupportedObject }
+        let opened = try Descriptor(openat(parent.fd, name, Self.directoryFlags))
+        let after = try Self.status(opened)
+        guard Identity(before) == Identity(after), after.st_dev == identity.device else {
+            throw VaultPathError.unsupportedObject
+        }
+        try validateAncestry(of: opened)
+        return opened
+    }
+
+    private func validateAncestry(of start: Descriptor) throws {
+        var current = start
+        var info = try Self.status(start)
+        var sawRoot = false
+        var sawBoundary = false
+        while true {
+            try checkAvailability(info)
+            let id = Identity(info)
+            guard !excluded.contains(id) else { throw VaultPathError.protectedStorage }
+            sawRoot = sawRoot || id == identity
+            sawBoundary = sawBoundary || id == boundary
+            let parent = try Descriptor(openat(current.fd, "..", Self.directoryFlags))
+            let parentInfo = try Self.status(parent)
+            if Identity(parentInfo) == id { break }
+            current = parent
+            info = parentInfo
+        }
+        guard sawRoot, sawBoundary else { throw VaultPathError.unsupportedObject }
+    }
+
+    private func checkAvailability(_ info: stat) throws {
+        if (info.st_flags | flags(info)) & UInt32(SF_DATALESS) != 0 { throw VaultPathError.unavailable }
+    }
+
+    private func requireOrdinaryFile(_ info: stat) throws {
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_dev == identity.device else {
+            throw VaultPathError.unsupportedObject
+        }
+    }
+
+    private func checkFilesystem(_ directory: Descriptor) throws {
+        var filesystem = statfs()
+        guard fstatfs(directory.fd, &filesystem) == 0, filesystem.f_flags & UInt32(MNT_LOCAL) != 0 else {
+            throw VaultPathError.unsupportedFilesystem
+        }
+        let field = filesystem.f_fstypename
+        let name = withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        guard name == "apfs" || name == "hfs" else { throw VaultPathError.unsupportedFilesystem }
+    }
+
+    private static let noLinks = O_NOFOLLOW_ANY | O_CLOEXEC
+    private static let directoryFlags = O_RDONLY | O_DIRECTORY | noLinks
+
+    private static func openDirectory(_ url: URL) throws -> Descriptor {
+        guard url.isFileURL, url.host == nil || url.host == "localhost" else { throw VaultPathError.invalidPath }
+        return try url.withUnsafeFileSystemRepresentation { path in
+            guard let path, path[0] == 47 else { throw VaultPathError.invalidPath }
+            return try Descriptor(open(path, directoryFlags))
+        }
+    }
+
+    private static func status(_ descriptor: Descriptor) throws -> stat {
+        var info = stat()
+        guard fstat(descriptor.fd, &info) == 0 else { throw VaultPathError.io }
+        return info
+    }
+
+    private static func isDirectory(_ info: stat) -> Bool { info.st_mode & S_IFMT == S_IFDIR }
+
+    // Applies from the first path lookup through the last payload read, not just to preflight metadata.
+    private static func withoutMaterializing<T>(_ body: () throws -> T) throws -> T {
+        let type = IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+        let scope = IOPOL_SCOPE_THREAD
+        let previous = getiopolicy_np(type, scope)
+        guard previous >= 0, setiopolicy_np(type, scope, IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
+            throw VaultPathError.unsupportedFilesystem
+        }
+        defer { _ = setiopolicy_np(type, scope, previous) }
+        return try body()
+    }
+
+    private struct Identity: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
+    private final class Descriptor {
+        let fd: Int32
+
+        init(_ fd: Int32) throws {
+            guard fd >= 0 else { throw VaultPathError.io }
+            self.fd = fd
+        }
+
+        deinit { close(fd) }
+    }
+}
