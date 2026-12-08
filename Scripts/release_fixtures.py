@@ -1,0 +1,78 @@
+"""Run named release fixture suites and require a pass for every mapped case."""
+
+from pathlib import Path
+import sys
+import unittest
+from typing import cast
+
+
+SUITES = {
+    "harness": (
+        "test_release_fixtures.FixtureGateTests.test_unknown_suite",
+        "test_release_fixtures.FixtureGateTests.test_missing_case",
+        "test_release_fixtures.FixtureGateTests.test_skipped_case",
+        "test_release_fixtures.FixtureGateTests.test_failed_case",
+        "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
+    ),
+}
+
+
+def suite_problems(suite, results):
+    if suite not in SUITES:
+        return [f"unknown suite: {suite}"]
+    return [
+        f"{case}: {results.get(case, 'missing')}"
+        for case in SUITES[suite]
+        if results.get(case) != "passed"
+    ]
+
+
+class FixtureResult(unittest.TextTestResult):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.passed = {}
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.passed[test.id()] = "passed"
+
+    def statuses(self):
+        return {
+            **self.passed,
+            **{test.id(): "skipped" for test, _ in self.skipped},
+            **{test.id(): "failed" for test, _ in self.failures + self.errors},
+        }
+
+
+def cases(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from cases(test)
+        else:
+            yield test
+
+
+def main(suite):
+    if suite not in SUITES:
+        print(f"release-fixtures: unknown suite: {suite}", file=sys.stderr)
+        return 2
+    discovered = unittest.defaultTestLoader.discover(
+        str(Path(__file__).resolve().parent), pattern="test_release_fixtures.py"
+    )
+    selected = unittest.TestSuite(
+        test for test in cases(discovered) if test.id() in SUITES[suite]
+    )
+    result = cast(FixtureResult, unittest.TextTestRunner(resultclass=FixtureResult).run(selected))
+    problems = suite_problems(suite, result.statuses())
+    for problem in problems:
+        print(f"release-fixtures: {problem}", file=sys.stderr)
+    if problems or not result.wasSuccessful():
+        return 1
+    print(f"ok release-fixtures: {suite}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not sys.argv[1]:
+        sys.exit("usage: make release-fixtures SUITE=<suite>")
+    sys.exit(main(sys.argv[1]))

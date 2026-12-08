@@ -30,7 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data
+	g0 g0-check personalization-eval-data release-fixtures
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -117,6 +117,10 @@ snapshots:
 
 test-core:
 	swift test --package-path Packages/HaloCore
+
+# Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
+release-fixtures:
+	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
