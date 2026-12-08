@@ -252,8 +252,12 @@ Every self-test log line SHALL be logged at `notice` level and SHALL be one of `
 - **THEN** no line contains a word of the sample sentence or of the cleanup input
 
 ### Requirement: Debug probe for the real models
-A Debug build launched with `-HaloSelfTestProbe <absolute file>` SHALL branch before the encrypted store, hotkeys and onboarding are created, check every installed model, append one JSON line per model with codes and milliseconds to that file, write nothing to `models.selfTest`, and quit. A Release build SHALL ignore the argument.
+A Debug build launched with `-HaloSelfTestProbe <absolute file>` SHALL branch before the encrypted store, hotkeys and onboarding are created, check every installed model that has a supported self-test, append one JSON line per checked model with codes and milliseconds to that file, write nothing to `models.selfTest`, and quit. A Release build SHALL ignore the argument.
 
 #### Scenario: Probe on this Mac
 - **WHEN** Parakeet Ultra and S1-mini are installed and the probe runs
-- **THEN** the file holds one line per installed model, each with `"ok":true` and an `ms` value, and `models.selfTest` is unchanged
+- **THEN** the file holds one line per installed model with a supported self-test, each with `"ok":true` and an `ms` value, and `models.selfTest` is unchanged
+
+#### Scenario: Only the word-boosting model is installed
+- **WHEN** Parakeet CTC 110M is the only installed model and the probe runs
+- **THEN** the probe quits without waiting for a check or writing a result line

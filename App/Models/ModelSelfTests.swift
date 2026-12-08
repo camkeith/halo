@@ -766,6 +766,13 @@ struct SelfTestService: Sendable {
 
     // MARK: Ids
 
+    static func installedCheckIDs(readiness: [ModelSpec.ID: ModelReadiness]) -> [ModelSpec.ID] {
+        ModelRegistry.all.map(\.id).filter {
+            if Self.subject(for: $0) != nil, case .ready? = readiness[$0] { return true }
+            return false
+        }
+    }
+
     private static func subject(for id: String) -> Subject? {
         switch id {
         case ModelRegistry.parakeetUltra.id: .speech(.ultra)

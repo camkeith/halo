@@ -4,8 +4,8 @@
     import HaloCore
     import HaloModels
 
-    /// Debug-only self-test probe (add-model-self-test D13): checks every installed model on this Mac with the real
-    /// speech service, writes one JSON line per model and exits. It opens no encrypted store, drives no input, keeps
+    /// Debug-only self-test probe (add-model-self-test D13): runs supported checks on installed models with the real
+    /// speech service, writes one JSON line per check and exits. It opens no encrypted store, drives no input, keeps
     /// its records in memory (nothing is written to `models.selfTest`) and runs with the quiet gate open.
     @MainActor
     enum SelfTestProbe {
@@ -33,10 +33,7 @@
         private static func run(writingTo url: URL) async {
             let coordinator = ResourceCoordinator(store: .live())
             await coordinator.refresh()
-            let installed = ModelRegistry.all.map(\.id).filter {
-                if case .ready? = coordinator.readiness[$0] { return true }
-                return false
-            }
+            let installed = ModelSelfTests.installedCheckIDs(readiness: coordinator.readiness)
             let speech = SpeechServiceClient.embedded()
             let checks = ModelSelfTests(
                 installs: coordinator, service: .live(speech), store: .inMemory(), quiet: .alwaysOpen(),

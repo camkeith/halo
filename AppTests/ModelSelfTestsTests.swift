@@ -20,6 +20,16 @@ import Testing
     /// Keeps every word the rules keep, so the output guard accepts it.
     private nonisolated static let goodCleanup = "This is a quick check that cleanup works on this computer."
 
+    @Test func probeWaitsOnlyForInstalledModelsWithChecks() {
+        let ctc = ModelRegistry.parakeetCtc110m.id
+        let readiness: [ModelSpec.ID: ModelReadiness] = [
+            Self.ultra: Self.installed, Self.s1: Self.installed, Self.v2: .verifying,
+            ctc: Self.installed, Self.apple: Self.installed,
+        ]
+        #expect(ModelSelfTests.installedCheckIDs(readiness: readiness) == [Self.ultra, Self.s1])
+        #expect(ModelSelfTests.installedCheckIDs(readiness: [ctc: Self.installed]).isEmpty)
+    }
+
     @MainActor @Observable final class FakeInstalls: SelfTestInstalls {
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]
         var installCompletions: [ModelSpec.ID: Int] = [:]
