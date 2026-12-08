@@ -114,9 +114,10 @@ import Testing
             title: "E", body: "Robert Chen and bob met. `Bob` stays code.", at: rig.instant)
 
         let mentions = try await rig.coordinator.unlinkedMentions(of: robert)
-        #expect(Set(mentions.map(\.noteID)) == [note, other])
-        let inNote = try #require(mentions.first { $0.noteID == note })
-        try await rig.coordinator.linkMention(in: note, occurrence: try #require(inNote.ranges.first), to: robert)
+        #expect(Set(mentions.map(\.candidate.noteID)) == [note, other])
+        let inNote = try #require(mentions.first { $0.candidate.noteID == note })
+        try await rig.coordinator.linkMention(
+            in: inNote.candidate, occurrence: try #require(inNote.ranges.first), to: robert)
         #expect(try await rig.body(note) == "[[Robert Chen|Bob]] said yes")
 
         try await rig.coordinator.linkAllMentions(to: robert)

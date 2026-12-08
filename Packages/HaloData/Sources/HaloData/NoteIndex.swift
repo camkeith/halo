@@ -118,6 +118,7 @@ public struct NoteLinkRow: Sendable, Equatable {
 
 /// A note whose body FTS5 matched the title or an alias of the note asked about.
 public struct MentionCandidate: Sendable, Equatable {
+    public var versionID: String?
     public var noteID: String
     public var body: String
 }

@@ -131,6 +131,27 @@ import Testing
         #expect(attachments.caption == NoteAttachments.insertRefusal)
         #expect(session.view.string.isEmpty)
     }
+
+    @Test(arguments: [false, true]) func staleMentionsDoNotLinkUnrelatedText(linkAll: Bool) async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let target = try await rig.store.createNote(title: "Robert", body: "---\naliases: [Bob]\n---\n", at: rig.now)
+        let id = try await rig.store.createNote(title: "Draft", body: "Bob said yes; `Bob`", at: rig.now)
+        let session = try await rig.open(id)
+        let found = try #require(try await rig.coordinator.unlinkedMentions(of: target).first)
+        let range = try #require(found.ranges.first)
+        session.view.insert("No: ", runs: [])
+        try #require(session.hasPendingEdits)
+
+        if linkAll {
+            try await rig.coordinator.linkAllMentions(to: target)
+            #expect(try await rig.body(id) == "No: [[Robert|Bob]] said yes; `Bob`")
+        } else {
+            try await rig.coordinator.linkMention(in: found.candidate, occurrence: range, to: target)
+            #expect(try await rig.body(id) == "No: Bob said yes; `Bob`")
+            #expect(try await rig.store.noteVersions(id: id).count == 2)
+        }
+    }
 }
 
 private struct ImagePasteboard: NotePasteboardReading {

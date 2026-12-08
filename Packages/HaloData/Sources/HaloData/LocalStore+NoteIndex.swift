@@ -100,7 +100,7 @@ extension LocalStore {
                     let rows = try Row.fetchAll(
                         db,
                         sql: """
-                            SELECT note.id, note.body FROM note
+                            SELECT note.id, note.body, note.current_version_id FROM note
                             JOIN note_fts ON note.rowid = note_fts.rowid
                             WHERE note_fts MATCH ? AND note.trashed_at IS NULL AND note.is_template = 0
                               AND note.id != ?
@@ -115,7 +115,7 @@ extension LocalStore {
                     for row in rows {
                         let id: String = row["id"]
                         guard seen.insert(id).inserted else { continue }
-                        result.append(MentionCandidate(noteID: id, body: row["body"]))
+                        result.append(MentionCandidate(versionID: row["current_version_id"], noteID: id, body: row["body"]))
                     }
                 }
                 return result

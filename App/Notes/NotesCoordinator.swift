@@ -306,37 +306,46 @@ import HaloUI
     }
 
     /// The unlinked mentions of the note in other notes (D10): note id and each occurrence's range.
-    func unlinkedMentions(of noteID: String) async throws -> [(noteID: String, ranges: [NSRange])] {
+    func unlinkedMentions(of noteID: String) async throws -> [(candidate: MentionCandidate, ranges: [NSRange])] {
         guard let target = try await store.noteRecord(id: noteID) else { return [] }
         let terms = [target.title ?? ""] + HaloMarkdown.parse(target.body).aliases
         return try await store.unlinkedMentionCandidates(noteID: noteID).compactMap { candidate in
             let ranges = MentionFinder.mentions(of: terms, in: candidate.body)
-            return ranges.isEmpty ? nil : (candidate.noteID, ranges)
+            return ranges.isEmpty ? nil : (candidate, ranges)
         }
     }
 
     /// Turns one mention in `sourceNoteID` into a link to `targetNoteID` (Link, D10).
-    func linkMention(in sourceNoteID: String, occurrence: NSRange, to targetNoteID: String) async throws {
-        guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return }
-        try await write("Link Mention", touching: [sourceNoteID]) { store, now in
-            guard let note = try await store.noteRecord(id: sourceNoteID) else { throw StoreError.invalidJournal }
+    func linkMention(in source: MentionCandidate, occurrence: NSRange, to targetNoteID: String) async throws {
+        try await write("Link Mention", touching: [source.noteID]) { store, now in
+            guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title,
+                let note = try await store.noteRecord(id: source.noteID), note.versionID == source.versionID,
+                note.body.utf8.elementsEqual(source.body.utf8),
+                try await store.unlinkedMentionCandidates(noteID: targetNoteID).contains(source),
+                MentionFinder.mentions(of: [title] + HaloMarkdown.parse(target.body).aliases, in: note.body)
+                    .contains(occurrence)
+            else { return nil }
             let change = MentionLinker.link(occurrence: occurrence, in: note.body, title: title)
             guard !change.isEmpty else { return nil }
             return try await store.commitNotes(
-                [NoteEdit(id: sourceNoteID, expectedVersionID: note.versionID, title: note.title, body: change.text)],
-                messageKey: "linked-mention", refs: .note(id: sourceNoteID), author: .owner, at: now)
+                [NoteEdit(id: source.noteID, expectedVersionID: note.versionID, title: note.title, body: change.text)],
+                messageKey: "linked-mention", refs: .note(id: source.noteID), author: .owner, at: now)
         }
     }
 
     /// Links every listed mention of the note in one change set (Link All, D10).
     func linkAllMentions(to targetNoteID: String) async throws {
-        guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return }
         let mentions = try await unlinkedMentions(of: targetNoteID)
-        guard !mentions.isEmpty else { return }
-        try await write("Link All Mentions", touching: mentions.map(\.noteID)) { store, now in
+        let ids = Set(mentions.map(\.candidate.noteID))
+        guard !ids.isEmpty else { return }
+        try await write("Link All Mentions", touching: Array(ids)) { store, now in
+            guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return nil }
             var edits: [NoteEdit] = []
-            for mention in mentions {
-                guard let note = try await store.noteRecord(id: mention.noteID) else { continue }
+            for mention in try await self.unlinkedMentions(of: targetNoteID) where ids.contains(mention.candidate.noteID) {
+                guard let note = try await store.noteRecord(id: mention.candidate.noteID),
+                    note.versionID == mention.candidate.versionID,
+                    note.body.utf8.elementsEqual(mention.candidate.body.utf8)
+                else { throw StoreError.conflict }
                 var body = note.body
                 // Last first, so the earlier ranges stay where they were.
                 for range in mention.ranges.sorted(by: { $0.location > $1.location }) {
@@ -344,7 +353,7 @@ import HaloUI
                 }
                 guard body != note.body else { continue }
                 edits.append(
-                    NoteEdit(id: mention.noteID, expectedVersionID: note.versionID, title: note.title, body: body))
+                    NoteEdit(id: note.id, expectedVersionID: note.versionID, title: note.title, body: body))
             }
             guard !edits.isEmpty else { return nil }
             return try await store.commitNotes(

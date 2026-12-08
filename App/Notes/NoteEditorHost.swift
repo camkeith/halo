@@ -60,7 +60,7 @@ import Observation
     /// The library's property types by name key.
     @ObservationIgnored private var propertyTypes: [String: PropertyType] = [:]
     /// Each listed unlinked mention's range in its note, by hit id.
-    @ObservationIgnored private var mentionRanges: [String: NSRange] = [:]
+    @ObservationIgnored private var mentionRanges: [String: (MentionCandidate, NSRange)] = [:]
     @ObservationIgnored private var versions: [NoteVersionRow] = []
     @ObservationIgnored private var textObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var reparse: Task<Void, Never>?
@@ -315,17 +315,17 @@ import Observation
         if instant == nil {
             mentionRanges = [:]
             for found in try await coordinator.unlinkedMentions(of: noteID) {
-                let text = try await body(found.noteID)
-                let source = try await store.noteRecord(id: found.noteID)
+                let candidate = found.candidate
+                let source = try await store.noteRecord(id: candidate.noteID)
                 for range in found.ranges {
-                    guard let line = Self.line(in: text, start: range.location, end: NSMaxRange(range)) else {
+                    guard let line = Self.line(in: candidate.body, start: range.location, end: NSMaxRange(range)) else {
                         continue
                     }
-                    let id = "\(found.noteID):\(range.location)"
-                    mentionRanges[id] = range
+                    let id = "\(candidate.noteID):\(candidate.versionID ?? ""):\(range.location)"
+                    mentionRanges[id] = (candidate, range)
                     mentions.append(
                         MentionHit(
-                            id: id, noteID: found.noteID, noteTitle: source?.title ?? "",
+                            id: id, noteID: candidate.noteID, noteTitle: source?.title ?? "",
                             line: LinkLine.mention(line: line.text, match: line.range)))
                 }
             }
@@ -393,8 +393,8 @@ import Observation
     }
 
     private func link(_ hit: MentionHit) {
-        guard let occurrence = mentionRanges[hit.id] else { return }
-        run { try await $0.coordinator.linkMention(in: hit.noteID, occurrence: occurrence, to: $0.noteID) }
+        guard let (candidate, occurrence) = mentionRanges[hit.id] else { return }
+        run { try await $0.coordinator.linkMention(in: candidate, occurrence: occurrence, to: $0.noteID) }
     }
 
     private func linkAll() {
