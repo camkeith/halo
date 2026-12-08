@@ -8,9 +8,9 @@ This is the small item after row 25 in [synthesis §10](../../../docs/research/0
 
 ## What Changes
 
-- Add a read-only, offline Python checker and synthetic fixtures under `Scripts/design-contrast/`. It compares explicitly shared color values, including appearance slots and documented aliases, and measures declared contrast pairs. It reports drift rather than choosing a value or rewriting either source.
-- Require 4.5:1 for declared text and 3:1 for control boundaries and meaningful graphics, including checked High Contrast variants. Verify required pair coverage, backgrounds declared for text in design components, and narrowly scoped Touchstone rules and island exceptions. Model the floating-bar tint only as an approximation; keep live glass and system-drawn materials in device QA.
-- Treat the fixture suite and the live-source run as separate evidence. The suite must prove that a matching fixture passes and that a mismatch or below-threshold pair fails with a useful diagnostic. The live-source run must report real findings, including any pre-existing drift, without suppressing them to make the branch green.
+- Add a read-only, offline Python checker and synthetic fixtures under `Scripts/design-contrast/`. It reports mapped color and tint parity, including appearance slots, aliases and named mirrors. It reports drift rather than choosing a value or rewriting either source.
+- Require 4.5:1 for text and 3:1 for control boundaries and meaningful graphics, with explicit appearance routing and narrow, named island model exceptions. Require classification of new shared colors and new or changed component color uses. A weaker floor or the wrong role or appearance policy cannot satisfy coverage. The bar label inventory and proxy policy await owner disposition; static models are not renderer evidence.
+- Treat fixture, live-source and device evidence separately. A complete, diagnosed live-source finding can be handed off with tracked repair; an invalid input, checker fault or unexplained inventory gap blocks standalone acceptance. Required CI enforcement stays open until the repaired integrated check is wired into lint and proven to propagate failure.
 
 ## Capabilities
 
@@ -21,7 +21,7 @@ This is the small item after row 25 in [synthesis §10](../../../docs/research/0
 
 - Editing `DESIGN.md`, `Design/System/tokens.json` or generated artifacts; palette repair belongs to their owner in a separate change.
 - Makefile, CI, generator, shared lint and Swift test changes. No CI gate is active when this change lands.
-- Full YAML or DESIGN.md schema validation, non-color token parity except tint opacity used in a measurement, inference from Swift or CSS, rendered pixel sampling, and claims of app-wide WCAG conformance.
+- Full YAML or DESIGN.md schema validation, inference from Swift or CSS, rendered pixel sampling, and claims of app-wide WCAG conformance. The recommended first-pass boundary excludes non-color parity beyond tint opacity, pending owner disposition; the checker cannot claim complete parity for the full design sources.
 
 ## Dependencies and impact
 
