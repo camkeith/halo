@@ -10,6 +10,9 @@ enum AudioFile {
         case float32 = 1
         case int16 = 2
 
+        // V1 Float32 files use the shipped AAD. Only v2 binds the sample representation.
+        var fileVersion: UInt16 { self == .float32 ? 1 : 2 }
+
         var bytesPerSample: Int { self == .float32 ? 4 : 2 }
     }
 
@@ -33,7 +36,7 @@ enum AudioFile {
         precondition(noncePrefix.count == 4)
         var data = Data()
         data.append(magic)
-        append(UInt16(1), to: &data)
+        append(format.fileVersion, to: &data)
         append(UInt16(headerLength), to: &data)
         data.append(uuidBytes(recordingID))
         append(UInt32(SpeechAudioFormat.sampleRate), to: &data)
@@ -54,7 +57,7 @@ enum AudioFile {
             plain,
             using: fileKey,
             nonce: try AES.GCM.Nonce(data: nonceData),
-            authenticating: aad(recordingID: recordingID, index: index)
+            authenticating: aad(recordingID: recordingID, index: index, format: format, version: format.fileVersion)
         )
         let payload = box.ciphertext + box.tag
         var data = Data()
@@ -65,41 +68,14 @@ enum AudioFile {
         return data
     }
 
-    static func readSamples(from url: URL, fileKey: SymmetricKey) throws -> [Float] {
-        let file = try Data(contentsOf: url)
-        let (uuid, noncePrefix, format) = try parseHeader(file)
-        var offset = headerLength
-        var samples: [Float] = []
-        var expected: UInt32 = 0
-        while offset < file.count {
-            guard offset + 12 <= file.count else { throw StoreError.invalidAudio }
-            let index = readUInt32(file, at: offset)
-            let plainCount = Int(readUInt32(file, at: offset + 4))
-            let cipherCount = Int(readUInt32(file, at: offset + 8))
-            guard index == expected, plainCount > 0, plainCount.isMultiple(of: format.bytesPerSample),
-                cipherCount == plainCount + 16
-            else {
-                throw StoreError.invalidAudio
-            }
-            let start = offset + 12
-            let end = start + cipherCount
-            guard end <= file.count else { throw StoreError.invalidAudio }
-            let payload = file.subdata(in: start..<end)
-            let tag = payload.suffix(16)
-            let ciphertext = payload.prefix(payload.count - 16)
-            let box = try AES.GCM.SealedBox(
-                nonce: try AES.GCM.Nonce(data: nonce(prefix: noncePrefix, index: index)),
-                ciphertext: ciphertext,
-                tag: tag
-            )
-            let plain = try AES.GCM.open(box, using: fileKey, authenticating: aad(recordingID: uuid, index: index))
-            guard plain.count == plainCount else { throw StoreError.invalidAudio }
-            guard let decoded = decode(plain, format: format) else { throw StoreError.invalidAudio }
-            samples.append(contentsOf: decoded)
-            offset = end
-            expected += 1
-        }
-        return samples
+    enum ReadContext {
+        case recording, dictation, meeting
+    }
+
+    static func readSamples(from url: URL, fileKey: SymmetricKey, context: ReadContext = .recording) throws -> [Float] {
+        let read = try readCompleteFrames(from: url, fileKey: fileKey, context: context)
+        guard !read.corrupt, !read.tornTail else { throw StoreError.invalidAudio }
+        return read.samples
     }
 
     /// Bytes on disk for one frame of `samples` samples.
@@ -148,22 +124,28 @@ enum AudioFile {
     /// so after a power loss the tail can be several zero-filled or stale frames long. Every frame before the last
     /// holds a full second, so frame `k` after the failed one starts `k` full frames later. `validLength` is the
     /// header plus the frames returned.
-    static func readCompleteFrames(from url: URL, fileKey: SymmetricKey) throws -> (
+    static func readCompleteFrames(
+        from url: URL, fileKey: SymmetricKey, context: ReadContext = .recording
+    ) throws -> (
         samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool
     ) {
         let file = try Data(contentsOf: url)
-        let (uuid, noncePrefix, format) = try parseHeader(file)
+        let (uuid, noncePrefix, format, version) = try parseHeader(file, context: context)
+        let legacyMeeting = context == .meeting && version == 1
         var offset = headerLength
         var samples: [Float] = []
         var expected: UInt32 = 0
         func open(at offset: Int, index: UInt32) -> (plain: Data, end: Int)? {
             openFrame(
                 file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey,
-                format: format)
+                format: format, version: version)
         }
         while offset < file.count {
             guard let frame = open(at: offset, index: expected), let decoded = decode(frame.plain, format: format)
             else {
+                // A header-only journal is empty. Any data after it with no verified first frame is evidence
+                // to retain, including a complete frame whose tag failed.
+                if expected == 0 { return (samples, offset, false, true) }
                 let full = frameLength(samples: samplesPerFrame, format: format)
                 var later = offset + full
                 var index = expected + 1
@@ -174,17 +156,35 @@ enum AudioFile {
                 }
                 return (samples, offset, true, false)
             }
+            if expected == 0, legacyMeeting {
+                // In v1 both representations used the same AAD. A second authenticated frame proves that the
+                // first held a full second. Otherwise only a length impossible in the other format is decisive.
+                let bytes = frame.plain.count
+                let fullPCM = samplesPerFrame * SampleFormat.int16.bytesPerSample
+                let inferred: SampleFormat
+                if bytes > fullPCM {
+                    inferred = .float32
+                } else if !bytes.isMultiple(of: SampleFormat.float32.bytesPerSample)
+                    || (bytes == fullPCM && open(at: frame.end, index: 1) != nil)
+                {
+                    inferred = .int16
+                } else {
+                    throw StoreError.invalidAudio
+                }
+                guard inferred == format else { throw StoreError.invalidAudio }
+            }
             samples.append(contentsOf: decoded)
             offset = frame.end
             expected += 1
         }
+        if legacyMeeting && samples.isEmpty { throw StoreError.invalidAudio }
         return (samples, offset, false, false)
     }
 
     /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.
     private static func openFrame(
         _ file: Data, at offset: Int, index: UInt32, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey,
-        format: SampleFormat
+        format: SampleFormat, version: UInt16
     ) -> (plain: Data, end: Int)? {
         guard file.count - offset >= 12 else { return nil }
         let plainCount = Int(readUInt32(file, at: offset + 4))
@@ -203,7 +203,8 @@ enum AudioFile {
                 tag: payload.suffix(16)
             ),
             let plain = try? AES.GCM.open(
-                box, using: fileKey, authenticating: aad(recordingID: recordingID, index: index)),
+                box, using: fileKey,
+                authenticating: aad(recordingID: recordingID, index: index, format: format, version: version)),
             plain.count == plainCount
         else { return nil }
         return (plain, end)
@@ -216,25 +217,33 @@ enum AudioFile {
         }
     }
 
-    private static func parseHeader(_ file: Data) throws -> (recordingID: UUID, noncePrefix: Data, format: SampleFormat)
-    {
+    private static func parseHeader(_ file: Data, context: ReadContext) throws -> (
+        recordingID: UUID, noncePrefix: Data, format: SampleFormat, version: UInt16
+    ) {
         guard file.count >= headerLength, file.prefix(8) == magic else { throw StoreError.invalidAudio }
         let version = readUInt16(file, at: 8)
         let length = readUInt16(file, at: 10)
-        guard version == 1, length == headerLength else { throw StoreError.invalidAudio }
+        guard length == headerLength else { throw StoreError.invalidAudio }
         let recordingID = file.subdata(in: 12..<28)
         guard readUInt32(file, at: 28) == UInt32(SpeechAudioFormat.sampleRate) else { throw StoreError.invalidAudio }
-        guard readUInt16(file, at: 32) == 1, let format = SampleFormat(rawValue: readUInt16(file, at: 34)) else {
+        guard readUInt16(file, at: 32) == 1, let format = SampleFormat(rawValue: readUInt16(file, at: 34)),
+            version == format.fileVersion || (context == .meeting && version == 1),
+            context != .dictation || format == .float32
+        else {
             throw StoreError.invalidAudio
         }
-        return (uuidFromBytes(recordingID), file.subdata(in: 36..<40), format)
+        return (uuidFromBytes(recordingID), file.subdata(in: 36..<40), format, version)
     }
 
-    private static func aad(recordingID: UUID, index: UInt32) -> Data {
+    private static func aad(recordingID: UUID, index: UInt32, format: SampleFormat, version: UInt16) -> Data {
         var data = Data()
         data.append(magic)
         data.append(uuidBytes(recordingID))
         append(index, to: &data)
+        if version == 2 {
+            append(version, to: &data)
+            append(format.rawValue, to: &data)
+        }
         return data
     }
 

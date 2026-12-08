@@ -822,7 +822,8 @@ extension LocalStore {
         do {
             var fileKey = try unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+            frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: SymmetricKey(data: fileKey), context: .dictation)
         } catch {
             frames = nil
         }

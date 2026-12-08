@@ -517,21 +517,37 @@ extension LocalStore {
         for track in tracks {
             try await recoverTrack(track, audioKey: audioKey)
         }
-        let header = AudioFile.headerLength
-        let overhead = AudioFile.frameOverhead
-        let rate = SpeechAudioFormat.sampleRate
-        // Meeting tracks are 16-bit PCM, two bytes a sample (D6).
+        // Finished rows are in the authenticated database. Every non-final frame is full, so with two or
+        // more frames the possible total byte counts of Float32 and Int16 cannot overlap.
+        let finished = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, start_offset_ms, byte_count, frame_count FROM recording
+                    WHERE subject_kind = 'meeting' AND subject_id = ? AND frame_count > 0
+                    """, arguments: [id]
+            ).map { row -> (String, Int, Int, Int) in
+                (row["id"], row["start_offset_ms"] ?? 0, row["byte_count"], row["frame_count"])
+            }
+        }
+        var duration: Int?
+        for (recordingID, start, bytes, count) in finished {
+            let samples: Int
+            if count == 1 {
+                guard let audio = try? await readSamplesNow(recordingID: recordingID) else { continue }
+                samples = audio.count
+            } else {
+                let payload = bytes - AudioFile.headerLength - count * AudioFile.frameOverhead
+                let width = payload > count * AudioFile.samplesPerFrame * 2 ? 4 : 2
+                samples = payload / width
+            }
+            duration = max(duration ?? 0, start + Self.milliseconds(samples))
+        }
+        let recoveredDuration = duration
         try await durableWrite { db in
             try db.execute(
-                sql: """
-                    UPDATE meeting SET state = 'interrupted',
-                      duration_ms = COALESCE(duration_ms, (
-                        SELECT MAX(start_offset_ms + ((byte_count - \(header) - \(overhead) * frame_count) / 2) * 1000
-                          / \(rate))
-                        FROM recording WHERE subject_kind = 'meeting' AND subject_id = ? AND frame_count > 0))
-                    WHERE id = ?
-                    """,
-                arguments: [id, id])
+                sql: "UPDATE meeting SET state = 'interrupted', duration_ms = COALESCE(duration_ms, ?) WHERE id = ?",
+                arguments: [recoveredDuration, id])
         }
         return true
     }
@@ -551,7 +567,8 @@ extension LocalStore {
         do {
             var fileKey = try unwrap(track.wrappedKey, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+            frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: SymmetricKey(data: fileKey), context: .meeting)
         } catch {
             frames = nil
         }

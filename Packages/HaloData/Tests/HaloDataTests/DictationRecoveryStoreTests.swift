@@ -161,6 +161,29 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: staging.path))
     }
 
+    @Test(arguments: [false, true])
+    func firstFrameOrFormatFailurePreservesDictation(changeHeader: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let (url, recordingID) = try await interrupted(fixture, id: id, samples: sineSamples(16_000))
+        var original = try Data(contentsOf: url)
+        if changeHeader {
+            original[8] = 2
+            original[34] = 2
+        } else {
+            original[AudioFile.headerLength + 16] ^= 1
+        }
+        try original.write(to: url)
+        let reopened = fixture.store()
+        try await reopened.open()
+        let record = try #require(try await reopened.dictation(id: LocalStore.key(id)))
+        #expect(record.audioUnreadable)
+        #expect(try await wrappedKey(reopened, recordingID: recordingID) != nil)
+        #expect(try Data(contentsOf: url) == original)
+        await #expect(throws: (any Error).self) { try await reopened.readSamples(recordingID: recordingID) }
+    }
+
     @Test func aCorruptEarlierFrameIsKeptUnreadable() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -68,6 +68,50 @@ import Testing
         #expect(try await store.readSamples(recordingID: dictationID) == floats)
     }
 
+    @Test func meetingFramesRequireTheirAuthenticatedFormat() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        let prefix = Data(repeating: 0, count: 4)
+        let input: [Float] = [0.25, -0.5]
+        let header = AudioFile.header(recordingID: id, noncePrefix: prefix, format: .int16)
+        let frame = try AudioFile.frame(
+            index: 0, samples: input, recordingID: id, noncePrefix: prefix, fileKey: key, format: .int16)
+        for floatHeader in [
+            AudioFile.header(recordingID: id, noncePrefix: prefix),
+            header.prefix(34) + Data([1, 0]) + header.suffix(4),
+        ] {
+            try (floatHeader + frame).write(to: url)
+            #expect(throws: (any Error).self) { try AudioFile.readSamples(from: url, fileKey: key) }
+            #expect(
+                (try? AudioFile.readCompleteFrames(from: url, fileKey: key, context: .meeting).samples.isEmpty) != false
+            )
+        }
+    }
+
+    @Test func legacyAudioCompatibility() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let key = SymmetricKey(data: Data(repeating: 0, count: 32))
+        // Independent v1 fixtures with one frame, sealed with the original AAD.
+        let floats = try #require(
+            Data(
+                base64Encoded:
+                    "SEFMT0FGMDEBACgAAAECAwQFBgcICQoLDA0OD4A+AAABAAEAAAECAwAAAAAIAAAAGAAAABRmn3W9+G+MRUA5HDPAhj8jbNW9XSb17A=="
+            ))
+        try floats.write(to: url)
+        #expect(try AudioFile.readSamples(from: url, fileKey: key) == [0.25, -0.5])
+        #expect(try AudioFile.readCompleteFrames(from: url, fileKey: key).samples == [0.25, -0.5])
+        let unboundPCM = try #require(
+            Data(
+                base64Encoded:
+                    "SEFMT0FGMDEBACgAAAECAwQFBgcICQoLDA0OD4A+AAABAAIAAAECAwAAAAAEAAAAFAAAABRGH4sa6jEUOFQrnNCQJwfiQb9Z"))
+        try unboundPCM.write(to: url)
+        #expect(throws: StoreError.invalidAudio) { try AudioFile.readSamples(from: url, fileKey: key) }
+        #expect(throws: StoreError.invalidAudio) { try AudioFile.readCompleteFrames(from: url, fileKey: key) }
+    }
+
     @Test func sixteenBitClampsAndRoundTrips() {
         let samples: [Float] = [-2, -1, -0.5, 0, 0.25, 1, 3, .nan]
         let data = AudioFile.encode(samples, format: .int16)

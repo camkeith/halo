@@ -196,6 +196,74 @@ import Testing
         return (id, staged)
     }
 
+    enum LegacyAudioCase: CaseIterable {
+        case float32, int16, ambiguous, mismatched
+    }
+
+    @Test(arguments: LegacyAudioCase.allCases)
+    func legacyMeetingAudioRequiresAnUnambiguousFormat(scenario: LegacyAudioCase) async throws {
+        let format: AudioFile.SampleFormat = scenario == .float32 ? .float32 : .int16
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let meeting = try await startMeeting(store)
+        try await store.beginMeetingJournal(
+            id: meeting, track: .me, startOffsetMs: 500, createdAt: Date(), audioExpiresAt: nil)
+        let url = try #require(try await stagingFiles(fixture, store, meeting)[.me])
+        let id = url.deletingPathExtension().lastPathComponent
+        let wrapped = try #require(try await wrappedKey(store, recordingID: id))
+        let key = try unwrapFileKey(wrapped, audioKey: #require(await fixture.keys.audioKey()))
+        await store.close()
+
+        let uuid = try #require(UUID(uuidString: id))
+        let prefix = Data([3, 8, 2, 9])
+        var file = AudioFile.header(recordingID: uuid, noncePrefix: prefix)
+        file[34] = UInt8(scenario == .mismatched ? AudioFile.SampleFormat.float32.rawValue : format.rawValue)
+        let input = sineSamples(16_000)
+        // Both prior writers used Float32's AAD. Pass the historical PCM bytes through that writer.
+        let bytes = AudioFile.encode(input, format: format)
+        let words = try SpeechAudioFormat.samples(from: bytes)
+        for index in 0..<(scenario == .ambiguous ? 1 : 2) {
+            file += try AudioFile.frame(
+                index: UInt32(index), samples: words, recordingID: uuid, noncePrefix: prefix, fileKey: key)
+        }
+        try file.write(to: url)
+        let reopened = fixture.store()
+        try await reopened.open()
+        let record = try #require(try await reopened.meeting(id: meeting))
+        if scenario == .ambiguous || scenario == .mismatched {
+            #expect(record.durationMs == nil)
+            #expect(record.recordings.map(\.frameCount) == [0])
+            #expect(try await wrappedKey(reopened, recordingID: id) == wrapped)
+            #expect(try Data(contentsOf: url) == file)
+            await #expect(throws: (any Error).self) { try await reopened.readSamples(recordingID: id) }
+            return
+        }
+        #expect(record.durationMs == 2500)
+        #expect(record.recordings.map(\.frameCount) == [2])
+        let expected = format == .int16 ? pcm16(input) : input
+        #expect(try await reopened.readSamples(recordingID: id) == expected + expected)
+    }
+
+    @Test(arguments: [false, true])
+    func meetingRecoveryRetainsUnauthenticatedRecording(changeHeader: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let (meeting, staged) = try await interrupted(fixture, seconds: 1)
+        let url = try #require(staged[.me])
+        let id = url.deletingPathExtension().lastPathComponent
+        try flipByte(url, at: changeHeader ? 34 : AudioFile.headerLength + 16)
+        let original = try Data(contentsOf: url)
+        let reopened = fixture.store()
+        try await reopened.open()
+        let record = try #require(try await reopened.meeting(id: meeting))
+        #expect(record.recordings.first { $0.id == id }?.frameCount == 0)
+        #expect(try await wrappedKey(reopened, recordingID: id) != nil)
+        #expect(try Data(contentsOf: url) == original)
+        await #expect(throws: (any Error).self) { try await reopened.readSamples(recordingID: id) }
+    }
+
     /// Spec "Killed mid-meeting".
     @Test func killedMidMeeting() async throws {
         let fixture = StoreFixture()

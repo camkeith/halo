@@ -1087,22 +1087,24 @@ public actor LocalStore {
         return id
     }
 
-    private func readSamplesNow(recordingID: String) async throws -> [Float] {
+    func readSamplesNow(recordingID: String) async throws -> [Float] {
         guard let audioKey else { throw StoreError.notOpen }
-        let row = try await read { db -> (path: String, wrapped: Data)? in
+        let row = try await read { db -> (path: String, wrapped: Data, subject: String)? in
             guard
                 let fetched = try Row.fetchOne(
-                    db, sql: "SELECT relative_path, wrapped_file_key FROM recording WHERE id = ?",
+                    db, sql: "SELECT relative_path, wrapped_file_key, subject_kind FROM recording WHERE id = ?",
                     arguments: [recordingID])
             else { return nil }
             let path: String = fetched["relative_path"]
             let wrapped: Data = fetched["wrapped_file_key"]
-            return (path, wrapped)
+            return (path, wrapped, fetched["subject_kind"])
         }
         guard let row else { throw StoreError.invalidAudio }
         var fileKey = try unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-        return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
+        return try AudioFile.readSamples(
+            from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey),
+            context: row.subject == SubjectKind.meeting.rawValue ? .meeting : .dictation)
     }
 
     private func thinNow(at instant: Date, capBytes: Int?) async throws -> StorageReport {
