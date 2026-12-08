@@ -104,6 +104,16 @@ import SwiftUI
         model.show(Self.period(view, containing: date, settings: settings, calendar: calendar))
     }
 
+    /// A Month day number, "+N more" or a Year day: Day on that date.
+    func openDay(_ date: Date) {
+        show(.day, containing: date)
+    }
+
+    /// A Year month title's double-click: Month on that month.
+    func openMonth(_ date: Date) {
+        show(.month, containing: date)
+    }
+
     func goToToday() {
         show(model.period.view, containing: now)
     }
@@ -119,18 +129,29 @@ import SwiftUI
     }
 }
 
-/// The Calendar section root (D2): Day and Week on the day strip.
+/// The Calendar section root (D2): Day and Week on the day strip, Month and Year.
 struct CalendarSectionView: View {
     @Bindable var section: CalendarSection
 
     var body: some View {
+        content
+            .onAppear { section.setVisible(true) }
+            .onDisappear { section.setVisible(false) }
+    }
+
+    @ViewBuilder private var content: some View {
         let model = section.model
-        CalendarDayWeekView(
-            model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-            isFocused: section.isGridFocused
-        )
-        .id(section.settings.weekdaysOnly)
-        .onAppear { section.setVisible(true) }
-        .onDisappear { section.setVisible(false) }
+        switch model.period.view {
+        case .day, .week:
+            CalendarDayWeekView(
+                model: model, settings: section.settings, calendar: section.calendar, now: section.now,
+                isFocused: section.isGridFocused
+            )
+            .id(section.settings.weekdaysOnly)
+        case .month:
+            CalendarMonthView(section: section)
+        case .year:
+            CalendarYearView(section: section)
+        }
     }
 }

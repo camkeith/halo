@@ -1,0 +1,231 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+
+/// Month's layout for the section's occurrences (D4): six rows always, pills with two-line titles and "+N more".
+nonisolated enum CalendarMonthGrid {
+    static func layout(
+        month: Date, occurrences: [CalendarOccurrence], settings: CalendarSettings, calendar: Calendar, today: Date,
+        cellSize: CGSize, measure: some EventBlockTextMeasuring = EventBlockFontMeasure()
+    ) -> MonthLayout<OccurrenceKey> {
+        let items =
+            occurrences
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .sorted { ($0.isAllDay ? 0 : 1, $0.start, $0.title) < ($1.isAllDay ? 0 : 1, $1.start, $1.title) }
+            .map {
+                MonthItem(
+                    key: $0.key, start: $0.start, end: $0.end, isAllDay: $0.isAllDay,
+                    title: $0.title.isEmpty ? "New Event" : $0.title,
+                    time: CalendarTimeText.time($0.start, calendar: calendar))
+            }
+        return MonthLayout(
+            month: month, items: items, calendar: calendar, rules: CalendarGridRules.rules, today: today,
+            cellSize: cellSize, measure: measure)
+    }
+}
+
+/// Month (D4): the weekday row, then six weeks of cells. A day number opens Day on that date; a pill selects its
+/// event; "+N more" opens Day on that date, where every event has room.
+struct CalendarMonthView: View {
+    @Bindable var section: CalendarSection
+
+    var body: some View {
+        let model = section.model
+        let calendar = section.calendar
+        GeometryReader { proxy in
+            let headerHeight: CGFloat = 24
+            let cell = CGSize(
+                width: (proxy.size.width / 7).rounded(.down),
+                height: max(60, ((proxy.size.height - headerHeight) / 6).rounded(.down)))
+            let layout = CalendarMonthGrid.layout(
+                month: model.period.interval.start, occurrences: Array(model.occurrences.values),
+                settings: section.settings, calendar: calendar, today: section.now, cellSize: cell)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Array(layout.rows[0].enumerated()), id: \.offset) { _, day in
+                        Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
+                            .haloTextStyle(HaloTokens.Typography.caption)
+                            .foregroundStyle(HaloTokens.Color.ink3.color)
+                            .frame(width: cell.width, height: headerHeight, alignment: .trailing)
+                            .padding(.trailing, HaloTokens.Spacing.sm)
+                    }
+                }
+                ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 0) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, day in
+                            dayCell(day, size: cell)
+                        }
+                    }
+                }
+            }
+        }
+        .background(HaloTokens.Color.ground.color)
+    }
+
+    private func dayCell(_ day: MonthDayCell<OccurrenceKey>, size: CGSize) -> some View {
+        let model = section.model
+        let width = size.width - 2 * MonthLayout<OccurrenceKey>.horizontalPadding
+        return VStack(alignment: .leading, spacing: MonthLayout<OccurrenceKey>.pillSpacing) {
+            HStack {
+                Spacer(minLength: 0)
+                CalendarDayNumberButton(day: day.dayNumber, isToday: day.isToday, isInMonth: day.isInMonth) {
+                    section.openDay(day.date)
+                }
+                .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            }
+            .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight)
+            ForEach(day.pills, id: \.key) { pill in
+                if let occurrence = model.occurrences[pill.key] {
+                    MonthPillView(
+                        pill: pill, swatch: CalendarBlockContent.swatch(occurrence.color), width: width,
+                        isSelected: model.selection == .event(pill.key), isFocused: section.isGridFocused,
+                        isPast: occurrence.end <= section.now
+                    )
+                    .onTapGesture { model.selection = .event(pill.key) }
+                    .help(occurrence.title)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(
+                        [occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
+                }
+            }
+            if let more = day.moreLabel {
+                Button(more) { section.openDay(day.date) }
+                    .buttonStyle(CalendarPlainLinkStyle())
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, MonthLayout<OccurrenceKey>.horizontalPadding)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .background((day.isInMonth ? HaloTokens.Color.ground : HaloTokens.Color.sunken).color)
+        .overlay(alignment: .topLeading) {
+            Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1)
+        }
+        .overlay(alignment: .leading) {
+            Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.selection = nil }
+    }
+}
+
+/// A day number that opens Day (Month) or the day (Year): today's number on a graphite disc, the hover fill step.
+struct CalendarDayNumberButton: View {
+    let day: Int
+    let isToday: Bool
+    let isInMonth: Bool
+    var style = HaloTokens.Typography.callout
+    var diameter: CGFloat = 22
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("\(day)")
+                .haloTextStyle(style)
+                .foregroundStyle(
+                    (isToday ? HaloTokens.Color.surface : isInMonth ? HaloTokens.Color.ink : HaloTokens.Color.ink3)
+                        .color
+                )
+                .frame(minWidth: diameter, minHeight: diameter)
+                .background(
+                    (isToday ? HaloTokens.Color.graphite : hovered ? HaloTokens.Color.sunken : nil)?.color ?? .clear,
+                    in: Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+/// A text button in ink-2 that steps to ink on hover (D12): "+N more", "Show Less".
+struct CalendarPlainLinkStyle: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .haloTextStyle(HaloTokens.Typography.caption)
+            .foregroundStyle((hovered || configuration.isPressed ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
+            .onHover { hovered = $0 }
+    }
+}
+
+/// Year's layout for the section's occurrences: a count per day, shaded in four neutral steps (D4).
+nonisolated enum CalendarYearGrid {
+    static func layout(
+        year: Date, occurrences: [CalendarOccurrence], settings: CalendarSettings, calendar: Calendar, today: Date,
+        width: CGFloat
+    ) -> YearLayout {
+        var counts: [Date: Int] = [:]
+        for occurrence in occurrences where settings.showDeclined || occurrence.ownStatus != .declined {
+            var day = calendar.startOfDay(for: occurrence.start)
+            let last = occurrence.end > occurrence.start ? occurrence.end.addingTimeInterval(-1) : occurrence.start
+            while day <= last {
+                counts[day, default: 0] += 1
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            }
+        }
+        return YearLayout(year: year, counts: counts, calendar: calendar, today: today, width: width)
+    }
+}
+
+/// Year (D4): twelve small months, 4 by 3, or 3 by 4 under 900 pt. A day opens Day; double-clicking a month's
+/// title opens Month.
+struct CalendarYearView: View {
+    @Bindable var section: CalendarSection
+
+    var body: some View {
+        let model = section.model
+        GeometryReader { proxy in
+            let layout = CalendarYearGrid.layout(
+                year: model.period.interval.start, occurrences: Array(model.occurrences.values),
+                settings: section.settings, calendar: section.calendar, today: section.now, width: proxy.size.width)
+            let spacing = HaloTokens.Spacing.xl
+            let monthWidth =
+                ((proxy.size.width - spacing * CGFloat(layout.columns + 1)) / CGFloat(layout.columns)).rounded(.down)
+            ScrollView(.vertical) {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.fixed(monthWidth), spacing: spacing), count: layout.columns),
+                    spacing: spacing
+                ) {
+                    ForEach(layout.months, id: \.month) { month in
+                        monthView(month, width: monthWidth)
+                    }
+                }
+                .padding(spacing)
+            }
+        }
+        .background(HaloTokens.Color.ground.color)
+    }
+
+    private func monthView(_ month: YearMonth, width: CGFloat) -> some View {
+        let cell = (width / 7).rounded(.down)
+        return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            Text(month.title)
+                .haloTextStyle(HaloTokens.Typography.headline)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .onTapGesture(count: 2) { section.openMonth(month.month) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { section.openMonth(month.month) }
+                .help("Double-click to open \(month.title)")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 0), count: 7), spacing: 2) {
+                ForEach(Array(month.days.enumerated()), id: \.offset) { _, day in
+                    if day.isInMonth {
+                        CalendarDayNumberButton(
+                            day: day.dayNumber, isToday: day.isToday, isInMonth: true,
+                            style: HaloTokens.Typography.caption, diameter: min(cell, 20)
+                        ) { section.openDay(day.date) }
+                        .background(
+                            YearLayout.shadeToken(day.shade).color,
+                            in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                        )
+                        .accessibilityLabel(day.date.formatted(.dateTime.month(.wide).day()))
+                    } else {
+                        Color.clear.frame(height: min(cell, 20))
+                    }
+                }
+            }
+        }
+    }
+}

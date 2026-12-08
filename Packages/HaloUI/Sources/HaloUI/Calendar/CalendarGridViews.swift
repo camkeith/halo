@@ -271,3 +271,83 @@ public struct TimeGutterView: View {
         .accessibilityHidden(true)
     }
 }
+
+/// One Month pill (D4, D28): a timed event is the calendar's dot, the title over up to two lines and the start time
+/// when it fits; an all-day or multi-day event is a tinted bar with the stripe. Hover steps the fill; selection draws
+/// the outline.
+public struct MonthPillView<Key: Hashable & Sendable>: View {
+    let pill: MonthPill<Key>
+    let swatch: CalendarSwatch
+    let width: CGFloat
+    let isSelected: Bool
+    let isFocused: Bool
+    let isPast: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
+
+    public init(
+        pill: MonthPill<Key>, swatch: CalendarSwatch, width: CGFloat, isSelected: Bool, isFocused: Bool, isPast: Bool
+    ) {
+        self.pill = pill
+        self.swatch = swatch
+        self.width = width
+        self.isSelected = isSelected
+        self.isFocused = isFocused
+        self.isPast = isPast
+    }
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let rgb = swatch.rgb(dark: isDark)
+        let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.sm, style: .continuous)
+        let style = EventBlockStyle(
+            color: rgb, appearance: isDark ? .dark : .light,
+            level: isPast ? (isSelected ? .pastSelected : .past) : (isSelected ? .selected : .normal))
+        HStack(alignment: .firstTextBaseline, spacing: MonthLayout<Key>.horizontalPadding) {
+            if pill.isBar {
+                Rectangle().fill(rgb.color).frame(width: 3).frame(maxHeight: .infinity)
+            } else {
+                Circle().fill(rgb.color).frame(width: MonthLayout<Key>.dotWidth, height: MonthLayout<Key>.dotWidth)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(pill.titleLines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                        .foregroundStyle((isPast ? HaloTokens.Color.ink2 : HaloTokens.Color.ink).color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            Spacer(minLength: 0)
+            if let time = pill.time {
+                Text(time)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, MonthLayout<Key>.horizontalPadding)
+        .padding(.vertical, MonthLayout<Key>.pillPadding)
+        .frame(width: width, height: pill.height, alignment: .leading)
+        .background {
+            if pill.isBar {
+                (hovered ? style.hoverFill : style.fill).color.clipShape(shape)
+            } else if hovered || isSelected {
+                (isSelected ? HaloTokens.Color.selection : HaloTokens.Color.sunken).color.clipShape(shape)
+            }
+        }
+        .overlay {
+            if isSelected {
+                shape.strokeBorder(
+                    (isFocused ? HaloTokens.Color.graphite : HaloTokens.Color.border).color, lineWidth: 2)
+            }
+        }
+        .contentShape(shape)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: hovering ? 0.12 : 0.16)) { hovered = hovering }
+        }
+    }
+}
