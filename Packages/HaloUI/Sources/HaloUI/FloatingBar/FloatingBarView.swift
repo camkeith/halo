@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// The floating dictation bar, and the meeting bar (add-meeting-capture D15). It takes a value state and its actions
-/// (Open only acts on a notice that offers it, or on a meeting's body). The level closure is read by the hourglass on
-/// a display link while listening or recording, and is not observed by SwiftUI.
+/// (`open` is a notice's action: Open, Undo or Add, or a meeting's body; `cancel` is a confirmation's Cancel; each
+/// acts only on a notice that offers it). The level closure is read by the hourglass on a display link while
+/// listening or recording, and is not observed by SwiftUI.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
+    private let cancel: () -> Void
     private let stop: () -> Void
     private let noticeAction: (MeetingNoticeAction) -> Void
 
@@ -23,6 +25,7 @@ public struct FloatingBarView: View {
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
         open: @escaping () -> Void = {},
+        cancel: @escaping () -> Void = {},
         stop: @escaping () -> Void = {},
         noticeAction: @escaping (MeetingNoticeAction) -> Void = { _ in }
     ) {
@@ -31,6 +34,7 @@ public struct FloatingBarView: View {
         self.pause = pause
         self.hide = hide
         self.open = open
+        self.cancel = cancel
         self.stop = stop
         self.noticeAction = noticeAction
     }
@@ -221,10 +225,14 @@ public struct FloatingBarView: View {
                 }
             }
             Spacer(minLength: 0)
+            if let title = notice.cancelTitle {
+                Button(title, action: cancel)
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            }
             if let action = notice.actionTitle {
                 Button(action, action: open)
                     .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .accessibilityHint("Opens Dictations")
+                    .accessibilityHint(notice.actionHint ?? "")
             }
         }
         // Clear of the bar's rounded ends, so the Open bezel never meets the edge.

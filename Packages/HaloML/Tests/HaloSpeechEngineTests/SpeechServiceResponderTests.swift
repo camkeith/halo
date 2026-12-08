@@ -19,6 +19,10 @@ import Testing
     let runner = FakeRunner(text: SpeechServiceResponderTests.fakeText)
     let loader: FakeLoader
     let apple = FakeAppleBackend(languages: [.ja])
+    /// The boosting model every session's vocabulary is built with; its session rescores to `rescored`.
+    let boostModel = FakeBoostModel(session: FakeBoostSession(result: SpeechServiceResponderTests.rescored))
+    /// Never opened before tear-down: a batch finish waits for a building vocabulary until it is built.
+    let deadline = Gate()
     let cleanupModel = FakeCleanupModel(
         reply: CleanupModelReply(text: "Send it Thursday.", failure: nil, modelMilliseconds: 42))
     let engine: SpeechEngine
@@ -31,8 +35,11 @@ import Testing
         store = try FakeStore()
         try store.install(.ultra)
         loader = FakeLoader(runners: [.ultra: runner])
+        let (boostModel, deadline) = (boostModel, deadline)
         engine = SpeechEngine(
-            loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {})
+            loader: loader.load, apple: apple, root: store.root, specs: store.specs, keepAlive: {},
+            boostBackend: FakeBoostBackend(makeModel: { boostModel }), boostSpec: store.boostSpec,
+            boostDeadline: { await deadline.wait() })
         responder = SpeechServiceResponder(
             ping: PingResponder(kind: .speech, version: "1", build: "1"), engine: engine, cleanup: cleanupModel)
         delegate = ServiceListenerDelegate(
@@ -44,6 +51,7 @@ import Testing
     }
 
     private func tearDown() {
+        deadline.open()
         listener.invalidate()
         store.remove()
     }
@@ -324,6 +332,80 @@ import Testing
         }
         await #expect(throws: MeetingPassFailure(error: .sessionNotFound, stoppedMilliseconds: 0)) {
             try await client.finishMeetingSession(sessionID: UUID(), kind: .meetingRepass)
+        }
+    }
+
+    // MARK: Word boosting (add-personalization D6)
+
+    static let rescored = BoostRescore(
+        text: "send it to siobhan", replacements: [BoostReplacement(original: "shivon", replacement: "siobhan")])
+
+    /// Enables boosting and polls `prepare` until the fake model is ready.
+    private func boostingReady() async throws {
+        try store.installBoost()
+        await client.prepareBoosting(enabled: true)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await client.prepare().boosting != .ready {
+            #expect(ContinuousClock.now < deadline, "boosting never became ready")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test func vocabularySetBeforeFinishYieldsTheBoostReplacements() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await boostingReady()
+        let (id, _) = try await begin(.en)
+        let terms = [BoostTerm(text: "siobhan", aliases: ["shivon"])]
+        await client.setVocabulary(BoostVocabularyRequest(sessionID: id, terms: terms))
+        await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 1_600))
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.text == "send it to siobhan")
+        #expect(transcript.boostReplacements == Self.rescored.replacements)
+        #expect(boostModel.builds.withLock { $0.map(\.terms) } == [terms])
+    }
+
+    @Test func sessionWithoutAVocabularyHasNoBoostReplacements() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await boostingReady()
+        let (id, _) = try await begin(.en)
+        await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 1_600))
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.boostReplacements == nil)
+        #expect(boostModel.builds.withLock { $0.isEmpty })
+    }
+
+    @Test func germanSessionNeverBuildsABoostSession() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        try await boostingReady()
+        let (id, engine) = try await begin(.de)
+        #expect(engine == .ultra)
+        await client.setVocabulary(BoostVocabularyRequest(sessionID: id, terms: [BoostTerm(text: "siobhan")]))
+        await client.appendAudio(sessionID: id, samples: [Float](repeating: 0.5, count: 1_600))
+        let transcript = try await client.finishSession(sessionID: id)
+        #expect(transcript.boostReplacements == nil)
+        #expect(transcript.text == Self.fakeText([Float](repeating: 0.5, count: 1_600)))
+        #expect(boostModel.builds.withLock { $0.isEmpty })
+    }
+
+    @Test func vocabularyForAnUnknownSessionIsIgnored() async throws {
+        defer { tearDown() }
+        try await boostingReady()
+        await client.setVocabulary(BoostVocabularyRequest(sessionID: UUID(), terms: [BoostTerm(text: "siobhan")]))
+        _ = try await client.prepare()
+        #expect(boostModel.builds.withLock { $0.isEmpty })
+    }
+
+    @Test func disablingBoostingUnloadsTheModel() async throws {
+        defer { tearDown() }
+        try await boostingReady()
+        await client.prepareBoosting(enabled: false)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await client.prepare().boosting != .notInstalled {
+            #expect(ContinuousClock.now < deadline, "boosting never unloaded")
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 

@@ -76,14 +76,26 @@ enum FloatingBarStateMap {
 @MainActor final class FloatingBarController {
     /// How long a notice the bar shows on its own (the recovered notice) stays, as the island's notices do.
     static let noticeSeconds = Duration.seconds(4)
+    /// A confirmation waits longer, so there is time to read it and choose Add.
+    static let confirmSeconds = Duration.seconds(8)
+
+    /// A notice shown while no dictation runs: its words, the dictation its Open selects, and its Undo or Add.
+    private struct OwnNotice {
+        var notice: FloatingBarNotice
+        var id: String?
+        var action: (@MainActor () -> Void)?
+    }
 
     private let dictation: DictationController
     /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
     private let keepsDictations: @MainActor () -> Bool
     /// Opens the main window on Dictations, selecting the given dictation.
     private let openDictations: @MainActor (String?) -> Void
-    /// A notice shown while dictation is idle (the recovered notice, D4), and the dictation its Open selects.
-    private var ownNotice: (notice: FloatingBarNotice, id: String?)?
+    /// A notice shown while dictation is idle or has just inserted (the recovered notice, D4; learning and Teach
+    /// Halo, add-personalization D17). A dictation that starts replaces it.
+    private var ownNotice: OwnNotice?
+    /// A learning notice asked for during a dictation, shown when it ends (add-personalization D12).
+    private var pendingNotice: OwnNotice?
     private var ownNoticeTask: Task<Void, Never>?
     private var model = FloatingBarModel.hidden
     private var hide = FloatingBarHide()
@@ -132,19 +144,44 @@ enum FloatingBarStateMap {
     /// Shows the recovered notice once while dictation is idle, announced to VoiceOver (no dictation speaks for
     /// it); a dictation that starts replaces it (D4).
     func showRecovered(count: Int, newestID: String) {
-        let notice = FloatingBarNotice.recovered(count: count)
+        guard Self.quiet(dictation.state) else { return }
+        ownNotice = nil
+        pendingNotice = OwnNotice(notice: .recovered(count: count), id: newestID)
+        sync()
+    }
+
+    /// Shows a learning or Teach Halo notice now, or after the dictation that is running ends (add-personalization
+    /// D12, D17); its action button runs `action`.
+    func showPersonal(_ notice: PersonalNotice) {
+        pendingNotice = OwnNotice(notice: notice.notice, action: notice.action)
+        sync()
+    }
+
+    /// Whether the bar may show its own notice: no dictation is running or failing.
+    private static func quiet(_ state: DictationState) -> Bool {
+        switch state {
+        case .idle, .inserted: true
+        case .listening, .paused, .finalizing, .failed: false
+        }
+    }
+
+    /// Moves a waiting notice onto the bar, announced to VoiceOver as displayed (no dictation speaks for it), for
+    /// its lifetime.
+    private func presentPending() {
+        guard let pending = pendingNotice else { return }
+        pendingNotice = nil
+        ownNotice = pending
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        ownNotice = (notice, newestID)
+            userInfo: [.announcement: pending.notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        let lifetime = pending.notice.cancelTitle == nil ? Self.noticeSeconds : Self.confirmSeconds
         ownNoticeTask?.cancel()
         ownNoticeTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.noticeSeconds)
+            try? await Task.sleep(for: lifetime)
             guard !Task.isCancelled else { return }
             self?.ownNotice = nil
             self?.sync()
         }
-        sync()
     }
 
     func setYieldsToIsland(_ yields: Bool) {
@@ -191,7 +228,7 @@ enum FloatingBarStateMap {
             present(FloatingBarModel.hidden)
             return
         }
-        if case .idle = state {} else { ownNotice = nil }
+        if Self.quiet(state) { presentPending() } else { ownNotice = nil }
         let kind: FloatingBarInput.Kind =
             if let ownNotice { .failed(ownNotice.notice) } else {
                 FloatingBarStateMap.inputKind(state, saved: keepsDictations())
@@ -260,6 +297,7 @@ enum FloatingBarStateMap {
             pause: { [weak self] in self?.pauseTapped() },
             hide: { [weak self] in self?.hideCurrent() },
             open: { [weak self] in self?.openTapped() },
+            cancel: { [weak self] in self?.cancelNotice() },
             stop: { [weak self] in self?.meetings.stop() },
             noticeAction: { [weak self] action in self?.meetings.perform(action) })
     }
@@ -278,13 +316,26 @@ enum FloatingBarStateMap {
         if showsMeeting { meetings.openMeeting() } else { openFromNotice() }
     }
 
-    /// The notice's Open: the main window on Dictations with its dictation selected.
+    /// The notice's action: a learning notice's Undo or a confirmation's Add, otherwise Open, the main window on
+    /// Dictations with its dictation selected.
     private func openFromNotice() {
         guard case .notice(let notice) = model.kind else { return }
+        if let own = ownNotice, own.notice == notice, let action = own.action {
+            ownNotice = nil
+            action()
+            sync()
+            return
+        }
         let id = FloatingBarStateMap.openID(
             for: notice, lastSession: dictation.lastTranscript?.sessionID, recoveredID: ownNotice?.id)
         ownNotice = nil
         openDictations(id)
+        sync()
+    }
+
+    /// A confirmation's Cancel: the notice closes and nothing is stored.
+    private func cancelNotice() {
+        ownNotice = nil
         sync()
     }
 
@@ -294,7 +345,6 @@ enum FloatingBarStateMap {
         hidden.reduceMotion = model.reduceMotion
         present(hidden)
     }
-
 }
 
 /// The non-activating panel. Clicks on its buttons work; it does not take key focus from the app being dictated into.
@@ -305,6 +355,7 @@ enum FloatingBarStateMap {
         var pause: () -> Void
         var hide: () -> Void
         var open: () -> Void
+        var cancel: () -> Void
         var stop: () -> Void
         var noticeAction: (MeetingNoticeAction) -> Void
     }
@@ -346,7 +397,7 @@ enum FloatingBarStateMap {
     private static func view(_ model: FloatingBarModel, _ actions: Actions) -> FloatingBarView {
         FloatingBarView(
             model: model, level: actions.level, pause: actions.pause, hide: actions.hide, open: actions.open,
-            stop: actions.stop, noticeAction: actions.noticeAction)
+            cancel: actions.cancel, stop: actions.stop, noticeAction: actions.noticeAction)
     }
 
     /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the

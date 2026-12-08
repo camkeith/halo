@@ -4,5 +4,26 @@
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Halo hears the other side of your calls so it can transcribe them on this Mac.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Add to Halo Dictionary</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>addToDictionary</string>
+			<key>NSPortName</key>
+			<string>Halo</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<!-- NSPasteboardTypeString: plain text, with no return type. -->
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

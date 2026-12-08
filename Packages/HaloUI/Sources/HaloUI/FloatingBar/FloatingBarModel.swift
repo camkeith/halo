@@ -53,8 +53,8 @@ public enum FloatingBarKind: Equatable, Sendable {
     }
 }
 
-/// A notice the bar can show: a dictation failure (`nothingHeard` is not a notice), or the launch's recovered
-/// dictations (add-dictation-history D4, D13).
+/// A notice the bar can show: a dictation failure (`nothingHeard` is not a notice), the launch's recovered
+/// dictations (add-dictation-history D4, D13), or what learning and Teach Halo did (add-personalization D17).
 public enum FloatingBarNotice: Equatable, Sendable {
     case copiedInstead(appName: String?)
     /// `saved` when the dictation is kept in Dictations (history on and the library open).
@@ -70,6 +70,20 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case transcriptionFailed
     /// A meeting notice (add-meeting-capture D5, D12, D15), with its own buttons.
     case meeting(MeetingNotice)
+    /// Halo learned a spelling, or Teach Halo added a word, with the miss it will replace when there is one (D12,
+    /// D13). Undo reverses that change.
+    case learned(term: String, alias: String?)
+    /// Clipboard text Teach Halo offers to add; nothing is stored until Add (D13 step 2).
+    case teachHaloConfirm(text: String)
+    case teachHaloNeedsSelection
+    case teachHaloNeedsCopy
+    case teachHaloTooLong
+    /// Teach Halo found the word (and its alias) already in the dictionary: nothing was added.
+    case teachHaloKnown(term: String)
+    /// The library is locked, so Teach Halo stored nothing.
+    case teachHaloLocked
+    /// The store refused the word.
+    case teachHaloFailed
 
     public var message: String {
         switch self {
@@ -99,6 +113,26 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "The speech model isn't ready yet."
         case .transcriptionFailed:
             "Couldn't transcribe that."
+        case .learned(let term, let alias):
+            if let alias {
+                "Halo will write \u{201C}\(term)\u{201D} for \u{201C}\(alias)\u{201D}."
+            } else {
+                "Added \u{201C}\(term)\u{201D} to your dictionary."
+            }
+        case .teachHaloConfirm(let text):
+            "Add \u{201C}\(text)\u{201D} to your dictionary?"
+        case .teachHaloNeedsSelection:
+            "Select a word, then use Teach Halo."
+        case .teachHaloNeedsCopy:
+            "Copy the word, then use Teach Halo."
+        case .teachHaloTooLong:
+            "Teach Halo works on a word or a name, up to three words."
+        case .teachHaloKnown(let term):
+            "\u{201C}\(term)\u{201D} is already in your dictionary."
+        case .teachHaloLocked:
+            "Halo's library is locked, so it can't add words right now."
+        case .teachHaloFailed:
+            "Couldn't add that word to your dictionary."
         }
     }
 
@@ -112,21 +146,41 @@ public enum FloatingBarNotice: Equatable, Sendable {
         }
     }
 
-    /// "Open" when the notice leads to Dictations; nil for the rest. A meeting notice's buttons are its `actions`.
+    /// The notice's one action: "Open" when it leads to Dictations, "Undo" for what Halo learned, "Add" for a
+    /// confirmation; nil for the rest. A meeting notice's buttons are its `actions`.
     public var actionTitle: String? {
         switch self {
         case .noTextField(let saved): saved ? "Open" : nil
         case .recovered: "Open"
+        case .learned: "Undo"
+        case .teachHaloConfirm: "Add"
         default: nil
         }
+    }
+
+    /// What the action does, for VoiceOver.
+    public var actionHint: String? {
+        switch self {
+        case .noTextField(saved: true), .recovered: "Opens Dictations"
+        case .learned: "Undoes this change to your dictionary"
+        case .teachHaloConfirm: "Adds it to your dictionary"
+        default: nil
+        }
+    }
+
+    /// "Cancel" beside a confirmation's action; nil for the rest.
+    public var cancelTitle: String? {
+        if case .teachHaloConfirm = self { "Cancel" } else { nil }
     }
 
     public var status: HealthStatus {
         switch self {
         case .meeting(let notice): notice.status
-        case .noTextField, .interrupted, .recovered: .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed: .problem
-        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField: .attention
+        case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
+            .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
+            .info
+        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
+        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention
         }
     }
 }

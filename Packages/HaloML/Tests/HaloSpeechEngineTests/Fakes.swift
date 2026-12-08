@@ -1,4 +1,5 @@
 import CryptoKit
+import FluidAudio
 import Foundation
 import HaloCore
 import Synchronization
@@ -79,17 +80,21 @@ final class FakeRunner: ParakeetRunner {
     let text: @Sendable ([Float]) -> String
     /// Shared by every sliding session this runner opens, so a test can see overlapping appends.
     let appends = AppendTracker()
+    /// What each boosted sliding session reports from its windows.
+    let slidingReplacements: [BoostReplacement]
 
     let words: @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord]
 
     init(
         transcribeGate: Gate? = nil, prewarmGate: Gate? = nil,
         text: @escaping @Sendable ([Float]) -> String = { _ in "fake text" },
-        words: @escaping @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord] = { _, _ in [] }
+        words: @escaping @Sendable (_ call: Int, _ samples: [Float]) throws -> [TimedWord] = { _, _ in [] },
+        slidingReplacements: [BoostReplacement] = []
     ) {
         self.transcribeGate = transcribeGate
         self.prewarmGate = prewarmGate
         self.text = text
+        self.slidingReplacements = slidingReplacements
         self.words = words
     }
 
@@ -105,7 +110,7 @@ final class FakeRunner: ParakeetRunner {
         return try words(call, samples)
     }
 
-    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> String {
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> ParakeetPass {
         let priority = Task.currentPriority
         calls.withLock {
             $0.batchInputs.append(samples)
@@ -113,11 +118,16 @@ final class FakeRunner: ParakeetRunner {
             $0.transcribePriorities.append(priority)
         }
         await transcribeGate?.wait()
-        return text(samples)
+        return ParakeetPass(
+            text: text(samples),
+            tokenTimings: [TokenTiming(token: "fake", tokenId: 1, startTime: 0, endTime: 0.1, confidence: 1)])
     }
 
-    func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
-        let session = FakeSlidingSession(language: language, appends: appends)
+    func makeSlidingSession(language: DictationLanguage, boost: (any BoostSession)?) async throws
+        -> any SlidingSession
+    {
+        let session = FakeSlidingSession(
+            language: language, appends: appends, boost: boost, replacements: slidingReplacements)
         calls.withLock { $0.slidingSessions.append(session) }
         return session
     }
@@ -156,7 +166,8 @@ final class AppendTracker: Sendable {
     func leave() { counts.withLock { $0.current -= 1 } }
 }
 
-/// Records every sample in order, its language, cancellation and the priority of `append` and `finish()`.
+/// Records every sample in order, its language, its boost session, cancellation and the priority of `append` and
+/// `finish()`. A boosted session reports `replacements` from its windows.
 final class FakeSlidingSession: SlidingSession {
     struct Calls {
         var samples: [Float] = []
@@ -166,12 +177,19 @@ final class FakeSlidingSession: SlidingSession {
     }
 
     let language: DictationLanguage
+    let boost: (any BoostSession)?
     let calls = Mutex(Calls())
     private let appends: AppendTracker
+    private let replacements: [BoostReplacement]
 
-    init(language: DictationLanguage, appends: AppendTracker = AppendTracker()) {
+    init(
+        language: DictationLanguage, appends: AppendTracker = AppendTracker(), boost: (any BoostSession)? = nil,
+        replacements: [BoostReplacement] = []
+    ) {
         self.language = language
         self.appends = appends
+        self.boost = boost
+        self.replacements = replacements
     }
 
     func append(_ samples: [Float]) async throws {
@@ -185,12 +203,13 @@ final class FakeSlidingSession: SlidingSession {
         }
     }
 
-    func finish() async throws -> String {
+    func finish() async throws -> (text: String, boostReplacements: [BoostReplacement]?) {
         let priority = Task.currentPriority
-        return calls.withLock {
+        let text = calls.withLock {
             $0.finishPriority = priority
             return "sliding \($0.samples.count)"
         }
+        return (text, boost == nil ? nil : replacements)
     }
 
     func cancel() async {
@@ -236,9 +255,9 @@ final class FakeAppleSession: TranscriptionSession {
         calls.withLock { $0.samples += samples }
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode) {
+    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
         calls.withLock { $0.finished = true }
-        return ("apple text", .batch)
+        return ("apple text", .batch, nil)
     }
 
     func cancel() async {
@@ -381,7 +400,113 @@ final class FakeVoice: VoiceActivityDetector {
         }
     }
 }
+/// A boost session that returns `result` from batch rescoring and runs `onRescore` first.
+final class FakeBoostSession: BoostSession {
+    struct Rescore: Sendable {
+        var text: String
+        var tokenCount: Int
+        var sampleCount: Int
+    }
 
+    let termCount: Int
+    let result: BoostRescore?
+    let onRescore: @Sendable () async -> Void
+    let rescores = Mutex<[Rescore]>([])
+
+    init(termCount: Int = 1, result: BoostRescore? = nil, onRescore: @escaping @Sendable () async -> Void = {}) {
+        self.termCount = termCount
+        self.result = result
+        self.onRescore = onRescore
+    }
+
+    func rescore(text: String, tokenTimings: [TokenTiming], audioSamples: [Float]) async -> BoostRescore? {
+        let rescore = Rescore(text: text, tokenCount: tokenTimings.count, sampleCount: audioSamples.count)
+        rescores.withLock { $0.append(rescore) }
+        await onRescore()
+        return result
+    }
+
+    func configure(_ manager: SlidingWindowAsrManager) async throws {}
+}
+
+/// A loaded boosting model: records each vocabulary and its thresholds, waits on `gate` and returns `session`.
+final class FakeBoostModel: BoostModel {
+    struct Build: Sendable {
+        var terms: [BoostTerm]
+        var thresholds: VocabularyBoostingSession.Thresholds
+    }
+
+    let session: FakeBoostSession?
+    let gate: Gate?
+    let builds = Mutex<[Build]>([])
+
+    init(session: FakeBoostSession? = FakeBoostSession(), gate: Gate? = nil) {
+        self.session = session
+        self.gate = gate
+    }
+
+    func makeSession(terms: [BoostTerm], thresholds: VocabularyBoostingSession.Thresholds) async throws
+        -> (any BoostSession)?
+    {
+        builds.withLock { $0.append(Build(terms: terms, thresholds: thresholds)) }
+        await gate?.wait()
+        return session
+    }
+}
+
+/// Records each directory it loads; returns `model`, or throws when `failing`. Keeps only a weak reference to what it
+/// returned, so a test can see the engine release it.
+final class FakeBoostBackend: BoostBackend {
+    final class Weak: @unchecked Sendable {
+        weak var model: FakeBoostModel?
+    }
+
+    let makeModel: @Sendable () -> FakeBoostModel
+    let failing: Bool
+    let loads = Mutex<[URL]>([])
+    let lastLoaded = Weak()
+
+    init(failing: Bool = false, makeModel: @escaping @Sendable () -> FakeBoostModel = { FakeBoostModel() }) {
+        self.failing = failing
+        self.makeModel = makeModel
+    }
+
+    func load(from directory: URL) async throws -> any BoostModel {
+        loads.withLock { $0.append(directory) }
+        if failing { throw FakeError() }
+        let model = makeModel()
+        lastLoaded.model = model
+        return model
+    }
+}
+
+extension FakeStore {
+    /// A few-byte stand-in for the boosting model, verified by the real `ModelVerifier`.
+    static let boostContents = ["AudioEncoder.mlmodelc/model.mil": "ctc", "vocab.json": "{}"]
+
+    var boostSpec: ModelSpec {
+        let files = Self.boostContents.keys.sorted().map { path in
+            let data = Data(Self.boostContents[path]!.utf8)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return ModelFile(path: path, size: Int64(data.count), sha256: digest)
+        }
+        return ModelSpec(
+            id: "ctc", repo: "test/ctc", revision: String(repeating: "b", count: 40), files: files, license: "test",
+            attribution: "test")
+    }
+
+    var boostDirectory: URL { ModelStoreLocation.installDirectory(for: boostSpec, root: root) }
+
+    /// Writes the boosting stand-in's files; `corrupt` flips one file's content.
+    func installBoost(corrupt: Bool = false) throws {
+        for (path, text) in Self.boostContents {
+            let url = boostDirectory.appending(path: path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((corrupt && path == "vocab.json" ? "{x" : text).utf8).write(to: url)
+        }
+    }
+}
 /// Counts cleanup loads; `gate` holds them, `failing` makes them throw. A loaded runner echoes the request upper-cased.
 final class FakeCleanupLoader: Sendable {
     struct Runner: CleanupRunner {

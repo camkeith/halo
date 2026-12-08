@@ -4,12 +4,15 @@ import Foundation
 /// letter and the trailing punctuation, with the language variants of gap-multilingual-v1-scope Q4.
 /// Rules-only apps never reach it: they get no caret read, so their text stays as cleaned (review finding 5).
 public enum CasingPass {
+    /// `protected` holds the `TermFold.key` of every glossary word (`Glossary.casingWords`): such a word is never
+    /// lowercased (add-personalization D7).
     public static func apply(
-        _ text: String, context: CaretContext?, language: DictationLanguage, style: CleanupStyle
+        _ text: String, context: CaretContext?, language: DictationLanguage, style: CleanupStyle,
+        protected: Set<String> = []
     ) -> String {
         guard !text.isEmpty else { return text }
         guard let context else { return language == .fr ? frenchSpacing(text) : text }
-        var result = firstLetter(text, before: context.before, language: language, style: style)
+        var result = firstLetter(text, before: context.before, language: language, style: style, protected: protected)
         result = trailing(result, after: context.after)
         if language == .fr { result = frenchSpacing(result) }
         if needsLeadingSpace(result, before: context.before, language: language) { result = " " + result }
@@ -52,9 +55,9 @@ public enum CasingPass {
     }
 
     /// Rule 2.
-    static func firstLetter(_ text: String, before: String, language: DictationLanguage, style: CleanupStyle)
-        -> String
-    {
+    static func firstLetter(
+        _ text: String, before: String, language: DictationLanguage, style: CleanupStyle, protected: Set<String> = []
+    ) -> String {
         guard let start = text.firstIndex(where: { !$0.isWhitespace }), text[start].isLetter else { return text }
         let wordEnd = text[start...].firstIndex(where: \.isWhitespace) ?? text.endIndex
         let word = String(text[start..<wordEnd])
@@ -66,7 +69,7 @@ public enum CasingPass {
             }
             return text.replacingCharacters(in: start...start, with: text[start].uppercased())
         }
-        guard text[start].isUppercase, language != .de,
+        guard text[start].isUppercase, language != .de, !protected.contains(TermFold.key(core)),
             core.dropFirst().allSatisfy({ !$0.isUppercase }),
             commonStartWords(language).contains(core.lowercased())
         else { return text }

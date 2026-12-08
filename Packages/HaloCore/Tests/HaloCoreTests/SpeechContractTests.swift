@@ -116,6 +116,32 @@ import Testing
         #expect(try SpeechServiceStatus(jsonData: status.jsonData()) == status)
     }
 
+    @Test func boostFieldsDecodeFromOlderPayloads() throws {
+        let transcript =
+            #"{"text":"hi","engine":"ultra","language":"en","mode":"batch","#
+            + #""audioMilliseconds":1,"decodeMilliseconds":2}"#
+        let old = try JSONDecoder().decode(Transcript.self, from: Data(transcript.utf8))
+        #expect(old.boostReplacements == nil)
+        #expect(old.text == "hi")
+        let status = #"{"engines":[],"appleLanguages":["en"]}"#
+        let decoded = try SpeechServiceStatus(jsonData: Data(status.utf8))
+        #expect(decoded.boosting == .notInstalled)
+        #expect(decoded.appleLanguages == [.en])
+    }
+
+    @Test func boostTypesRoundTrip() throws {
+        var transcript = Self.transcript
+        transcript.boostReplacements = [BoostReplacement(original: "pee gee vector", replacement: "pgvector")]
+        try Self.roundTrip(transcript)
+        for boosting in [SpeechEngineState.notInstalled, .loading, .ready, .failed(description: "z")] {
+            try Self.roundTrip(SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [], boosting: boosting))
+        }
+        let request = BoostVocabularyRequest(
+            sessionID: UUID(),
+            terms: [BoostTerm(text: "Siobhan Gallagher", aliases: ["shivon"]), BoostTerm(text: "pgvector")])
+        #expect(try BoostVocabularyRequest(jsonData: request.jsonData()) == request)
+    }
+
     @Test func languagesAreTheExplicitList() {
         let expected = [
             "en", "de", "fr", "es", "pt", "it", "nl", "bg", "hr", "cs", "da", "et", "fi", "el", "hu", "lv", "lt",

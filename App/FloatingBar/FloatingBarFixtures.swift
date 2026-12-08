@@ -10,6 +10,21 @@
             /// Meeting mode (add-meeting-capture D15).
             case meeting(MeetingBarState)
             case meetingNotice(MeetingNotice)
+            /// A learning or Teach Halo notice (add-personalization D17).
+            case personal(FloatingBarNotice)
+        }
+
+        /// The learning and Teach Halo notices, by snapshot name, for the bar and the island (D19).
+        static let personalNotices: [(name: String, notice: FloatingBarNotice)] = [
+            ("learned", .learned(term: "Siobhan", alias: "Shivon")),
+            ("teach-confirm", .teachHaloConfirm(text: "Mairéad")),
+            ("teach-needs-selection", .teachHaloNeedsSelection),
+            ("teach-needs-copy", .teachHaloNeedsCopy),
+            ("teach-too-long", .teachHaloTooLong),
+        ]
+
+        static func personal(_ name: String) -> FloatingBarNotice {
+            personalNotices.first { $0.name == name }?.notice ?? .teachHaloNeedsSelection
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -51,6 +66,8 @@
                 return FloatingBarReducer.meeting(FloatingBarModel(), state, reduceMotion: false)
             case .meetingNotice(let notice):
                 return FloatingBarModel(kind: .notice(.meeting(notice)))
+            case .personal(let notice):
+                return FloatingBarModel(kind: .notice(notice))
             }
         }
 

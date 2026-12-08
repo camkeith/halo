@@ -46,7 +46,8 @@ public enum ParakeetBackend {
 
     private static let loadQueue = DispatchQueue(label: "io.github.camkeith.halo.speech.load", qos: .utility)
 
-    private static func onLoadQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    /// Also used by `WordBoosting` to verify the boosting model off the cooperative pool.
+    static func onLoadQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             loadQueue.async { continuation.resume(with: Result { try work() }) }
         }
@@ -90,12 +91,12 @@ final class FluidAudioRunner: ParakeetRunner {
         self.manager = manager
     }
 
-    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> String {
+    func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> ParakeetPass {
         // The README's older API is wrong here: the decoder state is fresh per pass and passed inout.
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let result = try await manager.transcribe(
             samples, decoderState: &state, language: SpeechRouting.languageHint(for: language))
-        return result.text
+        return ParakeetPass(text: result.text, tokenTimings: result.tokenTimings ?? [])
     }
 
     /// `AsrManager.transcribe` with a fresh decoder state, the caller holding the scheduler slot (add-meeting-capture
@@ -113,12 +114,21 @@ final class FluidAudioRunner: ParakeetRunner {
         }
     }
 
-    func makeSlidingSession(language: DictationLanguage) async throws -> any SlidingSession {
+    /// With `boost`, the window is configured for boosting before it streams and its updates are collected for the
+    /// replacements (add-personalization D6). A boost configuration that fails leaves the window unboosted: boosting
+    /// never breaks transcription.
+    func makeSlidingSession(language: DictationLanguage, boost: (any BoostSession)?) async throws
+        -> any SlidingSession
+    {
         let manager = SlidingWindowAsrManager(
             config: SlidingWindowAsrConfig.default.applying(language: SpeechRouting.languageHint(for: language)))
         try await manager.loadModels(models)
+        var updates: AsyncStream<SlidingWindowTranscriptionUpdate>?
+        if let boost, (try? await boost.configure(manager)) != nil {
+            updates = await manager.transcriptionUpdates
+        }
         try await manager.startStreaming(source: .microphone)
-        return FluidAudioSlidingSession(manager: manager)
+        return FluidAudioSlidingSession(manager: manager, updates: updates)
     }
 
     /// Runs the encoder once on zero input (D6): every declared input is a zero array of its declared shape and
@@ -141,12 +151,27 @@ final class FluidAudioRunner: ParakeetRunner {
     }
 }
 
-/// FluidAudio's sliding window over 16 kHz mono buffers (D5).
+/// FluidAudio's sliding window over 16 kHz mono buffers (D5). With boosting, a task collects the replacements of
+/// every window update: in FluidAudio 0.18.5 each update's text joins the final text, confirmed or not
+/// (`updateTranscriptionState`), so every update's replacements are in it.
 final class FluidAudioSlidingSession: SlidingSession {
     private let manager: SlidingWindowAsrManager
+    private let collector: Task<[BoostReplacement], Never>?
 
-    init(manager: SlidingWindowAsrManager) {
+    init(manager: SlidingWindowAsrManager, updates: AsyncStream<SlidingWindowTranscriptionUpdate>?) {
         self.manager = manager
+        collector = updates.map { updates in
+            Task {
+                var replacements: [BoostReplacement] = []
+                for await update in updates { replacements += Self.replacements(in: update) }
+                return replacements
+            }
+        }
+    }
+
+    /// One update's applied replacements.
+    static func replacements(in update: SlidingWindowTranscriptionUpdate) -> [BoostReplacement] {
+        CtcBoostSession.replacements(update.ctcReplacements ?? [])
     }
 
     func append(_ samples: [Float]) async throws {
@@ -163,8 +188,19 @@ final class FluidAudioSlidingSession: SlidingSession {
         await manager.streamAudio(buffer)
     }
 
-    func finish() async throws -> String {
-        try await manager.finish()
+    /// `finish()` waits for the last window but leaves the update stream open; `cancel()` after it ends the stream,
+    /// so the collector drains every buffered update and returns.
+    func finish() async throws -> (text: String, boostReplacements: [BoostReplacement]?) {
+        let text: String
+        do {
+            text = try await manager.finish()
+        } catch {
+            await manager.cancel()
+            throw error
+        }
+        guard let collector else { return (text, nil) }
+        await manager.cancel()
+        return (text, await collector.value)
     }
 
     func cancel() async {

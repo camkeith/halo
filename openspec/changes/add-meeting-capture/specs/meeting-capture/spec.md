@@ -156,7 +156,7 @@ Each track SHALL be journaled with `beginMeetingJournal`, `appendMeetingAudio` a
 - **THEN** the torn frame is dropped, every earlier frame decrypts, and open does not fail
 
 ### Requirement: Meeting columns
-Migration `v5-meeting-capture.sql` SHALL add to `meeting` the columns `state` (`recording`, `paused`, `processing`, `done`, `interrupted`, `failed`), `source_app`, `in_person`, `calendar_series_key`, `occurrence_date`, `others_captured`, `auto_stop_reason`, `trashed_at`, `language`, `duration_ms`, `final_engine`, `final_ms`, `final_stopped_ms` and `speaker_others`, and to `recording` the columns `track` and `start_offset_ms`.
+Migration `v6-meeting-capture.sql` SHALL add to `meeting` the columns `state` (`recording`, `paused`, `processing`, `done`, `interrupted`, `failed`), `source_app`, `in_person`, `calendar_series_key`, `occurrence_date`, `others_captured`, `auto_stop_reason`, `trashed_at`, `language`, `duration_ms`, `final_engine`, `final_ms`, `final_stopped_ms` and `speaker_others`, and to `recording` the columns `track` and `start_offset_ms`.
 
 #### Scenario: Migration from v3
 - **WHEN** a v3 store with dictations is opened by this build

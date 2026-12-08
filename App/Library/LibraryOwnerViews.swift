@@ -57,11 +57,38 @@ enum LibraryOwnerViews {
         }
     }
 
+    /// Correct… for `id` from a menu (add-personalization D11): pushes its detail unless it shows, and asks the
+    /// detail for the sheet.
+    static func requestCorrect(_ id: String, library: LibraryWindowModel, dictations: DictationsModel) {
+        guard dictations.canCorrect(id: id) else { return }
+        if library.state.path.last != .item(.dictation, id) { library.state.open(.item(.dictation, id)) }
+        dictations.requestCorrect(id: id)
+    }
+
+    /// The dictation Edit › Correct Dictation… acts on: the shown detail's, or the list's selection in Dictations;
+    /// nil when there is none or it has no text to correct.
+    static func correctableDictation(library: LibraryWindowModel, dictations: DictationsModel?) -> String? {
+        guard let dictations, library.state.overlay == nil else { return nil }
+        let id: String? =
+            if case .item(.dictation, let item)? = library.state.path.last {
+                item
+            } else if library.state.path.isEmpty, library.state.destination == .section(.dictations) {
+                dictations.selection
+            } else {
+                nil
+            }
+        return id.flatMap { dictations.canCorrect(id: $0) ? $0 : nil }
+    }
+
     /// The model's actions, with Open pushing the detail and a successful Delete popping the deleted dictation's
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
         actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
+        actions.requestCorrect = { [weak library, weak dictations] id in
+            guard let library, let dictations else { return }
+            requestCorrect(id, library: library, dictations: dictations)
+        }
         actions.delete = { [weak library, weak dictations] id in
             Task {
                 guard let dictations else { return }

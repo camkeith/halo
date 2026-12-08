@@ -21,6 +21,8 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let consumer: Task<Opened, Never>
         /// Set when `finishSession` arrives, so the appends it drains start no re-warm (D7).
         let finishing: OSAllocatedUnfairLock<Bool>
+        /// The session's boost session, started by `setVocabulary` (add-personalization D6).
+        let boost: PendingBoost
         var invalid = false
         var samples = 0
 
@@ -140,6 +142,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         let engine = engine
         let (audio, input) = AsyncStream<[Float]>.makeStream()
         let finishing = OSAllocatedUnfairLock(initialState: false)
+        let boost = PendingBoost()
         // Registered before the consumer can reply, so anything the client sends after the reply finds the session.
         let slot = Slot(kind: request.kind, track: nil)
         let replaced = open.withLock { table -> OpenSession? in
@@ -149,7 +152,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                 await engine.startLoadsIfNeeded()
                 let opened = await engine.beginSession(
                     language: request.language, kind: request.kind,
-                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine)
+                    finishing: { finishing.withLock { $0 } }, preferred: request.preferredEngine, boost: boost)
                 switch opened {
                 case .success((let id, let session)):
                     Self.send(SessionStartOutcome.started(id), to: reply)
@@ -161,7 +164,7 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             }
             let session = OpenSession(
                 id: request.sessionID.uuidString, kind: request.kind, language: request.language, audio: input,
-                consumer: consumer, finishing: finishing)
+                consumer: consumer, finishing: finishing, boost: boost)
             table.byID[session.id] = session
             table.bySlot[slot] = session.id
             return replaced
@@ -288,11 +291,15 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             switch await finished.consumer.value {
             case .success((let engine, let session)):
                 do {
-                    let (text, mode) = try await session.finish()
+                    let (text, mode, boost) = try await session.finish()
+                    if let line = Self.boostLine(boost) {
+                        HaloLog.speech.notice("\(line, privacy: .public)")
+                    }
                     let transcript = Transcript(
                         text: text, engine: engine, language: finished.language, mode: mode,
                         audioMilliseconds: finished.samples * 1_000 / SpeechAudioFormat.sampleRate,
-                        decodeMilliseconds: Self.milliseconds(since: received))
+                        decodeMilliseconds: Self.milliseconds(since: received),
+                        boostReplacements: Self.boostReplacements(boost))
                     HaloLog.speech.notice(
                         "session end engine=\(engine.rawValue, privacy: .public) mode=\(mode.rawValue, privacy: .public) audioMs=\(transcript.audioMilliseconds, privacy: .public) decodeMs=\(transcript.decodeMilliseconds, privacy: .public)"
                     )
@@ -393,6 +400,44 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
                     to: reply)
             }
         }
+    }
+
+    /// Starts building the open session's boost session (add-personalization D6). Ignored for an unknown session
+    /// (finishing removes it from the table), an empty vocabulary or a second vocabulary; a session that is not in
+    /// English logs `boost skipped reason=language` and builds nothing. Terms are never logged.
+    public func setVocabulary(_ request: Data) {
+        guard let request = try? BoostVocabularyRequest(jsonData: request), !request.terms.isEmpty else { return }
+        let target = open.withLock { table in
+            table.byID[request.sessionID.uuidString].map { ($0.language, $0.boost) }
+        }
+        guard let (language, boost) = target else { return }
+        guard language == .en else {
+            HaloLog.speech.notice("\(PersonalizationLogLine.boostSkipped(.language), privacy: .public)")
+            return
+        }
+        let (boosting, terms) = (engine.boosting, request.terms)
+        boost.start { await boosting.makeSession(terms: terms) }
+    }
+
+    /// Loads the boosting model while the user has a dictionary, and unloads it otherwise (add-personalization D6).
+    public func prepareBoosting(enabled: Bool) {
+        engine.boosting.request(enabled: enabled)
+    }
+
+    /// The service's log line for a finished session's boosting, built from counts only (D18).
+    static func boostLine(_ outcome: BoostOutcome?) -> String? {
+        switch outcome {
+        case nil, .rescored(_, nil)?: nil
+        case .rescored(let replacements, let milliseconds?)?:
+            PersonalizationLogLine.boostResult(replacements: replacements.count, milliseconds: milliseconds)
+        case .skipped(let reason)?: PersonalizationLogLine.boostSkipped(reason)
+        }
+    }
+
+    /// The transcript's replacements: nil unless rescoring ran.
+    static func boostReplacements(_ outcome: BoostOutcome?) -> [BoostReplacement]? {
+        if case .rescored(let replacements, _)? = outcome { return replacements }
+        return nil
     }
 
     /// Runs the cleanup model (add-dictation-cleanup D7). A request that does not decode gets `modelFailed`.

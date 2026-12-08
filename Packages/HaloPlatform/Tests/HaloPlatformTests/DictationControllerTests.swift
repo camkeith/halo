@@ -600,7 +600,7 @@ struct DictationControllerTests {
 
     // MARK: Cleanup (add-dictation-cleanup D5, D9)
 
-    private static let terminal = FrontmostApp(
+    static let terminal = FrontmostApp(
         pid: 503, bundleID: "com.apple.Terminal", name: "Terminal", bundleURL: nil)
     private static let xcode = FrontmostApp(pid: 504, bundleID: "com.apple.dt.Xcode", name: "Xcode", bundleURL: nil)
 
@@ -651,8 +651,8 @@ struct DictationControllerTests {
         var sink: DictationHistorySink {
             DictationHistorySink(
                 willCapture: {}, began: { _ in }, audio: { _, _ in },
-                transcribed: { [unowned self] id, text in texts.append((id, text)) },
-                settled: { [unowned self] _, outcome in settled.append(outcome) },
+                transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
+                settled: { [weak self] _, outcome in self?.settled.append(outcome) },
                 untranscribed: { _ in }, discarded: { _ in })
         }
     }
@@ -888,13 +888,17 @@ struct DictationControllerTests {
         return rig.ax.caretReads
     }
 
+    /// The caret context is part of the one context read (add-personalization D21): one AX read per dictation, and
+    /// `AccessibilityClient` has no separate caret read.
     @Test func oneCaretReadPerSession() async {
         #expect(await caretReads() == 1)
+        #expect(rig.ax.contextReads.count == 1)
         #expect(await eventually { rig.clock.sleepers == 1 })
         rig.advance(.seconds(2))
         #expect(await rig.waitForIdle())
         await dictate()
         #expect(await eventually { rig.ax.caretReads == 2 })
+        #expect(rig.ax.contextReads.count == 2)
     }
 
     @Test func noCaretReadWhenMatchingTheTextIsOff() async {
@@ -963,7 +967,7 @@ struct DictationControllerTests {
         let none = DictationController.doneLine(
             mode: .pushToTalk, outcome: ("failed", "nothingHeard"), insertion: nil, engine: nil, audioMilliseconds: 0,
             endToInsertMilliseconds: nil, pauses: 0)
-        #expect(none.hasSuffix("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none"))
+        #expect(none.contains("cleanup=none cleanupReason=none cleanupTrip=none cleanupMs=none boosted=0"))
     }
 }
 

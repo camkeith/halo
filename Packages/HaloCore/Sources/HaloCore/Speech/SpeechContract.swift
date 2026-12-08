@@ -56,14 +56,25 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
     public var appleLanguages: [DictationLanguage]
     /// The s1-mini cleanup model's load in the service (add-dictation-cleanup D2, D7).
     public var cleanup: SpeechEngineState
+    /// The word-boosting model (add-personalization D6); an older payload without it decodes as `notInstalled`.
+    public var boosting: SpeechEngineState
 
     public init(
         engines: [SpeechEngineID: SpeechEngineState], appleLanguages: [DictationLanguage],
-        cleanup: SpeechEngineState = .notInstalled
+        cleanup: SpeechEngineState = .notInstalled, boosting: SpeechEngineState = .notInstalled
     ) {
         self.engines = engines
         self.appleLanguages = appleLanguages
         self.cleanup = cleanup
+        self.boosting = boosting
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        engines = try container.decode([SpeechEngineID: SpeechEngineState].self, forKey: .engines)
+        appleLanguages = try container.decode([DictationLanguage].self, forKey: .appleLanguages)
+        cleanup = try container.decodeIfPresent(SpeechEngineState.self, forKey: .cleanup) ?? .notInstalled
+        boosting = try container.decodeIfPresent(SpeechEngineState.self, forKey: .boosting) ?? .notInstalled
     }
 
     /// Which engine serves a language, evaluated once at `beginSession` (add-speech-service D4). There is no
@@ -216,6 +227,17 @@ public enum TranscriptionMode: String, Codable, Sendable, Equatable {
     case batch, slidingWindow
 }
 
+/// One word the CTC spotter replaced in a transcript (add-personalization D6): the ASR's span and the boosted term.
+public struct BoostReplacement: Codable, Sendable, Equatable {
+    public var original: String
+    public var replacement: String
+
+    public init(original: String, replacement: String) {
+        self.original = original
+        self.replacement = replacement
+    }
+}
+
 /// A finished session's text and the numbers the latency log needs.
 public struct Transcript: Codable, Sendable, Equatable {
     public var text: String
@@ -224,10 +246,13 @@ public struct Transcript: Codable, Sendable, Equatable {
     public var mode: TranscriptionMode
     public var audioMilliseconds: Int
     public var decodeMilliseconds: Int
+    /// What word boosting changed; nil when the session had no boost vocabulary or an older service replied (the
+    /// synthesized decoder reads an optional with `decodeIfPresent`).
+    public var boostReplacements: [BoostReplacement]?
 
     public init(
         text: String, engine: SpeechEngineID, language: DictationLanguage, mode: TranscriptionMode,
-        audioMilliseconds: Int, decodeMilliseconds: Int
+        audioMilliseconds: Int, decodeMilliseconds: Int, boostReplacements: [BoostReplacement]? = nil
     ) {
         self.text = text
         self.engine = engine
@@ -235,6 +260,18 @@ public struct Transcript: Codable, Sendable, Equatable {
         self.mode = mode
         self.audioMilliseconds = audioMilliseconds
         self.decodeMilliseconds = decodeMilliseconds
+        self.boostReplacements = boostReplacements
+    }
+}
+
+/// The argument of `setVocabulary`: one session's boost terms, ASCII folds only (add-personalization D6).
+public struct BoostVocabularyRequest: Codable, Sendable, Equatable {
+    public var sessionID: UUID
+    public var terms: [BoostTerm]
+
+    public init(sessionID: UUID, terms: [BoostTerm]) {
+        self.sessionID = sessionID
+        self.terms = terms
     }
 }
 
@@ -351,6 +388,7 @@ extension LiveTranscriptUpdate: SpeechJSONMessage {}
 extension LiveUpdateOutcome: SpeechJSONMessage {}
 extension MeetingTranscript: SpeechJSONMessage {}
 extension MeetingTranscriptOutcome: SpeechJSONMessage {}
+extension BoostVocabularyRequest: SpeechJSONMessage {}
 
 /// The speech service's interface (add-speech-service D2). It inherits `ping`, so the launch diagnostic still works.
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
@@ -378,6 +416,10 @@ extension MeetingTranscriptOutcome: SpeechJSONMessage {}
     /// Ends a meeting session and replies `MeetingTranscriptOutcome`: a repass's final segments, or a live session's
     /// remaining window.
     func finishMeetingSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way; `request` is a `BoostVocabularyRequest`. Ignored for an unknown or finishing session.
+    func setVocabulary(_ request: Data)
+    /// One way: loads the boosting model when `enabled` (the user has a dictionary), unloads it otherwise.
+    func prepareBoosting(enabled: Bool)
     /// `request` is a `CleanupModelRequest`; replies `CleanupModelReply` (add-dictation-cleanup D2).
     func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
 }

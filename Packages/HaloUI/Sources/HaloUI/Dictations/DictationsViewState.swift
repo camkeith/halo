@@ -102,6 +102,59 @@ public struct DictationRowInput: Equatable, Sendable, Identifiable {
     }
 }
 
+/// What made a change in a dictation's text (add-personalization D10), as the library logged it.
+public enum DictationReplacementKind: Equatable, Sendable {
+    case ctc, exact, alias, fuzzy, snippet
+}
+
+/// Where the replacing words came from.
+public enum DictationReplacementSource: Equatable, Sendable {
+    case dictionary, screen, learned, snippet
+}
+
+/// One stored replacement of the selected dictation (D10). `occurrence` counts from 0: which literal match of
+/// `replacement` in the shown text this change is.
+public struct DictationReplacementInput: Equatable, Sendable {
+    public var ordinal: Int
+    public var original: String
+    public var replacement: String
+    public var occurrence: Int
+    public var kind: DictationReplacementKind
+    public var source: DictationReplacementSource
+    /// A snippet's `{clipboard}` had no text.
+    public var clipboardMissing: Bool
+    public var undone: Bool
+    /// A name on screen that is not in the dictionary yet: the popover and the row offer Add to Dictionary.
+    public var canAddToDictionary: Bool
+
+    public init(
+        ordinal: Int, original: String, replacement: String, occurrence: Int = 0,
+        kind: DictationReplacementKind, source: DictationReplacementSource, clipboardMissing: Bool = false,
+        undone: Bool = false, canAddToDictionary: Bool = false
+    ) {
+        self.ordinal = ordinal
+        self.original = original
+        self.replacement = replacement
+        self.occurrence = occurrence
+        self.kind = kind
+        self.source = source
+        self.clipboardMissing = clipboardMissing
+        self.undone = undone
+        self.canAddToDictionary = canAddToDictionary
+    }
+}
+
+/// One spelling Correct… taught Halo (D11): Halo writes `right` for `wrong`.
+public struct DictationLearnedPair: Equatable, Sendable {
+    public var wrong: String
+    public var right: String
+
+    public init(wrong: String, right: String) {
+        self.wrong = wrong
+        self.right = right
+    }
+}
+
 /// The selected dictation's inputs, from its full record.
 public struct DictationDetailInput: Equatable, Sendable {
     public var id: String
@@ -136,6 +189,16 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var copied: Bool
     /// True after a delete of this dictation failed.
     public var deleteFailed: Bool
+    /// The text saved by Correct… or a replacement's Undo; it wins over the cleaned and raw text (D23).
+    public var correctedText: String?
+    /// The stored replacements, undone ones included.
+    public var replacements: [DictationReplacementInput]
+    /// What the last Correct… of this dictation taught Halo; empty when nothing (or it went with the selection).
+    public var learned: [DictationLearnedPair]
+    /// True while a Retry waits for the user to accept losing the corrected text (D23).
+    public var confirmingRetry: Bool
+    /// Correct… was chosen from a menu for this dictation: the detail opens its sheet once (D11).
+    public var opensCorrect = false
 
     public init(
         id: String, createdAt: Date, rawText: String, cleanedText: String? = nil, aiEditUndone: Bool = false,
@@ -145,7 +208,8 @@ public struct DictationDetailInput: Equatable, Sendable {
         previousEngine: String? = nil, audio: DictationAudio = .available,
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
-        deleteFailed: Bool = false
+        deleteFailed: Bool = false, correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
+        learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -171,10 +235,15 @@ public struct DictationDetailInput: Equatable, Sendable {
         self.transcription = transcription
         self.copied = copied
         self.deleteFailed = deleteFailed
+        self.correctedText = correctedText
+        self.replacements = replacements
+        self.learned = learned
+        self.confirmingRetry = confirmingRetry
+        self.opensCorrect = opensCorrect
     }
 
-    /// The text the user sees: the cleaned text unless the AI edit was undone (D7).
-    public var shownText: String { aiEditUndone ? rawText : cleanedText }
+    /// The text the user sees: the corrected text, else the cleaned text unless the AI edit was undone (D7, D23).
+    public var shownText: String { correctedText ?? (aiEditUndone ? rawText : cleanedText) }
 }
 
 /// Whether the section can list at all.
@@ -305,6 +374,8 @@ public enum DictationMenuItem: Equatable, Sendable {
     /// One engine is a plain "Retry with <name>"; more are a "Retry" submenu.
     case retry([DictationEngineOption])
     case toggleAIEdit(undone: Bool)
+    /// Correct… (⌘E): opens the detail with its sheet (add-personalization D11).
+    case correct
     case delete
 
     public var title: String {
@@ -314,6 +385,7 @@ public enum DictationMenuItem: Equatable, Sendable {
         case .transcribe: "Transcribe"
         case .retry(let engines): engines.count == 1 ? "Retry with \(engines[0].name)" : "Retry"
         case .toggleAIEdit(let undone): DictationsCopy.aiEditTitle(undone: undone)
+        case .correct: DictationsCopy.correct
         case .delete: "Delete\u{2026}"
         }
     }
@@ -369,6 +441,31 @@ public struct DictationRestoreState: Equatable, Sendable {
     public let help: String
 }
 
+/// One live replacement drawn in the reading text (add-personalization D10): a 1 pt dotted underline in `ink-3`
+/// over its words, a popover, and a row of the Changes list. Never gold.
+public struct DictationReplacementMarker: Equatable, Sendable, Identifiable {
+    public var id: Int { ordinal }
+    public let ordinal: Int
+    /// The marked words in the shown text, in UTF-16 units (the reading `NSTextView`'s ranges).
+    public let range: NSRange
+    /// "Halo wrote “Siobhan” for “Shivon”, from your dictionary."
+    public let sentence: String
+    /// For a snippet whose `{clipboard}` was empty.
+    public let clipboardLine: String?
+    /// True for a name on screen that is not in the dictionary yet.
+    public let addToDictionary: Bool
+    /// The words Add to Dictionary adds.
+    public let term: String
+    /// What Undo does for this replacement: "Undo here and stop this replacement. …".
+    public let undoLine: String
+    /// The Changes row: "Shivon → Siobhan, from your dictionary".
+    public let row: String
+    /// VoiceOver: "Siobhan, replaced, Shivon".
+    public let accessibilityLabel: String
+    /// The underline's color: always `ink-3`.
+    public let color: ColorToken
+}
+
 public struct DictationDetailState: Equatable, Sendable {
     public let id: String
     /// The day alone, on one line: "Thursday 3 December".
@@ -405,6 +502,22 @@ public struct DictationDetailState: Equatable, Sendable {
     /// "Couldn't transcribe with Parakeet TDT v2. The text is unchanged.", or a failed delete.
     public let failureLine: String?
     public let notices: [String]
+    /// Live replacements found in the shown text, in text order; empty in the Undo AI Edit view (D23).
+    public let markers: [DictationReplacementMarker]
+    /// "1 change", "3 changes"; nil without markers.
+    public let changesTitle: String?
+    /// Undo All, offered for two or more changes.
+    public let undoAll: Bool
+    /// Correct… (⌘E) is offered for a transcribed dictation with text.
+    public let correct: Bool
+    /// "Halo will write “Siobhan” for “Shivon”." or "Halo learned 2 spellings.", with Undo (D11).
+    public let learnedLine: String?
+    /// One line per learned spelling, for the popover of a line that names more than one.
+    public let learnedPairs: [String]
+    /// "Retry replaces your corrected text." while a Retry waits for the answer.
+    public let retryConfirmation: String?
+    /// Correct… was chosen from a menu: the detail opens its sheet and says so with `correctOpened`.
+    public var opensCorrect = false
 
     /// The retry control's title: "Retry with <name>" for one engine, "Retry" for a menu.
     public var retryTitle: String? {
@@ -504,6 +617,79 @@ public enum DictationsCopy {
     public static let copied = "Copied"
     public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
     public static let transcribed = "Transcribed"
+    public static let correct = "Correct\u{2026}"
+    public static let correctTitle = "Correct Dictation"
+    /// The Correct… button's tooltip, with its chord.
+    public static let correctHelp = "Correct Dictation (\u{2318}E)"
+    public static let correctSave = "Save"
+    public static let cancel = "Cancel"
+    public static let undo = "Undo"
+    public static let undoAll = "Undo All"
+    public static let addToDictionary = "Add to Dictionary"
+    /// What a replacement's Undo does, by kind (D10): a snippet is not stopped, the other kinds are until the user
+    /// states the pair in Settings › Dictionary; Paste Last Transcript follows only the last dictation.
+    public static func replacementUndoLine(
+        kind: DictationReplacementKind, original: String, replacement: String, isLastTranscript: Bool
+    ) -> String {
+        let shown = short(replacement)
+        let what =
+            switch kind {
+            case .snippet: "Undo here. The snippet still expands next time."
+            case .exact:
+                "Undo here and stop this replacement. To turn it back on, save \u{201C}\(shown)\u{201D} in "
+                    + "Settings \u{203A} Dictionary."
+            case .ctc, .alias, .fuzzy:
+                "Undo here and stop this replacement. To turn it back on, add \u{201C}\(short(original))\u{201D} "
+                    + "under Sounds like for \u{201C}\(shown)\u{201D} in Settings \u{203A} Dictionary."
+            }
+        let stays =
+            isLastTranscript
+            ? "The text you inserted stays as it is; Paste Last Transcript gets your words."
+            : "The text you inserted stays as it is."
+        return "\(what) \(stays)"
+    }
+    public static let clipboardMissing =
+        "The clipboard was not available, so \u{201C}{clipboard}\u{201D} was left empty."
+    /// Under the Correct… editor: what saving teaches Halo.
+    public static let correctCaption =
+        "With Learn from my corrections on, Halo learns the names and words you fix here."
+    public static let correctedByYou = "Corrected by you. Use Correct\u{2026} to change it again."
+    public static let retryReplacesCorrection = "Retry replaces your corrected text."
+    public static let retry = "Retry"
+
+    /// "1 change", "2 changes".
+    public static func changes(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
+
+    /// "Halo will write “Siobhan” for “Shivon”."
+    public static func willWrite(_ pair: DictationLearnedPair) -> String {
+        "Halo will write \u{201C}\(pair.right)\u{201D} for \u{201C}\(pair.wrong)\u{201D}."
+    }
+
+    /// The learned line under the text (D11).
+    public static func learnedLine(_ pairs: [DictationLearnedPair]) -> String? {
+        switch pairs.count {
+        case 0: nil
+        case 1: willWrite(pairs[0])
+        default: "Halo learned \(pairs.count) spellings."
+        }
+    }
+
+    /// Where a replacement came from, as the popover and the Changes row say it (D10).
+    public static func sourceLine(_ input: DictationReplacementInput) -> String {
+        switch (input.kind, input.source) {
+        case (.ctc, _): "recognized from your dictionary"
+        case (.snippet, _), (_, .snippet): "the snippet \u{201C}\(short(input.original))\u{201D}"
+        case (_, .screen): "a name on screen"
+        case (_, .learned): "a word Halo learned"
+        case (_, .dictionary): "from your dictionary"
+        }
+    }
+
+    /// One line of at most 60 characters, so a long snippet expansion does not fill the popover or the row.
+    static func short(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return line.count > 60 ? String(line.prefix(59)) + "\u{2026}" : line
+    }
 
     public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }
 
@@ -664,6 +850,7 @@ public struct DictationsViewState: Equatable, Sendable {
             }
         }
         if let undone = input.aiEditUndone, input.status == .done { menu.append(.toggleAIEdit(undone: undone)) }
+        if input.status == .done, hasText, !input.transcribing { menu.append(.correct) }
         if !input.transcribing { menu.append(.delete) }
         return DictationRowState(
             id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
@@ -709,7 +896,8 @@ public struct DictationsViewState: Equatable, Sendable {
         let retry: [DictationEngineOption]? = done && readable && !input.retryEngines.isEmpty ? input.retryEngines : nil
         let transcribe: String? = !done && readable ? "Transcribe" : nil
         let differs = input.cleanedText != input.rawText
-        let undo: String? = done && differs ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
+        let undo: String? =
+            done && differs && input.correctedText == nil ? DictationsCopy.aiEditTitle(undone: input.aiEditUndone) : nil
         let restore: DictationRestoreState? =
             done
             ? input.previousEngine.map {
@@ -726,7 +914,14 @@ public struct DictationsViewState: Equatable, Sendable {
             if !done { notices.append(DictationsCopy.untranscribed) }
             if let deleted = DictationsCopy.audioDeleted(input.audio) { notices.append(deleted) }
         }
-        if done, differs, input.aiEditUndone, input.isLastTranscript { notices.append(DictationsCopy.pasteLastFollows) }
+        let corrected = input.correctedText != nil
+        if done, differs, input.aiEditUndone, !corrected, input.isLastTranscript {
+            notices.append(DictationsCopy.pasteLastFollows)
+        }
+        // A correction replaces Undo AI Edit, which cannot act on it, with a line that says so (D23).
+        if done, corrected { notices.append(DictationsCopy.correctedByYou) }
+        // Markers follow the text their occurrences were counted on: the cleaned or the corrected text (D23).
+        let markers = done && (corrected || !input.aiEditUndone) ? Self.markers(input) : []
         return DictationDetailState(
             id: input.id, title: title, time: time, subtitle: subtitle.joined(separator: " \u{00B7} "),
             outcomeLine: DictationsCopy.outcomeLine(input.outcome, recovered: input.recovered),
@@ -737,7 +932,48 @@ public struct DictationsViewState: Equatable, Sendable {
             copyTitle: input.copied ? DictationsCopy.copied : DictationsCopy.copy,
             actionsEnabled: !running, undoAIEdit: undo,
             restorePrevious: restore, progress: running ? DictationsCopy.transcribing : nil, failureLine: failure,
-            notices: notices)
+            notices: notices, markers: markers,
+            changesTitle: markers.isEmpty ? nil : DictationsCopy.changes(markers.count), undoAll: markers.count >= 2,
+            correct: done && !input.shownText.isEmpty,
+            learnedLine: done ? DictationsCopy.learnedLine(input.learned) : nil,
+            learnedPairs: input.learned.count > 1 ? input.learned.map(DictationsCopy.willWrite) : [],
+            retryConfirmation: input.confirmingRetry && corrected ? DictationsCopy.retryReplacesCorrection : nil,
+            opensCorrect: input.opensCorrect && done && !input.shownText.isEmpty)
+    }
+
+    /// Each live replacement found in the shown text by its occurrence, in text order; a replacement whose words are
+    /// gone (a correction removed them) is not drawn.
+    static func markers(_ input: DictationDetailInput) -> [DictationReplacementMarker] {
+        let text = input.shownText
+        return input.replacements.filter { !$0.undone }.compactMap { item -> DictationReplacementMarker? in
+            guard let range = occurrence(item.occurrence, of: item.replacement, in: text) else { return nil }
+            let source = DictationsCopy.sourceLine(item)
+            let shown = DictationsCopy.short(item.replacement)
+            let original = DictationsCopy.short(item.original)
+            return DictationReplacementMarker(
+                ordinal: item.ordinal, range: NSRange(range, in: text),
+                sentence: "Halo wrote \u{201C}\(shown)\u{201D} for \u{201C}\(original)\u{201D}, \(source).",
+                clipboardLine: item.clipboardMissing ? DictationsCopy.clipboardMissing : nil,
+                addToDictionary: item.canAddToDictionary, term: item.replacement,
+                undoLine: DictationsCopy.replacementUndoLine(
+                    kind: item.kind, original: item.original, replacement: item.replacement,
+                    isLastTranscript: input.isLastTranscript),
+                row: "\(original) \u{2192} \(shown), \(source)",
+                accessibilityLabel: "\(shown), replaced, \(original)", color: HaloTokens.Color.ink3)
+        }.sorted { $0.range.location < $1.range.location }
+    }
+
+    /// The `occurrence`-th non-overlapping literal match of `target`, counted as the library counts them.
+    static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
+        guard !target.isEmpty, occurrence >= 0 else { return nil }
+        var start = text.startIndex
+        var seen = 0
+        while let range = text.range(of: target, range: start..<text.endIndex) {
+            if seen == occurrence { return range }
+            seen += 1
+            start = range.upperBound
+        }
+        return nil
     }
 
     static func play(_ input: DictationDetailInput) -> DictationPlayState {
@@ -822,6 +1058,21 @@ public struct DictationsActions: Sendable {
     public var restorePrevious: @MainActor @Sendable (String) -> Void
     public var openPrivacySettings: @MainActor @Sendable () -> Void
     public var openDiagnostics: @MainActor @Sendable () -> Void
+    /// Dictation id and the replacement's ordinal (add-personalization D10).
+    public var undoReplacement: @MainActor @Sendable (String, Int) -> Void
+    public var undoAllReplacements: @MainActor @Sendable (String) -> Void
+    /// Dictation id and the name on screen to add.
+    public var addToDictionary: @MainActor @Sendable (String, String) -> Void
+    /// Dictation id and the corrected text (D11).
+    public var correct: @MainActor @Sendable (String, String) -> Void
+    /// Undoes what the last Correct… taught Halo.
+    public var undoLearned: @MainActor @Sendable () -> Void
+    /// The answer to "Retry replaces your corrected text.": true retries, false cancels (D23).
+    public var confirmRetry: @MainActor @Sendable (Bool) -> Void
+    /// Correct… from a menu (the row menu, Edit › Correct Dictation…): opens the detail with its sheet.
+    public var requestCorrect: @MainActor @Sendable (String) -> Void
+    /// The detail opened the sheet a menu asked for.
+    public var correctOpened: @MainActor @Sendable () -> Void
 
     public init(
         select: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
@@ -835,7 +1086,15 @@ public struct DictationsActions: Sendable {
         toggleAIEdit: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
-        openDiagnostics: @escaping @MainActor @Sendable () -> Void = {}
+        openDiagnostics: @escaping @MainActor @Sendable () -> Void = {},
+        undoReplacement: @escaping @MainActor @Sendable (String, Int) -> Void = { _, _ in },
+        undoAllReplacements: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        addToDictionary: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
+        correct: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
+        undoLearned: @escaping @MainActor @Sendable () -> Void = {},
+        confirmRetry: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        requestCorrect: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        correctOpened: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.select = select
         self.open = open
@@ -849,6 +1108,14 @@ public struct DictationsActions: Sendable {
         self.restorePrevious = restorePrevious
         self.openPrivacySettings = openPrivacySettings
         self.openDiagnostics = openDiagnostics
+        self.undoReplacement = undoReplacement
+        self.undoAllReplacements = undoAllReplacements
+        self.addToDictionary = addToDictionary
+        self.correct = correct
+        self.undoLearned = undoLearned
+        self.confirmRetry = confirmRetry
+        self.requestCorrect = requestCorrect
+        self.correctOpened = correctOpened
     }
 }
 

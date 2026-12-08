@@ -219,11 +219,64 @@ public enum ModelRegistry {
             "LocalVQE by LocalAI (localai-org/LocalVQE), Core ML conversion by FluidInference. Apache License 2.0."
     )
 
+    /// Parakeet CTC 110M, Core ML: the keyword spotter for word boosting (add-personalization D6). Only the files
+    /// `CtcModels.loadDirect(from:)` and the boosting tokenizer read; `CtcHead` is never downloaded. In `all` and
+    /// `personalization`, never in `onboarding`.
+    public static let parakeetCtc110m = ModelSpec(
+        id: "parakeet-ctc-110m-coreml",
+        repo: "FluidInference/parakeet-ctc-110m-coreml",
+        revision: "accdafd8cf8a2ff1cabe3c11e54416b405d409aa",
+        files: [
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "8906c823e9bb3bf6b16d9f0308f98cd70573526333ad85dd767dc3f9ae6b25fa"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/coremldata.bin", size: 505,
+                sha256: "a88b002b58193b4c31211754cdfdf220a85f9651dc61caf336ab84400cbc191a"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/metadata.json", size: 3_456,
+                sha256: "4f288bfe5cbe867ef1e592cdae33578b2fe59ada69182fc12209879558f985c2"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/model.mil", size: 1_060_924,
+                sha256: "2f84ef93a69115e55f3b5d8ce695b3c937de1833d4d229620634fae967cd587e"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/weights/weight.bin", size: 100_778_304,
+                sha256: "af0734b4a5d7465ad9e8bb170f0c53c5e6b91ebb75a9bdf88d3f59ae4ad6aebd"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "22f2a8cba1de25c984050566b534a1d8caf22a82f9fe6c1c6f3149a0dd7e8ae3"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/coremldata.bin", size: 330,
+                sha256: "3a32ec67c76aa0aa2faef518413c311493e89aeb7fa11289fa4b8653ab8a160c"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/metadata.json", size: 1_962,
+                sha256: "5e11d21a65c02bcfc37db43e941978e5d60d59e0efeadfda08e41f33b4f835d3"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/model.mil", size: 12_584,
+                sha256: "0a7cb5693b39667295218bac5c7c09053f6bcd4b32699a83d06ac35d14ac6b79"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/weights/weight.bin", size: 567_712,
+                sha256: "0a89c055bfde9022029d3cc59a23e949385e063974460d8eaec3a7614c3eaaa8"),
+            ModelFile(
+                path: "tokenizer.json", size: 360_106,
+                sha256: "9f7c517c0bf644b1b690ab037bab4d4c53aecd38e047e7154d011013ab9160db"),
+            ModelFile(
+                path: "vocab.json", size: 16_086,
+                sha256: "319d386eead79aadc80df9c3ecc8340d1a727efb7c02a8847eb940380dd61e1f"),
+        ],
+        license: "CC-BY-4.0",
+        attribution:
+            "Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML conversion by FluidInference. CC BY 4.0."
+    )
+
     /// The models onboarding installs, in order.
     public static let onboarding = [parakeetUltra, s1MiniQ4KM]
 
-    /// Every registry model onboarding and Settings › Models list. The meeting models are in `meetings` instead.
-    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2]
+    /// The models the Dictionary pane downloads for word boosting; never part of onboarding.
+    public static let personalization = [parakeetCtc110m]
+
+    /// Every registry model Settings › Models lists. The meeting models are in `meetings` instead.
+    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m]
 
     /// The meeting models (add-meeting-capture D17): downloaded from the meeting first-use window or Settings ›
     /// Meetings, never from onboarding or the Models checklist.

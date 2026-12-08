@@ -8,6 +8,8 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
     /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
     case recordMeeting
+    /// Adds the selected word to the dictionary (add-personalization D13).
+    case teachHalo
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -17,6 +19,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
         case .recordMeeting: "Record meeting"
+        case .teachHalo: "Teach Halo the selected word"
         }
     }
 }
@@ -104,11 +107,13 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last, Copy Last and Record Meeting, and
+    /// Installs the always-on handlers for Toggle Dictation, Paste Last, Copy Last, Record Meeting and Teach Halo, and
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .recordMeeting] {
+        for action in [
+            ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .recordMeeting, .teachHalo,
+        ] {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
@@ -187,6 +192,7 @@ extension ShortcutAction {
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
         case .recordMeeting: .recordMeeting
+        case .teachHalo: .teachHalo
         }
     }
 }
@@ -195,7 +201,7 @@ extension ShortcutAction {
     /// The one source of the default chords: the names' initials and `defaultChords`.
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
-        case .toggleDictation: nil
+        case .toggleDictation, .teachHalo: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -218,4 +224,5 @@ extension KeyboardShortcuts.Name {
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
     fileprivate static let recordMeeting = Self(
         "recordMeeting", initial: ShortcutAction.recordMeeting.defaultShortcut)
+    fileprivate static let teachHalo = Self("teachHalo")
 }
