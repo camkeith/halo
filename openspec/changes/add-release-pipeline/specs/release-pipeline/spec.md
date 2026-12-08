@@ -33,7 +33,7 @@ Distribution Halo SHALL use profile-authorized storage without an interim fallba
 - **THEN** they verify and read the models without prompts, their attempts to read the app's library keys fail, and the app is the only process that opens encrypted databases.
 
 ### Requirement: Recoverable one-time relocation
-Distribution Halo SHALL stage and verify eligible interim data before durable activation and before enabling affected writers, preserve committed writes and recoverable staged recordings, and neither follow unowned links nor overwrite an existing destination. It SHALL separately verify models without trusting old stamps. Retirement of source data or key items SHALL require explicit authority after verified reopen.
+Distribution Halo SHALL stage and verify eligible interim data before durable activation and before enabling affected writers, preserve committed writes and recoverable staged recordings, and neither follow unowned links nor overwrite an existing destination. It SHALL separately verify models without trusting old stamps. The source SHALL NOT be retired without an owner-approved policy. Recommended pending OD3: require explicit authority after verified reopen to retire source data or key items.
 
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
@@ -49,7 +49,7 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** it stops with a retry or recovery path, leaving the original usable by its original app and no active partial destination.
 
 ### Requirement: User-held recovery key
-Distribution Halo SHALL consume and preserve the single envelope-bound `add-notes-vault` recovery gate once integrated. The dependent write/import path SHALL wait for the owner-approved recovery policy; it SHALL NOT bypass the gate or add a second prompt or marker. Distribution SHALL allow read and Forget without confirmation and use neither escrow nor a plaintext recovery archive.
+Distribution Halo SHALL consume and preserve the single envelope-bound recovery gate once integrated. The dependent write/import path SHALL wait for the owner-approved recovery policy; it SHALL NOT bypass the gate or add a second prompt or marker. Distribution SHALL use neither escrow nor a plaintext recovery archive. Recommended pending OD3: `add-notes-vault` owns the first implementation, and read and Forget remain available without confirmation.
 
 #### Scenario: A confirmed library is relocated
 - **WHEN** a confirmed library is relocated to protected storage
@@ -105,13 +105,14 @@ Distribution SHALL use pinned Sparkle with a fixed HTTPS `SUFeedURL`, `SUPublicE
 - **THEN** the client rejects the update before extraction and the current app remains available.
 
 ### Requirement: User-controlled update network traffic
-Distribution SHALL disclose before first contact that update checks contact GitHub and expose the request/IP. It SHALL require the owner-approved first-use choice and known shared `add-model-browser` Offline state before starting the updater. It SHALL provide automatic opt-out and labeled online manual checks, with no automated installation, silent enclosure downloads, profiling or telemetry. Debug and tests SHALL NOT contact production.
+Distribution SHALL disclose before first contact that update checks contact GitHub and expose the request/IP. It SHALL wait for the owner-approved first-contact policy and known shared Offline state before starting the updater. It SHALL NOT automate installation, silently download enclosures, profile users or collect telemetry. Debug and tests SHALL NOT contact production.
 
-#### Scenario: First run is Offline or automatic checks declined
-- **WHEN** Halo is Offline, the choice has not been made, or the user declines automatic checks on first run
-- **THEN** startup sends no updater requests.
+#### Scenario: First run is Offline or the approved first-contact policy is not satisfied
+- **WHEN** Halo is Offline or the owner-approved first-contact policy does not permit a startup request
+- **THEN** startup sends no updater requests. Under the recommendation pending OD7, that includes a first-use choice not yet made or automatic checks declined.
 
 #### Scenario: Automatic checks are off but Halo is online
+- **GIVEN** OD7 approves the recommended explicit first-use choice, automatic opt-out and labeled online manual checks
 - **WHEN** a user who turned off automatic checks selects the labeled manual action while online
 - **THEN** only the requested check runs without re-enabling the schedule, even after restarting or returning from Offline.
 
@@ -120,7 +121,7 @@ The updater SHALL honor the shared Offline policy by blocking all checks, downlo
 
 #### Scenario: Offline while a transfer is active
 - **WHEN** Halo goes Offline during a paused feed response or an active enclosure transfer
-- **THEN** traffic closes or quiesces, verified by on-device byte and connection observation, with no retries/redirects or new requests; manual checking states why it is unavailable.
+- **THEN** traffic closes or quiesces, verified by on-device byte and connection observation, with no retries/redirects or new requests; any manual check action states why it is unavailable.
 
 ### Requirement: Owner-approved promotion
 Publication SHALL bind the protected tag, final source/build, production trust settings, final stapled DMG digest and signed feed digest to QA and approval. It SHALL verify those exact production bytes before publication; staging trust alone SHALL NOT count. Changed inputs SHALL require renewed approval and affected checks. Credentials SHALL remain isolated from PRs and nightlies.
