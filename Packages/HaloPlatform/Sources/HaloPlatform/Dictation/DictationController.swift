@@ -1096,8 +1096,8 @@ public struct InputEnvironment: Sendable, Equatable {
             } else {
                 let start = await session.targetRead?.value
                 // The release target is read before cleanup, so the caret context is checked against it. It is read
-                // for the password field check even when Esc or a hold means nothing is inserted; only then does it
-                // become the insertion target (fix-secure-field-history D1).
+                // for the password field check even when Esc or a hold means nothing is inserted, and becomes the
+                // insertion target only when neither was set before the read (fix-secure-field-history D1).
                 let inserting = !session.cancelled && holding == nil
                 let released = await releaseTarget(start: start)
                 var now = inserting ? released : nil
