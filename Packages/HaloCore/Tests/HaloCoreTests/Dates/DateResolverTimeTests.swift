@@ -1,0 +1,54 @@
+import Foundation
+import HaloCore
+import Testing
+
+@Suite struct DateResolverTimeTests {
+    private let us = DateResolver(calendar: DateFixture.calendar())
+
+    private func time(_ hour: Int, _ minute: Int = 0) -> TimeOfDay { TimeOfDay(hour: hour, minute: minute) }
+
+    @Test func everyListedForm() {
+        let cases: [(String, TimeOfDay)] = [
+            ("3pm", time(15)), ("3 pm", time(15)), ("3p", time(15)), ("3PM", time(15)), ("3:30pm", time(15, 30)),
+            ("3:30 p.m.", time(15, 30)), ("3:30 P.M.", time(15, 30)), ("330pm", time(15, 30)),
+            ("330p", time(15, 30)), ("15:30", time(15, 30)), ("noon", time(12)), ("midnight", time(0)),
+            ("12am", time(0)), ("12pm", time(12)), ("12:15 am", time(0, 15)), ("9 a.m.", time(9)),
+            ("1130am", time(11, 30)), ("at 7", time(7)), ("07:30", time(7, 30)),
+        ]
+        for (text, expected) in cases {
+            #expect(us.resolveTime(text) == expected, "\(text)")
+        }
+    }
+
+    @Test func bareHoursOnTwelveHourMac() {
+        let cases: [(String, Int)] = [
+            ("7", 7), ("9", 9), ("11", 11), ("12", 12), ("1", 13), ("3", 15), ("6", 18), ("0", 0), ("13", 13),
+            ("23", 23),
+        ]
+        for (text, hour) in cases {
+            #expect(us.resolveTime(text) == time(hour), "\(text)")
+        }
+        #expect(us.resolveTime("6:30") == time(18, 30))
+        #expect(us.resolveTime("06") == time(6))
+    }
+
+    @Test func bareHoursOnTwentyFourHourMac() {
+        let british = DateResolver(calendar: DateFixture.calendar("Europe/London", locale: "en_GB"))
+        let switched = DateResolver(calendar: DateFixture.calendar(locale: "en_US@hours=h23"))
+        let german = DateResolver(calendar: DateFixture.calendar("Europe/Berlin", locale: "de_DE"))
+        for resolver in [british, switched, german] {
+            #expect(resolver.resolveTime("6") == time(6))
+            #expect(resolver.resolveTime("18") == time(18))
+            #expect(resolver.resolveTime("3pm") == time(15))
+            #expect(resolver.resolveTime("6:30") == time(6, 30))
+        }
+        #expect(us.resolveTime("6") == time(18))
+    }
+
+    @Test func unreadableTimes() {
+        for text in ["25:99", "3:60pm", "13pm", "0pm", "24", "3:5pm", "", "  ", "soon", "3 o'clock", "1530", "noonish"]
+        {
+            #expect(us.resolveTime(text) == nil, "\(text)")
+        }
+    }
+}

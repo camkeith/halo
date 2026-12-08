@@ -320,3 +320,17 @@ Not applied, with reason:
 ## Review notes
 
 (Filled in during apply: snapshot review findings and their fixes, the measured contrast pairs, first-time-user review results, and any departure from the decisions above with its reason.)
+
+### Resolver choices (section 2, 2026-12-07)
+
+Readings D4 leaves open, decided here and pinned by tests:
+
+- **`h:mm` without AM or PM** follows the bare-hour rule on a 12-hour Mac ("6:30" is 6:30 PM, "9:30" is 9:30 AM), like a bare hour, so "dinner at 6:30" reads as the bare "6" does. A zero-padded hour ("07:30", "06") is read as a 24-hour time. A 24-hour Mac reads both literally. A 3 or 4 digit time ("330") needs AM or PM ("1530" is nil), so it never collides with a year.
+- **A month alone in `resolve`** ("December", "March") takes the month by the range rule (the month ending on or after today for `.upcoming`, starting on or before today for `.recent`) and gives its 1st, so "December" on December 7 is December 1, 2026 rather than a year away; `next` and `last` skip the current month.
+- **A weekday before a full date** ("Wednesday, December 9, 2026") must name that date's weekday, else nil (never a guess).
+- **Spans with one floating end** (a month and day without a year, or a bare weekday) next to a fixed end take the nearest such day toward the fixed end ("today to Dec 9" is Dec 7 to 9; "Nov 28 to today" is Nov 28 to Dec 7). Two floating ends use the span rule of D4. An end month before the start month runs into the next year ("Dec 28 to Jan 3"); the same month with the days reversed is ordered ("Dec 9 to Dec 1").
+- **Small extras** that read unambiguously: "sept", "thru", "past N weeks", "@" and "on" between a time and a day ("3pm on fri"), "a"/"an" and number words up to twelve as counts, "in an hour". Nothing else was added.
+- **`DateDefaults.dueDate`** returns the `ResolvedDate?` (not a bare `Date`), so a caller sees whether a time was typed.
+- **Shared arithmetic** (`adding(days:to:)`, the nearest weekday, a time on a day built from components) is a module-internal `Calendar` extension used by the resolver, the presets and the defaults, so a preset does not build a resolver.
+- **Timing:** `resolve` of the 40-character phrase averaged about 0.4 to 0.8 ms per call in a debug `swift test` build with the machine under heavy load (budget 2 ms).
+- **Pre-existing flake seen once:** `CleanupRulesTests.applyIsFast` (5 ms budget) measured 9 ms in `make test-core` at a load average of 420 from parallel worktree builds, and passed on the rerun. It is not touched by this change. Likewise `AneSchedulerTests/alwaysOnLiveWaitsBehindFinalAndRunsBeforePost()` (`HaloSpeechEngineTests`) exceeded its 1 minute allowance in the first full `make test` after section 2 at a load average near 400; the full rerun passed (1,912 passed, 0 failed).
