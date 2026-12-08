@@ -159,3 +159,4 @@ Conventions for every task:
 
 - [x] 16.1 Format US 12-hour times without a padded hour and keep the locale's 24-hour format. Align the Now and item timestamps to the trailing edge of the Timeline gutter and join the last linked item rail to the Now rule. Verify with locale and rendered row tests.
 - [ ] 16.2 Run `make snapshots` and verify the `library-*` Timeline images at 2x in light and dark. The timestamp ends must align within one pixel, and the rail must meet the Now rule without an offset or gap when linked directly. Run `make test`.
+  2026-12-08: native 2x captures of the Now, Gap and Single fixtures completed in both appearances with each window key. In the Gap fixture, the trailing timestamp pixels both ended at x=637 and the rail at x=671 remained continuous through the Now rule in both appearances. The full snapshot registry and full hosted suite remain open.
