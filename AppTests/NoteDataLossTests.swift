@@ -132,6 +132,31 @@ import Testing
         #expect(session.view.string.isEmpty)
     }
 
+    @Test func renameIncludesFirstUnsavedReferrer() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let target = try await rig.store.createNote(title: "Old", at: rig.now)
+        let id = try await rig.store.createNote(title: "Draft", at: rig.now)
+        let session = try await rig.open(id)
+        session.view.insert("keep [[Old#Budget|budget]]", runs: [])
+        #expect(try await rig.store.backlinks(noteID: target).isEmpty)
+        try await rig.coordinator.rename(noteID: target, to: "New")
+        #expect(try await rig.store.noteRecord(id: target)?.title == "New")
+        #expect(try await rig.body(id) == "keep [[New#Budget|budget]]")
+        #expect(session.view.string == "keep [[New#Budget|budget]]")
+        #expect(try await rig.store.backlinks(noteID: target).map(\.sourceNoteID) == [id])
+        // The save and rename share the rig's fixed timestamp; select the current version by ID.
+        let currentID = try #require(try await rig.store.noteVersionID(id: id))
+        let versions = try await rig.store.noteVersions(id: id)
+        let set = try #require(versions.first { $0.versionID == currentID }?.changeSetID)
+        let undo = try await rig.store.undoChangeSet(id: set, at: rig.now)
+        #expect(try await rig.store.noteRecord(id: target)?.title == "Old")
+        #expect(try await rig.body(id) == "keep [[Old#Budget|budget]]")
+        let redo = try #require(undo.recordedChangeSetID)
+        try await rig.store.undoChangeSet(id: redo, at: rig.now)
+        #expect(try await rig.body(id) == "keep [[New#Budget|budget]]")
+    }
+
     @Test(arguments: [false, true]) func staleMentionsDoNotLinkUnrelatedText(linkAll: Bool) async throws {
         let rig = try await HeadlessNotesRig()
         defer { rig.remove() }

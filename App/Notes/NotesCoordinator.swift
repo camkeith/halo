@@ -208,27 +208,34 @@ import HaloUI
     /// as one change set and one Undo (D9).
     func rename(noteID: String, to newTitle: String) async throws {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let record = try await store.noteRecord(id: noteID) else { return }
-        let old = record.title ?? ""
-        guard old != title else { return }
-        let referrers = Array(Set(try await store.backlinks(noteID: noteID).map(\.sourceNoteID)).subtracting([noteID]))
-            .sorted()
-        try await write("Rename", touching: [noteID] + referrers) { store, now in
-            var edits: [NoteEdit] = []
-            for id in [noteID] + referrers {
-                guard let note = try await store.noteRecord(id: id) else { continue }
-                let rewritten =
-                    old.isEmpty ? note.body : LinkRewriter.renaming(from: old, to: title, in: note.body).text
-                guard id == noteID || rewritten != note.body else { continue }
-                edits.append(
-                    NoteEdit(
-                        id: id, expectedVersionID: note.versionID, title: id == noteID ? title : note.title,
-                        body: rewritten))
+        guard !title.isEmpty, let record = try await store.noteRecord(id: noteID), record.title != title else { return }
+        // An open draft can acquire its first backlink before the index knows about it.
+        let result = try await held([noteID] + Array(sessions.keys)) {
+            try await retryingConflict { () -> (setID: String, editedIDs: [String])? in
+                guard let target = try await store.noteRecord(id: noteID), target.title != title else { return nil }
+                let old = target.title ?? ""
+                let referrers = Set(try await store.backlinks(noteID: noteID).map(\.sourceNoteID))
+                    .subtracting([noteID]).sorted()
+                var edits: [NoteEdit] = []
+                for id in [noteID] + referrers {
+                    guard let note = id == noteID ? target : try await store.noteRecord(id: id) else { continue }
+                    let rewritten =
+                        old.isEmpty ? note.body : LinkRewriter.renaming(from: old, to: title, in: note.body).text
+                    guard id == noteID || rewritten != note.body else { continue }
+                    edits.append(
+                        NoteEdit(
+                            id: id, expectedVersionID: note.versionID, title: id == noteID ? title : note.title,
+                            body: rewritten))
+                }
+                let setID = try await store.commitNotes(
+                    edits, messageKey: "renamed-note", refs: .note(id: noteID), author: .owner, at: now())
+                return (setID, edits.map(\.id))
             }
-            return try await store.commitNotes(
-                edits, messageKey: "renamed-note", refs: .note(id: noteID), author: .owner, at: now)
         }
-        HaloLog.notes.notice("notes rename referrers=\(referrers.count, privacy: .public)")
+        guard let result else { return }
+        notesChanged()
+        registerUndo(name: "Rename", notes: result.editedIDs) { [result.setID] }
+        HaloLog.notes.notice("notes rename referrers=\(result.editedIDs.count - 1, privacy: .public)")
     }
 
     /// Appends `- HH:mm text` to today's note, creating it when needed (D17). Returns the note.
@@ -469,15 +476,19 @@ import HaloUI
         _ operation: @escaping @MainActor (LocalStore, Date) async throws -> String?
     ) async throws {
         let setID = try await held(noteIDs) {
-            do {
-                return try await operation(self.store, self.now())
-            } catch StoreError.conflict {
-                // Another write moved a note after this one read it; the operation reads the notes again.
-                return try await operation(self.store, self.now())
-            }
+            try await retryingConflict { try await operation(self.store, self.now()) }
         }
         notesChanged()
         if let setID { registerUndo(name: name, notes: noteIDs) { [setID] } }
+    }
+
+    private func retryingConflict<T>(_ operation: @MainActor () async throws -> T) async throws -> T {
+        do {
+            return try await operation()
+        } catch StoreError.conflict {
+            // Another write moved a note after this one read it; the operation reads the notes again.
+            return try await operation()
+        }
     }
 
     private func waitForHolds(on ids: Set<String>) async {
