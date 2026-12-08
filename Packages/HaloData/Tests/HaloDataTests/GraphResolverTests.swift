@@ -1,0 +1,105 @@
+import Testing
+
+@testable import HaloData
+
+struct GraphResolverTests {
+    @Test func foldsNamesWithoutFoldingLookalikeScriptsOrKinds() {
+        let people = [person("1", "José da Silva"), person("2", "Jоsé da Silva")]
+        #expect(resolve("  JOSE\u{301}\tda  silva ", people) == .linked("1"))
+        #expect(resolve("Jоsé da Silva", people) == .linked("2"))
+        let organization = GraphResolver.Candidate(id: "3", kind: .organization, name: "José da Silva")
+        #expect(resolve("Jose da Silva", people + [organization]) == .linked("1"))
+    }
+
+    @Test func preservesSameNameAndAttendeeTies() {
+        let people = [person("b", "Ari Lane"), person("a", "Ari Lane"), person("c", "Ari Vale")]
+        #expect(resolve("Ari Lane", people) == .unresolved(["a", "b"]))
+        #expect(resolve("Ari", people, form: .firstName, attendees: ["a", "c"]) == .unresolved(["a", "c"]))
+        #expect(resolve("Ari", people, form: .firstName, attendees: ["b"]) == .linked("b"))
+        #expect(resolve("Ari", people, form: .firstName) == .unresolved([]))
+    }
+
+    @Test func requiresAliasConfirmationAndMatchingScope() {
+        let aliases = [
+            GraphResolver.Alias(name: "Ren Vale", scope: "vault-a", confirmed: true),
+            GraphResolver.Alias(name: "Rae Vale", scope: nil, confirmed: false),
+        ]
+        let people = [person("1", "Iris Shore", aliases: aliases)]
+        #expect(resolve("Ren Vale", people, scope: "vault-a") == .linked("1"))
+        #expect(resolve("Ren Vale", people, scope: "vault-b") == .unresolved([]))
+        #expect(resolve("Rae Vale", people) == .unresolved([]))
+    }
+
+    @Test func honorsEvidenceBackedKeysBeforeNamesWithoutCrossingScopes() {
+        let key = GraphResolver.SourceKey(scope: "calendar-a", value: "opaque")
+        let people = [person("1", "Ari Lane"), person("2", "Ari Vale", keys: [key])]
+        #expect(resolve("Ari Lane", people, scope: "calendar-a", key: key) == .linked("2"))
+        #expect(resolve("Ari Lane", people, scope: "calendar-b", key: key) == .linked("1"))
+        #expect(resolve("Ari Vale", people, authoredID: "1") == .linked("1"))
+        #expect(resolve("Ari Vale", people, authoredID: "missing") == .unresolved([]))
+    }
+
+    @Test func unconfirmedAddressesNeedScopedNameCorroboration() {
+        let address = GraphResolver.Address(value: "ari+invite@Example.org", scope: "calendar-a", confirmed: false)
+        let people = [person("1", "Ari Lane", addresses: [address]), person("2", "Ari Lane")]
+        #expect(resolve("Ari Lane", people, scope: "calendar-a", address: "ari+invite@example.org") == .linked("1"))
+        #expect(resolve("", people, scope: "calendar-a", address: "ari+invite@example.org") == .unresolved([]))
+        #expect(
+            resolve("Ari Lane", people, scope: "calendar-b", address: "ari+invite@example.org")
+                == .unresolved(["1", "2"]))
+        #expect(
+            resolve("Ari Lane", people, scope: "calendar-a", address: "ari@example.org") == .unresolved(["1", "2"]))
+        #expect(
+            resolve("Ari Lane", people, scope: "calendar-a", address: "Ari+invite@example.org")
+                == .unresolved(["1", "2"]))
+        #expect(!address.confirmed)
+    }
+
+    @Test func confirmedAddressesDoNotOverrideConflictingIdentities() {
+        let address = GraphResolver.Address(value: "a.ri@example.org", scope: nil, confirmed: true)
+        let people = [person("1", "Ari Lane", addresses: [address]), person("2", "Ari Vale")]
+        #expect(resolve("", people, address: "a.ri@EXAMPLE.ORG") == .linked("1"))
+        #expect(resolve("", people, address: "ari@example.org") == .unresolved([]))
+        #expect(resolve("Ari Vale", people, address: "a.ri@example.org") == .unresolved(["1", "2"]))
+        #expect(
+            resolve("", people + [person("3", "Ari Pike", addresses: [address])], address: "a.ri@example.org")
+                == .unresolved(["1", "3"]))
+    }
+
+    @Test func neverLinksAnExplicitlyDistinctIdentity() {
+        let people = [person("1", "Iris Shore"), person("2", "Ari Lane")]
+        let pair = GraphResolver.DistinctPair("2", "1")
+        #expect(resolve("Ari Lane", people, knownID: "1", distinct: [pair]) == .unresolved(["2"]))
+        #expect(resolve("Ari Lane", people, authoredID: "2", knownID: "1", distinct: [pair]) == .unresolved(["2"]))
+        #expect(resolve("Ari Lane", people, distinct: [pair]) == .linked("2"))
+    }
+
+    @Test func fuzzyASRMatchesStayUnresolvedWithDeterministicBoundedCandidates() {
+        let people = [person("b", "Steven Clarke"), person("a", "Stefan Clarke"), person("c", "Morgan Wells")]
+        #expect(resolve("Dr. Stephen Clarke", people) == .unresolved([]))
+        #expect(resolve("Dr. Stephen Clarke", people, form: .asr) == .unresolved(["a", "b"]))
+        #expect(resolve("Morgn Wells", people, form: .asr) == .unresolved(["c"]))
+        let many = (10..<50).map { person(String($0), "Steven Clarke") }
+        #expect(resolve("Stephen Clarke", many.reversed(), form: .asr) == .unresolved((10..<18).map(String.init)))
+    }
+
+    private func person(
+        _ id: String, _ name: String, keys: [GraphResolver.SourceKey] = [],
+        aliases: [GraphResolver.Alias] = [], addresses: [GraphResolver.Address] = []
+    ) -> GraphResolver.Candidate {
+        .init(id: id, kind: .person, name: name, keys: keys, aliases: aliases, addresses: addresses)
+    }
+
+    private func resolve(
+        _ name: String, _ candidates: [GraphResolver.Candidate], form: GraphResolver.Form = .fullName,
+        scope: String? = nil, address: String? = nil, key: GraphResolver.SourceKey? = nil,
+        authoredID: String? = nil, attendees: Set<String> = [], knownID: String? = nil,
+        distinct: Set<GraphResolver.DistinctPair> = []
+    ) -> GraphResolver.Result {
+        GraphResolver.resolve(
+            .init(
+                kind: .person, name: name, form: form, scope: scope, address: address,
+                key: key, authoredID: authoredID, attendeeIDs: attendees, knownID: knownID),
+            candidates: candidates, distinct: distinct)
+    }
+}
