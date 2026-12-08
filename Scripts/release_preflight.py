@@ -4,13 +4,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import zipfile
+
+if __name__ == "__main__":
+    # Python's isolated mode omits the script directory from sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from release_inputs import ReleaseInputs, SourceReceipt, check_build, check_bundle_builds, digest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,13 +48,6 @@ ARTIFACTS = {
 
 def output(*args, cwd=ROOT):
     return subprocess.check_output(args, cwd=cwd)
-
-
-def digest(stream):
-    hashed = hashlib.sha256()
-    for block in iter(lambda: stream.read(1024 * 1024), b""):
-        hashed.update(block)
-    return hashed.hexdigest()
 
 
 def verified_asset(path, expected):
@@ -131,14 +129,7 @@ def verify_cache(lock_bytes):
 
 
 def release_inputs():
-    tag, build, commit = (os.environ.get(key, "") for key in ("TAG", "BUILD", "COMMIT"))
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
-        raise ValueError("TAG must be a stable vMAJOR.MINOR.PATCH")
-    if not re.fullmatch(r"[1-9][0-9]*", build):
-        raise ValueError("BUILD must be a positive decimal integer")
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("COMMIT must be a full lowercase commit SHA")
-    return tag, build, commit
+    return ReleaseInputs(*(os.environ.get(key, "") for key in ("TAG", "BUILD", "COMMIT")))
 
 
 def compiler_inputs(commit):
@@ -176,13 +167,7 @@ def xcode_command(project, derived):
             "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
 
 
-def check_build(info, tag, build, name):
-    if info.get("version") != tag[1:] or info.get("build") != build:
-        raise ValueError(f"{name}: wrong TAG or BUILD; expected {info.get('version')} / {info.get('build')}")
-
-
-def build_fixture(action, tag, build, commit, lock_bytes, receipt):
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+def build_fixture(action, inputs, lock_bytes, receipt):
     from release_lanes import inspect_lane, lane_problems
 
     location = Path("build/release-offline").resolve()
@@ -207,8 +192,8 @@ def build_fixture(action, tag, build, commit, lock_bytes, receipt):
             if [item.get("target") for item in settings] != ["HaloDistribution"]:
                 raise ValueError("could not read Distribution app settings")
             settings = settings[0]["buildSettings"]
-            check_build({"version": settings.get("MARKETING_VERSION"),
-                         "build": settings.get("CURRENT_PROJECT_VERSION")}, tag, build, "HaloDistribution")
+            check_build(inputs, "HaloDistribution", settings.get("MARKETING_VERSION"),
+                        settings.get("CURRENT_PROJECT_VERSION"))
             if action == "release-offline":
                 archive = stage / "OfflineFixture.xcarchive"
                 subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], check=True)
@@ -217,9 +202,7 @@ def build_fixture(action, tag, build, commit, lock_bytes, receipt):
                 problems = lane_problems("Distribution", metadata, nested, images)
                 if problems:
                     raise ValueError("offline fixture layout: " + "; ".join(problems))
-                for name, info in metadata.items():
-                    check_build({"version": info.get("CFBundleShortVersionString"),
-                                 "build": info.get("CFBundleVersion")}, tag, build, name)
+                check_bundle_builds(inputs, metadata)
                 signature = subprocess.run(["/usr/bin/codesign", "-dv", app], capture_output=True, text=True)
                 if "TeamIdentifier=not set" not in signature.stderr or "Signature=adhoc" not in signature.stderr:
                     raise ValueError("offline fixture must carry only the arm64 linker's ad hoc signature")
@@ -231,7 +214,7 @@ def build_fixture(action, tag, build, commit, lock_bytes, receipt):
             check_lock(LOCK, lock_bytes)
         if action == "release-offline":
             # Keep a brand-new, visibly non-promotable local fixture only after validation.
-            if compiler_inputs(commit) != lock_bytes:
+            if compiler_inputs(inputs.commit) != lock_bytes:
                 raise ValueError("release inputs changed during the build")
             result = Path(tempfile.mkdtemp(prefix="fixture-", dir=location)) / archive.name
             shutil.move(str(archive), result)
@@ -249,12 +232,14 @@ def main(action):
     if os.environ.get("XCODE_XCCONFIG_FILE"):
         raise ValueError("unset XCODE_XCCONFIG_FILE; offline build settings cannot be overridden")
     os.chdir(ROOT)
-    tag, build, commit = release_inputs()
-    lock = compiler_inputs(commit)
+    inputs = release_inputs()
+    lock = compiler_inputs(inputs.commit)
     verify_cache(lock)
-    receipt = {"mode": "offline-fixture", "promotable": False, "tag": tag, "build": build, "commit": commit,
-               "lockSHA256": hashlib.sha256(lock).hexdigest(), "updater": "unconfigured", **toolchain()}
-    build_fixture(action, tag, build, commit, lock, receipt)
+    source = SourceReceipt(inputs, hashlib.sha256(lock).hexdigest(), **toolchain())
+    receipt = {"mode": "offline-fixture", "promotable": False, "tag": inputs.tag,
+               "build": inputs.build, "commit": inputs.commit, "lockSHA256": source.lock_sha256,
+               "updater": "unconfigured", "xcode": source.xcode, "metal": source.metal}
+    build_fixture(action, inputs, lock, receipt)
     print(json.dumps(receipt, sort_keys=True))
     print(f"ok {action}: non-promotable, pinned inputs; lock unchanged")
 

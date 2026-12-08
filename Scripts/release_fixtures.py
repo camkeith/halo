@@ -46,6 +46,14 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_wrong_build",
         "test_release_fixtures.OfflinePreflightTests.test_live_modes_cannot_pass_on_offline_evidence",
     ),
+    "inputs": (
+        "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
+        "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",
+        "test_release_fixtures.ReleaseInputTests.test_rejects_retags_and_stale_counters",
+        "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_or_missing_bundle_metadata",
+        "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_update_metadata",
+        "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_source_or_artifact_receipts",
+    ),
 }
 
 

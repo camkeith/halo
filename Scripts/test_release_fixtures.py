@@ -320,16 +320,16 @@ class OfflinePreflightTests(unittest.TestCase):
             check_lock(lock, b"reviewed lock bytes")
 
     def test_wrong_build(self):
-        from release_preflight import check_build
+        from release_inputs import ReleaseInputs, check_build
 
         result = subprocess.run(["make", "release-offline", "TAG=v0.1.0", "BUILD=0", "COMMIT=" + "0" * 40],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BUILD must be a positive decimal integer", result.stderr)
-        info = {"version": "0.1.0", "build": "1"}
-        check_build(info, "v0.1.0", "1", "HaloSpeech")
+        inputs = ReleaseInputs("v0.1.0", "1", "0" * 40)
+        check_build(inputs, "HaloSpeech", "0.1.0", "1")
         with self.assertRaisesRegex(ValueError, "HaloSpeech: wrong TAG or BUILD"):
-            check_build(info, "v0.1.0", "2", "HaloSpeech")
+            check_build(inputs, "HaloSpeech", "0.1.0", "2")
 
     def test_live_modes_cannot_pass_on_offline_evidence(self):
         for mode in ("authorized", "promotion"):
@@ -356,3 +356,104 @@ class BuiltLaneTests(unittest.TestCase):
 
     def test_unsigned_distribution_archive(self):
         self.check_lane("Distribution", ROOT / "build/release-lanes/Distribution.xcarchive/Products/Applications/Halo.app")
+
+
+class ReleaseInputTests(unittest.TestCase):
+    def setUp(self):
+        fixtures = ROOT / "build"
+        fixtures.mkdir(exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(dir=fixtures)
+        self.addCleanup(temporary.cleanup)
+        self.stage = Path(temporary.name)
+        self.commit = "a" * 40
+
+    def test_rejects_malformed_release_inputs(self):
+        from release_inputs import ReleaseInputs
+
+        for tag in ("0.1.0", "v01.1.0", "v1.01.0", "v1.1.01", "v1.2.3-rc.1", "v1.2.3+meta", "v1.2.3\n"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "TAG"):
+                ReleaseInputs(tag, "1", self.commit)
+        with self.assertRaisesRegex(ValueError, "BUILD"):
+            ReleaseInputs("v1.0.0", "01", self.commit)
+        with self.assertRaisesRegex(ValueError, "COMMIT"):
+            ReleaseInputs("v1.0.0", "1", self.commit.upper())
+
+    def test_exact_retry_keeps_the_persisted_reservation(self):
+        from release_inputs import ReleaseInputs, reserve
+
+        ledger = self.stage / "reservations.db"
+        first = ReleaseInputs("v0.1.0", "9", self.commit)
+        second = ReleaseInputs("v0.1.1", "10", "b" * 40)
+        self.assertEqual(reserve(ledger, first, published_watermark="8"), first)
+        self.assertEqual(reserve(ledger, second, published_watermark="9"), second)
+        self.assertEqual(reserve(ledger, first, published_watermark="10"), first)
+
+    def test_rejects_retags_and_stale_counters(self):
+        from release_inputs import ReleaseInputs, reserve
+
+        ledger = self.stage / "reservations.db"
+        first = ReleaseInputs("v0.1.0", "10", self.commit)
+        with self.assertRaisesRegex(ValueError, "watermark"):
+            reserve(ledger, first, published_watermark="10")
+        reserve(ledger, first, published_watermark="0")
+        for build, sha in (("10", "b" * 40), ("11", self.commit)):
+            with self.subTest(build=build), self.assertRaisesRegex(ValueError, "already reserved"):
+                reserve(ledger, ReleaseInputs(first.tag, build, sha), published_watermark="0")
+        for build in ("9", "10"):
+            with self.subTest(build=build), self.assertRaisesRegex(ValueError, "watermark"):
+                reserve(ledger, ReleaseInputs("v0.1.1", build, "b" * 40), published_watermark="0")
+        self.assertEqual(reserve(ledger, first, published_watermark="0"), first)
+
+    def test_rejects_mismatched_or_missing_bundle_metadata(self):
+        from release_inputs import ReleaseInputs, check_bundle_builds
+
+        inputs = ReleaseInputs("v0.1.0", "1", self.commit)
+        metadata = {name: {"CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1"}
+                    for name in ("Halo", "HaloSpeech", "HaloLLM")}
+        check_bundle_builds(inputs, metadata)
+        for name, key in (("Halo", "CFBundleVersion"), ("HaloSpeech", "CFBundleShortVersionString"),
+                          ("HaloLLM", "CFBundleVersion")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"{name}: wrong TAG or BUILD"):
+                check_bundle_builds(inputs, {**metadata, name: {**metadata[name], key: "2"}})
+        del metadata["HaloLLM"]
+        with self.assertRaisesRegex(ValueError, "HaloLLM: missing"):
+            check_bundle_builds(inputs, metadata)
+
+    def test_rejects_mismatched_update_metadata(self):
+        from release_inputs import ReleaseInputs, check_update_build
+
+        inputs = ReleaseInputs("v0.1.0", "1", self.commit)
+        check_update_build(inputs, {"shortVersionString": "0.1.0", "version": "1"})
+        for item in ({"shortVersionString": "0.1.0", "version": "2"}, {"version": "1"}):
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, "appcast: wrong TAG or BUILD"):
+                check_update_build(inputs, item)
+
+    def test_rejects_mismatched_source_or_artifact_receipts(self):
+        from release_inputs import ReleaseInputs, SourceReceipt, artifact_receipt, check_receipts
+
+        inputs = ReleaseInputs("v0.1.0", "1", self.commit)
+        source = SourceReceipt(inputs, "b" * 64, "fixture-xcode", "fixture-metal")
+        feed_url, public_key = "https://example.invalid/appcast.xml", "fixture-ed-key"
+        dmg, feed = self.stage / "Halo.dmg", self.stage / "appcast.xml"
+        dmg.write_bytes(b"fixture disk image")
+        feed.write_bytes(b"fixture feed")
+        expected = artifact_receipt(source, feed_url, public_key, dmg, feed)
+        self.assertEqual(expected.dmg_sha256, hashlib.sha256(dmg.read_bytes()).hexdigest())
+        self.assertEqual(expected.feed_sha256, hashlib.sha256(feed.read_bytes()).hexdigest())
+        check_receipts(source, feed_url, public_key, dmg, feed, source, expected)
+
+        changed = SourceReceipt(ReleaseInputs(inputs.tag, inputs.build, "c" * 40),
+                                source.lock_sha256, source.xcode, source.metal)
+        with self.assertRaisesRegex(ValueError, "source receipt"):
+            check_receipts(source, feed_url, public_key, dmg, feed, changed, expected)
+        with self.assertRaisesRegex(ValueError, "artifact receipt"):
+            check_receipts(source, feed_url, public_key, dmg, feed, source,
+                           artifact_receipt(changed, feed_url, public_key, dmg, feed))
+        with self.assertRaisesRegex(ValueError, "artifact receipt"):
+            check_receipts(source, feed_url, "another key", dmg, feed, source, expected)
+        for artifact in (dmg, feed):
+            original = artifact.read_bytes()
+            artifact.write_bytes(b"changed bytes")
+            with self.subTest(artifact=artifact.name), self.assertRaisesRegex(ValueError, "artifact receipt"):
+                check_receipts(source, feed_url, public_key, dmg, feed, source, expected)
+            artifact.write_bytes(original)
