@@ -14,6 +14,16 @@ SUITES = {
         "test_release_fixtures.FixtureGateTests.test_failed_case",
         "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
     ),
+    "distribution-graph": (
+        "test_release_fixtures.DistributionGraphTests.test_distribution_archives_only_the_shipping_app",
+        "test_release_fixtures.DistributionGraphTests.test_only_shipping_app_links_and_embeds_sparkle",
+        "test_release_fixtures.DistributionGraphTests.test_resolve_accepts_distribution_without_changing_default",
+    ),
+    "pins": (
+        "test_release_fixtures.DistributionPinTests.test_only_sparkle_pin_added",
+        "test_release_fixtures.DistributionPinTests.test_resolved_checkout_matches_the_reviewed_revision_and_license",
+        "test_release_fixtures.DistributionPinTests.test_staged_sparkle_assets_match_reviewed_hashes_and_licenses",
+    ),
 }
 
 

@@ -4,6 +4,7 @@ XCODE_VERSION ?= $(shell cat .xcode-version)
 PYTHON ?= /usr/bin/python3
 XCODEGEN := .tools/xcodegen/bin/xcodegen
 CONFIG ?= Debug
+SCHEME ?= Halo
 # Extra xcodebuild build settings, for example an optimized Debug build for latency measurement; CI never sets it.
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
@@ -57,9 +58,11 @@ generate:
 	fi
 
 # Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
+# Sparkle's public binary download must not prompt for Keychain access in the headless lane.
 resolve:
-	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
-		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm
+	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme "$(SCHEME)" \
+		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm \
+		$(if $(filter Distribution,$(SCHEME)),-packageAuthorizationProvider netrc)
 
 # Debug signs with the local identity when `make dev-signing` has run, ad hoc otherwise (add-dev-signing D4).
 # Xcode does not re-copy an embedded service whose only change is its signature, so a build whose
