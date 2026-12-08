@@ -83,6 +83,54 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test func compactNoticeStaysPausedThroughDwellExpansion() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.post(NoticeCatalog.h2())
+        #expect(rig.notices.queue.visible?.form == .compact)
+        let deadline = try #require(rig.notices.queue.visible?.deadline)
+        // A notice arriving under a still pointer does not pause.
+        #expect(deadline == clock.now + 6)
+
+        clock.now = deadline - 0.4
+        rig.host.pointer(.moved, rig.pointer.provider())
+        #expect(rig.notices.queue.visible?.deadline == nil)
+        clock.now += 0.06
+        rig.host.hoverTick(at: clock.now)
+        clock.now += 0.26
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.notices.queue.visible?.form == .expanded)
+        #expect(rig.notices.queue.visible?.deadline == nil)
+
+        clock.now = deadline + 1
+        rig.host.pointer(.moved, rig.pointer.provider())
+        #expect(rig.notices.queue.visible?.deadline == nil)
+        rig.pointer.location = rig.global(x: 400, y: 400)
+        rig.host.pointer(.moved, rig.pointer.provider())
+        #expect(rig.notices.queue.visible?.deadline == clock.now + 1)
+    }
+
+    @Test func compactConfirmationResumesWhenGapsCoverThePointer() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.host.setGaps(left: 120, right: 120)
+        rig.pointer.location = rig.global(x: rig.metrics.n / 2 + 12, y: rig.metrics.h / 2)
+        rig.host.post(NoticeCatalog.c2())
+        let deadline = try #require(rig.notices.queue.visible?.deadline)
+
+        clock.now = deadline - 0.4
+        rig.host.pointer(.moved, rig.pointer.provider())
+        #expect(rig.notices.queue.visible?.deadline == nil)
+        clock.now += 0.32
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.notices.queue.visible?.form == .compact)
+        #expect(rig.notices.queue.visible?.deadline == nil)
+
+        rig.host.setGaps(left: 0, right: 0)
+        #expect(rig.notices.queue.visible?.deadline == clock.now + 1)
+    }
+
     private final class MenuProbe {
         var open = false
         var now = 10.0

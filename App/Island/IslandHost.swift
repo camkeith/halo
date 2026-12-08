@@ -265,6 +265,7 @@ struct NotchEnvironment: Equatable {
         gapR = right
         if let metrics = snapshot.metrics, let shape = committed {
             hitTester?.setBands(NotchLayout.coveredBands(shape, gapL: left, gapR: right, metrics: metrics))
+            recheckNoticeHover()
         }
     }
 
@@ -496,11 +497,27 @@ struct NotchEnvironment: Equatable {
         hover.pointerMoved(sample)
         hovered = control(at: pointer.location)
         hoveredRow = row(at: pointer.location)
-        if let visible = queue.visible, visible.form == .expanded {
-            deps.notices.setHovering(hover.armed && hitTester?.contains(pointer.location) == true)
-        }
+        syncNoticeHover(inside: region == .target, moved: true)
         armHoverTicks()
         hoverChanged(from: before, at: now)
+    }
+
+    /// Motion acquires a pause; the notice owns it even when a dwell disarms the reveal gate.
+    private func syncNoticeHover(inside: Bool, moved: Bool = false) {
+        guard let shown = notchNotice else { return }
+        let paused = shown.pausedRemaining != nil
+        let inside = inside && !hover.menuGuardActive
+        if paused && !inside {
+            deps.notices.setHovering(false)
+        } else if moved && inside && hover.armed && shown.deadline != nil {
+            deps.notices.setHovering(true)
+        }
+    }
+
+    /// Shape and gap changes can end a pause, but a still pointer cannot acquire one.
+    private func recheckNoticeHover() {
+        guard notchNotice?.pausedRemaining != nil else { return }
+        syncNoticeHover(inside: hitTester?.contains(deps.pointer().location) == true)
     }
 
     /// The pointer entered the housing sensor at rest.
@@ -659,6 +676,9 @@ struct NotchEnvironment: Equatable {
             refreshMenuGuard(at: now, point: point)
         }
         hover.tick(at: now)
+        if notchNotice?.pausedRemaining != nil {
+            syncNoticeHover(inside: hitTester?.contains(point) == true)
+        }
         if hover.phase == .open || hover.phase == .hub, y <= HaloTokens.Island.gateTopEdgeRetentionPts {
             hover.pollTopEdge(outside: hitTester?.inKeepZone(point) != true, at: now)
         }
@@ -873,6 +893,7 @@ struct NotchEnvironment: Equatable {
         guard env.notchDraws, let metrics = snapshot.metrics else {
             presentingHintOpen = false
             hideAll()
+            syncNoticeHover(inside: false)
             return
         }
         let canvas = self.canvas ?? makeCanvas(metrics)
@@ -907,6 +928,7 @@ struct NotchEnvironment: Equatable {
         hitTester?.setShape(
             NotchLayout.target(shape, metrics: metrics),
             bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics), metrics: metrics)
+        recheckNoticeHover()
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
         armSettle(spring)
     }

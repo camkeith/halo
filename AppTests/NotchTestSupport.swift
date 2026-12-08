@@ -107,6 +107,7 @@ import Testing
         let log = AnnouncementLog()
         announcements = log
         var center = NoticeCenter.Dependencies()
+        center.clock = clock
         center.announce = { log.texts.append($0.text) }
         center.idleSeconds = { 0 }
         center.defaults = defaults
