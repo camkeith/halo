@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
         dictation = wiring
         if let retry {
-            makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
+            makeDictations(wiring: wiring, history: history, retry: retry, player: player)
         }
         attachDictation(wiring)
         observeLibraryInputs()
@@ -213,8 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(
-        wiring: DictationWiring, monitor: HealthMonitor, history: DictationHistory, retry: DictationRetry,
-        player: DictationPlayer
+        wiring: DictationWiring, history: DictationHistory, retry: DictationRetry, player: DictationPlayer
     ) {
         let controller = wiring.controller
         let settings = wiring.settings
@@ -223,9 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
             settings: historySettings,
             environment: DictationsModel.Environment(
-                chord: { [weak monitor] in
-                    DictationsModel.chordName(key: settings.key, globeFree: monitor?.report.globe == .doNothing)
-                },
+                chord: { DictationsModel.chordName(settings: settings) },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
