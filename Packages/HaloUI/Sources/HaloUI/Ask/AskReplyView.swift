@@ -472,6 +472,12 @@ private struct NativeSourceControl: NSViewRepresentable {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, open != nil else { return false }
+        pressed()
+        return true
+    }
+
     @objc func pressed() {
         hoverTask?.cancel()
         open?()
