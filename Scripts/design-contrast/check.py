@@ -94,6 +94,7 @@ class BarDevice:
 class TokenInput:
     colors: Optional[dict] = None
     groups: dict = field(default_factory=dict)
+    allowed_text: dict = field(default_factory=dict)
     bar_device: Optional[BarDevice] = None
     tint_opacity: Optional[float] = None
     island_opacities: dict = field(default_factory=dict)
@@ -290,7 +291,7 @@ def read_palette(document, result):
             if slot in SLOTS:
                 slots[slot] = hex_color(value, key)
             elif slot == "allowedText":
-                references(value, key, palette, result)
+                result.allowed_text[token] = references(value, key, palette, result)
             elif slot == "role":
                 validate_text(value, key)
             else:
@@ -515,6 +516,278 @@ def compare_slots(design, tokens, design_path, tokens_path):
     return findings, matched, incomplete, pending_names
 
 
+# D3: independent of the editable contrast groups and allowedText arrays.
+GENERAL_TEXT = tuple("ink ink-2 ink-3 gold-ink success warning error info".split())
+GENERAL_FILLS = ("ground", "surface", "sunken", "selection")
+GRAPHITE_FILLS = ("graphite", "graphite-hover", "graphite-pressed")
+RESTRICTED_TEXT = {
+    "gold-wash": ("ink", "ink-2"),
+    "sidebar-selection": ("ink", "ink-2"),
+    "control-pressed": ("ink", "ink-2", "error"),
+    "strata-band-b": ("ink", "ink-2", "ink-3"),
+}
+TEXT_POLICY = {**RESTRICTED_TEXT, **dict.fromkeys(GRAPHITE_FILLS, ("on-graphite",)), "rule": ()}
+
+
+class CoverageKey(NamedTuple):
+    role: str
+    foreground: str
+    background: str
+    appearance_policy: str
+    floor: float
+
+    def describe(self):
+        effective = "; effective dark / darkHC" if self.appearance_policy == "fixed-dark" else ""
+        return (f"{self.foreground} on {self.background}, {self.role}, {self.appearance_policy}, "
+                f"{', '.join(SLOTS)}{effective}, {self.floor:g}:1")
+
+
+def required_coverage():
+    matrices = (
+        ("text", GENERAL_TEXT, GENERAL_FILLS, "ordinary", 4.5),
+        ("text", ("on-graphite",), GRAPHITE_FILLS, "ordinary", 4.5),
+        ("nontext", ("border", "mark-light", "mark-shadow", "graphite"), GENERAL_FILLS[:3], "ordinary", 3),
+        ("nontext", ("border", "ink-3"), ("strata-band-b",), "ordinary", 3),
+        ("nontext", ("on-error",), ("error",), "ordinary", 3),
+        ("nontext", ("graphite-pressed",), ("ground", "surface"), "ordinary", 3),
+        ("text", tuple(name for name in GENERAL_TEXT if name != "success"), ("island-hull",), "fixed-dark", 4.5),
+        ("nontext", ("mark-light", "mark-shadow", "border", "graphite"), ("island-hull",), "fixed-dark", 3),
+        ("text", ("ink",), ("sidebar-selection",), "fixed-dark", 4.5),
+        *(("text", names, (fill,), "ordinary", 4.5) for fill, names in RESTRICTED_TEXT.items()),
+    )
+    return (CoverageKey(role, fg, bg, policy, floor)
+            for role, foregrounds, backgrounds, policy, floor in matrices
+            for fg, bg in product(foregrounds, backgrounds))
+
+
+# Palette roles are independent of JSON's descriptive role strings. A swatch can
+# have other classified uses (for example, graphite is both an outline and a fill).
+COLOR_CLASSIFICATIONS = {
+    **dict.fromkeys((*GENERAL_TEXT, "on-graphite"), "text"),
+    **dict.fromkeys((*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a"), "text-fill"),
+    **dict.fromkeys(("border", "mark-light", "mark-shadow", "on-error", "island-hull"), "nontext"),
+    "rule": "decorative",
+    "bar-tint": "device-only",
+    **dict.fromkeys(O2_FRONT_MATTER_NAMES - {"strata-band-a", "strata-band-a-dark"}, "illustration"),
+}
+
+# Front-matter color uses by exact component, field and reference. This is not
+# D2 button/mirror parity and does not infer uses in Swift or CSS.
+# Each entry is (classification, token, optional counterpart fills).
+COMPONENT_USES = {
+    "button-primary": {"backgroundColor": ("text-fill", "graphite"), "textColor": ("text", "on-graphite")},
+    "button-primary-hover": {"backgroundColor": ("text-fill", "graphite-hover")},
+    "button-primary-pressed": {"backgroundColor": ("text-fill", "graphite-pressed")},
+    "button-primary-disabled": {"backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink-3")},
+    "button-secondary": {
+        "backgroundColor": ("text-fill", "surface"), "textColor": ("text", "ink"),
+        "borderColor": ("nontext", "border", "surface"),
+    },
+    "button-secondary-hover": {"backgroundColor": ("text-fill", "sunken")},
+    "button-secondary-pressed": {"backgroundColor": ("text-fill", "control-pressed"), "textColor": ("text", "ink")},
+    "button-destructive": {
+        "backgroundColor": ("text-fill", "surface"), "textColor": ("text", "error"),
+        "borderColor": ("nontext", "border", "surface"),
+    },
+    "button-destructive-hover": {"backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "error")},
+    "button-destructive-pressed": {"backgroundColor": ("text-fill", "control-pressed"), "textColor": ("text", "error")},
+    "focus-ring": {"borderColor": ("nontext", "graphite", *GENERAL_FILLS[:3])},
+    "input": {
+        "backgroundColor": ("text-fill", "surface"), "textColor": ("text", "ink"),
+        "placeholderColor": ("text", "ink-3"), "borderColor": ("nontext", "border", "surface"),
+    },
+    "input-focus": {"borderColor": ("nontext", "graphite", "surface")},
+    "input-error": {"borderColor": ("nontext", "error", "surface"), "messageColor": ("text", "error", "surface")},
+    "toggle-on": {"backgroundColor": ("nontext", "graphite", *GENERAL_FILLS[:3])},
+    "toggle-off": {"backgroundColor": ("nontext", "sunken"), "borderColor": ("nontext", "border", "sunken")},
+    "sidebar": {
+        "backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink"),
+        "secondaryTextColor": ("text", "ink-2"),
+    },
+    "sidebar-row-selected": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+        "secondaryTextColor": ("text", "ink-2"),
+    },
+    "list-row": {"dividerColor": ("decorative", "rule")},
+    "list-row-selected": {
+        "backgroundColor": ("text-fill", "selection"), "textColor": ("text", "ink"),
+        "secondaryTextColor": ("text", "ink-2"), "tertiaryTextColor": ("text", "ink-3"),
+    },
+    "list-row-selected-focused": {
+        "backgroundColor": ("text-fill", "graphite"), "textColor": ("text", "on-graphite"),
+        "secondaryTextColor": ("text", "on-graphite"), "tertiaryTextColor": ("text", "on-graphite"),
+        "glyphColor": ("nontext", "on-graphite", "graphite"),
+    },
+    "floating-bar-well": {"backgroundColor": ("nontext", "sunken")},
+    "floating-bar-well-badge-error": {
+        "backgroundColor": ("nontext", "error"), "glyphColor": ("nontext", "on-error", "error"),
+    },
+    "floating-bar-mark-live": {
+        "fillTop": ("nontext", "mark-light", "sunken"), "fillBottom": ("nontext", "mark-shadow", "sunken"),
+    },
+    "floating-bar-mark-idle": {"textColor": ("nontext", "ink-3", "sunken")},
+    "recording-dot": {"backgroundColor": ("nontext", "gold-ink")},
+    "hallmark": {"textColor": ("text", "gold-ink"), "backgroundColor": ("text-fill", "sunken")},
+    "hallmark-leaves-mac": {
+        "textColor": ("text", "warning"), "borderColor": ("nontext", "warning", "surface"),
+        "backgroundColor": ("text-fill", "surface"),
+    },
+    "citation-anchor": {"textColor": ("text", "gold-ink", "ground", "surface")},
+    "cited-span": {
+        "backgroundColor": ("text-fill", "gold-wash"), "textColor": ("text", "ink"),
+        "secondaryTextColor": ("text", "ink-2"),
+    },
+    "transcript-timestamp": {"textColor": ("text", "ink-3", "surface")},
+    "transcript-speaker": {"textColor": ("text", "ink-2", "surface")},
+    "chat-composer": {"backgroundColor": ("text-fill", "surface"), "borderColor": ("nontext", "border", "surface")},
+    "graph-node": {"backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink-3", "ground", "strata-band-b")},
+    "graph-node-selected": {
+        "backgroundColor": ("nontext", "surface"), "borderColor": ("nontext", "ink", "ground", "strata-band-b"),
+    },
+    "graph-edge": {"color": ("decorative", "rule")},
+    "graph-edge-hover": {"color": ("nontext", "border", "ground", "strata-band-b")},
+    "graph-edge-selected": {"color": ("nontext", "ink", "ground", "strata-band-b")},
+    "strata-band-a": {"backgroundColor": ("text-fill", "strata-band-a")},
+    "strata-band-b": {"backgroundColor": ("text-fill", "strata-band-b")},
+    "progress-track": {"backgroundColor": ("nontext", "sunken")},
+    "progress-fill": {"backgroundColor": ("nontext", "graphite", "sunken")},
+}
+TEXT_FIELDS = {"textColor", "secondaryTextColor", "tertiaryTextColor", "placeholderColor", "messageColor"}
+IDLE_GLYPH = ("floating-bar-mark-idle", "textColor")
+INHERITED_TEXT = {
+    "button-primary-hover": "button-primary",
+    "button-primary-pressed": "button-primary",
+    "button-secondary-hover": "button-secondary",
+}
+STRATA_TEXT = ("ink", "ink-2", "ink-3")
+COVERAGE_ALIASES = {"strata-band-a": "ground"}
+PENDING_BAR_FIELDS = {
+    ("floating-bar", "backgroundColor"), ("floating-bar-label", "textColor"),
+    ("floating-bar-notice", "backgroundColor"),
+}
+
+
+def text_policy_issue(key, path):
+    fg, bg = key.foreground, key.background
+    if key.role != "text":
+        return None
+    allowed = TEXT_POLICY.get(bg)
+    if (allowed is not None and fg not in allowed) or (fg == "on-graphite" and bg not in GRAPHITE_FILLS):
+        return Diagnostic("restricted-fill", path, f"{key.describe()}: forbidden text pairing", 1)
+    return None
+
+
+class CoverageAudit:
+    def __init__(self, tokens):
+        self.declared = {}
+        self.required = set()
+        self.pending = set()
+        self.findings = []
+        for name, group in tokens.groups.items():
+            for fg, bg in group.pairs():
+                key = CoverageKey(group.role, fg, bg, group.appearance_policy, group.floor)
+                identity = key[:-1]
+                self.declared[identity] = max(key.floor, self.declared.get(identity, 0))
+                self.policy(key, f"contrastTests.{name}")
+        for bg, allowed in RESTRICTED_TEXT.items():
+            declared = set(tokens.allowed_text.get(bg, ()))
+            missing, extra = set(allowed) - declared, declared - set(allowed)
+            if missing or extra:
+                self.findings.append(Diagnostic(
+                    "restricted-fill", f"color.{bg}.allowedText",
+                    f"expected {', '.join(allowed)}; missing {', '.join(sorted(missing)) or 'none'}; "
+                    f"forbidden {', '.join(sorted(extra)) or 'none'}", 1,
+                ))
+        for bg, foregrounds in tokens.allowed_text.items():
+            if bg not in RESTRICTED_TEXT:
+                for fg in foregrounds:
+                    self.policy(CoverageKey("text", fg, bg, "ordinary", 4.5), f"color.{bg}.allowedText")
+        for key in required_coverage():
+            self.require(key, "declared pairs")
+
+    def policy(self, key, path):
+        issue = text_policy_issue(key, path)
+        if issue:
+            self.findings.append(issue)
+
+    def require(self, key, path):
+        self.required.add(key)
+        observed = self.declared.get(key[:-1])
+        if observed is None or observed < key.floor:
+            weaker = f"; highest declared floor {observed:g}:1" if observed is not None else ""
+            self.findings.append(Diagnostic("missing-coverage", path, f"{key.describe()}{weaker}", 1))
+
+    def component_pair(self, role, fg, bg, path):
+        bg = COVERAGE_ALIASES.get(bg, bg)
+        floor = 4.5 if role == "text" else 3
+        key = CoverageKey(role, fg, bg, "ordinary", floor)
+        self.policy(key, path)
+        self.require(key, path)
+
+    def classify_components(self, design):
+        components = {}
+        for path, scalar_value in design.component_colors.items():
+            _, component, field_name = path.split(".")
+            ref = COLOR_REF.fullmatch(scalar_value)
+            components.setdefault(component, {})[field_name] = ref[1] if ref else scalar_value
+
+        for component, fields in components.items():
+            background = fields.get("backgroundColor")
+            inventory = COMPONENT_USES.get(component, {})
+            for name, value in fields.items():
+                path = f"components.{component}.{name}"
+                if (component, name) in PENDING_BAR_FIELDS:
+                    self.pending.add("O3 bar label and notice pairings")
+                    continue
+                entry = inventory.get(name)
+                if entry is None or value != entry[1]:
+                    self.findings.append(Diagnostic("unclassified-use", path, f"no classification for {value}", 1))
+                if (name in TEXT_FIELDS or (entry and entry[0] == "text")) and (component, name) != IDLE_GLYPH:
+                    if component == "chat-composer":
+                        continue  # Do not derive the pending composer text pairings.
+                    fills = (background,) if background is not None else (entry[2:] if entry else ())
+                    if not fills:
+                        self.findings.append(Diagnostic("unresolved-text-fill", path, f"no fill for text {value}", 1))
+                    for fill in fills:
+                        self.component_pair("text", value, fill, path)
+                elif entry and entry[0] == "nontext":
+                    for fill in entry[2:]:
+                        self.component_pair("nontext", value, fill, path)
+
+            if component == "chat-composer" and background is not None:
+                self.pending.add("named design reviewer and composer foregrounds")
+            if background is None:
+                continue
+            fill_path = f"components.{component}.backgroundColor"
+            if component in ("strata-band-a", "strata-band-b"):
+                for fg in STRATA_TEXT:
+                    self.component_pair("text", fg, background, fill_path)
+                continue
+            parent = INHERITED_TEXT.get(component)
+            fill_entry = inventory.get("backgroundColor")
+            if parent and "textColor" not in fields:
+                path = f"components.{component}.textColor"
+                fg = components.get(parent, {}).get("textColor")
+                if fg is None:
+                    self.findings.append(Diagnostic("unresolved-text-fill", path,
+                                                    f"missing inherited components.{parent}.textColor", 1))
+                else:
+                    self.component_pair("text", fg, background, path)
+            elif (component != "chat-composer" and fill_entry and fill_entry[0] == "text-fill"
+                  and TEXT_FIELDS.isdisjoint(fields)):
+                self.findings.append(Diagnostic("unresolved-text-fill", fill_path,
+                                                f"no text foreground for {background}", 1))
+
+
+def audit_coverage(design, tokens):
+    audit = CoverageAudit(tokens)
+    for token in sorted(tokens.colors.keys() - COLOR_CLASSIFICATIONS.keys()):
+        audit.findings.append(Diagnostic("unclassified-color", f"color.{token}", "no palette classification", 1))
+    if design is not None:
+        audit.classify_components(design)
+    return audit
+
+
 def declared_pair_availability(tokens, tokens_path):
     """Account for missing inputs to decoded pair groups without measuring contrast."""
     findings = []
@@ -558,6 +831,15 @@ def main(argv=None):
             if pending_names:
                 print(f"Unmapped front-matter colors pending O2: {', '.join(sorted(pending_names))}")
         if tokens.colors is not None:
+            audit = audit_coverage(design, tokens)
+            diagnostics.extend(issue._replace(
+                key=f"{args.design if issue.key.startswith('components.') else args.tokens}:{issue.key}"
+            ) for issue in audit.findings)
+            missing = {key for key in audit.required if audit.declared.get(key[:-1], 0) < key.floor}
+            print(f"Coverage: required={len(audit.required)} declared={len(audit.required) - len(missing)} "
+                  f"missing={len(missing)} findings={len(audit.findings)}")
+            for pending in sorted(audit.pending):
+                print(f"Coverage pending: {pending}")
             findings, expected = declared_pair_availability(tokens, args.tokens)
             diagnostics.extend(findings)
             print(f"Declared pair measurements: expected={expected} measured=0 passed=0 failed=0 "
@@ -566,7 +848,7 @@ def main(argv=None):
     if status != 2:
         # A structurally valid input is not yet a contrast pass.
         diagnostics.append(Diagnostic("checks-pending", "contrast",
-                                      "O2 mappings, coverage and measurements not run", 1))
+                                      "O2 mappings, composer and O3 bar coverage, and measurements not run", 1))
         print(f"Inputs read: {len(design.component_colors)} component color fields, "
               f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
               f"{int(tokens.bar_device is not None)} bar device declarations.")
