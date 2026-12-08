@@ -76,7 +76,7 @@ When no dictation key was ever stored, onboarding SHALL store a starting key bef
 
 ### Requirement: Try it follows the stored key
 
-Try it's in-window key handling SHALL use the stored dictation key, the fallback chord setting and the VoiceOver state, and its headline SHALL name the key Halo tells the user to press, keeping the Control and Option headline when the key is Fn and the Globe key does something.
+Try it's in-window key handling SHALL use the stored dictation key, the fallback chord setting and the VoiceOver state. Its headline SHALL name the instructed key: Control and Option when Fn is stored, the fallback is on and the Globe key does something; otherwise the stored key.
 
 #### Scenario: Right Option on a second run
 - **WHEN** the stored key is Right Option and Try it shows
@@ -84,4 +84,8 @@ Try it's in-window key handling SHALL use the stored dictation key, the fallback
 
 #### Scenario: Fn with the Globe key at Do Nothing
 - **WHEN** the stored key is Fn and the Globe key is Do Nothing
+- **THEN** the headline reads "Hold Fn and say hello."
+
+#### Scenario: Fn with an acting Globe key and the fallback off
+- **WHEN** the stored key is Fn, the Globe key opens Emoji & Symbols, and the fallback is off
 - **THEN** the headline reads "Hold Fn and say hello."

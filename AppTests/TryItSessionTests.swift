@@ -374,7 +374,12 @@ import Testing
     }
 
     @Test func globeLineMatchesTheCopy() {
-        let harness = OnboardingModelTests.Harness(step: .tryIt)
+        let harness = OnboardingModelTests.Harness(
+            step: .tryIt,
+            configureDictation: { _, settings in
+                settings.key = .fn
+                settings.controlOption = false
+            })
         defer { harness.cleanUp() }
         let tail = " Set it to Do Nothing to use Fn with Halo."
         let cases: [(Int?, String)] = [
@@ -386,7 +391,7 @@ import Testing
             harness.monitor.refresh()
             let state = OnboardingModel.makeState(harness.model.inputs)
             #expect(state.globeLine == line)
-            #expect(state.headline == "Hold Control and Option and say hello.")
+            #expect(state.headline == "Hold Fn and say hello.")
         }
         harness.system.fnUsage = 0
         harness.monitor.refresh()

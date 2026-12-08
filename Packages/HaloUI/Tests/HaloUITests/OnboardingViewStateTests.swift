@@ -188,11 +188,11 @@ import Testing
         #expect(state(.tryIt) { $0.tryPhase = .result(text: "a", hallmark: "h", caption: nil) }.paragraph == nil)
     }
 
-    @Test func globeHeadlineSwitch() {
+    @Test func globeAdviceDoesNotReplaceInstructedFn() {
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.headline == "Hold Fn and say hello.")
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.globeLine == nil)
         for key in GlobeKey.allCases where key != .doNothing {
-            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Control and Option and say hello.")
+            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Fn and say hello.")
             #expect(state(.tryIt) { $0.globeKey = key }.inlineButton == .openKeyboardSettings)
         }
         #expect(
@@ -205,8 +205,7 @@ import Testing
         )
     }
 
-    /// Try it names the key Halo tells the user to press, and the Globe advice shows only while that key is Fn
-    /// or its fallback (add-onboarding-shortcuts D14).
+    /// Try it uses the resolved key name. Globe advice applies only when the instructed key is Fn.
     @Test func tryItNamesTheKey() {
         func tryIt(_ key: String, globe: GlobeKey = .doNothing) -> OnboardingViewState {
             state(.tryIt) {
@@ -218,7 +217,9 @@ import Testing
         #expect(tryIt("Right Option").headline == "Hold Right Option and say hello.")
         #expect(tryIt("Right Command").headline == "Hold Right Command and say hello.")
         #expect(tryIt("Control and Option").headline == "Hold Control and Option and say hello.")
-        #expect(tryIt("Fn", globe: .emojiAndSymbols).headline == "Hold Control and Option and say hello.")
+        #expect(
+            tryIt("Control and Option", globe: .emojiAndSymbols).headline == "Hold Control and Option and say hello.")
+        #expect(tryIt("Control and Option", globe: .emojiAndSymbols).globeLine == nil)
         #expect(tryIt("Right Option", globe: .emojiAndSymbols).headline == "Hold Right Option and say hello.")
         #expect(tryIt("Right Option", globe: .emojiAndSymbols).globeLine == nil)
         #expect(tryIt("Right Option", globe: .emojiAndSymbols).inlineButton == nil)
@@ -451,8 +452,7 @@ import Testing
         #expect(hotkey("Right Option", granted: true).headline == "Halo can notice the Right Option key.")
         #expect(hotkey("Control and Option").headline == "Let Halo notice Control and Option.")
         #expect(hotkey("Control and Option", granted: true).headline == "Halo can notice Control and Option.")
-        // Fn while the Globe key acts: Halo tells the user to press Control and Option.
-        #expect(hotkey("Fn", globe: .emojiAndSymbols).headline == "Let Halo notice Control and Option.")
+        #expect(hotkey("Fn", globe: .emojiAndSymbols).headline == "Let Halo notice the Fn key.")
         #expect(
             hotkey("Right Option").doesLine
                 == "When you're not dictating, Halo sees only modifier keys like Right Option, never the letters you "
@@ -498,7 +498,12 @@ import Testing
             ),
             (any(.notNoticed), "Halo didn't notice the Fn key.", "Open System Settings", [.skip]),
             (
-                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Control and Option keys.",
+                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Fn key.", "Open System Settings",
+                [.skip]
+            ),
+            (
+                any(.notNoticed, globe: .emojiAndSymbols, key: "Control and Option"),
+                "Halo didn't notice the Control and Option keys.",
                 "Open System Settings", [.skip]
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
@@ -511,6 +516,10 @@ import Testing
             #expect(state.primaryTitle == primary, "\(state.anywherePhase)")
             #expect(state.secondaryButtons == secondary, "\(state.anywherePhase)")
         }
+        #expect(
+            any(.ready, globe: .emojiAndSymbols).paragraph
+                == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. "
+                + "Halo types your words there.")
         #expect(OnboardingButton.openPracticeNote.title == "Open a Practice Note")
         #expect(OnboardingButton.allowTyping.title == "Allow Typing")
         #expect(any(.listening(app: "Notes", elapsed: 2.4)).paragraph == "Let go when you're done.")

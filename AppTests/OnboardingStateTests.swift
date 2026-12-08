@@ -176,8 +176,10 @@ import Testing
         #expect(OnboardingModel.makeState(F.complete).shortcuts == nil)
     }
 
-    @Test func globeKeyAbsent() {
-        #expect(OnboardingModel.makeState(F.tryGlobeAdvice).headline == "Hold Control and Option and say hello.")
+    @Test func globeAdviceKeepsInstructedFnInTheHeadline() {
+        let state = OnboardingModel.makeState(F.tryGlobeAdvice)
+        #expect(state.headline == "Hold Fn and say hello.")
+        #expect(state.inlineButton == .openKeyboardSettings)
         #expect(OnboardingModel.makeState(F.tryReady).headline == "Hold Fn and say hello.")
     }
 }

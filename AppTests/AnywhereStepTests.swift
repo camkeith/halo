@@ -205,20 +205,23 @@ import Testing
                 == "That was Halo's own window. Switch to another app, click into a text field, then hold Fn.")
     }
 
-    /// With the Globe key not Do Nothing, the copy names Control and Option and Try it's Globe advice shows.
-    @Test func globeKeyNamesControlAndOption() async {
+    @Test(arguments: [false, true]) func globeKeyCopyRespectsTheFallbackChoice(_ fallback: Bool) async {
         let harness = await harness { $0.fnUsage = 2 }
         defer { harness.cleanUp() }
+        harness.settings.key = .fn
+        harness.settings.controlOption = fallback
+        let key = fallback ? "Control and Option" : "Fn"
         let state = harness.model.state
         #expect(
             state.paragraph
-                == "Click into a text field in another app, like Notes or Mail. Hold Control and Option, speak, and "
-                + "let go. Halo types your words there.")
-        #expect(state.globeLine == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo.")
-        #expect(state.inlineButton == .openKeyboardSettings)
+                == "Click into a text field in another app, like Notes or Mail. Hold \(key), speak, and let go. "
+                + "Halo types your words there.")
+        let advice = "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo."
+        #expect(state.globeLine == (fallback ? nil : advice))
+        #expect(state.inlineButton == (fallback ? nil : .openKeyboardSettings))
         harness.system.listen = false
         harness.monitor.refresh()
-        #expect(harness.model.state.headline == "Let Halo notice the Control and Option keys.")
+        #expect(harness.model.state.headline == "Let Halo notice the \(key) key\(fallback ? "s" : "").")
     }
 
     @Test func hotkeyOffAsksForInputMonitoring() async {

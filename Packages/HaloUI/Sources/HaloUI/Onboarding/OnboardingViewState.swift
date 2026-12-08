@@ -536,11 +536,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         "When you're not dictating, Halo sees only modifier keys like \(key), never the letters you type."
     }
 
-    /// "<Key>" in the Any app copy: "Control and Option" while the Globe key does something and the key is Fn,
-    /// as Try it (add-dictation D14).
-    public var keyName: String {
-        globeKey != .doNothing && dictationKey == "Fn" ? "Control and Option" : dictationKey
-    }
+    /// The already-resolved key name. Globe advice does not change which key Halo tells the user to press.
+    public var keyName: String { dictationKey }
 
     /// "Fn key", or "Control and Option keys".
     private var keyNoun: String {

@@ -271,5 +271,5 @@ The Complete step SHALL show a compact "Your shortcuts" block in place of the li
 Try it, the Shortcuts step's practice list, Any app, Complete, the menu bar menu, the Keyboard Shortcuts window, Diagnostics and the hotkey step SHALL name the same key: Control and Option when the stored key is Fn, the fallback chord is on and the Globe key does something; otherwise the stored key. When the selected card differs from that key, the Globe conflict SHALL be showing.
 
 #### Scenario: Globe opens Emoji and the user moves on
-- **WHEN** the stored key is Fn, the Globe key opens Emoji & Symbols, and the user presses Continue on the Shortcuts step without acting on the conflict
+- **WHEN** the stored key is Fn, the fallback chord is on, the Globe key opens Emoji & Symbols, and the user presses Continue on the Shortcuts step without acting on the conflict
 - **THEN** Any app, Complete, the menu subtitle and the Keyboard Shortcuts window all name Control and Option
