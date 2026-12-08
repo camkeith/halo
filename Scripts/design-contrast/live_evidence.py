@@ -1,8 +1,9 @@
-"""Capture and reproduce pre-acceptance evidence without changing the checker."""
+"""Verify the packet boundary and reproduce pre-acceptance checker evidence."""
 
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -15,23 +16,46 @@ ROOT = CHECKER.parents[2]
 INPUTS = ("DESIGN.md", "Design/System/tokens.json")
 STREAMS = ("stdout.txt", "stderr.txt")
 MEASUREMENT_COUNTS = ("expected", "measured", "passed", "failed", "incomplete", "pending", "advisory")
+PACKET_PREFIXES = (b"Scripts/design-contrast/", b"openspec/changes/add-design-contrast-check/")
+
+
+def git_output(*args):
+    result = subprocess.run(["git", "--no-optional-locks", *args], cwd=ROOT, capture_output=True, timeout=15)
+    if result.returncode:
+        detail = os.fsdecode(result.stderr or result.stdout).strip()
+        raise ValueError(f"git {' '.join(args)} exited {result.returncode}: {detail}")
+    return result.stdout
+
+
+def require_commit(revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("input revision must be a full lowercase commit SHA")
+    if git_output("cat-file", "-t", revision) != b"commit\n":
+        raise ValueError(f"input revision {revision} is not a commit")
+
+
+def verify_boundary(revision):
+    require_commit(revision)
+    status = git_output("status", "--porcelain=v1", "-z", "--untracked-files=all",
+                        "--no-renames", "--ignore-submodules=none")
+    diff = git_output("diff", "--name-status", "-z", "--no-renames", "--ignore-submodules=none",
+                      revision, "--")
+    # Without rename detection, each status record has one path and each diff pair has one path.
+    status_paths = (row[3:] for row in status.split(b"\0")[:-1])
+    diff_paths = diff.split(b"\0")[1::2]
+    outside = [f"{label} path outside allowlist: {os.fsdecode(path)!r}"
+               for label, paths in (("status", status_paths), ("diff", diff_paths))
+               for path in paths if not path.startswith(PACKET_PREFIXES)]
+    if outside:
+        raise ValueError("\n".join(outside))
+    print("Packet paths confined to the allowlist")
 
 
 def pinned_inputs(revision):
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("input revision must be a full lowercase commit SHA")
-
-    def git(*args):
-        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=15)
-        if result.returncode:
-            raise ValueError(f"input revision {revision}: cannot read {' '.join(args)}")
-        return result.stdout
-
-    if git("cat-file", "-t", revision) != b"commit\n":
-        raise ValueError(f"input revision {revision} is not a commit")
+    require_commit(revision)
     identities = {}
     for name in INPUTS:
-        pinned = git("show", f"{revision}:{name}")
+        pinned = git_output("show", f"{revision}:{name}")
         if (ROOT / name).read_bytes() != pinned:
             raise ValueError(f"{name} differs from input revision {revision}")
         identities[name] = {"sha256": hashlib.sha256(pinned).hexdigest(), "bytes": len(pinned)}
@@ -106,10 +130,20 @@ def main(argv):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--capture-live", action="store_true")
     mode.add_argument("--verify-live", action="store_true")
+    mode.add_argument("--verify-boundary", action="store_true")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--packet", type=Path)
     args = parser.parse_args(argv)
+    if args.verify_boundary:
+        if args.output is not None or args.packet is not None:
+            parser.error("--verify-boundary does not take --output or --packet")
+        try:
+            verify_boundary(args.revision)
+            return 0
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            print(f"Packet boundary rejected: {error}", file=sys.stderr)
+            return 2
     path = args.output if args.capture_live else args.packet
     if path is None or (args.packet if args.capture_live else args.output) is not None:
         parser.error("use --output for capture or --packet for readback")
