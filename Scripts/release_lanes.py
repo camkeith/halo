@@ -36,6 +36,16 @@ UPDATE_KEYS = {
     "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction", "SUSignedFeedFailureExpirationInterval",
     "SUAllowsAutomaticUpdates",
 }
+OFFLINE_UPDATER = {
+    "SUFeedURL": "https://example.invalid/halo-offline/appcast.xml",
+    # Public key from RFC 8032 test vector 1, never a production trust root.
+    "SUPublicEDKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+    "SURequireSignedFeed": True,
+    "SUVerifyUpdateBeforeExtraction": True,
+    "SUSignedFeedFailureExpirationInterval": 0,
+    "SUAllowsAutomaticUpdates": False,
+    "SUEnableAutomaticChecks": False,
+}
 MACHO_MAGIC = {
     bytes.fromhex(magic) for magic in (
         "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
@@ -88,7 +98,7 @@ def inspect_lane(app):
     return metadata, nested, images
 
 
-def lane_problems(lane, metadata, nested, images):
+def lane_problems(lane, metadata, nested, images, *, offline_fixture=False):
     if lane not in {"Debug", "Release", "Distribution"}:
         raise ValueError(f"unknown build lane: {lane}")
     shipping = lane == "Distribution"
@@ -105,8 +115,13 @@ def lane_problems(lane, metadata, nested, images):
         }.items():
             if not expected or info.get(key) != expected:
                 problems.append(f"{name}: wrong {key}")
-        # No update trust or activation metadata is installed in this pre-updater slice.
-        problems.extend(f"{name}: unexpected {key}" for key in sorted(info.keys() & UPDATE_KEYS))
+        expected_update = OFFLINE_UPDATER if offline_fixture and shipping and name == "Halo" else {}
+        unexpected_update = (info.keys() & UPDATE_KEYS) - expected_update.keys()
+        problems.extend(f"{name}: unexpected {key}" for key in sorted(unexpected_update))
+        for key, expected in expected_update.items():
+            actual = info.get(key)
+            if type(actual) is not type(expected) or actual != expected:
+                problems.append(f"{name}: wrong offline fixture {key}")
         if name not in images:
             problems.append(f"{name}: missing Mach-O image")
     if not metadata["Halo"].get("NSMicrophoneUsageDescription"):

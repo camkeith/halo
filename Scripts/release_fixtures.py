@@ -44,6 +44,7 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_changed_execute_bits",
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_symlinked_root",
         "test_release_fixtures.OfflinePreflightTests.test_offline_profile_denies_network",
+        "test_release_fixtures.OfflinePreflightTests.test_offline_updater_is_present_only_in_the_staged_info",
         "test_release_fixtures.OfflinePreflightTests.test_missing_cache",
         "test_release_fixtures.OfflinePreflightTests.test_corrupt_cache",
         "test_release_fixtures.OfflinePreflightTests.test_changed_lock",

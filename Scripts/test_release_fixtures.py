@@ -348,6 +348,33 @@ class OfflinePreflightTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PermissionError", result.stderr)
 
+    def test_offline_updater_is_present_only_in_the_staged_info(self):
+        from base64 import b64decode
+        import plistlib
+        from release_preflight import stage_app_inputs
+
+        source = self.stage / "source"
+        source.mkdir()
+        info = source / "Info.plist"
+        original = plistlib.dumps({"NSServices": [{"NSMessage": "addToDictionary"}]})
+        info.write_bytes(original)
+        (source / "Resources").mkdir()
+        staged = self.stage / "App"
+        stage_app_inputs(source, staged)
+
+        self.assertEqual(info.read_bytes(), original)
+        self.assertEqual((staged / "Resources").resolve(), source / "Resources")
+        staged_info = plistlib.loads((staged / "Info.plist").read_bytes())
+        self.assertEqual(staged_info["NSServices"], plistlib.loads(original)["NSServices"])
+        self.assertEqual(staged_info["SUFeedURL"], "https://example.invalid/halo-offline/appcast.xml")
+        self.assertEqual(len(b64decode(staged_info["SUPublicEDKey"], validate=True)), 32)
+        for key in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+            self.assertIs(staged_info[key], True)
+        for key in ("SUAllowsAutomaticUpdates", "SUEnableAutomaticChecks"):
+            self.assertIs(staged_info[key], False)
+        self.assertIs(type(staged_info["SUSignedFeedFailureExpirationInterval"]), int)
+        self.assertEqual(staged_info["SUSignedFeedFailureExpirationInterval"], 0)
+
     def test_missing_cache(self):
         from release_preflight import verified_asset
 

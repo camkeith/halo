@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -16,6 +17,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_inputs import ReleaseInputs, SourceReceipt, check_build, check_bundle_builds, digest
+from release_lanes import OFFLINE_UPDATER, inspect_lane, lane_problems
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +25,7 @@ LOCK = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.res
 CACHE = Path(".spm")
 STAGED = Path("build/release-pins")
 OFFLINE = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
+
 
 XCODEGEN = (
     Path(".tools/xcodegen-2.49.0.zip"),
@@ -168,17 +171,24 @@ def xcode_command(project, derived):
             "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
 
 
-def build_fixture(action, inputs, lock_bytes, receipt):
-    from release_lanes import inspect_lane, lane_problems
+def stage_app_inputs(source, destination):
+    destination.mkdir()
+    for child in source.iterdir():
+        if child.name != "Info.plist":
+            (destination / child.name).symlink_to(child, target_is_directory=child.is_dir())
+    info = plistlib.loads((source / "Info.plist").read_bytes())
+    (destination / "Info.plist").write_bytes(plistlib.dumps({**info, **OFFLINE_UPDATER}))
 
+
+def build_fixture(action, inputs, lock_bytes, receipt):
     location = Path("build/release-offline").resolve()
     location.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="preflight-", dir=location) as folder:
         stage = Path(folder)
         project = stage / "Halo.xcodeproj"
         # Xcode resolves INFOPLIST_FILE and other target settings relative to the generated project.
-        for name in ("App", "Services"):
-            (stage / name).symlink_to(ROOT / name, target_is_directory=True)
+        stage_app_inputs(ROOT / "App", stage / "App")
+        (stage / "Services").symlink_to(ROOT / "Services", target_is_directory=True)
         subprocess.run([*OFFLINE, str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
                         "--spec", "project.yml", "--project", stage], check=True)
         pbxproj = project / "project.pbxproj"
@@ -200,7 +210,7 @@ def build_fixture(action, inputs, lock_bytes, receipt):
                 subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], check=True)
                 app = archive / "Products/Applications/Halo.app"
                 metadata, nested, images = inspect_lane(app)
-                problems = lane_problems("Distribution", metadata, nested, images)
+                problems = lane_problems("Distribution", metadata, nested, images, offline_fixture=True)
                 if problems:
                     raise ValueError("offline fixture layout: " + "; ".join(problems))
                 check_bundle_builds(inputs, metadata)
@@ -239,7 +249,7 @@ def main(action):
     source = SourceReceipt(inputs, hashlib.sha256(lock).hexdigest(), **toolchain())
     receipt = {"mode": "offline-fixture", "promotable": False, "tag": inputs.tag,
                "build": inputs.build, "commit": inputs.commit, "lockSHA256": source.lock_sha256,
-               "updater": "unconfigured", "xcode": source.xcode, "metal": source.metal}
+               "updater": "non-production-fixture", "xcode": source.xcode, "metal": source.metal}
     build_fixture(action, inputs, lock, receipt)
     print(json.dumps(receipt, sort_keys=True))
     print(f"ok {action}: non-promotable, pinned inputs; lock unchanged")
