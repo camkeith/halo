@@ -651,6 +651,14 @@ import Testing
         #expect(harness.model.preferredEngine(pin: .ultra) == .ultra)
     }
 
+    @Test func failedRowDoesNotAdvertiseAutomaticWithAnotherPin() async {
+        let harness = await ultraFailedV2Passed()
+        defer { harness.cleanUp() }
+        #expect(harness.model.route(for: Self.ultra, pin: nil) == .routed(engine: .parakeetV2, seconds: 0.071))
+        #expect(harness.model.route(for: Self.ultra, pin: .ultra) == .pinned)
+        #expect(harness.model.route(for: Self.ultra, pin: .appleSpeech) == .none)
+    }
+
     @Test("fallback offers Apple Speech when v2 failed") func fallbackOffersAppleSpeech() async {
         let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
         defer { harness.cleanUp() }

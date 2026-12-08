@@ -306,7 +306,7 @@ struct SelfTestService: Sendable {
             let index = Self.speechOrder.firstIndex(of: failed)
         else { return .none }
         if pin == failed { return .pinned }
-        if let routed = preferredEngine(pin: nil), routed != failed,
+        if pin == nil, let routed = preferredEngine(pin: nil), routed != failed,
             case .passed(let milliseconds, _)? = checks[Self.modelID(for: routed)]
         {
             return .routed(engine: routed, seconds: milliseconds.map { Double($0) / 1000 })
