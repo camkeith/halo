@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import runpy
+import shlex
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -878,6 +880,108 @@ class ContextTests(FixtureTests):
                       rows)
         self.assertTrue(any("lightHC" in row and "backdrop #7d7f80" in row for row in rows), rows)
         self.assertIn("O3 bar inventory and verdict pending", result.stderr)
+
+
+class CLITests(unittest.TestCase):
+    """Run the documented checker in an isolated, observable fixture tree."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=CHECKER.parent)
+        self.addCleanup(temporary.cleanup)
+        self.boundary = Path(temporary.name)
+        self.repo = self.boundary / "fixture repo"
+        self.cwd = self.boundary / "output"
+        self.checker = self.repo / "Scripts/design-contrast/check.py"
+        self.default_design = self.repo / "DESIGN.md"
+        self.default_tokens = self.repo / "Design/System/tokens.json"
+        self.override_design = self.cwd / "fixtures/alternate-design.md"
+        self.override_tokens = self.cwd / "fixtures/alternate-tokens.json"
+        # Keep one known parity finding in every valid invocation, regardless of
+        # whether the other checks are pending or eventually pass.
+        design = DESIGN.replace('ground: "#EEEEEE"', 'ground: "#EFEFEF"')
+        tokens = fixture_tokens()
+        alternate_tokens = fixture_tokens()
+        alternate_tokens["color"]["ink-2"]["light"] = "#212121"
+        for path, data in (
+            (self.checker, CHECKER.read_bytes()),
+            (self.default_design, design.encode("utf-8")),
+            (self.default_tokens, json.dumps(tokens).encode("utf-8")),
+            (self.override_design, design.replace('#101010" # not', '#111111" # not').encode("utf-8")),
+            (self.override_tokens, json.dumps(alternate_tokens).encode("utf-8")),
+            # A mistaken cwd-relative default must fail, not coincidentally pass.
+            (self.cwd / "DESIGN.md", b"not front matter\n"),
+            (self.cwd / "Design/System/tokens.json", b"not JSON\n"),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def snapshot(self):
+        entries = {}
+        for path in sorted(self.boundary.rglob("*")):
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                data = path.readlink()
+            elif stat.S_ISREG(info.st_mode):
+                data = path.read_bytes()
+            else:
+                data = None
+            entries[path.relative_to(self.boundary)] = (info.st_mode, info.st_mtime_ns, data)
+        return entries
+
+    def repeat(self, command, expected_status):
+        before = self.snapshot()
+        observations = []
+        for _ in range(2):
+            result = subprocess.run(command, cwd=self.cwd, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, expected_status, (result.stdout, result.stderr))
+            self.assertNotIn(b"Traceback", result.stderr)
+            self.assertEqual(self.snapshot(), before)
+            observations.append((result.returncode, result.stdout, result.stderr))
+        self.assertEqual(*observations)
+        return observations[0][1:]
+
+    def test_readme_examples_resolve_defaults_and_independent_overrides(self):
+        readme = CHECKER.with_name("README.md")
+        self.assertTrue(readme.is_file(), "the checker needs runnable README examples")
+        command_prefix = ["/usr/bin/python3", "-I", "-S", "$HALO_REPO/Scripts/design-contrast/check.py"]
+        design_flag = ("--design", "fixtures/alternate-design.md")
+        tokens_flag = ("--tokens", "fixtures/alternate-tokens.json")
+        cases = {
+            (): (self.default_design, self.default_tokens, False, False),
+            design_flag: (self.override_design, self.default_tokens, True, False),
+            tokens_flag: (self.default_design, self.override_tokens, False, True),
+            design_flag + tokens_flag: (self.override_design, self.override_tokens, True, True),
+        }
+        seen = []
+        for line in readme.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("/usr/bin/python3 "):
+                continue
+            with self.subTest(example=line):
+                words = shlex.split(line)
+                self.assertEqual(words[:4], command_prefix)
+                args = tuple(words[4:])
+                self.assertIn(args, cases)
+                seen.append(args)
+                design, tokens, changed_design, changed_tokens = cases[args]
+                stdout, stderr = self.repeat([*words[:3], str(self.checker), *args], 1)
+                # The checker prints supplied relative paths as supplied.
+                design = design.relative_to(self.cwd) if changed_design else design
+                tokens = tokens.relative_to(self.cwd) if changed_tokens else tokens
+                self.assertIn(f"slot-mismatch: {tokens}:color.ground.light".encode(), stderr)
+                self.assertIn(f"expected {design}:colors.ground=#efefef; observed #eeeeee".encode(), stderr)
+                self.assertEqual(b"colors.ink=#111111; observed #101010" in stderr, changed_design)
+                self.assertEqual(b"colors.ink-2=#202020; observed #212121" in stderr, changed_tokens)
+                self.assertIn(b"Slot parity: ", stdout)
+                self.assertNotIn(b"invalid-", stderr)
+        self.assertCountEqual(seen, cases.keys())
+
+    def test_invalid_input_is_repeatable_and_preserves_the_fixture(self):
+        stdout, stderr = self.repeat(
+            ["/usr/bin/python3", "-I", "-S", str(self.checker), "--tokens", "Design/System/tokens.json"], 2,
+        )
+        self.assertNotIn(b"Slot parity: ", stdout)
+        self.assertIn(b"Design/System/tokens.json:", stderr)
+        self.assertIn(b"invalid-json:", stderr)
 
 
 if __name__ == "__main__":
