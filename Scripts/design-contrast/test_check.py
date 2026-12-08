@@ -61,7 +61,7 @@ def fixture_tokens():
     }
 
 
-class InputTests(unittest.TestCase):
+class FixtureTests(unittest.TestCase):
     def run_checker(self, *args, cwd=None):
         result = subprocess.run(
             ["/usr/bin/python3", "-I", "-S", str(CHECKER), *map(str, args)],
@@ -84,6 +84,8 @@ class InputTests(unittest.TestCase):
             )
             return self.run_checker("--design", design_path, "--tokens", tokens_path, cwd=directory)
 
+
+class InputTests(FixtureTests):
     def assert_invalid(self, result, diagnostic, key):
         self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
         self.assertIn(diagnostic, result.stderr)
@@ -293,6 +295,77 @@ class InputTests(unittest.TestCase):
         result = self.run_checker("--design")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--design", result.stderr)
+
+
+class ParityTests(FixtureTests):
+    """Basic slot checks only; non-isomorphic mappings await O2."""
+
+    def assert_no_drift(self, result):
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("checks-pending", result.stderr)
+        self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+        self.assertIn("Slot parity: checked=16 matched=16 failed=0 incomplete=0", result.stdout)
+
+    def assert_finding(self, result, *parts):
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        for line in result.stderr.splitlines():
+            if all(part in line for part in parts):
+                return
+        self.fail(f"no finding with {parts!r} in:\n{result.stderr}")
+
+    def test_case_only_colors_match(self):
+        self.assert_no_drift(self.run_fixture())
+
+    def test_explicit_override_equal_to_same_theme_fallback(self):
+        tokens = fixture_tokens()
+        tokens["color"]["ink"]["darkHC"] = "#EEEEEE"
+        self.assert_no_drift(self.run_fixture(tokens=tokens))
+        design = DESIGN.replace("  ink-2:", '  ink-hc-dark: "#eeeeee"\n  ink-2:')
+        self.assert_no_drift(self.run_fixture(design=design))
+
+    def test_hc_only_drift_reports_both_source_values(self):
+        for slot, suffix, value in (("lightHC", "-hc", "#101010"), ("darkHC", "-hc-dark", "#eeeeee")):
+            with self.subTest(slot=slot):
+                tokens = fixture_tokens()
+                tokens["color"]["ink"][slot] = "#abcdef"
+                self.assert_finding(self.run_fixture(tokens=tokens), "slot-mismatch:",
+                                    f"tokens.json:color.ink.{slot}",
+                                    f"DESIGN.md:colors.ink{suffix}", value, "#abcdef")
+
+    def test_missing_dark_prevents_only_dependent_declared_measurements(self):
+        tokens = fixture_tokens()
+        del tokens["color"]["ink"]["dark"]
+        groups = tokens["contrastTests"]
+        groups["dial_hover_ink_on_sidebar_selection_4.5"] = {"fg": ["ink"], "bg": ["ground"]}
+        result = self.run_fixture(tokens=tokens)
+        self.assert_finding(result, "missing-base-slot:", "tokens.json:color.ink.dark",
+                            "DESIGN.md:colors.ink-dark", "#eeeeee", "absent")
+        messages = [line for line in result.stderr.splitlines() if line.startswith("measurement-incomplete:")]
+        self.assertEqual(len(messages), 8, messages)
+        self.assert_finding(result, "measurement-incomplete:", "text_4.5", "ink on ground", "darkHC", "4.5:1")
+        self.assert_finding(result, "measurement-incomplete:", "dial_hover_ink_on_sidebar_selection_4.5",
+                            "ink on ground", "lightHC", "effective darkHC")
+        self.assertIn("Declared pair measurements: expected=20 measured=0 passed=0 failed=0 incomplete=8 pending=12",
+                      result.stdout)
+        self.assertNotIn("invalid-reference", result.stderr)
+
+    def test_missing_front_matter_base_slot(self):
+        design = DESIGN.replace("  ink-dark: '#EEEEEE'\n", "")
+        self.assert_finding(self.run_fixture(design=design), "missing-counterpart:",
+                            "DESIGN.md:colors.ink-dark", "tokens.json:color.ink.dark", "#eeeeee", "absent")
+
+    def test_missing_unreferenced_json_counterpart(self):
+        design = DESIGN.replace("  ground:", '  extra: "#112233"\n  extra-dark: "#445566"\n  ground:')
+        result = self.run_fixture(design=design)
+        self.assert_finding(result, "missing-counterpart:", "tokens.json:color.extra", "DESIGN.md:colors.extra")
+        self.assertNotIn("invalid-reference", result.stderr)
+
+    def test_hull_mentioned_only_in_prose_is_missing(self):
+        tokens = fixture_tokens()
+        tokens["color"]["island-hull"] = {"light": "#000000", "dark": "#000000"}
+        design = DESIGN + '\nisland-hull: "#000000"\nisland-hull-dark: "#000000"\n'
+        self.assert_finding(self.run_fixture(design=design, tokens=tokens), "missing-counterpart:",
+                            "DESIGN.md:colors.island-hull", "tokens.json:color.island-hull.light")
 
 
 if __name__ == "__main__":
