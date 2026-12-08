@@ -355,7 +355,63 @@ struct AsrBenchTests {
     }
 }
 
+struct AsrBenchRunnerTests {
+    private static let plan = AsrBenchTests.Plan(
+        sets: [], engine: "ultra", variant: "default", limit: nil, run: "test", commit: "test", cleanup: true)
+
+    @Test func recordsSlidingWindowForDefaultLongClip() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        try store.install(.ultra)
+        let runner = FakeRunner()
+        let loader = FakeLoader(runners: [.ultra: runner])
+        let engine = SpeechEngine(
+            loader: loader.load, apple: FakeAppleBackend(languages: []), root: store.root, specs: store.specs,
+            keepAlive: {}, cleanup: CleanupEngine(spec: store.cleanupSpec, loader: FakeCleanupLoader().load))
+        _ = await engine.prepare()
+        await eventually("fake Ultra ready") { await engine.status.engines[.ultra] == .ready }
+
+        let samples = [Float](repeating: 0, count: 22 * SpeechAudioFormat.sampleRate)
+        let record = try await AsrBenchTests.transcribe(samples, engine: engine, engineID: .ultra, plan: Self.plan)
+
+        #expect(record["mode"] as? String == "slidingWindow")
+        let sliding = try #require(runner.calls.withLock { $0.slidingSessions.first })
+        #expect(sliding.calls.withLock { $0.samples.count } == samples.count)
+    }
+
+    @Test func rejectsFallbackAndNamesBothEngines() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        let apple = FakeAppleBackend(languages: [.en])
+        let engine = SpeechEngine(
+            loader: FakeLoader(runners: [:]).load, apple: apple, root: store.root, specs: [:], keepAlive: {},
+            cleanup: CleanupEngine(spec: store.cleanupSpec, loader: FakeCleanupLoader().load))
+
+        let error = await #expect(throws: AsrBenchTests.Failure.self) {
+            _ = try await AsrBenchTests.transcribe([0], engine: engine, engineID: .ultra, plan: Self.plan)
+        }
+        #expect(error?.description == "the session used appleSpeech, not ultra")
+        let session = try #require(apple.sessions.withLock { $0.first })
+        #expect(session.calls.withLock { $0.cancelled && $0.samples.isEmpty && !$0.finished })
+    }
+}
+
 struct AsrBenchCleanupTests {
+    @Test func recordsRulesForFortyOneWords() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        let engine = SpeechEngine(
+            root: store.root, specs: [:], keepAlive: {},
+            cleanup: CleanupEngine(spec: store.cleanupSpec, loader: FakeCleanupLoader().load))
+        let raw = Array(repeating: "word", count: 41).joined(separator: " ")
+
+        let record = await AsrBenchTests.clean(raw, engine: engine)
+
+        #expect(record["route"] as? String == "rules")
+        #expect(record["reason"] as? String == "tooLong")
+        #expect(record["modelAttempted"] as? Bool == false)
+    }
+
     @Test func marksModelAttemptOnDeadlineFallback() async throws {
         let store = try FakeStore()
         defer { store.remove() }
