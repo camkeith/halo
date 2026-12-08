@@ -154,7 +154,7 @@ None added, changed or removed. This change uses only code already in the reposi
 - **improve-notch-island** and **add-personalization** both add `IslandFault` and `IslandEvent` cases (`personal`); additive enum merges.
 - **update-legal-terms** rewrites `docs/legal/privacy.md`. The D12 sentence is one addition to the Context read paragraph; whichever lands second re-applies it and keeps `App/Resources/Legal/` a byte copy.
 - **add-meeting-capture** touches `FloatingBarModel` and adds notices; additive.
-- Snapshot counts in README.md and CLAUDE.md (+2 entries, +4 PNGs) are renumbered by the lead at merge.
+- Snapshot counts in README.md and CLAUDE.md (+2 entries, +4 PNGs) are renumbered by the lead at merge. Since this branch was cut, `add-personalization` merged into `develop` (8094181), which states 196 entries and 392 PNGs; after this change the figure is 198 entries and 396 PNGs, and the CLAUDE.md status lines merge as a union (this change's line added to develop's list). At that merge the D1 check in `deliver` stays before the personalization call (CTC revert, snap, snippets, learning), as D10 requires.
 
 ## Risks and mitigations
 
