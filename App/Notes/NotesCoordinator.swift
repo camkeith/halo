@@ -122,12 +122,14 @@ import HaloUI
     @discardableResult
     func createFromLink(_ title: String) -> Task<String, any Error> {
         let title = title.trimmingCharacters(in: .whitespaces)
-        if let day = days.date(fromTitle: title, format: settings.effectiveDailyTitleFormat) {
-            return Task { try await self.dailyNote(for: day) }
+        let day = days.date(fromTitle: title, format: settings.effectiveDailyTitleFormat)
+        let resolve: @MainActor (NotesCoordinator) async throws -> LinkTarget = { coordinator in
+            if let day { return try await coordinator.resolveDailyNote(for: day) }
+            return .created(try await coordinator.createLinkTarget(title: title))
         }
-        let creation = Task { try await createLinkTarget(title: title) }
+        let creation = Task { try await resolve(self) }
         if let manager = undoManager() {
-            registerCreationUndo(on: manager, title: title, creation: creation)
+            registerCreationUndo(on: manager, resolve: resolve, creation: creation)
         }
         return Task { try await creation.value.id }
     }
@@ -145,6 +147,18 @@ import HaloUI
         var version: String?
     }
 
+    private enum LinkTarget: Sendable {
+        case existing(String)
+        case created(Created)
+
+        var id: String {
+            switch self {
+            case .existing(let id): id
+            case .created(let created): created.id
+            }
+        }
+    }
+
     /// Today's daily note, created from the daily template when it does not exist (⌘T, D16).
     func openToday() async throws -> String {
         try await dailyNote(for: now())
@@ -153,8 +167,12 @@ import HaloUI
     /// The daily note for the local date of `day`, created when missing: titled in the daily format (with " 2" when
     /// a note that is not a daily note holds that title), from the daily template.
     func dailyNote(for day: Date) async throws -> String {
+        try await resolveDailyNote(for: day).id
+    }
+
+    private func resolveDailyNote(for day: Date) async throws -> LinkTarget {
         let key = days.dateKey(day)
-        if let id = try await store.dailyNoteID(for: key) { return id }
+        if let id = try await store.dailyNoteID(for: key) { return .existing(id) }
         let format = settings.effectiveDailyTitleFormat
         let base = days.title(day, format: format)
         var (body, runs) = ("", [TaintRun]?.none)
@@ -175,12 +193,13 @@ import HaloUI
             let title = number == 1 ? base : "\(base) \(number)"
             do {
                 let id = try await store.createNote(title: title, body: body, runs: runs, dailyDate: key, at: now())
+                let version = try await store.noteVersionID(id: id)
                 notesChanged()
-                return id
+                return .created(Created(id: id, version: version))
             } catch StoreError.titleTaken {
                 number += 1
             } catch StoreError.dailyNoteExists {
-                if let id = try await store.dailyNoteID(for: key) { return id }
+                if let id = try await store.dailyNoteID(for: key) { return .existing(id) }
                 throw StoreError.dailyNoteExists
             }
         }
@@ -584,18 +603,23 @@ import HaloUI
     }
 
     private enum CreationUndo: Sendable {
+        case unchanged(String)
         case deleted
         case trashed(Created)
     }
 
     /// Register both inverses synchronously on the originating manager. Only the store operations suspend.
-    private func registerCreationUndo(on manager: UndoManager, title: String, creation: Task<Created, any Error>) {
+    private func registerCreationUndo(
+        on manager: UndoManager, resolve: @escaping @MainActor (NotesCoordinator) async throws -> LinkTarget,
+        creation: Task<LinkTarget, any Error>
+    ) {
         let token = UndoToken()
         manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
             withExtendedLifetime(token) {
                 guard let self, let manager else { return }
                 let undone = Task { () throws -> CreationUndo in
-                    let created = try await creation.value
+                    let target = try await creation.value
+                    guard case .created(let created) = target else { return .unchanged(target.id) }
                     guard await self.closeIfOpen(created.id),
                         let record = try await self.store.noteRecord(id: created.id)
                     else { throw StoreError.invalidJournal }
@@ -608,29 +632,38 @@ import HaloUI
                     self.notesChanged()
                     return .trashed(created)
                 }
-                self.registerCreationRedo(on: manager, title: title, undone: undone)
+                self.registerCreationRedo(on: manager, resolve: resolve, undone: undone)
             }
         }
         manager.setActionName("New Note")
+        Task { [weak manager] in
+            // An existing daily note (including a concurrent winner) adds no creation action to the group.
+            if case .existing = try? await creation.value { manager?.removeAllActions(withTarget: token) }
+        }
     }
 
-    private func registerCreationRedo(on manager: UndoManager, title: String, undone: Task<CreationUndo, any Error>) {
+    private func registerCreationRedo(
+        on manager: UndoManager, resolve: @escaping @MainActor (NotesCoordinator) async throws -> LinkTarget,
+        undone: Task<CreationUndo, any Error>
+    ) {
         let token = UndoToken()
         manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
             withExtendedLifetime(token) {
                 guard let self, let manager else { return }
-                let redone = Task { () throws -> Created in
+                let redone = Task { () throws -> LinkTarget in
                     switch try await undone.value {
+                    case .unchanged(let id):
+                        return .existing(id)
                     case .deleted:
-                        return try await self.createLinkTarget(title: title)
+                        return try await resolve(self)
                     case .trashed(let created):
                         try await self.store.restoreNote(id: created.id, at: self.now())
                         self.notesChanged()
                         // Keep the original version so subsequent Undo cannot purge an edited target.
-                        return created
+                        return .created(created)
                     }
                 }
-                self.registerCreationUndo(on: manager, title: title, creation: redone)
+                self.registerCreationUndo(on: manager, resolve: resolve, creation: redone)
             }
         }
         manager.setActionName("New Note")

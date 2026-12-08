@@ -136,6 +136,57 @@ import Testing
         #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("2026-12-08 2")) == nil)
     }
 
+    @Test(arguments: [false, true])
+    func dailyLinkUndoOnlyOwnsNewNote(preexisting: Bool) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let day = NotesRig.day(8, 12, 0)
+        let title = "2026-12-08"
+        let link = "[[\(title)]]"
+        let template = try await rig.store.createNote(
+            title: "Daily", body: "# {{date:dddd}}\n\n", isTemplate: true, at: rig.instant)
+        rig.settings.dailyTemplateID = template
+        let existing =
+            preexisting
+            ? try await rig.store.createNote(
+                title: "Renamed daily note", body: "Keep my notes", dailyDate: title, at: rig.instant)
+            : nil
+        let source = try await rig.store.createNote(title: "Source", at: rig.instant)
+        let session = try await rig.open(source)
+        let undo = rig.undo
+        undo.groupsByEvent = false
+
+        undo.beginUndoGrouping()
+        session.view.insert(link, runs: [])
+        let creation = rig.coordinator.createFromLink(title)
+        undo.endUndoGrouping()
+        let id = try await creation.value
+        #expect(id == (try await rig.store.dailyNoteID(for: title)))
+        if let existing { #expect(id == existing) }
+
+        undo.undo()
+        #expect(session.view.string.isEmpty)
+        if let existing {
+            #expect(try await rig.store.dailyNoteID(for: title) == existing)
+            #expect(try await rig.body(existing) == "Keep my notes")
+        } else {
+            try await waitUntil { try await rig.store.noteRecord(id: id) == nil }
+        }
+
+        rig.tick()
+        try #require(undo.canRedo)
+        undo.redo()
+        #expect(session.view.string == link)
+        try await waitUntil { try await rig.store.dailyNoteID(for: title) != nil }
+        let redone = try #require(try await rig.store.dailyNoteID(for: title))
+        let record = try #require(try await rig.store.noteRecord(id: redone))
+        #expect(record.dailyDate == title)
+        #expect(record.body == (preexisting ? "Keep my notes" : "# Tuesday\n\n"))
+        if let existing { #expect(redone == existing) }
+        #expect(try await rig.coordinator.dailyNote(for: day) == redone)
+        #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("2026-12-08 2")) == nil)
+    }
+
     @Test func blockLink() async throws {
         let rig = try await NotesRig()
         defer { rig.close() }
