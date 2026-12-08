@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import plistlib
 import shlex
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -598,6 +599,143 @@ class ExportTests(unittest.TestCase):
         for mutation, diagnostic in (("missing helper", "missing bundle"), ("architecture", "expected arm64")):
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, diagnostic):
                 self.check_export(bad_layout=mutation)
+
+
+class PackageTests(unittest.TestCase):
+    APP_ID = "00000000-0000-0000-0000-000000000001"
+    DMG_ID = "00000000-0000-0000-0000-000000000002"
+
+    def fixture(self, failure=None):
+        from release_package import PackageRelease
+
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        temp = tempfile.TemporaryDirectory(dir=build)
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name)
+        app = path / "Halo.app"
+        app.mkdir()
+        (app / "payload").write_bytes(b"signed synthetic app")
+        (path / "ThirdPartyNotices.txt").write_bytes(b"fixture licenses")
+        calls = []
+        logs = {}
+
+        def tool(*args):
+            calls.append(args)
+            tool_name = Path(args[0]).name
+            if tool_name == "ditto":
+                if "-c" in args:
+                    args[-1].write_bytes(b"submission zip")
+                elif args[-2].is_dir():
+                    shutil.copytree(args[-2], args[-1], symlinks=True)
+                else:
+                    shutil.copyfile(args[-2], args[-1])
+            elif args[1:3] == ("notarytool", "submit"):
+                artifact = args[3]
+                submission = self.APP_ID if artifact.suffix == ".zip" else self.DMG_ID
+                if failure == ("unavailable", submission):
+                    raise subprocess.CalledProcessError(1, args, stderr="fixture secret must not be printed")
+                status = "Invalid" if failure == ("rejected", submission) else "Accepted"
+                logs[submission] = {"status": status, "jobId": submission,
+                                    "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}
+                return json.dumps({"id": submission, "status": status})
+            elif args[1:3] == ("notarytool", "log"):
+                if failure == "wrong log digest":
+                    return json.dumps({**logs[args[3]], "sha256": "0" * 64})
+                return json.dumps(logs[args[3]])
+            elif args[1:3] == ("stapler", "staple"):
+                output = args[-1]
+                if output.is_dir():
+                    (output / "ticket").write_bytes(b"app ticket")
+                else:
+                    output.write_bytes(output.read_bytes() + b"+dmg ticket")
+            elif args[1:3] == ("stapler", "validate"):
+                if failure == ("missing ticket", args[-1].suffix):
+                    raise subprocess.CalledProcessError(1, args)
+            elif tool_name == "hdiutil" and args[1] == "create":
+                origin = args[args.index("-srcfolder") + 1]
+                self.assertTrue((origin / "Halo.app/ticket").is_file())
+                self.assertEqual((origin / "Applications").readlink(), Path("/Applications"))
+                self.assertEqual((origin / "ThirdPartyNotices.txt").read_bytes(), b"fixture licenses")
+                args[-1].write_bytes(b"image")
+            elif tool_name == "codesign" and args[1] == "--sign":
+                args[-1].write_bytes(args[-1].read_bytes() + b"+signature")
+            elif tool_name == "codesign" and args[1] == "--display":
+                return "TeamIdentifier=ABCDE12345\nTimestamp=fixture\n"
+            elif tool_name == "hdiutil" and args[1] == "attach":
+                mount = args[args.index("-mountpoint") + 1]
+                shutil.copytree(app, mount / "Halo.app")
+                (mount / "Applications").symlink_to("/Applications")
+                shutil.copyfile(path / "ThirdPartyNotices.txt", mount / "ThirdPartyNotices.txt")
+                if failure == "changed mounted app":
+                    (mount / "Halo.app/payload").write_bytes(b"other signed app")
+            return ""
+
+        release = PackageRelease(path, "ABCDE12345", profile="fixture-profile", identity="fixture-identity",
+                                 tool=tool, check_app=lambda app, team: calls.append(("check export", app, team)))
+        return release, path, calls
+
+    def test_make_targets_require_explicit_candidate_directory(self):
+        for stage in ("release-app-notary", "release-dmg", "release-verify"):
+            with self.subTest(stage=stage):
+                result = subprocess.run(["/usr/bin/make", "-s", stage, "RELEASE_DIR="], cwd=ROOT,
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("RELEASE_DIR is required", result.stderr)
+
+    def test_two_notarizations_and_final_stapled_digest(self):
+        release, path, calls = self.fixture()
+        release.notarize_app()
+        release.package_dmg()
+        receipt = release.verify()
+        self.assertEqual(receipt["app_submission_id"], self.APP_ID)
+        self.assertEqual(receipt["dmg_submission_id"], self.DMG_ID)
+        self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(b"image+signature+dmg ticket").hexdigest())
+        self.assertEqual((path / "Halo.dmg").read_bytes(), b"image+signature+dmg ticket")
+        self.assertEqual([call[3].suffix for call in calls if call[1:3] == ("notarytool", "submit")], [".zip", ".dmg"])
+        self.assertEqual(sum(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls), 2)
+
+    def test_rejected_or_unavailable_notary_stops_before_stapling(self):
+        for failure, diagnostic in (("rejected", "not accepted"), ("unavailable", "notarytool submit failed")):
+            with self.subTest(failure=failure):
+                release, path, calls = self.fixture((failure, self.APP_ID))
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    release.notarize_app()
+                self.assertFalse(any(call[1:3] == ("stapler", "staple") for call in calls))
+                self.assertFalse((path / "app-notary.json").exists())
+
+    def test_notary_log_for_different_bytes_prevents_stapling(self):
+        release, path, calls = self.fixture("wrong log digest")
+        with self.assertRaisesRegex(ValueError, "notary log does not match the submitted bytes"):
+            release.notarize_app()
+        self.assertFalse(any(call[1:3] == ("stapler", "staple") for call in calls))
+        self.assertFalse((path / "app-notary.json").exists())
+
+    def test_missing_ticket_prevents_receipt(self):
+        release, path, _ = self.fixture(("missing ticket", ".dmg"))
+        release.notarize_app()
+        with self.assertRaisesRegex(ValueError, "stapler validate failed"):
+            release.package_dmg()
+        self.assertFalse((path / "Halo.dmg").exists())
+        self.assertFalse((path / "dmg-notary.json").exists())
+
+    def test_mounted_readback_mismatch_prevents_receipt(self):
+        release, path, calls = self.fixture("changed mounted app")
+        release.notarize_app()
+        with self.assertRaisesRegex(ValueError, "mounted app does not match"):
+            release.package_dmg()
+        self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls))
+        self.assertFalse((path / "Halo.dmg").exists())
+
+    def test_verify_rejects_changed_dmg_without_renotarizing(self):
+        release, path, calls = self.fixture()
+        release.notarize_app()
+        release.package_dmg()
+        (path / "Halo.dmg").write_bytes(b"another payload")
+        calls.clear()
+        with self.assertRaisesRegex(ValueError, "DMG differs from"):
+            release.verify()
+        self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
 
 class ReleaseInputTests(unittest.TestCase):

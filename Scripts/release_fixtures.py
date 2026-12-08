@@ -64,6 +64,15 @@ SUITES = {
         "test_release_fixtures.ExportTests.test_rejects_forbidden_entitlements_on_every_slice",
         "test_release_fixtures.ExportTests.test_rejects_missing_helper_and_wrong_architecture",
     ),
+    "package": (
+        "test_release_fixtures.PackageTests.test_make_targets_require_explicit_candidate_directory",
+        "test_release_fixtures.PackageTests.test_two_notarizations_and_final_stapled_digest",
+        "test_release_fixtures.PackageTests.test_rejected_or_unavailable_notary_stops_before_stapling",
+        "test_release_fixtures.PackageTests.test_notary_log_for_different_bytes_prevents_stapling",
+        "test_release_fixtures.PackageTests.test_missing_ticket_prevents_receipt",
+        "test_release_fixtures.PackageTests.test_mounted_readback_mismatch_prevents_receipt",
+        "test_release_fixtures.PackageTests.test_verify_rejects_changed_dmg_without_renotarizing",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",
