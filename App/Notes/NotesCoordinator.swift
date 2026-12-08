@@ -125,14 +125,18 @@ import HaloUI
         if let day = days.date(fromTitle: title, format: settings.effectiveDailyTitleFormat) {
             return Task { try await self.dailyNote(for: day) }
         }
-        let creation = Task { () throws -> Created in
-            let id = try await self.store.createNote(title: title, at: self.now())
-            let version = try await self.store.noteVersionID(id: id)
-            self.notesChanged()
-            return Created(id: id, version: version)
+        let creation = Task { try await createLinkTarget(title: title) }
+        if let manager = undoManager() {
+            registerCreationUndo(on: manager, title: title, creation: creation)
         }
-        registerCreationUndo(title: title, creation: creation)
         return Task { try await creation.value.id }
+    }
+
+    private func createLinkTarget(title: String) async throws -> Created {
+        let id = try await store.createNote(title: title, at: now())
+        let version = try await store.noteVersionID(id: id)
+        notesChanged()
+        return Created(id: id, version: version)
     }
 
     /// A note made from a link, and its version right after creation.
@@ -579,47 +583,54 @@ import HaloUI
         }
     }
 
-    /// Undo of a note created from a link: it is deleted when nothing changed since, otherwise moved to Trash; Redo
-    /// creates it again or restores it.
-    private func registerCreationUndo(title: String, creation: Task<Created, any Error>) {
-        guard let manager = undoManager() else { return }
+    private enum CreationUndo: Sendable {
+        case deleted
+        case trashed(Created)
+    }
+
+    /// Register both inverses synchronously on the originating manager. Only the store operations suspend.
+    private func registerCreationUndo(on manager: UndoManager, title: String, creation: Task<Created, any Error>) {
         let token = UndoToken()
-        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+        manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
             withExtendedLifetime(token) {
-                guard let self else { return }
-                let undone = Task { () -> Created? in
-                    guard let created = try? await creation.value else { return nil }
-                    guard await self.closeIfOpen(created.id) else { return created }
-                    let record = try? await self.store.noteRecord(id: created.id)
-                    if record?.versionID == created.version {
-                        try? await self.store.deleteNoteNow(id: created.id)
+                guard let self, let manager else { return }
+                let undone = Task { () throws -> CreationUndo in
+                    let created = try await creation.value
+                    guard await self.closeIfOpen(created.id),
+                        let record = try await self.store.noteRecord(id: created.id)
+                    else { throw StoreError.invalidJournal }
+                    if record.versionID == created.version {
+                        try await self.store.deleteNoteNow(id: created.id)
                         self.notesChanged()
-                        return nil
+                        return .deleted
                     }
-                    _ = try? await self.store.trashNote(id: created.id, at: self.now())
+                    try await self.store.trashNote(id: created.id, at: self.now())
                     self.notesChanged()
-                    return created
+                    return .trashed(created)
                 }
-                self.registerCreationRedo(title: title, trashed: undone)
+                self.registerCreationRedo(on: manager, title: title, undone: undone)
             }
         }
         manager.setActionName("New Note")
     }
 
-    private func registerCreationRedo(title: String, trashed: Task<Created?, Never>) {
-        guard let manager = undoManager() else { return }
+    private func registerCreationRedo(on manager: UndoManager, title: String, undone: Task<CreationUndo, any Error>) {
         let token = UndoToken()
-        manager.registerUndo(withTarget: token) { [weak self, token] _ in
+        manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
             withExtendedLifetime(token) {
-                guard let self else { return }
-                Task {
-                    if let created = await trashed.value {
-                        _ = try? await self.store.restoreNote(id: created.id, at: self.now())
+                guard let self, let manager else { return }
+                let redone = Task { () throws -> Created in
+                    switch try await undone.value {
+                    case .deleted:
+                        return try await self.createLinkTarget(title: title)
+                    case .trashed(let created):
+                        try await self.store.restoreNote(id: created.id, at: self.now())
                         self.notesChanged()
-                    } else {
-                        _ = try? await self.createFromLink(title).value
+                        // Keep the original version so subsequent Undo cannot purge an edited target.
+                        return created
                     }
                 }
+                self.registerCreationUndo(on: manager, title: title, creation: redone)
             }
         }
         manager.setActionName("New Note")

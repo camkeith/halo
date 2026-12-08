@@ -58,6 +58,61 @@ import Testing
         #expect(try await rig.store.noteID(forTitleKey: TitleKey.make("Hiring loop")) == nil)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func linkCreationUndoRedoUndo(edited: Bool, changedWindow: Bool) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let source = try await rig.store.createNote(title: "Source", at: rig.instant)
+        let session = try await rig.open(source)
+        let undo = rig.undo
+        undo.groupsByEvent = false
+        let otherUndo = UndoManager()
+        let link = "[[Hiring loop]]"
+        let key = TitleKey.make("Hiring loop")
+        let body = edited ? "Edited after creation" : ""
+        let runs = edited ? [TaintRun(start: 0, end: 6, label: .thirdParty)] : []
+
+        undo.beginUndoGrouping()
+        session.view.insert(link, runs: [])
+        let created = rig.coordinator.createFromLink("Hiring loop")
+        undo.endUndoGrouping()
+        let id = try await created.value
+        if edited {
+            rig.tick()
+            try await rig.store.commitNote(
+                id: id, title: "Hiring loop", body: body, author: .owner, runs: runs, at: rig.instant)
+        }
+
+        // The source window still owns the group even when another window is active.
+        if changedWindow { rig.coordinator.undoManager = { otherUndo } }
+        rig.tick()
+        undo.undo()
+        #expect(session.view.string == "")
+        try await waitUntil { try await rig.store.noteID(forTitleKey: key) == nil }
+        #expect(try await rig.store.noteRecord(id: id)?.isTrashed == (edited ? true : nil))
+
+        rig.tick()
+        try #require(undo.canRedo)
+        undo.redo()
+        #expect(session.view.string == link)
+        try await waitUntil { try await rig.store.noteID(forTitleKey: key) != nil }
+        let redoneID = try #require(try await rig.store.noteID(forTitleKey: key))
+        if edited { #expect(redoneID == id) }
+        #expect(try await rig.body(redoneID) == body)
+        #expect(try await rig.store.noteTaintRuns(id: redoneID) == runs)
+        #expect(!otherUndo.canUndo)
+
+        rig.tick()
+        undo.undo()
+        #expect(session.view.string == "")
+        try await waitUntil { try await rig.store.noteID(forTitleKey: key) == nil }
+        #expect(try await rig.store.noteRecord(id: redoneID)?.isTrashed == (edited ? true : nil))
+        if edited {
+            #expect(try await rig.body(redoneID) == body)
+            #expect(try await rig.store.noteTaintRuns(id: redoneID) == runs)
+        }
+    }
+
     /// `@tomorrow` inserts a link to tomorrow's daily title; following it on the 7th and ⌘T on the 8th open one note.
     @Test func dailyNoteFromALink() async throws {
         let rig = try await NotesRig(now: NotesRig.day(7, 10, 0))
