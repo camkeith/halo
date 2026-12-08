@@ -146,6 +146,8 @@ import Testing
         var failRemoval = false
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
+        /// The held install's task starts after `install` returns, so a release can come before it waits.
+        @ObservationIgnored private var released = false
 
         func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
             installed.append(id)
@@ -156,7 +158,7 @@ import Testing
                 return nil
             }
             return Task {
-                await withCheckedContinuation { self.gate = $0 }
+                if !self.released { await withCheckedContinuation { self.gate = $0 } }
                 self.log.append("end \(id)")
                 self.installCompletions[id, default: 0] += 1
             }
@@ -168,6 +170,7 @@ import Testing
         }
 
         func releaseUltra() {
+            released = true
             gate?.resume()
             gate = nil
         }
@@ -565,6 +568,16 @@ import Testing
     }
 
     // MARK: Downloads and the engine (D8, task 8.1)
+
+    /// The held install's task starts after `install` returns, so a release can arrive before it waits.
+    @Test func releasingUltraBeforeItsInstallWaitsStillEndsIt() async {
+        let installer = FakeInstaller()
+        installer.holdUltra = true
+        let ultra = ModelRegistry.parakeetUltra.id
+        _ = installer.install(ultra)
+        installer.releaseUltra()
+        #expect(await eventually { installer.log == ["start \(ultra)", "end \(ultra)"] })
+    }
 
     @Test func getStartedInstallsUltraThenS1Mini() async {
         let harness = Harness(step: .welcome, holdUltra: true)
