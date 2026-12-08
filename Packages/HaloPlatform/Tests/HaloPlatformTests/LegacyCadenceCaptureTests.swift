@@ -35,7 +35,7 @@ struct LegacyCadenceCaptureTests {
         let samples = await recording.all()
         let elapsed = milliseconds(from: begin, to: mach_absolute_time())
         #expect(elapsed >= 100)
-        #expect(elapsed < 1_000)
+        #expect(elapsed < timingBudget(.seconds(1)) / .milliseconds(1))
         // 4,800 frames at 48 kHz are 1,600 samples at 16 kHz: a whole chunk once the converter is flushed.
         #expect(abs(samples.count - MicrophoneCapture.chunkSize) <= 2)
         #expect(samples.dropFirst(100).dropLast(100).allSatisfy { abs($0 - 0.25) < 0.01 })
