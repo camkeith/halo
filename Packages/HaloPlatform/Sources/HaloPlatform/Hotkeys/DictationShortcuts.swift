@@ -2,9 +2,10 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
-/// A Halo action the user can record a shortcut for (add-dictation D4).
+/// A Halo action the user can record a shortcut for (add-dictation D4; the last four improve-notch-island D20).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -13,6 +14,40 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .showHaloControls: "Show Halo Controls"
+        case .hideWhilePresenting: "Hide While Presenting"
+        case .undoAIEdit: "Undo AI Edit"
+        case .openDictations: "Open Dictations"
+        }
+    }
+}
+
+/// What each recorded shortcut runs (improve-notch-island D20). The dictation actions go to the controller; the
+/// App's four run the same action as their status menu items. Every handler defaults to nothing until the App sets
+/// it.
+@MainActor
+public struct ShortcutHandlers {
+    /// Toggle Dictation, Paste Last and Copy Last (`DictationController.shortcutPressed`).
+    public var dictation: @MainActor (ShortcutAction) -> Void = { _ in }
+    /// Opens the notch dial pinned; pressed again, the hub or close (D17).
+    public var showHaloControls: @MainActor () -> Void = {}
+    /// Turns Hide While Presenting on or off (D8).
+    public var hideWhilePresenting: @MainActor () -> Void = {}
+    /// Undo or Redo AI Edit on the last dictation (D13).
+    public var undoAIEdit: @MainActor () -> Void = {}
+    /// Opens Dictations, as the status menu's Open Dictations.
+    public var openDictations: @MainActor () -> Void = {}
+
+    public init() {}
+
+    /// Runs `action`'s handler.
+    public func handle(_ action: ShortcutAction) {
+        switch action {
+        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript: dictation(action)
+        case .showHaloControls: showHaloControls()
+        case .hideWhilePresenting: hideWhilePresenting()
+        case .undoAIEdit: undoAIEdit()
+        case .openDictations: openDictations()
         }
     }
 }
@@ -55,7 +90,7 @@ public struct ShortcutLookup: Sendable {
 public enum DictationShortcuts {
     /// The default chords, from the same values as the `KeyboardShortcuts.Name` initials, so the
     /// library's shortcut table can check its global rows against them (add-library-views D14).
-    /// Toggle has no default.
+    /// Toggle, Undo AI Edit and Open Dictations have no default.
     public static let defaultChords: [ShortcutAction: SessionHotkey] = {
         var chords: [ShortcutAction: SessionHotkey] = [:]
         for action in ShortcutAction.allCases {
@@ -94,12 +129,16 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
-    /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
-    /// locked session, through `SessionKeyRegistrar`.
-    public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript] {
-            KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
+    /// What each shortcut runs. `install()` reads it at every press, so the App can set the notch's handlers after
+    /// the dictation controller's (improve-notch-island D20).
+    public var handlers = ShortcutHandlers()
+
+    /// Installs the always-on handlers for every action except pause, and keeps the pause name
+    /// disabled: Halo registers the pause chord itself, only during a locked session, through
+    /// `SessionKeyRegistrar`.
+    public func install() {
+        for action in ShortcutAction.allCases where action != .pauseDictation {
+            KeyboardShortcuts.onKeyDown(for: action.name) { [weak self] in self?.handlers.handle(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
@@ -176,6 +215,10 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .showHaloControls: .showHaloControls
+        case .hideWhilePresenting: .hideWhilePresenting
+        case .undoAIEdit: .undoAIEdit
+        case .openDictations: .openDictations
         }
     }
 }
@@ -189,6 +232,11 @@ extension ShortcutAction {
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
         case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        // The first candidate of improve-notch-island D20 that Halo's tables do not refuse (task 11.1):
+        // Control-Shift-Command-N for Show Halo Controls, Control-Shift-Command-H for Hide While Presenting.
+        case .showHaloControls: .init(.n, modifiers: [.control, .shift, .command])
+        case .hideWhilePresenting: .init(.h, modifiers: [.control, .shift, .command])
+        case .undoAIEdit, .openDictations: nil
         }
     }
 }
@@ -201,4 +249,10 @@ extension KeyboardShortcuts.Name {
         "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
+    fileprivate static let showHaloControls = Self(
+        "showHaloControls", initial: ShortcutAction.showHaloControls.defaultShortcut)
+    fileprivate static let hideWhilePresenting = Self(
+        "hideWhilePresenting", initial: ShortcutAction.hideWhilePresenting.defaultShortcut)
+    fileprivate static let undoAIEdit = Self("undoAIEdit")
+    fileprivate static let openDictations = Self("openDictations")
 }

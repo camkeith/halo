@@ -93,7 +93,8 @@ final class DictationWiring {
                 history: history))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.install { [weak controller] action in controller?.shortcutPressed(action) }
+        shortcuts.handlers.dictation = { [weak controller] action in controller?.shortcutPressed(action) }
+        shortcuts.install()
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
             wiring.hub.systemWillSleep()

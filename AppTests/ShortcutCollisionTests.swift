@@ -35,12 +35,34 @@ import Testing
 
     @Test func globalRowsMatchDictationDefaults() {
         let rows = LibraryShortcuts.table(registry: .shipping).filter {
-            $0.status == .global && $0.owner == "add-dictation"
+            $0.status == .global && ["add-dictation", "improve-notch-island"].contains($0.owner)
         }
         let hotkeys = rows.compactMap { InAppShortcuts.hotkey($0.chord) }
         #expect(hotkeys.count == rows.count, "a global row has a key the recorder cannot map")
         #expect(Set(hotkeys) == Set(DictationShortcuts.defaultChords.values))
         #expect(hotkeys.count == DictationShortcuts.defaultChords.count)
+    }
+
+    /// improve-notch-island D20 (task 11.1): each notch default is the first candidate that no Halo action, no
+    /// in-app chord and no other row of the table takes, and none uses Control-Option (VoiceOver).
+    @Test func notchDefaultsAreTheFirstFreeCandidates() {
+        let candidates: [(ShortcutAction, [String])] = [
+            (.showHaloControls, ["n", "k", "j"]), (.hideWhilePresenting, ["h", "p", "x"]),
+        ]
+        let table = LibraryShortcuts.table(registry: .shipping)
+        let inApp = InAppShortcuts.chords()
+        for (action, keys) in candidates {
+            var others = DictationShortcuts.defaultChords
+            others[action] = nil
+            let free = keys.map { KeyChord($0, [.control, .shift, .command]) }.first { chord in
+                guard let hotkey = InAppShortcuts.hotkey(chord) else { return false }
+                let refused = DictationShortcuts.refusal(for: hotkey, action: action, others: others, inApp: inApp)
+                let taken = table.contains { $0.chord == chord && $0.meaning != action.title }
+                return refused == nil && !taken
+            }
+            #expect(free.flatMap(InAppShortcuts.hotkey) == DictationShortcuts.defaultChords[action], "\(action)")
+            #expect(!(free?.modifiers.isSuperset(of: [.control, .option]) ?? true))
+        }
     }
 
     @Test func reservedChordFailsAndNamesItsOwner() {

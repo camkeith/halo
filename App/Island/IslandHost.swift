@@ -127,6 +127,8 @@ struct NotchEnvironment: Equatable {
         var copyRow: @MainActor (String) -> Void = { _ in }
         /// The model download running now, for the status figure (D12); read at most once a second while open.
         var download: @MainActor () -> StatusFigure? = { nil }
+        /// The dial was pinned or unpinned (D17): `DictationController.setDialPinned` registers its keys.
+        var dialPinned: @MainActor (Bool) -> Void = { _ in }
     }
 
     /// The pointer reached the sensor: the live link refreshes the full-screen fact for click-only (never on the
@@ -177,6 +179,10 @@ struct NotchEnvironment: Equatable {
     /// The status figure's download reading, sampled once a second while a dial is open (D12, D23).
     private var downloadFigure: StatusFigure?
     private var downloadTask: Task<Void, Never>?
+    /// The pinned dial's keyboard focus (D17); nil unless the dial is pinned.
+    private var pinnedFocus: PinnedFocus?
+    /// The pinned state last handed to `deps.dialPinned`.
+    private(set) var pinned = false
 
     init(_ deps: Dependencies) {
         self.deps = deps
@@ -624,6 +630,89 @@ struct NotchEnvironment: Equatable {
         }
     #endif
 
+    // MARK: Keyboard (D17)
+
+    /// "Show Halo Controls": opens the dial pinned; pressed again it opens the hub when the shelf is on, else it
+    /// closes, and from the hub it closes. A dial the pointer opened is pinned instead; a compact notice expands, as a
+    /// click would.
+    func showControls() {
+        guard environment.notchShowsCapture else { return }
+        let now = deps.clock()
+        if let visible = notchNotice {
+            if visible.form == .compact { deps.notices.expand() } else { deps.notices.close() }
+            render(cause: .state)
+            return
+        }
+        let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
+        let phase = hover.phase
+        if phase == .rest || phase == .aware || (phase == .open && !hover.pinned) {
+            hover.openPinned(at: now)
+            openedByClick = true
+            pinnedFocus = PinnedFocus(slots: DialCatalog.slots(for: inputs))
+        } else if phase == .open, inputs.recentAvailable {
+            hover.recentClicked(at: now)
+        } else {
+            hover.dismiss(at: now)
+        }
+        render(cause: .state)
+    }
+
+    /// A pinned dial's key from the session hot keys or the listen-only key tap: the arrows move the focus ring,
+    /// Return runs the focused control, Esc and any other key close the dial.
+    func dialKey(_ key: DialKey) {
+        guard hover.pinned, hover.phase == .open || hover.phase == .hub else { return }
+        let now = deps.clock()
+        guard case .dial(let dial)? = committedContent?.body else {
+            if key == .close { hover.dismiss(at: now) }
+            render(cause: .state)
+            return
+        }
+        var focus = pinnedFocus ?? PinnedFocus(slots: dial.slots)
+        switch key {
+        case .left: focus.move(.left, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .right: focus.move(.right, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .up: focus.move(.up, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .down: focus.move(.down, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .close:
+            hover.dismiss(at: now)
+            render(cause: .state)
+            return
+        case .activate:
+            pinnedFocus = focus
+            switch focus.position {
+            case .slot(let index)?:
+                if dial.slots.indices.contains(index), let slot = dial.slots[index], slot.enabled {
+                    perform(slot.action)
+                    return
+                }
+            case .shelfRow(let index)?:
+                if dial.shelf.indices.contains(index) { deps.openRow(dial.shelf[index].id) }
+            case nil:
+                break
+            }
+        }
+        pinnedFocus = focus
+        render(cause: .state)
+    }
+
+    /// Another app became frontmost: a pinned dial unpins and closes (D17), for Macs without the key tap.
+    func frontmostChanged() {
+        guard hover.pinned else { return }
+        hover.dismiss(at: deps.clock())
+        render(cause: .state)
+    }
+
+    /// Hands the pinned state to the controller when it changes. A dial that cannot draw (presenting, hidden,
+    /// another surface) is closed first, so its keys never stay registered.
+    private func syncPinned() {
+        if hover.pinned, !environment.notchShowsCapture { hover.dismiss(at: deps.clock()) }
+        let now = hover.pinned && (hover.phase == .open || hover.phase == .hub)
+        if !now { pinnedFocus = nil }
+        guard now != pinned else { return }
+        pinned = now
+        deps.dialPinned(now)
+    }
+
     // MARK: Dial actions
 
     /// A dial control was chosen.
@@ -718,6 +807,7 @@ struct NotchEnvironment: Equatable {
         #if DEBUG
             if held { return }
         #endif
+        syncPinned()
         let now = deps.clock()
         syncConditions()
         let env = environment
@@ -924,7 +1014,7 @@ struct NotchEnvironment: Equatable {
     private func contentState(shape: NotchShapeState, metrics: NotchMetrics, now: TimeInterval) -> NotchContentState {
         var state = NotchContentState(
             metrics: metrics, shape: shape, hoveredControl: hovered, hoveredRow: hoveredRow,
-            increaseContrast: snapshot.increaseContrast)
+            focus: pinnedFocus?.position, increaseContrast: snapshot.increaseContrast)
         if let shown = notchNotice {
             let notice = shown.notice
             state.leading = .still(badge: notice.role)
@@ -997,13 +1087,20 @@ struct NotchEnvironment: Equatable {
         if case .hub(let rows) = shape {
             shelf = NotchShelf.items(
                 rows: shelfRows, lastDictationID: lastDictationID, limit: rows,
-                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: nil)
+                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: focusedRowID(limit: rows))
         }
         let meta: NotchContentState.Meta =
             if case .rest = inputs.layout, let aiEditMeta { aiEditMeta } else { .text(metaRow(inputs)) }
         return NotchContentState.Dial(
             slots: DialCatalog.slots(for: inputs), meta: meta, text: text,
             hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure)
+    }
+
+    /// The shelf row the pinned focus ring is on, by id.
+    private func focusedRowID(limit: Int) -> String? {
+        guard case .shelfRow(let index)? = pinnedFocus?.position else { return nil }
+        let ids = shelfRows.filter { $0.id != lastDictationID }.prefix(max(0, limit)).map(\.id)
+        return ids.indices.contains(index) ? ids[index] : nil
     }
 
     /// The last dictation's id in Dictations, which the shelf leaves out (D15).

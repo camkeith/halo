@@ -333,6 +333,11 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var inputQueue: [MachineInput] = []
     @ObservationIgnored private var feeding = false
     @ObservationIgnored private var keyTapRunning = false
+    /// The notch dial is pinned (improve-notch-island D17): its six keys are registered and the listen-only key tap
+    /// runs, so the first other key-down unpins it.
+    @ObservationIgnored public private(set) var dialPinned = false
+    /// A pinned dial's key: an arrow, Return, Esc, or `.close` for any other key-down (D17).
+    @ObservationIgnored public var onDialKey: (@MainActor (DialKey) -> Void)?
     /// The key-down event of the session the next `beginSession` effect creates.
     @ObservationIgnored private var pendingKeyMachTime: UInt64?
     /// The app a menu start targets.
@@ -490,6 +495,14 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.pause)
     }
 
+    /// The notch dial was pinned or unpinned (D17). Registers or unregisters the dial's keys before returning.
+    public func setDialPinned(_ pinned: Bool) {
+        guard pinned != dialPinned else { return }
+        dialPinned = pinned
+        applySessionKeys()
+        updateKeyTap()
+    }
+
     /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
     public func shortcutPressed(_ action: ShortcutAction) {
         guard !suspended else { return }
@@ -498,6 +511,8 @@ public struct InputEnvironment: Sendable, Equatable {
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        // The App's own actions (improve-notch-island D20), dispatched by `ShortcutHandlers`.
+        case .showHaloControls, .hideWhilePresenting, .undoAIEdit, .openDictations: break
         }
     }
 
@@ -528,6 +543,13 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func handle(_ event: KeyEvent) {
         if !isActive(), backgroundDelivery == .unknown { backgroundDelivery = .seen }
+        // A key-down that is not one of the pinned dial's keys reaches the frontmost app and closes the dial (D17).
+        if dialPinned, case .keyDown(let keyCode, let flags, _, _) = event,
+            !SessionKeys.isPinnedDialKey(keyCode: keyCode, flags: flags)
+        {
+            setDialPinned(false)
+            onDialKey?(.close)
+        }
         guard !suspended else { return }
         mapper.key = settings.key
         mapper.controlOption = settings.controlOption
@@ -556,10 +578,11 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func sessionHotkeyPressed(_ hotkey: SessionHotkey) {
         guard !suspended, let key = registrar?.key(for: hotkey) else { return }
-        switch key {
-        case .space: feed(.space)
-        case .escape: feed(.escape)
+        switch SessionKeys.route(key, dialPinned: dialPinned) {
+        case .lockHandsFree: feed(.space)
+        case .cancel: feed(.escape)
         case .pause: feed(.pause)
+        case .dial(let dialKey): onDialKey?(dialKey)
         }
     }
 
@@ -569,9 +592,10 @@ public struct InputEnvironment: Sendable, Equatable {
         updateKeyTap()
     }
 
-    /// The key tap exists only while the dictation key or the chord is held (D3).
+    /// The key tap exists only while the dictation key or the chord is held (D3), or while the notch dial is pinned
+    /// (improve-notch-island D17). It is listen-only either way.
     private func updateKeyTap() {
-        let wanted = mapper.isHeld && listener == .listening
+        let wanted = (mapper.isHeld || dialPinned) && listener == .listening
         guard wanted != keyTapRunning else { return }
         keyTapRunning = wanted
         if wanted { source.startKeyTap() } else { source.stopKeyTap() }
@@ -644,10 +668,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// After every transition: the published state, the session keys and the reconcile check.
     private func afterTransition() {
         refreshState()
-        registrar?.pauseChord = shortcuts.chord(.pauseDictation)
-        let desired = SessionKeys.desired(
-            for: machine.snapshot, keySpace: settings.keySpace, key: settings.key, chordHeld: mapper.chordHeld)
-        registrar?.apply(suspended ? [] : desired)
+        applySessionKeys()
         let listening = machine.snapshot.active.map { $0.mode == .pushToTalk && !$0.isPaused } ?? false
         if listening, reconcileTask == nil {
             reconcileTask = Task { [weak self, clock] in
@@ -661,6 +682,15 @@ public struct InputEnvironment: Sendable, Equatable {
             task.cancel()
             reconcileTask = nil
         }
+    }
+
+    /// Registers exactly the session keys the machine and the pinned dial need now.
+    private func applySessionKeys() {
+        registrar?.pauseChord = shortcuts.chord(.pauseDictation)
+        let desired = SessionKeys.desired(
+            for: machine.snapshot, keySpace: settings.keySpace, key: settings.key, chordHeld: mapper.chordHeld,
+            dialPinned: dialPinned)
+        registrar?.apply(suspended ? [] : desired)
     }
 
     private func refreshState() {

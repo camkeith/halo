@@ -75,12 +75,14 @@ import HaloUI
         deps.openRow = sources.openRow
         deps.copyRow = sources.copyRow
         deps.download = sources.download
+        deps.dialPinned = { pinned in controller.setDialPinned(pinned) }
         deps.secondaryClick = { point in status?.popUpMenu(at: point) }
         deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
         let host = IslandHost(deps)
         hostRef = host
         self.host = host
         host.onReachedSensor = { [weak self] in self?.probeFullScreen() }
+        controller.onDialKey = { [weak host] key in host?.dialKey(key) }
         gaps.onChange = { [weak host] left, right in host?.setGaps(left: left ?? 0, right: right ?? 0) }
     }
 
@@ -195,7 +197,8 @@ import HaloUI
         snapshot.chords = DialInputs.Chords(
             dictationKey: Self.keyName(settings.key),
             toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
-            pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)))
+            pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)),
+            openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)))
         snapshot.hallmark = hallmark
         snapshot.noticeContext = noticeContext()
         host.update(snapshot)
@@ -291,6 +294,7 @@ import HaloUI
             refreshScreens()
         case NSWorkspace.didActivateApplicationNotification.rawValue:
             gaps.refresh(metrics: builtInMetrics())
+            host.frontmostChanged()
             return
         default:
             refreshScreens()

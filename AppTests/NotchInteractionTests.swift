@@ -206,6 +206,112 @@ import Testing
         #expect(abs(more.x - rig.rig.metrics.cx) < NotchLayout.contentWidth / 2)
     }
 
+    // MARK: Show Halo Controls (task 11.2)
+
+    /// The committed shape.
+    private static func shape(_ rig: NotchRig) -> NotchShapeState? {
+        rig.canvas.commits.last?.content.shape
+    }
+
+    private static func isDial(_ shape: NotchShapeState?) -> Bool {
+        if case .dial? = shape { true } else { false }
+    }
+
+    @Test func theShortcutOpensTheDialPinned() {
+        let rig = NotchRig()
+        rig.host.showControls()
+        #expect(Self.isDial(Self.shape(rig)))
+        #expect(rig.host.pinned)
+        // The focus ring starts on the first enabled slot.
+        #expect(rig.canvas.commits.last?.content.focus == .slot(0))
+    }
+
+    @Test func aSecondPressOpensTheHubWithTheShelfOnAndClosesWithoutIt() {
+        // Shelf on, with a row before the last dictation: dial, hub, closed.
+        let rig = NotchRig()
+        rig.update {
+            $0.settings.showRecentDictations = true
+            $0.historyOn = true
+        }
+        rig.host.setShelf([
+            NotchShelfRow(
+                id: "earlier", time: "13:41", app: "Slack", duration: 4, preview: "See you at three.",
+                outcome: .inserted)
+        ])
+        rig.host.showControls()
+        #expect(Self.isDial(Self.shape(rig)))
+        rig.host.showControls()
+        guard case .hub? = Self.shape(rig) else {
+            Issue.record("the second press did not open the hub")
+            return
+        }
+        #expect(rig.host.pinned)
+        rig.host.showControls()
+        #expect(rig.canvas.commits.last?.content.body == NotchContentState.Body.none)
+        #expect(!rig.host.pinned)
+
+        // Shelf off: the second press closes.
+        let off = NotchRig()
+        off.host.showControls()
+        #expect(off.host.pinned)
+        off.host.showControls()
+        #expect(off.canvas.commits.last?.content.body == NotchContentState.Body.none)
+        #expect(!off.host.pinned)
+    }
+
+    @Test func arrowsMoveTheFocusAndReturnRunsTheFocusedControl() {
+        let rig = NotchToolsRig()
+        rig.last = Self.transcript()
+        rig.sync()
+        rig.rig.host.showControls()
+        rig.rig.host.dialKey(.right)
+        rig.rig.host.dialKey(.right)
+        #expect(rig.rig.canvas.commits.last?.content.focus == .slot(2))
+        #expect(rig.dial?.slots[2]?.id == .copy)
+        rig.rig.host.dialKey(.activate)
+        // Copy ran: its slot shows the checkmark.
+        #expect(rig.dial?.slots[2]?.symbol == "checkmark")
+        #expect(rig.rig.host.pinned)
+        // Esc closes.
+        rig.rig.host.dialKey(.close)
+        #expect(!rig.rig.host.pinned)
+        #expect(rig.rig.canvas.commits.last?.content.body == NotchContentState.Body.none)
+    }
+
+    @Test func aPinnedDialStaysOpenAfterThePointerLeavesAndAnUnpinnedOneCloses() async {
+        // Pinned: the pointer comes and goes, the dial stays.
+        let pinned = NotchRig()
+        pinned.host.showControls()
+        let housing = pinned.global(x: 0, y: pinned.metrics.h / 2)
+        pinned.pointer.location = housing
+        pinned.host.pointer(.moved, NotchPointer(location: housing, buttons: 0))
+        pinned.pointer.location = pinned.global(x: 400, y: 400)
+        pinned.host.pointer(.moved, NotchPointer(location: pinned.pointer.location, buttons: 0))
+        // Unpinned: opened by a click, closed after the 240 ms exit grace.
+        let unpinned = NotchToolsRig()
+        _ = unpinned.openDial()
+        #expect(!unpinned.rig.host.pinned)
+        let away = unpinned.rig.global(x: 400, y: 400)
+        unpinned.rig.pointer.location = away
+        unpinned.rig.host.pointer(.moved, NotchPointer(location: away, buttons: 0))
+        #expect(unpinned.dial != nil, "closed before the exit grace")
+        let deadline = ContinuousClock.now + timingBudget(.milliseconds(240 + 400))
+        while unpinned.dial != nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(unpinned.dial == nil, "an unpinned dial stayed open after the pointer left")
+        #expect(Self.isDial(Self.shape(pinned)))
+        #expect(pinned.host.pinned)
+    }
+
+    @Test func anotherAppBecomingFrontmostClosesAPinnedDial() {
+        let rig = NotchRig()
+        rig.host.showControls()
+        #expect(rig.host.pinned)
+        rig.host.frontmostChanged()
+        #expect(!rig.host.pinned)
+    }
+
     // MARK: Microphone (task 10.4)
 
     @Test func pickingADeviceWritesThePickersValue() {

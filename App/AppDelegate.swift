@@ -663,6 +663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recent.onRows = { [weak island] rows in island?.host.setShelf(rows) }
         recent.onLastDeleted = { [weak island] session in island?.host.lastDictationDeleted(session) }
         recentDictations = recent
+        installNotchShortcuts(controller: controller, island: island, tools: tools)
         bar.start()
         island.start()
         observeDictation()
@@ -672,6 +673,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak notices] _ in
             MainActor.assumeIsolated { notices?.wake() }
         }
+    }
+
+    /// The notch's four shortcuts (improve-notch-island D20), each running its status menu item's action.
+    private func installNotchShortcuts(controller: DictationController, island: IslandLiveLink, tools: NotchTools) {
+        let shortcuts = DictationShortcuts.live
+        shortcuts.handlers.showHaloControls = { [weak island] in island?.host.showControls() }
+        shortcuts.handlers.hideWhilePresenting = {
+            controller.setHideState(controller.hideState == .hiddenWhilePresenting ? .shown : .hiddenWhilePresenting)
+        }
+        shortcuts.handlers.undoAIEdit = { [weak tools] in tools?.undoAIEditFromShortcut() }
+        shortcuts.handlers.openDictations = { [weak self] in self?.openDictations(selecting: nil) }
     }
 
     /// The dial's controls and menus over the status item's actions (improve-notch-island D12, D13).
