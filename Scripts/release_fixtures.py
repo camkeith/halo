@@ -39,6 +39,13 @@ SUITES = {
         "test_release_fixtures.BuiltLaneTests.test_ad_hoc_release_layout",
         "test_release_fixtures.BuiltLaneTests.test_unsigned_distribution_archive",
     ),
+    "location-confinement": (
+        "test_release_fixtures.LocationConfinementTests.test_app_only_library_key_and_service_model_group_are_allowed",
+        "test_release_fixtures.LocationConfinementTests.test_service_cannot_receive_a_keychain_group",
+        "test_release_fixtures.LocationConfinementTests.test_service_cannot_depend_on_halo_data",
+        "test_release_fixtures.LocationConfinementTests.test_unreadable_service_entitlements_fail_closed",
+        "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
+    ),
     "offline": (
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_must_match_pinned_archive",
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_changed_execute_bits",

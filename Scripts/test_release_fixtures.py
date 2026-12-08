@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import plistlib
 import shlex
 import stat
 import subprocess
@@ -281,6 +282,80 @@ class LanePolicyTests(unittest.TestCase):
         problems = self.problems("Release", fixture)
         self.assertIn("Halo: unexpected SUFeedURL", problems)
         self.assertIn("HaloLLM: compiled -HaloGateCatalog", problems)
+
+
+class LocationConfinementTests(unittest.TestCase):
+    def test_xcodegen_product_alias_is_retained_for_lint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            spec = Path(temporary) / "project.yml"
+            spec.write_text(
+                "name: Fixture\n"
+                "packages:\n  Libraries:\n    path: Libraries\n"
+                "targets:\n  Speech:\n    type: xpc-service\n    platform: macOS\n"
+                "    dependencies:\n      - package: Libraries\n        product: HaloData\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run([
+                "/usr/bin/python3", "-I", ROOT / "Scripts/release_storage_lint.py", spec,
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Speech: HaloData dependency", result.stderr)
+
+    def lint_project(self, targets):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "App.entitlements").write_bytes(plistlib.dumps({
+                "keychain-access-groups": ["TESTTEAM.io.github.camkeith.halo"],
+            }))
+            (root / "Service.entitlements").write_bytes(plistlib.dumps({
+                "keychain-access-groups": ["TESTTEAM.io.github.camkeith.halo"],
+            }))
+            (root / "Models.entitlements").write_bytes(plistlib.dumps({
+                "com.apple.security.application-groups": ["group.example.models"],
+            }))
+            spec = root / "project.json"
+            spec.write_text(json.dumps({"targets": targets}), encoding="utf-8")
+            return subprocess.run([
+                "/usr/bin/python3", "-I", ROOT / "Scripts/release_storage_lint.py", spec,
+            ], capture_output=True, text=True)
+
+    def test_app_only_library_key_and_service_model_group_are_allowed(self):
+        result = self.lint_project({
+            "Halo": {"type": "application", "dependencies": [{"package": "HaloData"}],
+                     "settings": {"base": {"CODE_SIGN_ENTITLEMENTS": "App.entitlements"}}},
+            "Speech": {"type": "xpc-service",
+                       "settings": {"base": {"CODE_SIGN_ENTITLEMENTS": "Models.entitlements"}}},
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_service_cannot_receive_a_keychain_group(self):
+        for settings in (
+            {"settings": {"base": {"CODE_SIGN_ENTITLEMENTS": "Service.entitlements"}}},
+            {"settings": {"configs": {"Distribution": {"CODE_SIGN_ENTITLEMENTS": "Service.entitlements"}}}},
+            {"entitlements": {"path": "Generated.entitlements", "properties": {
+                "keychain-access-groups": ["$(AppIdentifierPrefix)io.github.camkeith.halo"],
+            }}},
+        ):
+            with self.subTest(settings=settings):
+                result = self.lint_project({"LLM": {"type": "xpc-service", **settings}})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("LLM: keychain-access-groups", result.stderr)
+
+    def test_service_cannot_depend_on_halo_data(self):
+        for dependency in ({"package": "HaloData"}, {"package": "Libraries", "product": "HaloData"}):
+            with self.subTest(dependency=dependency):
+                result = self.lint_project({
+                    "LLM": {"type": "xpc-service", "dependencies": [dependency]},
+                })
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("LLM: HaloData dependency", result.stderr)
+
+    def test_unreadable_service_entitlements_fail_closed(self):
+        result = self.lint_project({"Speech": {"type": "xpc-service",
+            "settings": {"base": {"CODE_SIGN_ENTITLEMENTS": "Missing.entitlements"}},
+        }})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Speech: cannot inspect entitlements", result.stderr)
 
 
 class OfflinePreflightTests(unittest.TestCase):

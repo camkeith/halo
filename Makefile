@@ -191,6 +191,7 @@ lint:
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
 	Scripts/lint-guards.sh || status=1; \
+	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status
 
