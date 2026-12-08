@@ -520,6 +520,7 @@ final class DictationRig {
         snapshotter = FakeSnapshotter(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
+        // Weak captures: a controller task can run after its test returned and freed the rig.
         let inserter = TextInserter(
             accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },

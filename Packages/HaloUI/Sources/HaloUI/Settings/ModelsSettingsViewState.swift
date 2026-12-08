@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the Settings Models pane shows for the speech and cleanup models installed today. Language models, search
-/// and the leaderboard are later panes' rows and are not represented here.
+/// What the Settings Models pane shows for the speech and cleanup models. Language models are
+/// `LanguageModelsViewState`'s; search and the leaderboard are later changes' rows and are not represented here.
 public struct ModelsSettingsViewState: Sendable, Equatable {
     public enum SpeechChoice: String, Sendable, Equatable, CaseIterable, Identifiable {
         case automatic, ultra, parakeetV2, appleSpeech
@@ -78,7 +78,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     public static let speechTitle = "Speech"
     public static let cleanupTitle = "Cleanup"
     public static let storageTitle = "Storage"
-    public static let leavesMac = "Downloads leave this Mac: huggingface.co."
+    /// The one cartouche wording for the whole pane (add-llm-service D12).
+    public static let leavesMac = "Downloads leave this Mac: huggingface.co and its download network."
     public static let choiceTitle = "Dictation engine"
 
     public init(
@@ -359,7 +360,7 @@ extension ModelsSettingsViewState {
     }
 
     private static func confirmDownload(_ model: ModelsSettingsInput.Model) -> String {
-        "Re-download replaces the copy of \(model.name) on this Mac. The download leaves this Mac: huggingface.co."
+        "Re-download replaces the copy of \(model.name) on this Mac. The download leaves this Mac: huggingface.co and its download network."
     }
 
     private static func item(_ model: ModelsSettingsInput.Model) -> StorageItem {

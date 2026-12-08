@@ -129,6 +129,23 @@
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
+            ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
+            ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
+            // Scrolled to the paused and SHA-256 rows below the first fold.
+            ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
+            ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
+            ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            // Scrolled to Best for this Mac, below the two installed rows.
+            ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
+            ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
+            // Scrolled past This Mac, so the five stacked rows show.
+            ("settings-models-llm-states-upper", { S.modelsWindow(language: LM.states) }),
+            ("settings-models-llm-states", { S.modelsWindow(language: LM.states, scrollTo: 300) }),
+            ("settings-models-llm-restarted", { S.modelsWindow(language: LM.restarted) }),
+            ("settings-models-switch", { LM.switchWindow() }),
+            ("settings-models-catalog", { LM.catalogWindow() }),
+            ("settings-models-remove", { LM.removeWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
@@ -232,6 +249,7 @@
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
+        private typealias LM = LanguageModelFixtures
         private typealias B = FloatingBarFixtures
 
         private enum SnapshotError: String, Error {

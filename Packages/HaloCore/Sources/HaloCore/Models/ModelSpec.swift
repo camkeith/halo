@@ -1,5 +1,5 @@
 /// One file of a model, at its repository-relative path, with the size and SHA-256 it must have.
-public struct ModelFile: Sendable {
+public struct ModelFile: Sendable, Codable, Hashable {
     public let path: String
     public let size: Int64
     /// Lowercase hex SHA-256 of the file's bytes.
@@ -13,7 +13,7 @@ public struct ModelFile: Sendable {
 }
 
 /// A model pinned to one Hugging Face commit, with every file Halo needs from it.
-public struct ModelSpec: Identifiable, Sendable {
+public struct ModelSpec: Identifiable, Sendable, Codable, Hashable {
     public let id: String
     /// The Hugging Face repository id, `org/name`.
     public let repo: String
