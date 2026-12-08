@@ -995,6 +995,36 @@ import Testing
         #expect(await eventually { harness.model.state.tryPhase == .ready })
     }
 
+    @Test func tryItWaitsForPinnedV2WhileItVerifies() async throws {
+        let ready = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: .verifying],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: ready.withLock { $0 } ? .ready : .notInstalled],
+                    appleLanguages: [])
+            },
+            configureDictation: { _, settings in settings.speechPin = .parakeetV2 },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        try #require(
+            await eventually {
+                harness.capture.started > 0 && harness.selfTests.speechStatus?.engines[.ultra] == .ready
+            })
+        #expect(harness.model.state.tryPhase == .waitingForModel(.downloading))
+        harness.model.actions.toggleRecording()
+        #expect(harness.capture.recordings == 0)
+        harness.model.actions.cancelRecording()
+
+        ready.withLock { $0 = true }
+        harness.installer.readiness[Self.v2ID] = Self.installedModel
+        try #require(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.model.state.tryPhase == .ready)
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.last?.preferredEngine == .parakeetV2 })
+        harness.model.actions.cancelRecording()
+    }
+
     /// Parakeet Ultra failed its check and Parakeet v2 passed: Try it records with v2, and says so while v2 checks.
     @Test("try it names the routed engine") func tryItNamesTheRoutedEngine() async {
         let harness = Harness(

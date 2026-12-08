@@ -238,8 +238,7 @@ import Observation
         let ultra = ModelRegistry.parakeetUltra.id
         let v2 = ModelRegistry.parakeetV2.id
         switch selfTests.preferredEngine(pin: dictation.settings.speechPin) {
-        case .parakeetV2? where language == .en:
-            if case .ready = installer.readiness[v2] { return .parakeetV2 }
+        case .parakeetV2? where language == .en && arriving(v2): return .parakeetV2
         case .appleSpeech?: return .appleSpeech
         case .ultra? where language.isUltraLanguage && arriving(ultra): return .ultra
         default: break
