@@ -531,19 +531,21 @@ private struct AdvancedHost: View {
     }
 }
 
-private struct AboutHost: View {
+struct AboutHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
-        AboutSettingsView(
-            state: AboutPaneBuilder.current(),
-            actions: AboutSettingsActions(
-                openPolicy: { sources.openLegal("privacy") },
-                openTerms: { sources.openLegal("terms") },
-                openSource: { sources.openBrowser(Self.source) },
-                openIssues: { sources.openBrowser(Self.issues) },
-                openLicense: { sources.openBrowser(Self.license) },
-                openLicensing: { sources.openBrowser(Self.licensing) }))
+        AboutSettingsView(state: AboutPaneBuilder.current(), actions: actions)
+    }
+
+    var actions: AboutSettingsActions {
+        AboutSettingsActions(
+            openPolicy: { sources.openLegal("privacy") },
+            openTerms: { sources.openLegal("terms") },
+            openSource: { sources.openBrowser(Self.source) },
+            openIssues: { sources.openBrowser(Self.issues) },
+            openLicense: { sources.openBrowser(Self.license) },
+            openLicensing: { sources.openBrowser(Self.licensing) })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!

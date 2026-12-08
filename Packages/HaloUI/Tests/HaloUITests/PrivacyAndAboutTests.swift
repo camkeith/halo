@@ -37,6 +37,7 @@ import Testing
     }
 
     @MainActor @Test func aboutNamesHaloLicenseAndTheCorrectedAcknowledgements() {
+        #expect(AboutSettingsView.copyrightLine == "Copyright 2026 CSK Venture Holdings, Inc.")
         let line = AboutSettingsView.licenseLine
         #expect(line.contains("PolyForm Small Business License 1.0.0"))
         #expect(line.contains("fewer than 100"))
