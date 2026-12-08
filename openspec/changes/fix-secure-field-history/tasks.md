@@ -65,10 +65,10 @@ Gate: the lead confirms design D2 (a hands-free session that ends in a password 
 
 ## 7. Final checks
 
-- [ ] 7.1 Verify: `make -C <root> lint` passes.
-- [ ] 7.2 Verify: `make -C <root> build` passes with no warnings.
-- [ ] 7.3 Verify: `make -C <root> smoke` passes (run on the plain build, before `make test`).
+- [x] 7.1 Verify: `make -C <root> lint` passes.
+- [x] 7.2 Verify: `make -C <root> build` passes with no warnings.
+- [x] 7.3 Verify: `make -C <root> smoke` passes (run on the plain build, before `make test`).
 - [ ] 7.4 Verify: `make -C <root> test` exits 0, and `xcrun xcresulttool get test-results summary --path build/Test.xcresult` shows 0 failed.
-- [ ] 7.5 Verify: `make -C <root> docs-check` prints `ok docs-check`.
-- [ ] 7.6 Verify: `cd <root> && openspec validate fix-secure-field-history --strict` prints that the change is valid.
-- [ ] 7.7 Verify: `git -C <root> diff develop --name-only | xargs grep -l $'\xe2\x80\x94'` prints nothing (no em dash in any changed file), and `git -C <root> diff develop --stat -- Packages/HaloData/Sources` prints nothing.
+- [x] 7.5 Verify: `make -C <root> docs-check` prints `ok docs-check`.
+- [x] 7.6 Verify: `cd <root> && openspec validate fix-secure-field-history --strict` prints that the change is valid.
+- [x] 7.7 Verify: `git -C <root> diff develop --name-only | xargs grep -l $'\xe2\x80\x94'` prints nothing (no em dash in any changed file), and `git -C <root> diff develop --stat -- Packages/HaloData/Sources` prints nothing.
