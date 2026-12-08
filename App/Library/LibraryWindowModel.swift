@@ -38,6 +38,8 @@ final class LibraryWindowModel {
         var dictationsShown: @MainActor () -> Void = {}
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
+        /// A palette command the Calendar section carries out (add-calendar-views D20).
+        var calendarCommand: @MainActor (PaletteCommand) -> Void = { _ in }
     }
 
     /// How long a copied row's time shows the checkmark before it fades back (each fade takes `quick`, D3).
@@ -77,6 +79,7 @@ final class LibraryWindowModel {
                 guard let store else { return SearchResults(groups: [], problems: query.problems) }
                 return try await store.searchLibrary(query, kinds: kinds, range: range, calendar: calendar)
             }
+        let calendarMoved = HomeCalendarModeMigration.run(defaults: defaults)
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
         self.pasteboard = pasteboard
@@ -84,6 +87,7 @@ final class LibraryWindowModel {
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
+        if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
     }
 
     // MARK: Loading (D20)
@@ -424,6 +428,7 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .calendar(let command): host.calendarCommand(command)
                 }
             },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },

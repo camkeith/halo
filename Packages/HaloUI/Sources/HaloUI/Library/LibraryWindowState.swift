@@ -140,6 +140,43 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// A palette command the Calendar section carries out (add-calendar-views D20).
+    case calendar(PaletteCommand)
+}
+
+/// A one-time notice at the bottom of the main window (add-calendar-views D2, D36): a sentence and at most one
+/// action. It replaces any notice already showing.
+public struct LibraryNotice: Equatable, Sendable, Identifiable {
+    public enum Action: Equatable, Sendable {
+        /// "Show Calendar": selects the Calendar section.
+        case showCalendar
+        /// "Back to Calendar": selects the Calendar section again after a chord left it.
+        case backToCalendar
+
+        public var title: String {
+            switch self {
+            case .showCalendar: "Show Calendar"
+            case .backToCalendar: "Back to Calendar"
+            }
+        }
+    }
+
+    public static let calendarMoved = LibraryNotice(
+        text: "Calendar has its own place in the sidebar.", action: .showCalendar)
+
+    public let id: UUID
+    public let text: String
+    public let action: Action?
+
+    public init(text: String, action: Action? = nil, id: UUID = UUID()) {
+        self.id = id
+        self.text = text
+        self.action = action
+    }
+
+    public static func == (lhs: LibraryNotice, rhs: LibraryNotice) -> Bool {
+        lhs.text == rhs.text && lhs.action == rhs.action
+    }
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -159,7 +196,6 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
     public var listSort: ListSort
-    public var calendarPeriod: CalendarGrid.Period
     /// Results for `lens.query`, or nil before the first answer for the current query.
     public var search: SearchResultsState?
     /// The operators the empty, focused search field lists (from `SearchQuery`, per visible kinds).
@@ -193,13 +229,15 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var ownerRowDates: [LibrarySection: [Date]]
     /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
     public var showFineness: Bool
+    /// The one-time notice at the window's bottom edge, or nil.
+    public var notice: LibraryNotice?
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
         trash: [LibraryTrashItem] = [], load: LibraryLoadState = .ready,
         destination: LibraryDestination = .section(.home), modes: [LibrarySection: LibraryViewMode] = [:],
         lens: Lens = .allTime, kinds: KindSelection = KindSelection(), path: [LibraryRoute] = [],
-        selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
+        selection: Set<String> = [], listSort: ListSort = ListSort(),
         search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
         overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
         dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
@@ -219,7 +257,6 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.path = path
         self.selection = selection
         self.listSort = listSort
-        self.calendarPeriod = calendarPeriod
         self.search = search
         self.searchHints = searchHints
         self.focusSearchRequest = focusSearchRequest
@@ -358,16 +395,6 @@ public struct LibraryWindowState: Equatable, Sendable {
         viewState.list(lens: effectiveLens, kinds: currentKinds, sort: listSort, calendar: calendar)
     }
 
-    /// The visible period: the one that holds the Lens range start, or today for All time (D7).
-    public var calendarGrid: CalendarGrid {
-        let anchor = lens.range?.start ?? now
-        let items = viewState.filtered(lens: effectiveLens, kinds: currentKinds)
-        switch calendarPeriod {
-        case .week: return .week(containing: anchor, calendar: calendar, items: items)
-        case .month: return .month(containing: anchor, calendar: calendar, items: items)
-        }
-    }
-
     public var trashRows: [TrashRowState] {
         trash.sorted { $0.trashedAt > $1.trashedAt }
             .map {
@@ -481,33 +508,6 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     public static func rowID(_ kind: ItemKind, _ id: String) -> String { "\(kind.rawValue):\(id)" }
 
-    // MARK: Calendar
-
-    /// A day number or "+N more": Timeline with the Lens range set to that day (D7).
-    public mutating func openDay(_ day: Date) {
-        guard let range = calendar.dateInterval(of: .day, for: day) else { return }
-        lens.range = range
-        setMode(.timeline)
-    }
-
-    /// Previous Period and Next Period: the Lens range follows the visible period.
-    public mutating func stepCalendar(by periods: Int) {
-        lens.range = calendarGrid.shifted(by: periods).interval
-    }
-
-    /// Today: the period that holds today.
-    public mutating func calendarToday() {
-        lens.range = calendarGrid.grid(containing: now).interval
-    }
-
-    /// Week or Month: keeps the period that holds the current anchor.
-    public mutating func setCalendarPeriod(_ period: CalendarGrid.Period) {
-        guard period != calendarPeriod else { return }
-        let anchor = lens.range?.start ?? now
-        calendarPeriod = period
-        if lens.range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
-    }
-
     // MARK: Palette
 
     public var paletteContext: PaletteContext {
@@ -529,9 +529,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .searchLibrary: focusSearchRequest += 1
             case .showTrash: select(.section(.trash))
             case .newFolder: sheet = .newFolder(parentID: nil)
-            case .previousPeriod: stepCalendar(by: -1)
-            case .nextPeriod: stepCalendar(by: 1)
-            case .today: calendarToday()
+            case .previousPeriod, .nextPeriod, .today: return .calendar(command)
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript

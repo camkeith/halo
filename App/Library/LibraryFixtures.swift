@@ -77,11 +77,11 @@
         /// its screens are the `dictations-*` entries, drawn through `LibraryOwnerViews.fixed`.
         @MainActor static func state(
             registry: LibrarySectionRegistry = registry, destination: LibraryDestination = .section(.home),
-            mode: LibraryViewMode = .timeline, period: CalendarGrid.Period = .month
+            mode: LibraryViewMode = .timeline
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
                 registry: registry, snapshot: snapshot, trash: registry.showsNoteActions ? trash : [],
-                destination: destination, modes: [destination.section: mode], calendarPeriod: period,
+                destination: destination, modes: [destination.section: mode],
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
                 fixedNow: now, ownedSections: LibraryOwnerViews.sections)
@@ -114,10 +114,9 @@
 
         /// What users get in this build, on `destination` in `mode`.
         @MainActor static func shipped(
-            _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline,
-            period: CalendarGrid.Period = .month
+            _ destination: LibraryDestination = .section(.home), mode: LibraryViewMode = .timeline
         ) -> LibraryWindowState {
-            state(registry: shipping, destination: destination, mode: mode, period: period)
+            state(registry: shipping, destination: destination, mode: mode)
         }
 
         /// The shipping build with a library that loaded with no items.

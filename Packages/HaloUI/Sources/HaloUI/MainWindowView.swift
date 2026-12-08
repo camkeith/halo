@@ -50,6 +50,15 @@ public struct MainWindowView: View {
             .overlay(alignment: .top) {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
+            .overlay(alignment: .bottom) {
+                LibraryNoticeView(notice: state.notice, reduceMotion: reduceMotion) { action in
+                    state.notice = nil
+                    switch action {
+                    case .showCalendar, .backToCalendar: state.select(.section(.calendar))
+                    case nil: break
+                    }
+                }
+            }
         }
         .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
@@ -235,7 +244,10 @@ private struct LibraryDetailRoot: View {
     }
 
     @ViewBuilder private func content(owned: AnyView?) -> some View {
-        if state.showsSearchResults {
+        if let owned, state.section == .calendar {
+            // Calendar draws its own period views, header and search list (add-calendar-views D2, D3).
+            owned
+        } else if state.showsSearchResults {
             // Every section searches with the library's language and results, an owned one included (D9, D18). A
             // range or tags that narrow the results stay in view, with Clear, above them.
             Group {
@@ -296,12 +308,11 @@ private struct LibraryDetailRoot: View {
                 clear(filtered.action)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if state.mode != .calendar { LensBar(state: $state) }
+                LensBar(state: $state)
             }
         case .items:
             switch state.mode {
             case .list: LibraryTableView(state: $state, actions: actions, canOpen: canOpen)
-            case .calendar: CalendarView(state: $state)
             default: LibraryTimelineView(state: $state, actions: actions, canOpen: canOpen)
             }
         }

@@ -70,7 +70,11 @@ import Testing
         #expect(!controller.validateMenuItem(modeItem(.calendar)))
         #expect(controller.validateMenuItem(modeItem(.list)))
         model.perform(.section(.home))
-        #expect(controller.validateMenuItem(modeItem(.calendar)))
+        #expect(!controller.validateMenuItem(modeItem(.calendar)))
+        #expect(controller.validateMenuItem(modeItem(.timeline)))
+        // Calendar draws its own views and offers no library mode (add-calendar-views D2).
+        model.perform(.section(.calendar))
+        for mode in LibraryViewMode.allCases { #expect(!controller.validateMenuItem(modeItem(mode))) }
     }
 
     /// With Dictations owned, the View menu offers its modes, Timeline (the owner's list) and List (DESIGN.md), and

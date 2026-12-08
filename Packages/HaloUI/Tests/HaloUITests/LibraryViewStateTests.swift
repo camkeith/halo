@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func shippingSidebarIsHomeAndDictations() {
-        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Dictations"])
+        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Calendar", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
             (.home, "No dictations yet", "Hold Fn in any app and speak."),
             (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
@@ -115,7 +115,8 @@ import Testing
     }
 
     @Test func shippingCopyNamesNoHiddenKind() {
-        var copies = LibrarySectionRegistry.shipping.visibleSections.map {
+        // Calendar draws its own permission and empty states (add-calendar-views D11), never the library's.
+        var copies = LibrarySectionRegistry.shipping.visibleSections.filter { $0 != .calendar }.map {
             EmptyStateCopy.section($0, registry: .shipping, keyName: "Fn")
         }
         copies.append(.unavailable(registry: .shipping))
@@ -262,7 +263,7 @@ import Testing
             strings += [unavailable.title, unavailable.sentence, unavailable.action?.title ?? ""]
             let palette = CommandOverlayState(
                 mode: .palette,
-                context: PaletteContext(registry: registry, section: .home, mode: .calendar, hasLastTranscript: true),
+                context: PaletteContext(registry: registry, section: .calendar, mode: .list, hasLastTranscript: true),
                 catalog: OverlayCatalog(snapshot: .empty, registry: registry))
             strings += palette.rows.map(\.title)
             strings += LibraryShortcuts.table(registry: registry).map(\.meaning)

@@ -63,7 +63,9 @@ import Testing
         #expect(state.mode == .list)
         state.select(.section(.home))
         #expect(state.mode == .timeline)
-        #expect(state.availableModes == [.timeline, .list, .calendar])
+        #expect(state.availableModes == [.timeline, .list])
+        state.select(.section(.calendar))
+        #expect(state.availableModes.isEmpty)
     }
 
     @Test func aFolderListsItsOwnNotes() {
@@ -107,18 +109,20 @@ import Testing
         #expect(state.focusSearchRequest == before + 1)
     }
 
-    @Test func calendarStepsMoveTheLensRange() {
+    /// The palette's period commands are the Calendar section's (add-calendar-views D20); Home pages nothing.
+    @Test func periodCommandsGoToTheCalendar() {
         var state = state(.shipping)
-        state.setMode(.calendar)
-        state.stepCalendar(by: 1)
-        let january = LibraryTestSupport.local(calendar, 2027, 1, 1, 0)
-        #expect(state.lens.range?.start == january)
-        state.calendarToday()
-        #expect(state.lens.range?.start == LibraryTestSupport.local(calendar, 2026, 12, 1, 0))
-        state.openDay(LibraryTestSupport.local(calendar, 2026, 12, 3))
-        #expect(state.mode == .timeline)
-        #expect(
-            state.lens.range == calendar.dateInterval(of: .day, for: LibraryTestSupport.local(calendar, 2026, 12, 3)))
+        state.select(.section(.calendar))
+        #expect(state.run(.command(.previousPeriod)) == .calendar(.previousPeriod))
+        #expect(state.run(.command(.today)) == .calendar(.today))
+        #expect(state.lens.range == nil)
+    }
+
+    @Test func showCalendarNoticeSelectsTheSection() {
+        var state = state(.shipping)
+        state.notice = .calendarMoved
+        #expect(state.notice?.action == .showCalendar)
+        #expect(state.notice?.text == "Calendar has its own place in the sidebar.")
     }
 
     @Test func alertCopy() {

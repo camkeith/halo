@@ -78,6 +78,7 @@ public struct ShortcutEntry: Equatable, Sendable {
 /// menus, the palette hints, the collision test and the dictation recorder's refusal.
 public enum LibraryShortcuts {
     static let owner = "add-library-views"
+    static let calendarOwner = "add-calendar-views"
 
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
@@ -117,7 +118,10 @@ public enum LibraryShortcuts {
         }
         for mode in LibraryViewMode.allCases {
             switch mode {
-            case .timeline, .list, .calendar: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .timeline, .list: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .calendar:
+                // Home's Calendar mode retired; the digit stays taken so it is not reused by accident.
+                add(Self.viewMode(mode), "View as Calendar, retired by add-calendar-views", calendarOwner, .reserved)
             case .board: add(Self.viewMode(mode), "View as Board", "add-meeting-notes", .reserved)
             case .graph: add(Self.viewMode(mode), "View as Graph", "add-graph-view", .reserved)
             }
