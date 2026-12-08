@@ -20,7 +20,7 @@ This is the small item after row 25 in [synthesis §10](../../../docs/research/0
 ## Out of scope
 
 - Editing `DESIGN.md`, `Design/System/tokens.json` or generated artifacts; palette repair belongs to their owner in a separate change.
-- Makefile, CI, generator, shared lint and Swift test changes. No CI gate is active when this change lands.
+- Makefile, CI, generator, shared lint and Swift test changes. No CI gate is active when this change lands. Lint activation and device/renderer verification remain separately owned follow-ups with tracked receipts, not prerequisites for merging this standalone change.
 - Full YAML or DESIGN.md schema validation, inference from Swift or CSS, rendered pixel sampling, and claims of app-wide WCAG conformance. The recommended first-pass boundary excludes non-color parity beyond tint opacity, pending owner disposition; the checker cannot claim complete parity for the full design sources.
 
 ## Dependencies and impact
