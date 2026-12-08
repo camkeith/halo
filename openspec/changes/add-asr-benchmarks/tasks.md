@@ -93,7 +93,7 @@ Conventions for every task:
 
 ## 7. Methodology document
 
-- [ ] 7.1 Write `docs/benchmarks/methodology.md` (front matter `title: How Halo is measured`, `updated: <date>`) with the D12 sections in plain words and no figures:
+- [x] 7.1 Write `docs/benchmarks/methodology.md` (front matter `title: How Halo is measured`, `updated: <date>`) with the D12 sections in plain words and no figures:
   - what is measured and why per-set WER is the fair comparison;
   - the dictation-length figure and why it comes first;
   - the four sets, each with its Hugging Face repository id and revision as plain text (no URL), license, attribution and a one-line description;
