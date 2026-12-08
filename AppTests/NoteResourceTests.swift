@@ -265,6 +265,28 @@ import Testing
         #expect(stub.requests.allSatisfy { $0.url?.scheme == "https" })
     }
 
+    @Test func httpsRedirectsDropPrivateHeadersAtEveryHop() async throws {
+        let stub = StubImageServer.install()
+        defer { StubImageServer.reset() }
+        let first = try #require(URL(string: "https://images.example/start.png"))
+        let sameOrigin = try #require(URL(string: "https://images.example/next.png"))
+        let otherOrigin = try #require(URL(string: "https://cdn.example/final.png"))
+        let headers = ["Referer": first.absoluteString, "Cookie": "id=synthetic", "Authorization": "Bearer synthetic"]
+        stub.redirect(first, to: sameOrigin, headers: headers)
+        stub.redirect(sameOrigin, to: otherOrigin, headers: headers)
+        let bytes = Self.png()
+        stub.respond(otherOrigin, status: 200, body: bytes)
+
+        #expect(try await StubImageServer.loader().fetch(first) == bytes)
+        let requests = stub.requests
+        #expect(requests.map(\.url) == [first, sameOrigin, otherOrigin])
+        for request in requests.dropFirst() {
+            for header in headers.keys {
+                #expect(request.value(forHTTPHeaderField: header) == nil)
+            }
+        }
+    }
+
     @Test func anHTTPURLIsRefusedBeforeAnyRequest() async throws {
         let stub = StubImageServer.install()
         defer { StubImageServer.reset() }
@@ -337,7 +359,7 @@ import Testing
 final class StubImageServer: URLProtocol, @unchecked Sendable {
     enum Reply {
         case body(Int, Data)
-        case redirect(URL)
+        case redirect(URL, [String: String])
     }
 
     final class Script: @unchecked Sendable {
@@ -346,7 +368,9 @@ final class StubImageServer: URLProtocol, @unchecked Sendable {
         private var seen: [URLRequest] = []
 
         func respond(_ url: URL, status: Int, body: Data) { lock.withLock { replies[url] = .body(status, body) } }
-        func redirect(_ url: URL, to destination: URL) { lock.withLock { replies[url] = .redirect(destination) } }
+        func redirect(_ url: URL, to destination: URL, headers: [String: String] = [:]) {
+            lock.withLock { replies[url] = .redirect(destination, headers) }
+        }
         var requests: [URLRequest] { lock.withLock { seen } }
 
         func reply(for request: URLRequest) -> Reply? {
@@ -391,11 +415,13 @@ final class StubImageServer: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
-        case .redirect(let destination):
+        case .redirect(let destination, let headers):
             let response = HTTPURLResponse(
                 url: url, statusCode: 302, httpVersion: "HTTP/1.1",
                 headerFields: ["Location": destination.absoluteString])!
-            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: destination), redirectResponse: response)
+            var redirected = URLRequest(url: destination)
+            redirected.allHTTPHeaderFields = headers
+            client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         }

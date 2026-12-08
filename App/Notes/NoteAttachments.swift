@@ -385,7 +385,13 @@ private final class CappedLoad: NSObject, URLSessionDataDelegate, @unchecked Sen
             completionHandler(nil)
             return
         }
-        completionHandler(request)
+        var redirected = request
+        // Treat Foundation's proposed request as untrusted, even for a same-origin redirect.
+        redirected.httpShouldHandleCookies = false
+        for header in ["Referer", "Cookie", "Authorization"] {
+            redirected.setValue(nil, forHTTPHeaderField: header)
+        }
+        completionHandler(redirected)
     }
 
     func urlSession(
