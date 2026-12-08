@@ -80,8 +80,10 @@ import Testing
             store: rig.store, noteID: { rig.coordinator.session(for: $0)?.noteID }, now: { rig.now })
         let support = NotePasteSupport(settings: rig.coordinator.settings, attachments: attachments)
         session.view.pasteboardProvider = support
-        let png = try #require(Data(base64Encoded:
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE7kAAAAASUVORK5CYII="))
+        let png = try #require(
+            Data(
+                base64Encoded:
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE7kAAAAASUVORK5CYII="))
         let name = NoteAttachments.pastedName(at: rig.now, fileExtension: "png")
         let embed = "![[\(name)]]"
         session.view.setSelectedRange(NSRange(location: 2, length: 0))
@@ -107,9 +109,10 @@ import Testing
         }
         #expect(try await rig.body(id) == "Start A \(embed)B")
         #expect(try await rig.store.attachmentData(name: name)?.data == png)
-        #expect(try await rig.store.noteTaintRuns(id: id) == [
-            TaintRun(start: 8, end: 8 + embed.utf16.count, label: .thirdParty)
-        ])
+        #expect(
+            try await rig.store.noteTaintRuns(id: id) == [
+                TaintRun(start: 8, end: 8 + embed.utf16.count, label: .thirdParty)
+            ])
     }
 
     @Test func refusedAttachmentLeavesNoRowOrFile() async throws {
@@ -127,7 +130,8 @@ import Testing
 
         let name = NoteAttachments.pastedName(at: rig.now, fileExtension: "png")
         #expect(try await rig.store.attachmentData(name: name) == nil)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: rig.root.appending(path: "Attachments").path).isEmpty)
+        let directory = rig.root.appending(path: "Attachments")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
         #expect(attachments.caption == NoteAttachments.insertRefusal)
         #expect(session.view.string.isEmpty)
     }
@@ -229,7 +233,8 @@ private final class PausedNoteIndexer: NoteIndexing, Sendable {
         defaults = try #require(UserDefaults(suiteName: suite))
         let instant = now
         coordinator = NotesCoordinator(
-            store: store, settings: NotesSettings(defaults: defaults, history: DictationHistorySettings(defaults: defaults)),
+            store: store,
+            settings: NotesSettings(defaults: defaults, history: DictationHistorySettings(defaults: defaults)),
             gate: NotesWorkGate(), now: { instant })
     }
 

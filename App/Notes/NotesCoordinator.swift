@@ -369,9 +369,12 @@ import HaloUI
         let ids = Set(mentions.map(\.candidate.noteID))
         guard !ids.isEmpty else { return }
         try await write("Link All Mentions", touching: Array(ids)) { store, now in
-            guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else { return nil }
+            guard let target = try await store.noteRecord(id: targetNoteID), let title = target.title else {
+                return nil
+            }
             var edits: [NoteEdit] = []
-            for mention in try await self.unlinkedMentions(of: targetNoteID) where ids.contains(mention.candidate.noteID) {
+            let currentMentions = try await self.unlinkedMentions(of: targetNoteID)
+            for mention in currentMentions where ids.contains(mention.candidate.noteID) {
                 guard let note = try await store.noteRecord(id: mention.candidate.noteID),
                     note.versionID == mention.candidate.versionID,
                     note.body.utf8.elementsEqual(mention.candidate.body.utf8)

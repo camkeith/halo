@@ -115,7 +115,8 @@ extension LocalStore {
                     for row in rows {
                         let id: String = row["id"]
                         guard seen.insert(id).inserted else { continue }
-                        result.append(MentionCandidate(versionID: row["current_version_id"], noteID: id, body: row["body"]))
+                        result.append(
+                            MentionCandidate(versionID: row["current_version_id"], noteID: id, body: row["body"]))
                     }
                 }
                 return result
