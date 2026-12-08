@@ -72,19 +72,96 @@ import Testing
         #expect(try await rig.store.attachmentData(name: "Pasted image \(Self.stamp(rig.instant)).png") == nil)
     }
 
+    @Test func fileThatGrowsBeforeQueuedPasteIsRefused() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let file = rig.files.support.appending(path: "Growing.pdf")
+        try Data("%PDF-1.7\n".utf8).write(to: file)
+        let id = try await rig.store.createNote(title: "Files", body: "Keep this", at: rig.instant)
+        let session = try await rig.open(id)
+        let attachments = attachments(rig)
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.strings[.fileURL] = file.absoluteString
+
+        #expect(attachments.paste(from: pasteboard, into: session.view))
+        // The paste task cannot begin until this test yields the main actor.
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(LocalStore.attachmentByteLimit) + 1)
+        try handle.close()
+        await attachments.pending?.value
+
+        #expect(attachments.caption == NoteAttachments.sizeRefusal)
+        #expect(session.view.string == "Keep this")
+        #expect(try await rig.store.attachmentData(name: "Growing.pdf") == nil)
+        let folder = rig.files.root.appending(path: "Attachments")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func fileURLRequiresAReadableRegularFile(directory: Bool) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let file = rig.files.support.appending(path: "Unreadable.pdf")
+        if directory { try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false) }
+        let id = try await rig.store.createNote(title: "Files", body: "Keep this", at: rig.instant)
+        let session = try await rig.open(id)
+        let attachments = attachments(rig)
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.strings[.fileURL] = file.absoluteString
+
+        #expect(attachments.paste(from: pasteboard, into: session.view))
+        await attachments.pending?.value
+
+        #expect(attachments.caption == NoteAttachments.readRefusal)
+        #expect(session.view.string == "Keep this")
+        #expect(try await rig.store.attachmentData(name: "Unreadable.pdf") == nil)
+    }
+
+    @Test func readerStopsOneBytePastTheLimitEvenWithShortReads() {
+        var consumed = 0
+        #expect(throws: NoteAttachments.Refusal.size) {
+            try NoteAttachments.Input.readBounded(limit: 8) { requested in
+                let count = min(3, requested)
+                consumed += count
+                return Data(count: count)
+            }
+        }
+        #expect(consumed == 9)
+    }
+
+    @Test func regularFilePasteKeepsItsBytes() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let file = rig.files.support.appending(path: "Image.png")
+        let bytes = Self.png()
+        try bytes.write(to: file)
+        let id = try await rig.store.createNote(title: "Files", at: rig.instant)
+        let session = try await rig.open(id)
+        let attachments = attachments(rig)
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.strings[.fileURL] = file.absoluteString
+
+        #expect(attachments.paste(from: pasteboard, into: session.view))
+        await attachments.pending?.value
+        await session.flush()
+
+        #expect(attachments.caption == nil)
+        #expect(try await rig.body(id) == "![[Image.png]]")
+        #expect(try await rig.store.attachmentData(name: "Image.png")?.data == bytes)
+    }
+
     @Test func refusalsShowTheirCaptions() throws {
         let text = FileManager.default.temporaryDirectory.appending(path: "halo-notes-\(UUID().uuidString).txt")
         try Data("plain".utf8).write(to: text)
         defer { try? FileManager.default.removeItem(at: text) }
         let pasteboard = FakeNotePasteboard()
         pasteboard.strings[.fileURL] = text.absoluteString
-        guard case .failure(.type) = NoteAttachments.item(from: pasteboard, at: Date()) else {
+        guard case .failure(.type) = NoteAttachments.input(from: pasteboard, at: Date()) else {
             Issue.record("a text file is refused by type")
             return
         }
         let large = FakeNotePasteboard()
         large.datas[.png] = Data(count: LocalStore.attachmentByteLimit + 1)
-        guard case .failure(.size) = NoteAttachments.item(from: large, at: Date()) else {
+        guard case .failure(.size) = NoteAttachments.input(from: large, at: Date()) else {
             Issue.record("an image over 100 MB is refused by size")
             return
         }

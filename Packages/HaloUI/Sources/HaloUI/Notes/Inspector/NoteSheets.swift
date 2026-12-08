@@ -183,17 +183,21 @@ public struct TemplatesSheet: View {
 /// SF Pro 12/15 in `ink2`, no fill, no icon, a close button. The App dismisses it on the
 /// next edit.
 public struct AttachmentRefusalCaption: View {
-    let refusal: AttachmentRefusal
+    let message: String
     let dismiss: @MainActor () -> Void
 
     public init(refusal: AttachmentRefusal, dismiss: @escaping @MainActor () -> Void) {
-        self.refusal = refusal
+        self.init(message: refusal.message, dismiss: dismiss)
+    }
+
+    public init(message: String, dismiss: @escaping @MainActor () -> Void) {
+        self.message = message
         self.dismiss = dismiss
     }
 
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            Text(refusal.message)
+            Text(message)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .fixedSize(horizontal: false, vertical: true)

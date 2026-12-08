@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import HaloCore
 import HaloData
 import HaloPlatform
@@ -37,6 +38,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class NoteAttachments {
     static let typeRefusal = "Halo keeps images and PDFs in notes. This file wasn't added."
     static let sizeRefusal = "That file is over 100 MB, so Halo didn't add it."
+    static let readRefusal = "Halo couldn't read this file. It wasn't added."
     static let insertRefusal = "Halo couldn't add the attachment to the note. Paste it again."
 
     /// The refusal caption showing, if any.
@@ -67,12 +69,57 @@ import UniformTypeIdentifiers
         var data: Data
     }
 
+    enum Input: Sendable {
+        case file(URL, contentType: String)
+        case image(Item)
+
+        @concurrent func read() async throws -> Item {
+            switch self {
+            case .file(let url, let type):
+                let data = try Self.readFile(url)
+                return Item(name: url.lastPathComponent, contentType: type, data: data)
+            case .image(let item): return item
+            }
+        }
+
+        /// Check the opened file, then bound reads even if it grows after that check.
+        private nonisolated static func readFile(_ url: URL) throws -> Data {
+            let descriptor = url.withUnsafeFileSystemRepresentation { path in
+                path.map { Darwin.open($0, O_RDONLY | O_NONBLOCK | O_CLOEXEC) } ?? -1
+            }
+            guard descriptor >= 0 else { throw Refusal.unreadable }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0 else {
+                throw Refusal.unreadable
+            }
+            let limit = LocalStore.attachmentByteLimit
+            guard info.st_size <= limit else { throw Refusal.size }
+            return try readBounded(limit: limit) { try handle.read(upToCount: $0) }
+        }
+
+        nonisolated static func readBounded(limit: Int, read: (Int) throws -> Data?) throws -> Data {
+            var data = Data()
+            while data.count <= limit {
+                let count = min(1_048_576, limit + 1 - data.count)
+                do {
+                    guard let chunk = try read(count), !chunk.isEmpty else { return data }
+                    data.append(chunk)
+                } catch {
+                    throw Refusal.unreadable
+                }
+            }
+            throw Refusal.size
+        }
+    }
+
     /// Reads the pasteboard's file or image and adds it; true when the paste was taken (added or refused).
     func paste(from pasteboard: any NotePasteboardReading, into view: HaloTextView) -> Bool {
         guard let id = noteID(view) else { return false }
-        let item: Item
-        switch Self.item(from: pasteboard, at: now()) {
-        case .success(let read): item = read
+        let input: Input
+        switch Self.input(from: pasteboard, at: now()) {
+        case .success(let read): input = read
         case .failure(let refusal):
             show(refusal, in: view)
             return true
@@ -97,6 +144,11 @@ import UniformTypeIdentifiers
                 return
             }
             do {
+                let item = try await input.read()
+                guard self.noteID(view) == id else {
+                    self.show(.insertion, in: view)
+                    return
+                }
                 let name = try await store.addAttachment(
                     noteID: id, name: item.name, contentType: item.contentType, data: item.data, taint: .thirdParty,
                     at: instant)
@@ -105,6 +157,8 @@ import UniformTypeIdentifiers
                     self.show(.insertion, in: view)
                     try await store.discardUnreferencedAttachment(noteID: id, name: name)
                 }
+            } catch let refusal as Refusal {
+                self.show(refusal, in: view)
             } catch StoreError.attachmentTooLarge {
                 self.show(.size, in: view)
             } catch StoreError.attachmentType {
@@ -123,21 +177,18 @@ import UniformTypeIdentifiers
     enum Refusal: Error {
         case type
         case size
+        case unreadable
         case insertion
     }
 
-    /// The pasteboard's file URL or image data as one item, or the caption that refuses it. A file is checked by
-    /// size before it is read.
-    static func item(from pasteboard: any NotePasteboardReading, at time: Date) -> Result<Item, Refusal> {
+    /// Capture the file URL or image data while the pasteboard still represents this paste.
+    static func input(from pasteboard: any NotePasteboardReading, at time: Date) -> Result<Input, Refusal> {
         let types = pasteboard.types ?? []
         if types.contains(.fileURL), let string = pasteboard.string(forType: .fileURL),
             let url = URL(string: string), url.isFileURL
         {
             guard let type = contentType(forExtension: url.pathExtension) else { return .failure(.type) }
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size <= LocalStore.attachmentByteLimit else { return .failure(.size) }
-            guard let data = try? Data(contentsOf: url) else { return .failure(.type) }
-            return .success(Item(name: url.lastPathComponent, contentType: type, data: data))
+            return .success(.file(url, contentType: type))
         }
         for (pasteType, contentType, fileExtension) in [
             (NSPasteboard.PasteboardType.png, "image/png", "png"), (.tiff, "image/tiff", "tiff"),
@@ -145,8 +196,8 @@ import UniformTypeIdentifiers
         ] where types.contains(pasteType) {
             guard let data = pasteboard.data(forType: pasteType) else { continue }
             guard data.count <= LocalStore.attachmentByteLimit else { return .failure(.size) }
-            return .success(
-                Item(name: pastedName(at: time, fileExtension: fileExtension), contentType: contentType, data: data))
+            let name = pastedName(at: time, fileExtension: fileExtension)
+            return .success(.image(Item(name: name, contentType: contentType, data: data)))
         }
         return .failure(.type)
     }
@@ -179,6 +230,7 @@ import UniformTypeIdentifiers
         switch refusal {
         case .size: caption = Self.sizeRefusal
         case .type: caption = Self.typeRefusal
+        case .unreadable: caption = Self.readRefusal
         case .insertion: caption = Self.insertRefusal
         }
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }

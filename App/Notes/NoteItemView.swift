@@ -149,7 +149,7 @@ struct NoteItemView: View {
     @ViewBuilder private var caption: some View {
         if let message = host.context.paste.attachments.caption {
             AttachmentRefusalCaption(
-                refusal: message == NoteAttachments.sizeRefusal ? .tooLarge : .unsupportedType,
+                message: message,
                 dismiss: { host.context.paste.attachments.dismissCaption() }
             )
             .padding(.horizontal, HaloTokens.Layout.contentInset)
