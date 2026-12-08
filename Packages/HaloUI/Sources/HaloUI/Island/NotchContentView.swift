@@ -106,6 +106,8 @@ public struct NotchContentState: Sendable, Equatable {
     /// The panel's "Halo" group's value: the state and destination ("Listening, into Slack"), or the notice's
     /// title (report 17 §6.1). The App's hosting view is that group; SwiftUI exposes no value on a container.
     public var accessibilityValue: String
+    /// The notice badge's glyph size (report 17 §5.1: 9 or 11 pt); the snapshots render both.
+    public var badgeSide: CGFloat = HaloTokens.Island.badge
 
     public init(
         metrics: NotchMetrics, shape: NotchShapeState, leading: Leading? = nil, trailing: Trailing? = nil,
@@ -164,6 +166,8 @@ public struct NotchContentState: Sendable, Equatable {
     static let textTop: CGFloat = 54
     static let hallmarkTop: CGFloat = 98
     static let shelfTop: CGFloat = NotchLayout.hubBase - rowTop
+    /// Without the words and hallmark the shelf follows the meta row (S13 with "Show last dictation" off).
+    static let shelfTopShort: CGFloat = NotchLayout.hubBaseShort - rowTop
     /// The leading mark's right edge and the trailing reading's left edge sit 6 pt from the housing.
     static let wingGap: CGFloat = 6
 }
@@ -229,9 +233,19 @@ public struct NotchContentView: View {
                 switch leading {
                 case .live(let model):
                     NotchWingMark(
-                        model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity)
+                        model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity
+                    )
+                    .overlay(alignment: .bottomTrailing) {
+                        // S5: the pause badge on the mark's corner, in ink-2 (never gold).
+                        if case .paused = model.kind {
+                            MarkBadge(symbol: "pause.circle.fill", tint: HaloTokens.Color.ink2)
+                                .offset(x: -1, y: -1)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.easeOut(duration: HaloTokens.Motion.quick), value: model.kind)
                 case .still(let badge):
-                    NoticeMarkView(role: badge)
+                    NoticeMarkView(role: badge, badgeSide: state.badgeSide)
                 }
             }
             .frame(width: side, height: side)
@@ -349,7 +363,7 @@ public struct NotchContentView: View {
                 }
                 if !dial.shelf.isEmpty {
                     shelf(dial.shelf, width: width)
-                        .offset(y: NotchContentState.shelfTop)
+                        .offset(y: dial.text == nil ? NotchContentState.shelfTopShort : NotchContentState.shelfTop)
                 }
             }
             .arriving(state.contentShown, group: 2, reduceMotion: reduceMotion)
@@ -418,7 +432,8 @@ public struct NotchContentView: View {
                 Text(item.time)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .frame(width: 40, alignment: .leading)
+                    .lineLimit(1)
+                    .frame(width: NotchShelf.timeGutter, alignment: .leading)
             }
             Text(item.text)
                 .font(.system(size: 13))

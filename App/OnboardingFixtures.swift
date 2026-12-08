@@ -24,6 +24,13 @@
                 state: DiagnosticsInputs.makeState(inputs), actions: DiagnosticsActions())
         }
 
+        /// The window resized taller, as a user may, so the System section's last rows are in frame.
+        static func tallDiagnosticsWindow(_ inputs: DiagnosticsInputs) -> NSWindow {
+            let window = diagnosticsWindow(inputs)
+            window.setContentSize(NSSize(width: HaloTokens.Layout.diagnosticsWindowWidth, height: 820))
+            return window
+        }
+
         /// The real guide panel, showing `pane`'s written path, or Allowed with Back to Halo.
         static func guide(_ pane: SystemSettingsPane, regime: PermissionRegime, allowed: Bool = false) -> NSWindow {
             let panel = SettingsGuidePanel(anchorWindow: nil)
@@ -373,6 +380,13 @@
         static var diagnosticsCleanupFailed: DiagnosticsInputs {
             var inputs = diagnostics
             inputs.speech?.cleanup = .failed(description: "load")
+            return inputs
+        }
+
+        /// Everything ready, with Halo's menu bar icon parked behind the camera (improve-notch-island D7).
+        static var diagnosticsHiddenIcon: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.menuBarIconHidden = true
             return inputs
         }
 

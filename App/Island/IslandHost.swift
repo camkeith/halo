@@ -582,7 +582,7 @@ struct NotchEnvironment: Equatable {
         else { return nil }
         let column = content.column
         let x = local.x + content.panelSize.width / 2 - column.x
-        let y = local.y - metrics.t - NotchLayout.hubBase
+        let y = local.y - metrics.t - NotchLayout.hubBase(withText: dial.text != nil)
         guard x >= 0, x <= column.width, y >= 0 else { return nil }
         let index = Int(y / HaloTokens.Island.shelfRow)
         return dial.shelf.indices.contains(index) ? dial.shelf[index].id : nil
@@ -1055,7 +1055,9 @@ struct NotchEnvironment: Equatable {
         switch hover.phase {
         case .hub:
             let available = shelfRows.filter { $0.id != lastDictationID }.count
-            return .hub(rows: max(1, min(NotchLayout.shelfRows(metrics: metrics), available)))
+            return .hub(
+                rows: max(1, min(NotchLayout.shelfRows(metrics: metrics), available)),
+                withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .open:
             if wingsOut { return .capturingDial }
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
@@ -1103,7 +1105,7 @@ struct NotchEnvironment: Equatable {
         return state
     }
 
-    private static func trailing(_ trailing: HaloNotice.Trailing) -> NotchContentState.Trailing {
+    static func trailing(_ trailing: HaloNotice.Trailing) -> NotchContentState.Trailing {
         switch trailing {
         case .symbol(let name): .symbol(name)
         case .figure(let text): .text(text)
@@ -1139,9 +1141,15 @@ struct NotchEnvironment: Equatable {
         let figure =
             StatusFigure.pick(
                 pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil) ?? downloadFigure
-        let text = shape == .dial(withText: true) ? dialText(now: date) : nil
+        // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
+        let showsText: Bool =
+            switch shape {
+            case .dial(withText: true), .hub: true
+            default: false
+            }
+        let text = showsText ? dialText(now: date) : nil
         var shelf: [NotchShelf.Item] = []
-        if case .hub(let rows) = shape {
+        if case .hub(let rows, _) = shape {
             shelf = NotchShelf.items(
                 rows: shelfRows, lastDictationID: lastDictationID, limit: rows,
                 showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: focusedRowID(limit: rows))
@@ -1201,9 +1209,16 @@ struct NotchEnvironment: Equatable {
     /// Contrast; the compact hover acknowledgement under Reduce Motion, so the acknowledgement never relies on
     /// motion alone.
     private func lowerEdge(_ shape: NotchShapeState, metrics: NotchMetrics) -> Bool {
+        Self.lowerEdge(
+            shape, metrics: metrics, increaseContrast: snapshot.increaseContrast, reduceMotion: snapshot.reduceMotion)
+    }
+
+    static func lowerEdge(
+        _ shape: NotchShapeState, metrics: NotchMetrics, increaseContrast: Bool, reduceMotion: Bool
+    ) -> Bool {
         switch shape {
-        case .aware: snapshot.increaseContrast || metrics.t - metrics.h < 0.5
-        case .compactCapture(hovered: true), .compactNotice(hovered: true): snapshot.reduceMotion
+        case .aware: increaseContrast || metrics.t - metrics.h < 0.5
+        case .compactCapture(hovered: true), .compactNotice(hovered: true): reduceMotion
         default: false
         }
     }
@@ -1353,7 +1368,7 @@ struct NotchEnvironment: Equatable {
     /// The last dictation's key-release-to-paste time, from the hallmark's source.
     var lastLatency: Double?
 
-    private static func noticeWidth(_ notice: HaloNotice) -> CGFloat {
+    static func noticeWidth(_ notice: HaloNotice) -> CGFloat {
         let title = (notice.title as NSString).size(withAttributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium)
         ])

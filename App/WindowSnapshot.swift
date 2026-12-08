@@ -10,7 +10,14 @@
     enum WindowSnapshot {
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+        static let windows = fixed + notch
+
+        /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
+        private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
+            (name: "notch-\(name)", make: { NotchFixtures.window(name) })
+        }
+
+        private static let fixed: [(name: String, make: @MainActor () -> NSWindow)] = [
             ("main-window", { MainWindowController.makeWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
@@ -109,7 +116,13 @@
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
             ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
+            ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-notices", { S.generalNoticesWindow() }),
+            ("settings-general-notices-hidden-icon", { S.generalNoticesWindow(iconHidden: true) }),
+            ("settings-dictation-notch", { S.notchWindow() }),
+            ("settings-dictation-notch-history-off", { S.notchWindow(historyOn: false) }),
+            ("settings-dictation-shortcuts-notch", { S.notchShortcutsWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
@@ -148,6 +161,11 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("floating-bar-notice-d12", { FloatingBarFixtures.window(.noticeD12) }),
+            ("floating-bar-notice-b2-long", { FloatingBarFixtures.window(.noticeB2Long) }),
+            ("floating-bar-notice-d5-word", { FloatingBarFixtures.window(.noticeD5Word) }),
+            ("floating-bar-notice-m4", { FloatingBarFixtures.window(.noticeM4) }),
+            ("floating-bar-ptt-hidden-indicator", { FloatingBarFixtures.window(.pttHiddenIndicator) }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),

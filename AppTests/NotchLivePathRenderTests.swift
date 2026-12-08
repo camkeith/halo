@@ -30,7 +30,7 @@ import Testing
     }
 
     private func fixture(_ name: String) throws -> NotchContentState {
-        try #require(NotchHeldFixture.state(name, metrics: metrics), "no fixture \(name)")
+        try #require(NotchFixtures.state(name, metrics: metrics), "no fixture \(name)")
     }
 
     private func notice(width: CGFloat) -> NotchContentState {

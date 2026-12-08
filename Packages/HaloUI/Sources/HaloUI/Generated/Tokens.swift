@@ -125,7 +125,7 @@ public enum HaloTokens {
     public enum Island {
         public static let aware: CGFloat = 10
         public static let axMessagingTimeoutSeconds: CGFloat = 0.1
-        public static let badge: CGFloat = 9
+        public static let badge: CGFloat = 11
         public static let bodyRadiusOpen: CGFloat = 12
         public static let contentRise: CGFloat = 2
         public static let cooldownMs: CGFloat = 400

@@ -47,7 +47,15 @@ Every visible shape SHALL be built by one function from four parameters (half-wi
 - **THEN** each path has exactly nine elements, its bounding box is centred on x = 0 within one device pixel, the housing is inside it, and no segment runs backwards
 
 ### Requirement: Sizes per state
-On a screen with N 185, H 32 and M 34 the shape SHALL be, wall to wall and deep: Aware 207 by 34 pt; compact capture 299 by 32 pt; compact notice 267 by 32 pt; an expanded notice 320 pt, widened to fit its measured text up to 400 pt, by 90 pt; the dial 320 by 172 pt with the last dictation or 106 pt without; the hub 320 pt by T + 146 + 28 pt per shelf row. Ears SHALL be 5 pt and bottom corners 10 pt compact and 12 pt expanded.
+On a screen with N 185, H 32 and M 34, the shape SHALL use the dimensions specified below. Ears SHALL be 5 pt and bottom corners 10 pt compact and 12 pt expanded.
+
+#### Scenario: Shapes on the reference screen
+- **GIVEN** N 185, H 32 and M 34, with all dimensions in points
+- **WHEN** each shape is measured wall to wall and top to bottom
+- **THEN** Aware is 207 by 34, compact capture is 299 by 32, and compact notice is 267 by 32
+- **AND** an expanded notice is 320 by 90, with width increasing up to 400 to fit its measured text
+- **AND** the dial is 320 wide and 172 deep with the last dictation or 106 deep without it
+- **AND** the hub is 320 wide and T + 146 + 28n deep with the last dictation's words or T + 80 + 28n deep without them, where n is the number of shelf rows
 
 #### Scenario: Compact capture width never changes while speaking
 - **WHEN** a dictation moves from warming to listening, paused and writing

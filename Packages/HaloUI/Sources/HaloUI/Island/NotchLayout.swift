@@ -34,8 +34,9 @@ public enum NotchShapeState: Sendable, Equatable {
     case dial(withText: Bool)
     /// The dial opened while a dictation captures.
     case capturingDial
-    /// The hub with `rows` shelf rows.
-    case hub(rows: Int)
+    /// The hub with `rows` shelf rows; without the last dictation's words the shelf sits under the meta row, as
+    /// the short dial's body does, so the hub never holds an empty band.
+    case hub(rows: Int, withText: Bool = true)
 
     public static let shortDial = NotchShapeState.dial(withText: false)
 
@@ -54,6 +55,11 @@ public enum NotchLayout {
 
     /// The dial body plus the 8 pt gap above the shelf: the hub is T + 146 + 28n deep (report 17 §2.3).
     public static let hubBase: CGFloat = Island.dialBody + 8
+    /// The short dial body plus the same gap: the hub without the last dictation's words is T + 80 + 28n deep.
+    public static let hubBaseShort: CGFloat = Island.dialBodyShort + 8
+
+    /// The shelf's top below T for a hub with or without the words.
+    public static func hubBase(withText: Bool) -> CGFloat { withText ? hubBase : hubBaseShort }
     /// The most shelf rows the hub shows.
     public static let maxShelfRows = 3
     /// The controls row's content width (320 minus two 12 pt insets).
@@ -96,9 +102,10 @@ public enum NotchLayout {
                 metrics.t + (withText ? Island.dialBody : Island.dialBodyShort))
         case .capturingDial:
             shape = expanded(Island.wingCapturing, Island.expandedWidth, metrics.t + Island.dialBodyShort)
-        case .hub(let rows):
+        case .hub(let rows, let withText):
             let n = CGFloat(min(max(rows, 0), maxShelfRows))
-            shape = expanded(Island.aware, Island.expandedWidth, metrics.t + hubBase + Island.shelfRow * n)
+            shape = expanded(
+                Island.aware, Island.expandedWidth, metrics.t + hubBase(withText: withText) + Island.shelfRow * n)
         }
         return limited(shape, metrics: metrics)
     }

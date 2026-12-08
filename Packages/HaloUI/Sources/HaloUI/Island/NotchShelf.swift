@@ -36,7 +36,7 @@ public enum NotchShelf {
         }
 
         public var id: String
-        /// Martian Mono 11 in the 40 pt gutter; empty when `text` already carries the time.
+        /// Martian Mono 11 in the time gutter; empty when `text` already carries the time.
         public var time: String
         public var text: String
         public var style: Style
@@ -47,8 +47,11 @@ public enum NotchShelf {
         public var accessibilityActions: [String]
     }
 
-    /// The preview column: 296 minus the time gutter (40 + 8) and the Copy button (24 + 8).
-    public static let previewWidth: CGFloat = NotchLayout.contentWidth - 48 - 32
+    /// The time gutter: a 12-hour time with its AM or PM ("12:59 PM", about 58 pt in Martian Mono 11) fits, since
+    /// times follow the Mac's clock setting.
+    public static let timeGutter: CGFloat = 64
+    /// The preview column: 296 minus the time gutter (64 + 8) and the Copy button (24 + 8).
+    public static let previewWidth: CGFloat = NotchLayout.contentWidth - timeGutter - 8 - 32
 
     /// Only these outcomes may show their words or be copied; every other value, nil and any later code
     /// included, reads "Not inserted".

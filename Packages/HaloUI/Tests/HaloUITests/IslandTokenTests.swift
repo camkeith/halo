@@ -34,7 +34,7 @@ import Testing
         #expect(HaloTokens.Island.wingAlwaysOn == 40)
         #expect(HaloTokens.Island.wingBadge == 24)
         #expect(HaloTokens.Island.ghostOpacity == 0.45)
-        #expect(HaloTokens.Island.badge == 9)
+        #expect(HaloTokens.Island.badge == 11)
         #expect(HaloTokens.Island.ear == 5)
         #expect(HaloTokens.Island.wingRadius == 10)
         #expect(HaloTokens.Island.bodyRadiusOpen == 12)

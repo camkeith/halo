@@ -20,6 +20,7 @@ import Testing
             ("shortDial", .shortDial, 320, 106),
             ("capturingDial", .capturingDial, 320, 106),
             ("hub3", .hub(rows: 3), 320, 264),
+            ("hub3WithoutWords", .hub(rows: 3, withText: false), 320, 198),
         ]
     }
 

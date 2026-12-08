@@ -8,11 +8,18 @@ public struct NoticeMarkView: View {
     private let role: HaloNotice.Role?
     private let ring: ColorToken
     private let ribbonHeight: CGFloat
+    private let badgeSide: CGFloat
 
-    public init(role: HaloNotice.Role?, ring: ColorToken = HaloTokens.Color.islandHull, ribbonHeight: CGFloat = 18) {
+    /// `badgeSide` is the badge glyph's size: 11 pt (`island.badge`, chosen over 9 pt from the snapshots in task
+    /// 15.2; report 17 §5.1); the 9 pt fixture passes 9.
+    public init(
+        role: HaloNotice.Role?, ring: ColorToken = HaloTokens.Color.islandHull, ribbonHeight: CGFloat = 18,
+        badgeSide: CGFloat = HaloTokens.Island.badge
+    ) {
         self.role = role
         self.ring = ring
         self.ribbonHeight = ribbonHeight
+        self.badgeSide = badgeSide
     }
 
     public var body: some View {
@@ -28,13 +35,7 @@ public struct NoticeMarkView: View {
     }
 
     private func badge(_ role: HaloNotice.Role) -> some View {
-        let side = HaloTokens.Island.badge
-        return ZStack {
-            Circle().fill(ring.color).frame(width: side + 3, height: side + 3)
-            Image(systemName: role.badgeSymbol)
-                .font(.system(size: side, weight: .semibold))
-                .foregroundStyle(Self.tint(role).color)
-        }
+        MarkBadge(symbol: role.badgeSymbol, tint: Self.tint(role), ring: ring, side: badgeSide)
     }
 
     static func tint(_ role: HaloNotice.Role) -> ColorToken {
@@ -42,6 +43,24 @@ public struct NoticeMarkView: View {
         case .info: HaloTokens.Color.info
         case .warning: HaloTokens.Color.warning
         case .error: HaloTokens.Color.error
+        }
+    }
+}
+
+/// A filled symbol inside a 1.5 pt knockout ring on the mark's corner: a notice's role, or Paused on the notch's
+/// live wing (report 17 S5), so the state reads by shape as well as by the dimmed fill.
+struct MarkBadge: View {
+    let symbol: String
+    let tint: ColorToken
+    var ring: ColorToken = HaloTokens.Color.islandHull
+    var side: CGFloat = HaloTokens.Island.badge
+
+    var body: some View {
+        ZStack {
+            Circle().fill(ring.color).frame(width: side + 3, height: side + 3)
+            Image(systemName: symbol)
+                .font(.system(size: side, weight: .semibold))
+                .foregroundStyle(tint.color)
         }
     }
 }

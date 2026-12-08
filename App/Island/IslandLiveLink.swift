@@ -52,8 +52,8 @@ import HaloUI
         weak var hostRef: IslandHost?
         var level: @MainActor () -> Double = { controller.level }
         #if DEBUG
-            if let name = NotchHeldFixture.requested {
-                let fixed = NotchHeldFixture.level(name)
+            if let name = NotchFixtures.requested {
+                let fixed = NotchFixtures.level(name)
                 level = { fixed }
             }
         #endif
@@ -114,9 +114,9 @@ import HaloUI
     #if DEBUG
         /// `-HaloNotchFixture <state>`: one state on the notch, for the screenshot axis check.
         private func holdFixture() {
-            guard let name = NotchHeldFixture.requested else { return }
+            guard let name = NotchFixtures.requested else { return }
             let metrics = builtInMetrics() ?? .thisMac
-            guard let state = NotchHeldFixture.state(name, metrics: metrics) else {
+            guard let state = NotchFixtures.state(name, metrics: metrics) else {
                 HaloLog.ui.error("notch fixture unknown")
                 return
             }
