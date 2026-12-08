@@ -155,7 +155,7 @@ import Observation
         textObserver = nil
         reparse?.cancel()
         refreshTask?.cancel()
-        await coordinator.close(session)
+        if session.view === editor.sourceView { await coordinator.close(session) }
     }
 
     private func park() {

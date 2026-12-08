@@ -43,7 +43,14 @@ import HaloUI
 
     /// Opens a note in `view`: loads it and follows its edits until `close`.
     func open(noteID: String, in view: HaloTextView) async throws -> NoteSession {
-        if let existing = sessions[noteID], existing.view === view { return existing }
+        if let existing = sessions[noteID] {
+            if existing.view === view { return existing }
+            if existing.retainedDraft {
+                guard !existing.view.isBusy else { throw StoreError.conflict }
+                existing.moveDraft(to: view)
+                return existing
+            }
+        }
         let session = NoteSession(noteID: noteID, view: view, store: store, clock: clock, gate: gate, now: now)
         try await session.load()
         sessions[noteID] = session
@@ -57,15 +64,31 @@ import HaloUI
     }
 
     /// The view leaves the note: its text is saved, and a note left as an empty "Untitled" is deleted (D7).
-    func close(_ session: NoteSession) async {
-        await session.close()
+    @discardableResult
+    func close(_ session: NoteSession) async -> Bool {
+        guard await session.close() else {
+            if session.hasPendingEdits { showSaveFailure() }
+            return false
+        }
         if sessions[session.noteID] === session { sessions[session.noteID] = nil }
         await discardIfEmptyUntitled(session.noteID)
+        return true
     }
 
     /// Saves every open note; `applicationShouldTerminate` waits for it.
-    func flushAll() async {
-        for session in Array(sessions.values) { await session.flush() }
+    @discardableResult
+    func flushAll() async -> Bool {
+        var saved = true
+        for session in Array(sessions.values) {
+            if !(await session.flush()) { saved = false }
+        }
+        return saved && !hasPendingEdits
+    }
+
+    var hasPendingEdits: Bool { sessions.values.contains(where: \.hasPendingEdits) }
+
+    func showSaveFailure() {
+        undoNotice(.changeNotMade("Halo couldn't save your edits. Reopen the note to retry."))
     }
 
     // MARK: Creation (D7, D16)
@@ -445,7 +468,10 @@ import HaloUI
     /// Runs `body` with the open notes among `noteIDs` saved first and read-only during it, then reloaded.
     private func held<T>(_ noteIDs: [String], _ body: @MainActor () async throws -> T) async throws -> T {
         let open = Set(noteIDs).compactMap { sessions[$0] }
-        for session in open { await session.flush() }
+        for session in open where !(await session.flush()) {
+            showSaveFailure()
+            throw StoreError.invalidJournal
+        }
         for session in open { session.beginBusy() }
         do {
             let value = try await body()
@@ -519,7 +545,7 @@ import HaloUI
                 guard let self else { return }
                 let undone = Task { () -> Created? in
                     guard let created = try? await creation.value else { return nil }
-                    await self.closeIfOpen(created.id)
+                    guard await self.closeIfOpen(created.id) else { return created }
                     let record = try? await self.store.noteRecord(id: created.id)
                     if record?.versionID == created.version {
                         try? await self.store.deleteNoteNow(id: created.id)
@@ -555,9 +581,13 @@ import HaloUI
         manager.setActionName("New Note")
     }
 
-    private func closeIfOpen(_ noteID: String) async {
-        guard let session = sessions[noteID] else { return }
-        await session.close()
+    private func closeIfOpen(_ noteID: String) async -> Bool {
+        guard let session = sessions[noteID] else { return true }
+        guard await session.close() else {
+            showSaveFailure()
+            return false
+        }
         sessions[noteID] = nil
+        return true
     }
 }

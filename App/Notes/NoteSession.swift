@@ -12,7 +12,7 @@ import HaloUI
     static let idleDelay = Duration.seconds(2)
 
     let noteID: String
-    let view: HaloTextView
+    private(set) var view: HaloTextView
     /// The title the next commit writes; a rename through the coordinator updates it on reload.
     private(set) var title: String?
     /// Called after a save or a reload wrote new text to the store (the note view's history and links follow it).
@@ -29,9 +29,10 @@ import HaloUI
     private var savedBody = ""
     private var savedRuns: [EditorTaintRun] = []
     private var idleTask: Task<Void, Never>?
-    private var inFlight: Task<Void, Never>?
+    private var inFlight: Task<Bool, Never>?
     private var observer: (any NSObjectProtocol)?
     private var closed = false
+    private(set) var retainedDraft = false
 
     init(
         noteID: String, view: HaloTextView, store: LocalStore, clock: any Clock<Duration> = ContinuousClock(),
@@ -56,6 +57,19 @@ import HaloUI
         savedBody = record.body
         savedRuns = runs.map(Self.editorRun)
         view.load(record.body, runs: savedRuns)
+        observeEdits()
+    }
+
+    /// Reopening a note with an unsaved draft must show that draft, not the stored revision.
+    func moveDraft(to editor: HaloTextView) {
+        editor.load(view.string, runs: view.taintRuns)
+        stopObservingEdits()
+        view = editor
+        retainedDraft = false
+        observeEdits()
+    }
+
+    private func observeEdits() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
             forName: NSText.didChangeNotification, object: view, queue: .main
@@ -79,16 +93,18 @@ import HaloUI
             }
             await gate?.waitUntilOpen()
             guard !Task.isCancelled else { return }
-            await self?.commitPending()
+            _ = await self?.commitPending()
         }
     }
 
     /// Commits pending text now at the caller's priority, after any commit already running. Blur, a mode switch,
     /// close, terminate and the coordinator call it; it never waits for the dictation gate.
-    func flush() async {
+    @discardableResult
+    func flush() async -> Bool {
         idleTask?.cancel()
         idleTask = nil
-        await commitPending()
+        guard await commitPending() else { return false }
+        return !hasPendingEdits
     }
 
     /// The editor lost focus.
@@ -98,9 +114,20 @@ import HaloUI
     func willSwitchMode() async { await flush() }
 
     /// Saves pending text and stops following edits.
-    func close() async {
-        await flush()
+    func close() async -> Bool {
+        let editor = view
+        let saved = await flush()
+        guard view === editor else { return false }
+        guard saved else {
+            retainedDraft = true
+            return false
+        }
         closed = true
+        stopObservingEdits()
+        return true
+    }
+
+    private func stopObservingEdits() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
     }
@@ -134,18 +161,20 @@ import HaloUI
 
     // MARK: Commit
 
-    private func commitPending() async {
-        while let running = inFlight { await running.value }
-        guard hasPendingEdits, !view.isBusy else { return }
+    private func commitPending() async -> Bool {
+        while let running = inFlight {
+            guard await running.value else { return false }
+        }
+        guard hasPendingEdits, !view.isBusy else { return !hasPendingEdits }
         let generation = editGeneration
         // A native copy: the view's string is bridged from its text storage, which keeps changing.
         var body = view.string
         body.makeContiguousUTF8()
         let editorRuns = view.taintRuns
         // An edit typed and taken back leaves nothing to save; the store refuses an empty change set.
-        guard body != savedBody || editorRuns != savedRuns else {
+        guard !body.utf8.elementsEqual(savedBody.utf8) || editorRuns != savedRuns else {
             saved(generation, body: body, runs: editorRuns)
-            return
+            return true
         }
         let title = self.title
         let instant = now()
@@ -153,20 +182,19 @@ import HaloUI
         let id = noteID
         let runs = editorRuns.map(Self.storeRun)
         let task = Task { [weak self] in
+            defer { self?.inFlight = nil }
             do {
                 try await store.commitNote(id: id, title: title, body: body, author: .owner, runs: runs, at: instant)
                 self?.saved(generation, body: body, runs: editorRuns)
                 self?.didSave?()
-            } catch StoreError.invalidJournal where body == self?.savedBody {
-                // The same text and taint the store holds, written another way: nothing to save.
-                self?.saved(generation, body: body, runs: editorRuns)
+                return true
             } catch {
                 HaloLog.notes.notice("notes save failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                return false
             }
-            self?.inFlight = nil
         }
         inFlight = task
-        await task.value
+        return await task.value
     }
 
     private func saved(_ generation: Int, body: String, runs: [EditorTaintRun]) {

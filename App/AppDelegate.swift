@@ -299,12 +299,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let coordinator = notesCoordinator else { return .terminateNow }
         let reply = TerminationReply(application: sender)
         Task {
-            await coordinator.flushAll()
-            reply.send()
+            let saved = await coordinator.flushAll()
+            if reply.send(saved), !saved { coordinator.showSaveFailure() }
         }
         Task {
             try? await Task.sleep(for: .seconds(2))
-            reply.send()
+            let saved = !coordinator.hasPendingEdits
+            if reply.send(saved), !saved { coordinator.showSaveFailure() }
         }
         return .terminateLater
     }
@@ -945,7 +946,7 @@ extension AppDelegate: NSMenuItemValidation {
     }
 }
 
-/// Answers `applicationShouldTerminate` once: when the notes are saved or 2 s passed, whichever comes first (D7).
+/// Answers `applicationShouldTerminate` once, refusing to quit with unsaved notes (D7).
 @MainActor private final class TerminationReply {
     private let application: NSApplication
     private var sent = false
@@ -954,9 +955,10 @@ extension AppDelegate: NSMenuItemValidation {
         self.application = application
     }
 
-    func send() {
-        guard !sent else { return }
+    func send(_ saved: Bool) -> Bool {
+        guard !sent else { return false }
         sent = true
-        application.reply(toApplicationShouldTerminate: true)
+        application.reply(toApplicationShouldTerminate: saved)
+        return true
     }
 }

@@ -43,7 +43,7 @@ import Testing
         try await waitUntil { indexer.waiting == 1 }
         type(" world", in: session.view)
         indexer.unblock()
-        await first.value
+        _ = await first.value
 
         #expect(try await rig.body(id) == "Hello")
         #expect(session.hasPendingEdits)
