@@ -35,11 +35,12 @@ public struct PlateView: View {
                 if let input {
                     let shown = shownMark(for: input)
                     let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
+                    let value = OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict)
                     LiveMarkView(model: shown, level: liveLevel, ribbonHeight: HaloBrand.plateMarkRibbonHeight)
                         .frame(width: 96, height: 96)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Halo")
-                        .accessibilityValue(OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict) ?? "")
+                        .accessibilityValue(value ?? "", isEnabled: value != nil)
                         .transition(.opacity)
                 } else if let glossy = Self.glossyMark {
                     Image(nsImage: glossy)

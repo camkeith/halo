@@ -22,10 +22,26 @@ import Testing
         state(.tryIt) { $0.tryPhase = phase }
     }
 
+    private func host(_ state: OnboardingViewState) -> (NSWindow, NSHostingView<PlateView>) {
+        let hosting = NSHostingView(rootView: PlateView(state: state, actions: OnboardingActions()))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 640), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        return (window, hosting)
+    }
+
+    private func elements(_ state: OnboardingViewState) -> [(label: String, value: String?)] {
+        let (window, hosting) = host(state)
+        defer { window.close() }
+        return elements(in: hosting)
+    }
+
     /// Every labelled element in the hosted plate, with its value. SwiftUI builds its accessibility nodes only
     /// once AppKit believes an assistive client is attached, so the test sets the application's flags the way a
     /// client's first request does.
-    private func elements(_ state: OnboardingViewState) -> [(label: String, value: String)] {
+    private func elements(in hosting: NSHostingView<PlateView>) -> [(label: String, value: String?)] {
         let app = NSApplication.shared
         app.setValue(true, forKey: "accessibilityEnabled")
         app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: true))
@@ -34,30 +50,29 @@ import Testing
             app.perform(NSSelectorFromString("setAccessibilityEnhancedUserInterface:"), with: NSNumber(value: false))
             app.setValue(false, forKey: "accessibilityEnabled")
         }
-        let hosting = NSHostingView(rootView: PlateView(state: state, actions: OnboardingActions()))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 640), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentView = hosting
         hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 640)
         hosting.layoutSubtreeIfNeeded()
-        var found: [(label: String, value: String)] = []
+        var found: [(label: String, value: String?)] = []
         walk(hosting, depth: 0) { element in
             guard let label = Self.attribute(element, "accessibilityLabel") as? String, !label.isEmpty else { return }
             // A SwiftUI element without a native value reports the string as its value description.
             let value =
                 Self.attribute(element, "accessibilityValue")
                 ?? Self.attribute(element, "accessibilityValueDescription")
-            found.append((label, value as? String ?? ""))
+            found.append((label, value as? String))
         }
         return found
     }
 
     /// The values of the elements labelled "Halo".
-    private func haloElements(_ state: OnboardingViewState) -> [String] {
-        elements(state).filter { $0.label == "Halo" }.map(\.value)
+    private func haloElements(_ state: OnboardingViewState) -> [String?] {
+        let (window, hosting) = host(state)
+        defer { window.close() }
+        return haloElements(in: hosting)
+    }
+
+    private func haloElements(in hosting: NSHostingView<PlateView>) -> [String?] {
+        elements(in: hosting).filter { $0.label == "Halo" }.map(\.value)
     }
 
     /// Walks the tree through Objective-C dispatch, because SwiftUI's nodes answer the accessibility methods without
@@ -82,6 +97,23 @@ import Testing
 
     @Test func resultIsDone() {
         #expect(haloElements(tryIt(.result(text: "Hello", hallmark: "h", caption: nil))) == ["Done"])
+    }
+
+    @Test func failedAttemptHasNoValue() {
+        #expect(haloElements(tryIt(.message(TryPhase.tooShortMessage))) == [nil])
+    }
+
+    @Test func writingHasWritingValue() async throws {
+        let (window, hosting) = host(tryIt(.writing))
+        defer { window.close() }
+        // Let the real plate complete its writing hold rather than assume the task wakes on time.
+        let deadline = ContinuousClock.now + .seconds(5)
+        var values = haloElements(in: hosting)
+        while values != ["Writing"], ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            values = haloElements(in: hosting)
+        }
+        #expect(values == ["Writing"])
     }
 
     @Test func microphoneCarriesTheVerdict() {
