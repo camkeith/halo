@@ -70,6 +70,74 @@ import Testing
         #expect(try await rig.body(today) == expected)
         #expect(try await rig.store.noteTaintRuns(id: today) == [TaintRun(start: 5, end: 10, label: .thirdParty)])
     }
+
+    @Test(arguments: [false, true]) func pendingAttachmentFollowsAnchorAndDrainsOnClose(close: Bool) async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let id = try await rig.store.createNote(title: "Image", body: "A B", at: rig.now)
+        let session = try await rig.open(id)
+        let attachments = NoteAttachments(
+            store: rig.store, noteID: { rig.coordinator.session(for: $0)?.noteID }, now: { rig.now })
+        let support = NotePasteSupport(settings: rig.coordinator.settings, attachments: attachments)
+        session.view.pasteboardProvider = support
+        let png = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE7kAAAAASUVORK5CYII="))
+        let name = NoteAttachments.pastedName(at: rig.now, fileExtension: "png")
+        let embed = "![[\(name)]]"
+        session.view.setSelectedRange(NSRange(location: 2, length: 0))
+        try #require(session.view.readPaste(from: ImagePasteboard(png: png), matchStyle: false))
+        session.view.setSelectedRange(NSRange(location: 0, length: 0))
+        session.view.insert("Start ", runs: [])
+        if close {
+            #expect(await rig.coordinator.close(session))
+            await attachments.pending?.value
+        } else {
+            session.beginBusy()
+            defer { session.cancelBusy() }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while try await rig.store.attachmentData(name: name) == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            try #require(try await rig.store.attachmentData(name: name)?.data == png)
+            // Let the insertion continuation see the busy editor before we release it.
+            await Task.yield()
+            session.cancelBusy()
+            await attachments.pending?.value
+            await session.flush()
+        }
+        #expect(try await rig.body(id) == "Start A \(embed)B")
+        #expect(try await rig.store.attachmentData(name: name)?.data == png)
+        #expect(try await rig.store.noteTaintRuns(id: id) == [
+            TaintRun(start: 8, end: 8 + embed.utf16.count, label: .thirdParty)
+        ])
+    }
+
+    @Test func refusedAttachmentLeavesNoRowOrFile() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let id = try await rig.store.createNote(title: "Image", at: rig.now)
+        let session = try await rig.open(id)
+        let attachments = NoteAttachments(
+            store: rig.store, noteID: { rig.coordinator.session(for: $0)?.noteID }, now: { rig.now })
+        let support = NotePasteSupport(settings: rig.coordinator.settings, attachments: attachments)
+        session.view.pasteboardProvider = support
+        try #require(session.view.readPaste(from: ImagePasteboard(png: Data([1])), matchStyle: false))
+        session.view.isEditable = false
+        await attachments.pending?.value
+
+        let name = NoteAttachments.pastedName(at: rig.now, fileExtension: "png")
+        #expect(try await rig.store.attachmentData(name: name) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: rig.root.appending(path: "Attachments").path).isEmpty)
+        #expect(attachments.caption == NoteAttachments.insertRefusal)
+        #expect(session.view.string.isEmpty)
+    }
+}
+
+private struct ImagePasteboard: NotePasteboardReading {
+    let png: Data
+    var types: [NSPasteboard.PasteboardType]? { [.png] }
+    func data(forType dataType: NSPasteboard.PasteboardType) -> Data? { dataType == .png ? png : nil }
+    func string(forType dataType: NSPasteboard.PasteboardType) -> String? { nil }
 }
 
 private final class PausedNoteIndexer: NoteIndexing, Sendable {

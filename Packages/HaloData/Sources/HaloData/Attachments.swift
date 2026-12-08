@@ -130,6 +130,22 @@ extension LocalStore {
         }
     }
 
+    /// Discards a failed paste's attachment only if no current or historical embed uses it.
+    public func discardUnreferencedAttachment(noteID: String, name: String) async throws {
+        let key = TitleKey.make(name)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        DELETE FROM attachment WHERE note_id = ? AND name_key = ?
+                          AND NOT EXISTS (SELECT 1 FROM edge WHERE dst_key = 'attachment:' || attachment.id)
+                        """,
+                    arguments: [noteID, key])
+            }
+            try await self.sweepAttachmentFiles()
+        }
+    }
+
     /// Unlinks every file under `Attachments/` that no row names, after a full TRUNCATE checkpoint so a deleted
     /// row's key is not left in a freed page or the WAL. Does nothing, and checkpoints nothing, when none is left.
     func sweepAttachmentFiles() async throws {

@@ -37,6 +37,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class NoteAttachments {
     static let typeRefusal = "Halo keeps images and PDFs in notes. This file wasn't added."
     static let sizeRefusal = "That file is over 100 MB, so Halo didn't add it."
+    static let insertRefusal = "Halo couldn't add the attachment to the note. Paste it again."
 
     /// The refusal caption showing, if any.
     var caption: String?
@@ -46,6 +47,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private let noteID: @MainActor (HaloTextView) -> String?
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var captionObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var lastPasteByView: [ObjectIdentifier: PasteAnchor] = [:]
     /// The adds started by pastes, for tests.
     @ObservationIgnored private(set) var pending: Task<Void, Never>?
 
@@ -75,32 +77,53 @@ import UniformTypeIdentifiers
             show(refusal, in: view)
             return true
         }
-        let location = view.selectedRange().location
+        guard let anchor = PasteAnchor(view) else { return false }
+        let viewID = ObjectIdentifier(view)
+        lastPasteByView[viewID] = anchor
         let store = self.store
         let instant = now()
         let previous = pending
-        pending = Task {
+        let task = Task {
+            defer {
+                anchor.stop()
+                if self.lastPasteByView[viewID] === anchor {
+                    self.lastPasteByView[viewID] = nil
+                    view.pendingAttachmentPaste = nil
+                }
+            }
             await previous?.value
+            guard self.noteID(view) == id else {
+                self.show(.insertion, in: view)
+                return
+            }
             do {
                 let name = try await store.addAttachment(
                     noteID: id, name: item.name, contentType: item.contentType, data: item.data, taint: .thirdParty,
                     at: instant)
-                self.insertEmbed(name, at: location, in: view)
+                await view.waitUntilNotBusy()
+                if self.noteID(view) != id || !self.insertEmbed(name, at: anchor.location, in: view) {
+                    self.show(.insertion, in: view)
+                    try await store.discardUnreferencedAttachment(noteID: id, name: name)
+                }
             } catch StoreError.attachmentTooLarge {
                 self.show(.size, in: view)
             } catch StoreError.attachmentType {
                 self.show(.type, in: view)
             } catch {
+                self.show(.insertion, in: view)
                 HaloLog.notes.notice(
                     "notes attachment failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
         }
+        pending = task
+        view.pendingAttachmentPaste = task
         return true
     }
 
     enum Refusal: Error {
         case type
         case size
+        case insertion
     }
 
     /// The pasteboard's file URL or image data as one item, or the caption that refuses it. A file is checked by
@@ -144,15 +167,20 @@ import UniformTypeIdentifiers
         return type
     }
 
-    private func insertEmbed(_ name: String, at location: Int, in view: HaloTextView) {
+    private func insertEmbed(_ name: String, at location: Int?, in view: HaloTextView) -> Bool {
         let embed = "![[\(name)]]"
         let length = view.string.utf16.count
-        view.setSelectedRange(NSRange(location: min(location, length), length: 0))
-        view.insert(embed, runs: [EditorTaintRun(start: 0, end: embed.utf16.count, label: .thirdParty)])
+        guard let location, location <= length else { return false }
+        view.setSelectedRange(NSRange(location: location, length: 0))
+        return view.insert(embed, runs: [EditorTaintRun(start: 0, end: embed.utf16.count, label: .thirdParty)])
     }
 
     private func show(_ refusal: Refusal, in view: HaloTextView) {
-        caption = refusal == .size ? Self.sizeRefusal : Self.typeRefusal
+        switch refusal {
+        case .size: caption = Self.sizeRefusal
+        case .type: caption = Self.typeRefusal
+        case .insertion: caption = Self.insertRefusal
+        }
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
         captionObserver = NotificationCenter.default.addObserver(
             forName: NSText.didChangeNotification, object: view, queue: .main
@@ -166,6 +194,40 @@ import UniformTypeIdentifiers
         caption = nil
         if let captionObserver { NotificationCenter.default.removeObserver(captionObserver) }
         captionObserver = nil
+    }
+}
+
+/// Follows edits in the original storage, including coordinator reloads, without changing its selection.
+@MainActor private final class PasteAnchor {
+    private(set) var location: Int?
+    private var observer: (any NSObjectProtocol)?
+    private weak var storage: NSTextStorage?
+
+    init?(_ view: HaloTextView) {
+        let offset = view.selectedRange().location
+        guard let storage = view.textStorage, offset <= storage.length else { return nil }
+        location = offset
+        self.storage = storage
+        observer = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let storage = self?.storage, storage.editedMask.contains(.editedCharacters)
+                else { return }
+                self?.track(storage.editedRange, delta: storage.changeInLength)
+            }
+        }
+    }
+
+    private func track(_ range: NSRange, delta: Int) {
+        guard let location, range.location <= location else { return }
+        let oldEnd = NSMaxRange(range) - delta
+        self.location = oldEnd <= location ? location + delta : nil
+    }
+
+    func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
     }
 }
 

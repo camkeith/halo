@@ -116,6 +116,7 @@ import HaloUI
     /// Saves pending text and stops following edits.
     func close() async -> Bool {
         let editor = view
+        await drainAttachmentPastes()
         let saved = await flush()
         guard view === editor else { return false }
         guard saved else {
@@ -125,6 +126,10 @@ import HaloUI
         closed = true
         stopObservingEdits()
         return true
+    }
+
+    func drainAttachmentPastes() async {
+        while let pending = view.pendingAttachmentPaste { await pending.value }
     }
 
     private func stopObservingEdits() {

@@ -80,6 +80,9 @@ public final class HaloTextView: NSTextView {
     private var pendingEdit: (range: NSRange, newLength: Int)?
     private var pendingDictation: [String] = []
     private var pendingKeys: [NSEvent] = []
+    private var busyWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The latest paste waits for earlier pastes, so closing can drain them in order.
+    public var pendingAttachmentPaste: Task<Void, Never>?
     private var editableBeforeBusy = true
     private var keystrokeInterval: OSSignpostIntervalState?
     private lazy var foreignTextRotor = ForeignTextRotor(view: self)
@@ -193,15 +196,20 @@ public final class HaloTextView: NSTextView {
     }
 
     /// Inserts `text` over the selection with `runs` (offsets into `text`) as one undoable edit.
-    public func insert(_ text: String, runs: [EditorTaintRun], actionName: String? = nil) {
+    @discardableResult
+    public func insert(_ text: String, runs: [EditorTaintRun], actionName: String? = nil) -> Bool {
         let range = rangeForUserTextChange
-        guard range.location != NSNotFound, shouldChangeText(in: range, replacementString: text) else { return }
+        guard isEditable, let storage = textStorage, range.location != NSNotFound,
+            range.location <= storage.length, range.length <= storage.length - range.location,
+            shouldChangeText(in: range, replacementString: text)
+        else { return false }
         let attributed = NSMutableAttributedString(string: text, attributes: typingAttributes)
         NoteTextTaint.apply(runs, to: attributed)
-        textStorage?.replaceCharacters(in: range, with: attributed)
+        storage.replaceCharacters(in: range, with: attributed)
         setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
         didChangeText()
         if let actionName { undoManager?.setActionName(actionName) }
+        return true
     }
 
     /// Halo's own dictation, inserted in process as first-party text and one Undo (design D8).
@@ -238,7 +246,14 @@ public final class HaloTextView: NSTextView {
             let waiting = pendingKeys
             pendingKeys = []
             for event in waiting { keyDown(with: event) }
+            let resumes = busyWaiters
+            busyWaiters.removeAll()
+            for resume in resumes { resume.resume() }
         }
+    }
+
+    public func waitUntilNotBusy() async {
+        while isBusy { await withCheckedContinuation { busyWaiters.append($0) } }
     }
 
     /// Keys typed while busy, not applied yet.

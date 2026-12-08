@@ -83,12 +83,15 @@ import HaloUI
     func flushAll() async -> Bool {
         var saved = true
         for session in Array(sessions.values) {
+            await session.drainAttachmentPastes()
             if !(await session.flush()) { saved = false }
         }
         return saved && !hasPendingEdits
     }
 
-    var hasPendingEdits: Bool { sessions.values.contains { $0.hasPendingEdits || $0.view.isBusy } }
+    var hasPendingEdits: Bool {
+        sessions.values.contains { $0.hasPendingEdits || $0.view.isBusy || $0.view.pendingAttachmentPaste != nil }
+    }
 
     func showSaveFailure() {
         undoNotice(.changeNotMade("Halo couldn't save your edits. Reopen the note to retry."))
