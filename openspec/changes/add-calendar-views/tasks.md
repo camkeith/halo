@@ -53,8 +53,8 @@ Conventions for every task:
 
 ## 6. CalendarModel and calm reloads
 
-- [ ] 6.1 Add `App/Calendar/CalendarModel.swift` (`@Observable`, main actor: occurrences, Halo items, selection by key, open popover key, scroll anchor as period plus minute, strip position, hidden calendars, all-day strip state, slot cursor, `reduceMotion` and `increaseContrast` inputs; no overlay hook for add-calendar-editing, review N1). Verify: `make test` passes `CalendarModelTests` (diff applied by key; selection kept; selection cleared silently when its event leaves the range with no popover; scroll anchor and strip position kept when an event is inserted above or the strip is settling; all-day state, slot cursor and query kept).
-- [ ] 6.2 Wire `CalendarDiff` motion (D10, D24). Verify: `make test` passes `CalendarMotionTests` (moved blocks use `snap`, arrivals and removals `quick`, every one a 120 ms fade with `reduceMotion`; an unchanged fetch schedules no animation).
+- [x] 6.1 Add `App/Calendar/CalendarModel.swift` (`@Observable`, main actor: occurrences, Halo items, selection by key, open popover key, scroll anchor as period plus minute, strip position, hidden calendars, all-day strip state, slot cursor, `reduceMotion` and `increaseContrast` inputs; no overlay hook for add-calendar-editing, review N1). Verify: `make test` passes `CalendarModelTests` (diff applied by key; selection kept; selection cleared silently when its event leaves the range with no popover; scroll anchor and strip position kept when an event is inserted above or the strip is settling; all-day state, slot cursor and query kept).
+- [x] 6.2 Wire `CalendarDiff` motion (D10, D24). Verify: `make test` passes `CalendarMotionTests` (moved blocks use `snap`, arrivals and removals `quick`, every one a 120 ms fade with `reduceMotion`; an unchanged fetch schedules no animation).
 
 ## 7. The section, views, header and sidebar
 

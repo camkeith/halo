@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// What a fetch changed in the drawn occurrences (D10). A key missing from a fetch only "left the range": it is not
 /// in this range or not visible, never a deletion (D9); D14's deleted state comes from the store's re-resolve, not
@@ -94,5 +95,53 @@ public struct CalendarDrawnSet<Key: Hashable & Sendable, Item: Equatable & Senda
             }
         }
         return pieces
+    }
+}
+
+/// How one drawn block changes on screen after a reload (D10, D24): a move or resize slides with `snap` (220 ms, no
+/// overshoot), an arrival or a block that left the range fades over `quick`, and under Reduce Motion every one is a
+/// 120 ms opacity change. A block redrawn in place (same times, other values) has no motion.
+public struct CalendarBlockMotion: Equatable, Sendable {
+    public enum Change: Sendable, Equatable { case move, arrive, leave }
+    public enum Curve: Sendable, Equatable { case snap, quick, reduceMotionFade }
+
+    public var change: Change
+    public var curve: Curve
+
+    public init(change: Change, reduceMotion: Bool) {
+        self.change = change
+        curve = reduceMotion ? .reduceMotionFade : (change == .move ? .snap : .quick)
+    }
+
+    /// Seconds, from the motion tokens.
+    public var duration: Double {
+        switch curve {
+        case .snap: HaloTokens.Motion.snap
+        case .quick: HaloTokens.Motion.quick
+        case .reduceMotionFade: HaloTokens.Motion.reduceMotionFade
+        }
+    }
+
+    /// Opacity only: arrivals and removals always, and every change under Reduce Motion (a moved block fades out
+    /// and in at its new place instead of sliding).
+    public var fadesOnly: Bool { change != .move || curve == .reduceMotionFade }
+
+    public var animation: Animation {
+        switch curve {
+        case .snap: .spring(duration: duration, bounce: 0)
+        case .quick: .easeInOut(duration: duration)
+        case .reduceMotionFade: .linear(duration: duration)
+        }
+    }
+}
+
+extension CalendarDiff {
+    /// The motion of each changed key; empty for an unchanged fetch, so nothing animates.
+    public func motions(reduceMotion: Bool) -> [Key: CalendarBlockMotion] {
+        var motions: [Key: CalendarBlockMotion] = [:]
+        for key in moved { motions[key] = CalendarBlockMotion(change: .move, reduceMotion: reduceMotion) }
+        for key in inserted { motions[key] = CalendarBlockMotion(change: .arrive, reduceMotion: reduceMotion) }
+        for key in leftRange { motions[key] = CalendarBlockMotion(change: .leave, reduceMotion: reduceMotion) }
+        return motions
     }
 }

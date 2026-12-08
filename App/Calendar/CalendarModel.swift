@@ -1,0 +1,244 @@
+import AppKit
+import HaloCore
+import HaloUI
+import Observation
+
+/// The four views of the Calendar section (add-calendar-views D2).
+nonisolated enum CalendarViewKind: String, Sendable, CaseIterable {
+    case day, week, month, year
+}
+
+/// What the section shows: a view and its visible interval (in Day and Week, the days at least half visible on the
+/// strip).
+nonisolated struct CalendarPeriod: Hashable, Sendable {
+    var view: CalendarViewKind
+    var interval: DateInterval
+}
+
+/// An object on the grid that can be selected or has its own popover (D31).
+nonisolated enum CalendarObjectKey: Hashable, Sendable {
+    case event(OccurrenceKey)
+    case halo(CalendarHaloKind, String)
+}
+
+/// The vertical place in Day and Week (D10): the minute of the day at the grid's top edge, kept across reloads and
+/// re-applied after layout, so a block inserted above never moves what the user is looking at.
+nonisolated struct CalendarScrollAnchor: Hashable, Sendable {
+    var periodStart: Date
+    var minute: Int
+}
+
+/// The day strip's horizontal place (D27): the leading day, how far the strip sits past it as a fraction of a
+/// column, and the day a settle spring in flight is carrying it to. A reload never writes it.
+nonisolated struct CalendarStripPosition: Hashable, Sendable {
+    var leadingDay: Date
+    var fraction: Double = 0
+    var settleTarget: Date?
+}
+
+/// The accessibility display options the calendar draws with (D24, popovers' Increase Contrast requirement). They
+/// reach HaloUI as explicit inputs, because SwiftUI's environment values are get-only and tests must set them.
+nonisolated struct CalendarAccessibility: Equatable, Sendable {
+    var reduceMotion: Bool
+    var increaseContrast: Bool
+
+    @MainActor static func current() -> CalendarAccessibility {
+        let workspace = NSWorkspace.shared
+        return CalendarAccessibility(
+            reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
+            increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+    }
+}
+
+/// The Calendar section's state (D10, review N1): the drawn occurrences and Halo items, the selection and the open
+/// popover by key, the scroll anchor, the strip position, the all-day strip, the slot cursor and the search query.
+/// Each fetch the service applies reaches the drawn occurrences as a diff by occurrence key (`CalendarDiff`), with a
+/// motion per changed block (D24); a reload writes none of the user's place, and clears a selection only when its
+/// event left the range with no popover open on it.
+@MainActor @Observable final class CalendarModel {
+    private(set) var period: CalendarPeriod
+    /// The drawn occurrences of the period and its prefetch; replaced only when a fetch changed something.
+    private(set) var occurrences: [OccurrenceKey: CalendarOccurrence] = [:]
+    /// Halo's items in the same interval, from every source with one (D7, D29).
+    private(set) var haloItems: [CalendarHaloItem] = []
+    /// The last reload's motion per changed block, and a count that moves once per reload that animates.
+    private(set) var blockMotion: [OccurrenceKey: CalendarBlockMotion] = [:]
+    private(set) var motionGeneration = 0
+
+    var selection: CalendarObjectKey?
+    /// The object whose popover is open; a reload never closes it (D14).
+    var openPopover: CalendarObjectKey?
+    var scrollAnchor: CalendarScrollAnchor
+    var stripPosition: CalendarStripPosition
+    /// The all-day strip's "+N more" open state (D4).
+    var allDayExpanded = false
+    /// The empty slot the keyboard cursor sits on, by its start.
+    var slotCursor: Date?
+    var query = ""
+
+    private(set) var reduceMotion: Bool
+    private(set) var increaseContrast: Bool
+
+    @ObservationIgnored let service: CalendarService
+    @ObservationIgnored private let haloSources: [any CalendarHaloItemSource]
+    @ObservationIgnored private let accessibility: @MainActor () -> CalendarAccessibility
+    @ObservationIgnored private var drawn = CalendarModel.emptyDrawn()
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var haloGeneration = 0
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    @ObservationIgnored private let workspaceCenter: NotificationCenter
+
+    init(
+        service: CalendarService, period: CalendarPeriod, haloSources: [any CalendarHaloItemSource] = [],
+        accessibility: @escaping @MainActor () -> CalendarAccessibility = CalendarAccessibility.current,
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        self.service = service
+        self.period = period
+        self.haloSources = haloSources
+        self.accessibility = accessibility
+        self.workspaceCenter = workspaceCenter
+        scrollAnchor = CalendarScrollAnchor(periodStart: period.interval.start, minute: 8 * 60)
+        stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
+        let options = accessibility()
+        reduceMotion = options.reduceMotion
+        increaseContrast = options.increaseContrast
+        observer = workspaceCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readAccessibility() }
+        }
+        for source in haloSources {
+            tasks.append(
+                Task { [weak self] in
+                    for await _ in source.changes() { await self?.reloadHaloItems() }
+                })
+        }
+        service.show(period.interval, scale: Self.scale(period.view))
+        rebuild()
+        observeService()
+        tasks.append(Task { [weak self] in await self?.reloadHaloItems() })
+    }
+
+    isolated deinit {
+        for task in tasks { task.cancel() }
+        if let observer { workspaceCenter.removeObserver(observer) }
+    }
+
+    /// The interval the drawn occurrences and Halo items cover: the period plus the service's prefetch (D9).
+    var drawnInterval: DateInterval {
+        CalendarService.fetchInterval(for: period.interval, scale: Self.scale(period.view))
+    }
+
+    var hiddenCalendars: Set<HiddenCalendar> { service.hidden }
+
+    func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
+        service.setHidden(hidden)
+    }
+
+    /// Shows another period or view. A period change is its own transition (D24, D27), so the drawn occurrences are
+    /// replaced without block motion; the selection, strip position, scroll minute, all-day state, slot cursor and
+    /// query stay.
+    func show(_ period: CalendarPeriod) {
+        guard period != self.period else { return }
+        self.period = period
+        scrollAnchor.periodStart = period.interval.start
+        service.show(period.interval, scale: Self.scale(period.view))
+        rebuild()
+        Task { await reloadHaloItems() }
+    }
+
+    /// Applies what the service holds now as a diff over the drawn occurrences (D10). Nothing observable changes for
+    /// an unchanged fetch.
+    func reload() {
+        let interval = drawnInterval
+        generation += 1
+        guard
+            let diff = drawn.apply(generation: generation, interval: interval, items: currentItems(in: interval)),
+            !diff.isEmpty
+        else { return }
+        occurrences = drawn.items
+        let motions = diff.motions(reduceMotion: reduceMotion)
+        if !motions.isEmpty {
+            blockMotion = motions
+            motionGeneration += 1
+        }
+        if case .event(let key)? = selection, diff.leftRange.contains(key) { clearSelectionSilently() }
+    }
+
+    /// Reads every Halo item source over the drawn interval; a source that fails keeps the items it had.
+    func reloadHaloItems() async {
+        haloGeneration += 1
+        let started = haloGeneration
+        let interval = drawnInterval
+        var items: [CalendarHaloItem] = []
+        for source in haloSources {
+            do {
+                items += try await source.items(in: interval)
+            } catch {
+                items += haloItems.filter { $0.kind == source.kind }
+            }
+        }
+        guard started == haloGeneration else { return }
+        if items != haloItems { haloItems = items }
+        if case .halo(let kind, let id)? = selection, !items.contains(where: { $0.kind == kind && $0.id == id }) {
+            clearSelectionSilently()
+        }
+    }
+
+    // MARK: Private
+
+    /// A selection whose object left the range clears with no announcement, unless its popover is open (D10, D14).
+    private func clearSelectionSilently() {
+        guard openPopover != selection else { return }
+        selection = nil
+    }
+
+    private func rebuild() {
+        drawn = Self.emptyDrawn()
+        let interval = drawnInterval
+        generation += 1
+        _ = drawn.apply(generation: generation, interval: interval, items: currentItems(in: interval))
+        if drawn.items != occurrences { occurrences = drawn.items }
+        if case .event(let key)? = selection, occurrences[key] == nil { clearSelectionSilently() }
+    }
+
+    private func currentItems(in interval: DateInterval) -> [OccurrenceKey: CalendarOccurrence] {
+        let cache = period.view == .year ? service.yearCache : service.cache
+        return Dictionary(cache.occurrences(in: interval).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Reloads after every change to the service's occurrences, on the main actor.
+    private func observeService() {
+        withObservationTracking {
+            _ = service.cache
+            _ = service.yearCache
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.reload()
+                self?.observeService()
+            }
+        }
+    }
+
+    private func readAccessibility() {
+        let options = accessibility()
+        if options.reduceMotion != reduceMotion { reduceMotion = options.reduceMotion }
+        if options.increaseContrast != increaseContrast { increaseContrast = options.increaseContrast }
+    }
+
+    private static func scale(_ view: CalendarViewKind) -> CalendarService.Scale {
+        switch view {
+        case .day, .week: .days
+        case .month: .month
+        case .year: .year
+        }
+    }
+
+    private static func emptyDrawn() -> CalendarDrawnSet<OccurrenceKey, CalendarOccurrence> {
+        CalendarDrawnSet { occurrence in
+            DateInterval(start: occurrence.start, end: max(occurrence.start, occurrence.end))
+        }
+    }
+}
