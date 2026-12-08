@@ -2,6 +2,7 @@
 
 import argparse
 from dataclasses import dataclass, field
+from fractions import Fraction
 from itertools import product
 import json
 import math
@@ -793,6 +794,16 @@ GOLD_BOUNDS = {"light": "#815923", "dark": "#cfb077"}
 NEUTRAL_CAP = 0.010
 WARNING_MIN_DE76 = 40
 DIAL_MIN_STEP = 1.25
+DIAL_PAIR = ("sidebar-selection", "sunken")
+HULL = "island-hull"
+BLACK = "#000000"
+RIBBON_MODEL = "token model, not renderer evidence"
+RIBBON_ENDPOINTS = (
+    ("ghost light", "mark-light", "ghostOpacity", 3),
+    ("ghost shadow", "mark-shadow", "ghostOpacity", 1.75),
+    ("processing light", "mark-light", "processingRibbonMarkLight", 3),
+    ("processing shadow", "mark-shadow", "processingRibbonMarkShadow", 3),
+)
 NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection",
             "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "strata-band-b", "island-hull")
 # Strata band A uses ground (D3's coverage alias), with no second JSON swatch.
@@ -819,6 +830,7 @@ def audit_declarations(tokens, tokens_path):
             if slot not in declarations["appearances"]:
                 checks.append(("appearances", slot, "missing"))
     if DIAL_STEP in declarations:
+        checks.append((f"{DIAL_STEP}.pair", DIAL_PAIR, declarations[DIAL_STEP][0]))
         checks.append((f"{DIAL_STEP}.minStep", DIAL_MIN_STEP, declarations[DIAL_STEP][1]))
     elif not any(issue.key.startswith(f"contrastTests.{DIAL_STEP}") and issue.status == 2
                  for issue in tokens.diagnostics):
@@ -826,11 +838,24 @@ def audit_declarations(tokens, tokens_path):
     return [issue for key, expected, observed in checks if (issue := compare(key, expected, observed)) is not None]
 
 
+def srgb_bytes(color):
+    return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def alpha_over(source, backdrop, opacity):
+    """Composite encoded sRGB and quantize each channel half up to a byte."""
+    # Use the decimal spelling of the opacity so half-byte ties stay exact.
+    alpha = Fraction(str(opacity))
+    channels = (math.floor(alpha * front + (1 - alpha) * back + Fraction(1, 2))
+                for front, back in zip(srgb_bytes(source), srgb_bytes(backdrop)))
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
 def linear_srgb(color):
     def linearize(c):
         return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
-    return tuple(linearize(int(color[i:i + 2], 16) / 255) for i in (1, 3, 5))
+    return tuple(linearize(byte / 255) for byte in srgb_bytes(color))
 
 
 def luminance(color):
@@ -889,6 +914,7 @@ class Measurements:
     pending: int = 0
     findings: list = field(default_factory=list)
     advisory: list = field(default_factory=list)
+    observations: list = field(default_factory=list)
 
     def record(self, passed, rule, key, message):
         if passed:
@@ -897,10 +923,12 @@ class Measurements:
             self.failed += 1
             self.findings.append(Diagnostic(rule, key, message, 1))
 
-    def missing(self, key, context, *inputs):
+    def unavailable(self, key, message):
         self.incomplete += 1
-        self.findings.append(Diagnostic("measurement-incomplete", key,
-                                       f"{context}: missing {', '.join(dict.fromkeys(inputs))}", 1))
+        self.findings.append(Diagnostic("measurement-incomplete", key, message, 1))
+
+    def missing(self, key, context, *inputs):
+        self.unavailable(key, f"{context}: missing {', '.join(dict.fromkeys(inputs))}")
 
     def report(self, label):
         measured = self.passed + self.failed
@@ -909,6 +937,28 @@ class Measurements:
               f"incomplete={self.incomplete} pending={self.pending} advisory={len(self.advisory)}")
         for message in sorted(self.advisory):
             print(f"Advisory: {message}")
+        for message in self.observations:
+            print(message)
+
+
+def fixed_dark_slot(appearance):
+    return "darkHC" if appearance in HC_BASE else "dark"
+
+
+def appearance_label(appearance, effective):
+    return f"{appearance} (effective {effective})" if effective != appearance else appearance
+
+
+def audit_hull(tokens, tokens_path):
+    audit = Measurements()
+    for appearance in SLOTS:
+        key = f"{tokens_path}:color.{HULL}.{appearance}"
+        color = tokens.effective_color(HULL, appearance)
+        if color is None:
+            audit.missing(key, "opaque hull", "swatch")
+        else:
+            audit.record(color == BLACK, "hull-not-black", key, f"expected opaque {BLACK}; observed {color}")
+    return audit
 
 
 def measure_declared_pairs(tokens, tokens_path):
@@ -919,23 +969,69 @@ def measure_declared_pairs(tokens, tokens_path):
             for appearance in SLOTS:
                 effective = appearance
                 if group.appearance_policy == "fixed-dark":
-                    effective = "darkHC" if appearance in HC_BASE else "dark"
+                    effective = fixed_dark_slot(appearance)
                 slots = [tokens.effective_color(token, effective) for token in (foreground, background)]
                 missing = [f"color.{token}.{effective}" for token, color in zip((foreground, background), slots)
                            if color is None]
-                context = f"{foreground} on {background}, {appearance}"
-                if effective != appearance:
-                    context += f" (effective {effective})"
-                floor = str(group.floor).removesuffix(".0")
-                context += f", floor {floor}:1"
+                context = (f"{foreground} on {background}, {appearance_label(appearance, effective)}, "
+                           f"floor {group.floor:g}:1")
                 if missing:
                     audit.missing(key, context, *missing)
-                elif group.appearance_policy == "fixed-dark":
-                    audit.pending += 1  # D4 context checks are implemented separately.
                 else:
                     ratio = contrast_ratio(*slots)
+                    # Opaque pairs use the actual hull even when its independent invariant fails.
+                    if background == HULL and slots[1] != BLACK:
+                        context += f" (observed hull {slots[1]})"
                     audit.record(ratio >= group.floor, "contrast-ratio", key,
                                  f"{context}; ratio {threshold_value(ratio, group.floor)}:1")
+    return audit
+
+
+def measure_dial_step(tokens, tokens_path):
+    audit = Measurements()
+    key = f"{tokens_path}:contrastTests.{DIAL_STEP}"
+    foreground, background = DIAL_PAIR
+    for appearance in SLOTS:
+        effective = fixed_dark_slot(appearance)
+        context = (f"{foreground} on {background}, {appearance_label(appearance, effective)}, "
+                   f"floor {DIAL_MIN_STEP:g}:1")
+        colors = [tokens.effective_color(token, effective) for token in DIAL_PAIR]
+        missing = [f"color.{token}.{effective}" for token, color in zip(DIAL_PAIR, colors) if color is None]
+        if missing:
+            audit.missing(key, context, *missing)
+        else:
+            ratio = contrast_ratio(*colors)
+            audit.record(ratio >= DIAL_MIN_STEP, "dial-step", key,
+                         f"{context}; ratio {threshold_value(ratio, DIAL_MIN_STEP)}:1")
+    return audit
+
+
+def measure_ribbon(tokens, tokens_path):
+    audit = Measurements()
+    key = f"{tokens_path}:contrastTests.{RIBBON}"
+    # The two effective slots cover both system themes. The declaration's ratios are historical.
+    for effective in ("dark", "darkHC"):
+        hull = tokens.effective_color(HULL, effective)
+        for endpoint, token, opacity_key, floor in RIBBON_ENDPOINTS:
+            context = f"{endpoint}: {token} on {HULL}, {effective}, floor {floor:g}:1"
+            color = tokens.effective_color(token, effective)
+            opacity = tokens.island_opacities.get(opacity_key)
+            inputs = {f"color.{HULL}.{effective}": hull, f"color.{token}.{effective}": color,
+                      f"island.{opacity_key}": opacity}
+            missing = [name for name, value in inputs.items() if value is None]
+            if missing:
+                audit.missing(key, f"{context}; {RIBBON_MODEL}", *missing)
+            elif hull != BLACK:
+                audit.unavailable(key, f"{context}; requires opaque {BLACK}; observed {hull}; {RIBBON_MODEL}")
+            else:
+                blended = alpha_over(color, BLACK, opacity)
+                ratio = contrast_ratio(blended, BLACK)
+                passed = ratio >= floor
+                message = (f"{context}; island.{opacity_key}={opacity:g}, blended {blended}, "
+                           f"ratio {threshold_value(ratio, floor)}:1; {RIBBON_MODEL}")
+                audit.record(passed, "ribbon-contrast", key, message)
+                if passed:
+                    audit.observations.append(f"Ribbon model: {message}; pass")
     return audit
 
 
@@ -984,6 +1080,19 @@ def measure_color_limits(tokens, tokens_path):
     return audit
 
 
+def bar_proxy_swatches(tokens):
+    # This models the tint only. O3 has not approved a label inventory or verdict.
+    bar, opacity = tokens.bar_device, tokens.tint_opacity
+    if bar is None or opacity is None:
+        return
+    for appearance in SLOTS:
+        tint = tokens.effective_color(bar.tint, appearance)
+        for backdrop in bar.static_backdrops:
+            blend = f"blended {alpha_over(tint, backdrop, opacity)}" if tint is not None else "missing tint swatch"
+            yield (f"Bar proxy arithmetic: {bar.tint}, {appearance}, opacity {opacity:g}, "
+                   f"backdrop {backdrop}, {blend}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--design", type=Path, default=ROOT / "DESIGN.md")
@@ -1014,16 +1123,21 @@ def main(argv=None):
                   f"missing={len(missing)} findings={len(audit.findings)}")
             for pending in sorted(audit.pending):
                 print(f"Coverage pending: {pending}")
-            for label, measurements in (("Declared pair measurements", measure_declared_pairs(tokens, args.tokens)),
+            for label, measurements in (("Opaque hull slots", audit_hull(tokens, args.tokens)),
+                                        ("Declared pair measurements", measure_declared_pairs(tokens, args.tokens)),
+                                        ("Dial step", measure_dial_step(tokens, args.tokens)),
+                                        ("Ribbon checks", measure_ribbon(tokens, args.tokens)),
                                         ("Color limits", measure_color_limits(tokens, args.tokens))):
                 diagnostics.extend(measurements.findings)
                 measurements.report(label)
+            for swatch in bar_proxy_swatches(tokens):
+                print(swatch)
         diagnostics.extend(audit_declarations(tokens, args.tokens))
     status = max((issue.status for issue in diagnostics), default=0)
     if status != 2:
         # A structurally valid input is not yet a contrast pass.
         diagnostics.append(Diagnostic("checks-pending", "contrast",
-                                      "O2 mappings, composer and O3 bar coverage, and D4 context checks pending", 1))
+                                      "O2 mappings, composer review, and O3 bar inventory and verdict pending", 1))
         print(f"Inputs read: {len(design.component_colors)} component color fields, "
               f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
               f"{int(tokens.bar_device is not None)} bar device declarations.")

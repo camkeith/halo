@@ -343,7 +343,9 @@ class ParityTests(FixtureTests):
         self.assert_finding(result, "missing-base-slot:", "tokens.json:color.ink.dark",
                             "DESIGN.md:colors.ink-dark", "#eeeeee", "absent")
         messages = [line for line in result.stderr.splitlines()
-                    if line.startswith("measurement-incomplete:") and ":contrastTests." in line]
+                    if line.startswith("measurement-incomplete:")
+                    and (":contrastTests.text_4.5:" in line
+                         or ":contrastTests.dial_hover_ink_on_sidebar_selection_4.5:" in line)]
         self.assertEqual(len(messages), 8, messages)
         self.assert_finding(result, "measurement-incomplete:", "text_4.5", "ink on ground", "darkHC", "4.5:1")
         self.assert_finding(result, "measurement-incomplete:", "dial_hover_ink_on_sidebar_selection_4.5",
@@ -592,6 +594,9 @@ def contrast_fixture(overrides=None):
         "graphite": {"light": "#000000", "dark": "#777777"},
         "graphite-hover": {"light": "#000000", "dark": "#777777"},
         "graphite-pressed": {"light": "#1d2321", "dark": "#777777"},
+        "island-hull": {"light": "#000000", "dark": "#000000"},
+        "sidebar-selection": {"dark": "#303030"},
+        "mark-shadow": {"dark": "#999999"},
         "on-graphite": {"light": "#ffffff", "dark": "#000000"},
         "on-error": {"light": "#ffffff", "dark": "#000000"},
     }
@@ -614,7 +619,7 @@ class ContrastTests(FixtureTests):
         self.assertNotIn("slot-mismatch:", result.stderr)
 
     def assert_no_hard_findings(self, result):
-        # Pending fixed-dark context and owner gates still prevent global acceptance.
+        # Pending owner gates still prevent global acceptance.
         self.assertEqual(result.returncode, 1)
         self.assertEqual([line for line in result.stderr.splitlines() if not line.startswith("checks-pending:")], [])
         self.assertRegex(result.stdout, r"Declared pair measurements: expected=\d+ measured=[1-9]\d* passed=[1-9]\d* failed=0")
@@ -721,6 +726,158 @@ class ContrastTests(FixtureTests):
                         target = groups[dial] if field.startswith(dial) else groups
                         target[field.split(".")[-1]] = value
                     self.assert_finding(self.result(edit=edit), "invalid-number:", f"contrastTests.{field}", status=2)
+
+
+class ContextTests(FixtureTests):
+    """Decision-independent D4 checks; O3 bar inventory and verdict are pending."""
+
+    def result(self, overrides=None, edit=None):
+        design, tokens = contrast_fixture(overrides)
+        if edit:
+            edit(tokens)
+        result = self.run_fixture(design=design, tokens=tokens)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertNotIn("slot-mismatch:", result.stderr)
+        return result
+
+    def finding(self, result, *parts):
+        self.assertTrue(any(all(part in line for part in parts) for line in result.stderr.splitlines()),
+                        f"no finding with {parts!r} in:\n{result.stderr}")
+
+    def test_fixed_dark_groups_measure_dark_in_both_system_themes(self):
+        result = self.result({"ink": {"lightHC": "#000000", "darkHC": "#101010"}})
+        for group, fill in (("text_on_island_hull_4.5", "island-hull"),
+                            ("dial_hover_ink_on_sidebar_selection_4.5", "sidebar-selection")):
+            with self.subTest(group=group):
+                rows = [line for line in result.stderr.splitlines() if line.startswith("contrast-ratio:")
+                        and group in line and f"ink on {fill}," in line]
+                self.assertEqual(len(rows), 2, rows)
+                self.finding(result, "contrast-ratio:", group, f"ink on {fill}, lightHC (effective darkHC)",
+                             "floor 4.5:1", "ratio")
+                self.finding(result, "contrast-ratio:", group, f"ink on {fill}, darkHC", "floor 4.5:1", "ratio")
+        self.assertRegex(result.stdout, r"Declared pair measurements: .*incomplete=0 pending=0")
+
+    def test_fixed_dark_opaque_graphic_floor(self):
+        result = self.result({"border": {"dark": "#303030", "darkHC": "#ffffff"}})
+        for appearance in ("light (effective dark)", "dark"):
+            self.finding(result, "contrast-ratio:", "nontext_on_island_hull_3",
+                         f"border on island-hull, {appearance}, floor 3:1", "ratio 1.59:1")
+
+    def test_hull_must_be_black_in_every_effective_slot(self):
+        for slot, affected in (("dark", ("dark", "darkHC")), ("light", ("light", "lightHC")),
+                               ("lightHC", ("lightHC",)), ("darkHC", ("darkHC",))):
+            with self.subTest(slot=slot):
+                result = self.result({"island-hull": {slot: "#000001"}})
+                rows = [line for line in result.stderr.splitlines() if line.startswith("hull-not-black:")]
+                self.assertEqual(len(rows), len(affected), rows)
+                for appearance in affected:
+                    self.finding(result, f"color.island-hull.{appearance}:", "expected opaque #000000",
+                                 "observed #000001")
+
+    def test_dial_step_uses_fixed_dark_hc_and_the_pinned_floor(self):
+        def weaken(tokens):
+            tokens["contrastTests"]["dial_hover_step_sidebar_vs_sunken"]["minStep"] = 1
+
+        result = self.result({"sidebar-selection": {"lightHC": "#ffffff", "darkHC": "#101010"}}, weaken)
+        rows = [line for line in result.stderr.splitlines() if line.startswith("dial-step:")]
+        self.assertEqual(len(rows), 2, rows)
+        for appearance in ("lightHC (effective darkHC)", "darkHC"):
+            self.finding(result, "dial-step:", "dial_hover_step_sidebar_vs_sunken",
+                         f"sidebar-selection on sunken, {appearance}, floor 1.25:1", "ratio 1.10:1")
+
+    def test_decoy_dial_pair_cannot_hide_the_required_step(self):
+        def swap(tokens):
+            tokens["contrastTests"]["dial_hover_step_sidebar_vs_sunken"]["pair"] = ["ink", "sunken"]
+
+        result = self.result({"sidebar-selection": {"dark": "#101010"}}, swap)
+        self.finding(result, "declaration-drift:", "dial_hover_step_sidebar_vs_sunken.pair",
+                     "expected", "sidebar-selection", "observed", "ink")
+        self.finding(result, "dial-step:", "sidebar-selection on sunken, light (effective dark)",
+                     "floor 1.25:1")
+
+    def test_ribbon_hc_endpoints_use_dark_override_and_same_theme_fallback(self):
+        result = self.result({"mark-light": {"darkHC": "#eeeeee"}}, self.add_history)
+        rows = [line for line in result.stdout.splitlines() if line.startswith("Ribbon model:")]
+        self.assertEqual(len(rows), 8, rows)
+        for effective, contrast in (("dark", "4.43"), ("darkHC", "3.94")):
+            self.assertTrue(any(f"ghost light: mark-light on island-hull, {effective}, floor 3:1" in row
+                                and f"ratio {contrast}:1" in row and "pass" in row for row in rows), rows)
+        self.assertTrue(all("token model, not renderer evidence" in row for row in rows), rows)
+        self.assertTrue(all("pass" in row for row in rows), rows)
+        self.assertTrue(any("ghost shadow: mark-shadow on island-hull, darkHC, floor 1.75:1" in row
+                            and "ratio 2.19:1" in row for row in rows), rows)
+
+    @staticmethod
+    def add_history(tokens):
+        # These historical values deliberately do not match the current opacity or ratio.
+        tokens["contrastTests"]["island_ghost_and_processing"] = {
+            "bg": ["island-hull"], "renditions": {"ghost45": {"opacity": 0, "stops": {"mark-shadow": 21}}},
+        }
+
+    def test_ghost_light_has_its_own_three_to_one_floor(self):
+        result = self.result({"mark-light": {"darkHC": "#999999"}}, self.add_history)
+        self.assert_ribbon_failure(result, "ghost light", "mark-light", "darkHC", 3)
+
+    def test_ghost_shadow_below_its_floor_fails(self):
+        def lower(tokens):
+            self.add_history(tokens)
+            tokens["island"]["ghostOpacity"] = 0.355
+
+        self.assert_ribbon_failure(self.result(edit=lower), "ghost shadow", "mark-shadow", "dark", 1.75,
+                                   both=True)
+
+    def test_processing_light_below_three_fails(self):
+        def lower(tokens):
+            self.add_history(tokens)
+            tokens["island"]["processingRibbonMarkLight"] = 0.30
+
+        self.assert_ribbon_failure(self.result(edit=lower), "processing light", "mark-light", "dark", 3,
+                                   both=True)
+
+    def test_processing_shadow_below_three_fails(self):
+        def lower(tokens):
+            self.add_history(tokens)
+            tokens["island"]["processingRibbonMarkShadow"] = 0.45
+
+        self.assert_ribbon_failure(self.result(edit=lower), "processing shadow", "mark-shadow", "dark", 3,
+                                   both=True)
+
+    def assert_ribbon_failure(self, result, endpoint, stop, effective, floor, *, both=False):
+        rows = [line for line in result.stderr.splitlines() if line.startswith("ribbon-contrast:")]
+        self.assertEqual(len(rows), 2 if both else 1, rows)
+        self.finding(result, "ribbon-contrast:", "island_ghost_and_processing",
+                     f"{endpoint}: {stop} on island-hull, {effective}, floor {floor}:1",
+                     "ratio", "token model, not renderer evidence")
+
+    def test_nonblack_dark_hull_does_not_yield_an_over_black_ribbon_verdict(self):
+        result = self.result({"island-hull": {"darkHC": "#000001"}}, self.add_history)
+        self.assertRegex(result.stdout, r"Ribbon checks: expected=8 measured=4 passed=4 failed=0 incomplete=4")
+        self.finding(result, "measurement-incomplete:", "ghost shadow: mark-shadow on island-hull, darkHC",
+                     "requires opaque #000000; observed #000001", "token model, not renderer evidence")
+
+    def test_bar_proxy_composites_encoded_channels_before_contrast(self):
+        checker = runpy.run_path(str(CHECKER))
+        alpha_over = checker.get("alpha_over")
+        if not callable(alpha_over):
+            self.fail("expected quantized alpha-over")
+        for backdrop, expected in (("#000000", "#01027f"), ("#ffffff", "#8081ff"), ("#7d7f80", "#3f41bf")):
+            with self.subTest(backdrop=backdrop):
+                self.assertEqual(alpha_over("#0103fe", backdrop, 0.5), expected)
+                self.assertEqual(alpha_over("#0103fe", backdrop, 0), backdrop)
+                self.assertEqual(alpha_over("#0103fe", backdrop, 1), "#0103fe")
+        # Decimal 45 * 0.7 is 31.5, even when the binary product lies below it.
+        self.assertEqual(alpha_over("#2d2d2d", "#000000", 0.7), "#202020")
+
+    def test_bar_proxy_uses_decoded_backdrops_without_a_label_verdict(self):
+        result = self.result({"bar-tint": {"lightHC": "#c0c0c0"}})
+        rows = [line for line in result.stdout.splitlines() if line.startswith("Bar proxy arithmetic:")]
+        self.assertEqual(len(rows), 12, rows)
+        self.assertIn("Bar proxy arithmetic: bar-tint, light, opacity 0.92, backdrop #000000, blended #ebebeb",
+                      rows)
+        self.assertIn("Bar proxy arithmetic: bar-tint, darkHC, opacity 0.92, backdrop #ffffff, blended #141414",
+                      rows)
+        self.assertTrue(any("lightHC" in row and "backdrop #7d7f80" in row for row in rows), rows)
+        self.assertIn("O3 bar inventory and verdict pending", result.stderr)
 
 
 if __name__ == "__main__":
