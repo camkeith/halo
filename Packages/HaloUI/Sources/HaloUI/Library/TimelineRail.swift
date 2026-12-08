@@ -78,7 +78,8 @@ public struct TimelineRail: Equatable, Sendable {
             if case .row = entry.kind { return entry.id }
             return nil
         }
-        containsNow = entries.contains { $0.id == RailEntry.nowID }
+        // The now line sits near the end, before the runway.
+        containsNow = entries.lastIndex { $0.id == RailEntry.nowID } != nil
     }
 
     /// The day pinned at the top of the list (D7): the day of the topmost visible entry, or nil when that day's own
@@ -93,45 +94,121 @@ public struct TimelineRail: Equatable, Sendable {
     }
 }
 
-/// Formatted Timeline rows per item (D3), so a clock tick or a page load formats only new or changed items. It holds
-/// derived values only, so two memos are always equal; the `Mutex` keeps the window state `Sendable`.
+/// Formatted Timeline rows per item (D3), so a clock tick or a page load formats only new or changed items, and the
+/// second stage of K5: the filtered items oldest first with their day starts, kept while the snapshot, section,
+/// Lens, kinds and calendar are unchanged, and the day headers' text, kept while today is the same day. It holds
+/// derived values only, so two memos are always equal; the `Mutex`es keep the window state `Sendable`.
 final class TimelineRowMemo: Equatable, Sendable {
+    private struct Key: Hashable {
+        let kind: ItemKind
+        let id: String
+    }
+
     private struct Entry {
         let item: LibraryItem
         let showsKind: Bool
         let folder: String?
-        let calendar: Calendar
-        let showFineness: Bool
         let row: TimelineRow
     }
 
-    private let entries = Mutex<[String: Entry]>([:])
+    /// The rows, formatted with one calendar and fineness option.
+    private struct Rows {
+        var calendar: Calendar?
+        var showFineness = false
+        var entries: [Key: Entry] = [:]
+    }
+
+    /// The inputs of the filtered and sorted items, and the result.
+    fileprivate struct Sorted {
+        let snapshot: LibrarySnapshot
+        let section: LibrarySection
+        let registry: LibrarySectionRegistry
+        let lens: Lens
+        let kinds: Set<ItemKind>
+        let calendar: Calendar
+        let items: [LibraryItem]
+        let days: [Date]
+    }
+
+    /// Day header text by day start, for one `today` and calendar.
+    private struct Days {
+        let today: Date
+        let calendar: Calendar
+        var labels: [Date: (header: String, date: String)]
+    }
+
+    private let rows = Mutex(Rows())
+    private let sorted = Mutex<Sorted?>(nil)
+    private let days = Mutex<Days?>(nil)
 
     init() {}
 
     static func == (lhs: TimelineRowMemo, rhs: TimelineRowMemo) -> Bool { true }
 
     /// How many rows are cached.
-    var count: Int { entries.withLock { $0.count } }
+    var count: Int { rows.withLock { $0.entries.count } }
 
-    /// The cached row for `item` when everything that shapes it is unchanged, otherwise `make()`, cached.
+    /// Forgets every row when the calendar or the fineness option changed, since both shape every row. A build
+    /// calls it once before its rows.
+    fileprivate func prepareRows(calendar: Calendar, showFineness: Bool) {
+        rows.withLock {
+            guard $0.calendar != calendar || $0.showFineness != showFineness else { return }
+            $0 = Rows(calendar: calendar, showFineness: showFineness)
+        }
+    }
+
+    /// The cached row for `item` when the item, the kind label and its folder are unchanged, otherwise `make()`,
+    /// cached.
     fileprivate func row(
-        _ item: LibraryItem, showsKind: Bool, folder: String?, calendar: Calendar, showFineness: Bool,
-        make: () -> TimelineRow
+        _ item: LibraryItem, showsKind: Bool, folder: String?, make: () -> TimelineRow
     ) -> TimelineRow {
-        let key = "\(item.kind.rawValue):\(item.id)"
-        if let hit = entries.withLock({ $0[key] }), hit.item == item, hit.showsKind == showsKind,
-            hit.folder == folder, hit.calendar == calendar, hit.showFineness == showFineness
+        let key = Key(kind: item.kind, id: item.id)
+        if let hit = rows.withLock({ $0.entries[key] }), hit.item == item, hit.showsKind == showsKind,
+            hit.folder == folder
         {
             return hit.row
         }
         let row = make()
-        entries.withLock {
-            $0[key] = Entry(
-                item: item, showsKind: showsKind, folder: folder, calendar: calendar, showFineness: showFineness,
-                row: row)
-        }
+        rows.withLock { $0.entries[key] = Entry(item: item, showsKind: showsKind, folder: folder, row: row) }
         return row
+    }
+
+    /// The cached items and day starts when `state`, `lens`, `kinds` and `calendar` are unchanged, otherwise
+    /// `make()`, cached. An unchanged snapshot compares by its arrays' storage, so a hit costs almost nothing.
+    fileprivate func sorted(
+        _ state: LibraryViewState, lens: Lens, kinds: Set<ItemKind>, calendar: Calendar,
+        make: () -> (items: [LibraryItem], days: [Date])
+    ) -> (items: [LibraryItem], days: [Date]) {
+        if let hit = sorted.withLock({ $0 }), hit.snapshot == state.snapshot, hit.section == state.section,
+            hit.registry == state.registry, hit.lens == lens, hit.kinds == kinds, hit.calendar == calendar
+        {
+            return (hit.items, hit.days)
+        }
+        let made = make()
+        sorted.withLock {
+            $0 = Sorted(
+                snapshot: state.snapshot, section: state.section, registry: state.registry, lens: lens, kinds: kinds,
+                calendar: calendar, items: made.items, days: made.days)
+        }
+        return made
+    }
+
+    /// The cached header and date for the day starting at `day`, while today's start and the calendar are
+    /// unchanged (the header names today and yesterday, and the date drops the year in today's year).
+    fileprivate func dayLabels(
+        _ day: Date, today: Date, calendar: Calendar, make: () -> (header: String, date: String)
+    ) -> (header: String, date: String) {
+        if let hit = days.withLock({ $0?.today == today && $0?.calendar == calendar ? $0?.labels[day] : nil }) {
+            return hit
+        }
+        let made = make()
+        days.withLock {
+            if $0?.today != today || $0?.calendar != calendar {
+                $0 = Days(today: today, calendar: calendar, labels: [:])
+            }
+            $0?.labels[day] = made
+        }
+        return made
     }
 }
 
@@ -145,58 +222,71 @@ extension LibraryViewState {
         lens: Lens, kinds: Set<ItemKind>, calendar: Calendar, now: Date, limit: Int = TimelineRail.pageSize,
         memo: TimelineRowMemo = TimelineRowMemo()
     ) -> TimelineRail {
-        let items = filtered(lens: lens, kinds: kinds).sorted { Self.newestFirst($1, $0) }
+        let (items, itemDays) = memo.sorted(self, lens: lens, kinds: kinds, calendar: calendar) {
+            var items = filtered(lens: lens, kinds: kinds)
+            items.sort { Self.newestFirst($1, $0) }
+            return (items, Self.dayStarts(items, calendar: calendar))
+        }
         guard !items.isEmpty else { return TimelineRail() }
 
         var start = max(0, items.count - max(1, limit))
         if start > 0 {
-            let day = calendar.startOfDay(for: items[start].createdAt)
+            let day = itemDays[start]
             var dayStart = start
-            while dayStart > 0, calendar.startOfDay(for: items[dayStart - 1].createdAt) == day { dayStart -= 1 }
-            let dayCount = items[dayStart...].prefix { calendar.startOfDay(for: $0.createdAt) == day }.count
+            while dayStart > 0, itemDays[dayStart - 1] == day { dayStart -= 1 }
+            let dayCount = itemDays[dayStart...].prefix { $0 == day }.count
             if dayCount <= 2 * TimelineRail.pageSize { start = dayStart }
         }
         let page = items[start...]
 
         // The page's elements in time order: items, and the now line after the last item at or before now.
+        // An item is its index in `items`.
         enum Element {
-            case item(LibraryItem)
+            case item(Int)
             case now
         }
-        var elements = page.map { Element.item($0) }
+        // Each element's local day start; the now line's is today's.
+        var elements = page.indices.map { Element.item($0) }
+        var days = Array(itemDays[start...])
+        let today = calendar.startOfDay(for: now)
         let showsNow = lens.range.map { $0.start <= now && now < $0.end } ?? true
         if showsNow {
             let after = page.firstIndex { $0.createdAt > now }.map { $0 - start } ?? elements.count
             elements.insert(.now, at: after)
+            days.insert(today, at: after)
         }
         func date(_ element: Element) -> Date {
             switch element {
-            case .item(let item): item.createdAt
+            case .item(let index): items[index].createdAt
             case .now: now
             }
         }
         func id(_ element: Element) -> String {
             switch element {
-            case .item(let item): "\(item.kind.rawValue):\(item.id)"
+            case .item(let index): "\(items[index].kind.rawValue):\(items[index].id)"
             case .now: RailEntry.nowID
             }
         }
 
         let showsKind = kinds.intersection(registry.kinds(in: section)).count > 1
         let folders = Dictionary(snapshot.folders.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let days = elements.map { calendar.startOfDay(for: date($0)) }
+        memo.prepareRows(calendar: calendar, showFineness: showFineness)
         var entries: [RailEntry] = []
         for (index, element) in elements.enumerated() {
             let day = days[index]
             let sameDayBefore = index > 0 && days[index - 1] == day
             let sameDayAfter = index + 1 < elements.count && days[index + 1] == day
             if !sameDayBefore {
+                let labels = memo.dayLabels(day, today: today, calendar: calendar) {
+                    (
+                        LibraryFormat.dayHeader(day, calendar: calendar, now: now),
+                        LibraryFormat.headerDate(day, calendar: calendar, now: now)
+                    )
+                }
                 entries.append(
                     RailEntry(
                         id: "day:\(Int(day.timeIntervalSince1970))",
-                        kind: .day(
-                            header: LibraryFormat.dayHeader(day, calendar: calendar, now: now),
-                            date: LibraryFormat.headerDate(day, calendar: calendar, now: now), dayStart: day)))
+                        kind: .day(header: labels.header, date: labels.date, dayStart: day)))
             } else {
                 let elapsed = date(element).timeIntervalSince(date(elements[index - 1]))
                 if elapsed > TimelineRail.gapThreshold {
@@ -204,13 +294,14 @@ extension LibraryViewState {
                 }
             }
             switch element {
-            case .item(let item):
+            case .item(let itemIndex):
+                let item = items[itemIndex]
                 var linksAbove = false
                 if sameDayBefore, case .item = elements[index - 1] { linksAbove = true }
                 let folder = item.folderID.flatMap { folders[$0] }
-                let row = memo.row(
-                    item, showsKind: showsKind, folder: folder, calendar: calendar, showFineness: showFineness
-                ) { timelineRow(item, showsKind: showsKind, calendar: calendar) }
+                let row = memo.row(item, showsKind: showsKind, folder: folder) {
+                    timelineRow(item, showsKind: showsKind, calendar: calendar)
+                }
                 let cell = RailCell(mark: RailMark(kind: item.kind), linksAbove: linksAbove, linksBelow: sameDayAfter)
                 entries.append(RailEntry(id: row.id, kind: .row(row, cell)))
             case .now:
@@ -219,5 +310,21 @@ extension LibraryViewState {
         }
         if showsNow { entries.append(RailEntry(id: RailEntry.runwayID, kind: .runway)) }
         return TimelineRail(entries: entries, hasOlder: start > 0)
+    }
+
+    /// Each item's local day start, for items oldest first: one calendar call per day, not per item.
+    private static func dayStarts(_ items: [LibraryItem], calendar: Calendar) -> [Date] {
+        var days: [Date] = []
+        days.reserveCapacity(items.count)
+        var day: DateInterval?
+        for item in items {
+            if let current = day, current.start <= item.createdAt, item.createdAt < current.end {
+                days.append(current.start)
+                continue
+            }
+            day = calendar.dateInterval(of: .day, for: item.createdAt)
+            days.append(day?.start ?? calendar.startOfDay(for: item.createdAt))
+        }
+        return days
     }
 }

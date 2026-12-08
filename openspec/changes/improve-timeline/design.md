@@ -181,7 +181,7 @@ None added. No package, tool or model version changes. Checked 2026-12-06: the c
 - **K2. Visibility from `onAppear`.** `NSTableView` may prepare rows just outside the visible rect, so the visible set can be one or two rows wide of the truth. It drives only the pinned header (D7), the prefetch trigger (D3) and the draw-in count (D8), all of which tolerate a row of slack.
 - **K3. Centering with uneven row heights.** Rows are one or two lines; `scrollTo(anchor: .center)` uses real heights, so it is exact once laid out, and the runway (D2) gives the scroll room below now. The first scroll runs after the first layout (`onAppear` plus a main-queue hop), behind the positioning gate.
 - **K4. Gold misuse.** A gold now line without listening would break the one rule. `TimelineRailTests`, the `isLive` mapping test and a snapshot pair (at rest, listening) pin it; `Scripts/lint-guards` already rejects literal colors.
-- **K5. Rebuilding the rail.** A computed rail rebuilt on every body pass would spend each scroll frame formatting rows. Mitigation: the stored rail with its key and the row memo (D3), the visible set in view-local state, and the `railRevision` tests. If the warm budget still misses, cache the sorted filtered items by snapshot identity as a second stage before any store paging is considered (Q2).
+- **K5. Rebuilding the rail.** A computed rail rebuilt on every body pass would spend each scroll frame formatting rows. Mitigation: the stored rail with its key and the row memo (D3), the visible set in view-local state, and the `railRevision` tests. If the warm budget still misses, cache the sorted filtered items by snapshot identity as a second stage before any store paging is considered (Q2). Section 11 measured a miss and added that stage, with the day headers' text and per-day calendar calls; see "Measurements".
 - **K6. Merge conflicts** with the two in-flight branches in the files listed in D15. Kept small by new files and an unchanged item API.
 - **K7. Arrow keys on a `List`.** `NSTableView` may handle Up and Down itself before SwiftUI's `onMoveCommand` runs. `TimelineRailWindowTests` sends a Down arrow key event to the table with an empty selection and checks the selected row. Fallback if the table consumes it: observe the selection change from empty and, when it came from an arrow key with no prior selection, replace it with the newest row at or before now in the same update.
 
@@ -259,4 +259,25 @@ Render: the machine ran up to six sibling `make test` runs and two other snapsho
 
 ## Measurements
 
-To be filled in by section 11 with the opt-in performance numbers.
+Machine: Apple M4 Max (16 cores), macOS 26.1, Xcode 26.0.1 (Swift 6.2), `swift test` (Debug, unoptimized), 2026-12-07. No idle window existed: sibling worktrees' builds, `make test` runs and snapshot runs kept the load average between 65 and 630 for the whole session, so every wall-clock figure below is inflated by an unknown factor. The thread CPU times come from a scratch probe (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, not committed) and are the steadier guide.
+
+First run, as built by sections 3 to 8 (load 450, the three tests running in parallel): `TimelineRailPerformanceTests` p95 cold page 216 ms, warm full 732 ms, cold full 2,246 ms; `LibraryRowsPerformanceTests` p95 990 ms. Thread CPU medians at load 300: cold page 11 ms, warm full 122 ms, cold full 195 ms. Where the time went: a day header cost about 200 µs (`LibraryFormat.english` made a new `DateFormatter` per call and `pattern` asked ICU for the template each time, twice per header, 400 headers in a full build); `calendar.startOfDay` per item cost 2.3 µs (23 ms for 10,000); filtering and sorting 10,000 items cost about 3 ms each; `libraryRows` made a new `DateFormatter` for every row in `StoreTime.date(from:)`.
+
+Changes, in the order K5 and Q2 give (the second cache stage first, store paging not built):
+
+- K5's second stage, in `TimelineRowMemo`: the filtered items oldest first with their day starts, kept while the snapshot (compared by its arrays' storage, so an unchanged snapshot costs nothing), section, registry, Lens, kinds and calendar are unchanged; the day headers' text by day start, kept while today's start and the calendar are unchanged; day starts take one calendar call per day, not per item.
+- The row memo is keyed by kind and id instead of an interpolated string, and checks the calendar and the fineness option once per build instead of per row; the rail's elements hold indices, not item copies; `containsNow` searches from the end; the sort is in place.
+- `LibraryFormat` keeps one English `DateFormatter` per calendar, time zone and pattern (used under a `Mutex`) and one pattern per locale and template. This also speeds the Timeline, List and Calendar text elsewhere; their suites pass unchanged.
+- `StoreTime.date(from:)` (HaloData) parses with one `Date.ISO8601FormatStyle` value instead of a new `DateFormatter` per call. The full HaloData suite (235 tests) passes unchanged. This is outside the paths the plan listed; task 14.7's list now names `StoreTime.swift`.
+
+After (the suite serialized, `.serialized` added so the three timings do not compete; load 65 to 75):
+
+| Measure | Budget | p95 | Thread CPU median |
+|---|---|---|---|
+| Rail cold build, default page (fresh memo) | 8 ms | 10.6 ms (89 ms in a run hit by a load spike) | about 10 ms |
+| Rail warm rebuild, `limit: 10_000`, clock +1 min | 16 ms | 15.1 to 15.4 ms | 13.3 ms |
+| Rail cold build, `limit: 10_000` | 100 ms | 74.9 to 76.8 ms (164 ms in the spiked run) | 65 ms |
+| `libraryRows(.dictation)`, 10,000 rows | 100 ms (Q2 trigger) | 72.6 ms | |
+| Window page load, AppTests | 50 ms | not run (idle-Mac run) | |
+
+Q2: the `libraryRows` trigger fired at 990 ms, but its cause was the per-row formatter, not the absence of paging; after the parser change it is 72.6 ms, under the trigger, so store paging stays unbuilt. The warm and cold full rail budgets pass. The cold default page misses 8 ms by about 2.6 ms on this loaded Mac: a fresh memo has neither stage, and in the unoptimized build filtering (3.1 ms), sorting (3.3 ms) and the day pass (2.4 ms) over 10,000 items set a floor near 9 ms of CPU before any row is formatted. Only store paging (Q2) would lower that floor, at the cost of the second read path D3 rejected. Open for the lead: re-measure on an idle Mac (task 11.2); if the cold page still misses, either re-set that budget to the measured unoptimized floor (it is one build of 200 rows on first open or after a snapshot change; the warm path covers every clock tick and page load) or schedule Q2.
