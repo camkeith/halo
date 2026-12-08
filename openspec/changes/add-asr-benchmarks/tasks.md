@@ -159,7 +159,7 @@ Conventions for every task:
 
 ## 10. Final checks
 
-- [ ] 10.1 Verify: `make lint` exits 0.
+- [x] 10.1 Verify: `make lint` exits 0.
 - [ ] 10.2 Verify: `make build` exits 0.
 - [ ] 10.3 Verify: `make smoke` exits 0 (run on the plain build, before `make test`).
 - [ ] 10.4 Verify: `make test` exits 0 with `AsrBenchTests` skipped and `SplitPointTests` passing.
