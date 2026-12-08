@@ -651,6 +651,7 @@ struct DictationControllerTests {
         var sink: DictationHistorySink {
             DictationHistorySink(
                 willCapture: {}, began: { _ in }, audio: { _, _ in },
+                // Weak: a session can settle after its test returned and freed this log.
                 transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
                 settled: { [weak self] _, outcome in self?.settled.append(outcome) },
                 untranscribed: { _ in }, discarded: { _ in })

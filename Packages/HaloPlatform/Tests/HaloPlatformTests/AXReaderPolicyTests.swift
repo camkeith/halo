@@ -25,7 +25,7 @@ import Testing
         #expect(result == .unknown)
         // The 100 ms deadline answers long before the 2 s perform; the 1 s bound leaves CI room.
         let elapsed = start.duration(to: ContinuousClock.now)
-        #expect(elapsed < .seconds(1))
+        #expect(elapsed < timingBudget(.seconds(1)))
     }
 
     @Test func secondReadWhileFirstIsOutstandingIsUnknown() async {

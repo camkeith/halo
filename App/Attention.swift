@@ -19,8 +19,8 @@ func needsAttention(
     guard downloadConsent else { return false }
     return selectedModelIDs.contains { id in
         switch readiness[id] ?? .missing {
-        case .missing, .failed: true
-        case .downloading, .verifying, .ready: false
+        case .missing, .paused, .failed: true
+        case .queued, .downloading, .verifying, .ready: false
         }
     }
 }

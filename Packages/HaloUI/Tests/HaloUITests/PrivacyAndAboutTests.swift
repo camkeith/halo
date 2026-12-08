@@ -21,6 +21,10 @@ import Testing
         #expect(software.contains("SIL Open Font License 1.1"))
         #expect(software.contains("MIT"))
         #expect(software.contains("Apache License 2.0"))
+        // The language model service's libraries (add-llm-service review finding).
+        let names = Set(AboutSettingsViewState.software.map(\.name))
+        #expect(
+            names.isSuperset(of: ["mlx-swift-lm", "swift-transformers", "swift-jinja", "swift-collections", "yyjson"]))
         // llama.cpp is statically linked into HaloSpeech.xpc, which carries its MIT notice (smoke check 17).
         #expect(
             AboutSettingsViewState.software.contains { $0.name.hasPrefix("llama.cpp") && $0.detail.hasPrefix("MIT") })

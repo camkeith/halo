@@ -89,7 +89,7 @@ struct MicrophoneCaptureTests {
         var chunks: [[Float]] = []
         for await chunk in stream { chunks.append(chunk) }
         #expect(elapsed >= .milliseconds(100))
-        #expect(elapsed < .seconds(1))
+        #expect(elapsed < timingBudget(.seconds(1)))
         #expect(chunks == [pending])
     }
 

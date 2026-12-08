@@ -52,6 +52,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var downloadModel: @MainActor (ModelSpec.ID) -> Void
         var downloadChoice: DownloadChoice
         var coordinator: ResourceCoordinator?
+        /// The language models (add-llm-service D16); nil in a test host.
+        var languageModels: LanguageModelCoordinator? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -167,7 +169,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 downloadBoosting: {
                     switch coordinator?.readiness[boosting] {
                     case .failed, .ready: _ = coordinator?.redownload(boosting)
-                    case .missing, .downloading, .verifying, .none: _ = coordinator?.install(boosting)
+                    // A paused download resumes; a queued one stays in place (add-llm-service D12).
+                    case .missing, .queued, .paused, .downloading, .verifying, .none:
+                        _ = coordinator?.install(boosting)
                     }
                 },
                 cancelBoosting: { coordinator?.cancel(boosting) },
@@ -630,6 +634,8 @@ private struct ModelsHost: View {
                     switch sources.coordinator?.readiness[id] {
                     case .ready, .failed:
                         _ = sources.coordinator?.redownload(id)
+                    case .queued, .paused:
+                        _ = sources.coordinator?.resume(id)
                     case .missing, .downloading, .verifying, .none:
                         _ = sources.coordinator?.install(id)
                     }
@@ -649,7 +655,15 @@ private struct ModelsHost: View {
                     Task { await coordinator?.remove(id) }
                 },
                 toggle: { sources.downloadChoice.toggle($0) },
-                downloadSelected: { sources.downloadModels() }))
+                downloadSelected: { sources.downloadModels() }),
+            languageModels: sources.languageModels.map {
+                LanguageModelFacts.live($0, resources: sources.coordinator).input
+            },
+            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator)
+        )
+        // Polls the service's status only while the pane shows and the connection is already live (D16).
+        .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
+        .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
     }
 }
 
@@ -673,9 +687,14 @@ private struct PrivacyHost: View {
                 openPolicy: { sources.openLegal("privacy") },
                 openTerms: { sources.openLegal("terms") },
                 deleteModels: {
+                    // Every model Halo downloaded, the meeting models (add-meeting-capture D17) and the language
+                    // models (add-llm-service D16) included.
                     let coordinator = sources.coordinator
+                    let llm = sources.languageModels
+                    let specs = ModelRegistry.all + ModelRegistry.meetings + (llm?.specs ?? [])
+                    for spec in llm?.specs ?? [] { llm?.removing(spec.id) }
                     Task {
-                        for spec in ModelRegistry.all + ModelRegistry.meetings { await coordinator?.remove(spec.id) }
+                        for spec in specs { await coordinator?.remove(spec.id) }
                     }
                 },
                 resetSettings: { sources.resetSettings() },
@@ -724,7 +743,10 @@ private struct AboutHost: View {
 
     var body: some View {
         AboutSettingsView(
-            state: AboutPaneBuilder.current(),
+            state: AboutPaneBuilder.current(
+                languageModels: sources.languageModels.map { llm in
+                    llm.specs.filter { llm.installedIDs.contains($0.id) }
+                } ?? []),
             actions: AboutSettingsActions(
                 openPolicy: { sources.openLegal("privacy") },
                 openTerms: { sources.openLegal("terms") },

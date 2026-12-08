@@ -14,6 +14,8 @@ final class FakeModelFileSource: ModelFileSource {
     enum FailurePoint: Sendable {
         case beforeWriting
         case afterWritingHalf
+        /// Writes half the bytes, then fails as a full disk does.
+        case outOfSpace
     }
 
     private struct State {
@@ -36,7 +38,8 @@ final class FakeModelFileSource: ModelFileSource {
     var requestedPaths: [String] { requests.map(\.path) }
     var discardedRepos: [String] { state.withLock { $0.discardedRepos } }
 
-    /// The next request for `path` fails with `URLError(.networkConnectionLost)`; later requests succeed.
+    /// The next request for `path` fails (`URLError(.networkConnectionLost)`, or `CocoaError(.fileWriteOutOfSpace)` for
+    /// `.outOfSpace`); later requests succeed.
     func failOnce(_ path: String, at point: FailurePoint) {
         state.withLock { $0.failOnce[path] = point }
     }
@@ -87,6 +90,10 @@ final class FakeModelFileSource: ModelFileSource {
             try data.prefix(data.count / 2).write(to: destination)
             progress.completedUnitCount = Int64(data.count / 2)
             throw URLError(.networkConnectionLost)
+        case .outOfSpace:
+            try data.prefix(data.count / 2).write(to: destination)
+            progress.completedUnitCount = Int64(data.count / 2)
+            throw CocoaError(.fileWriteOutOfSpace)
         case nil:
             break
         }

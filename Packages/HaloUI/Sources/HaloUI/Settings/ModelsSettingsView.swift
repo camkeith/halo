@@ -1,17 +1,27 @@
 import SwiftUI
 
-/// The Settings Models pane: installed speech and cleanup models, the dictation engine choice, fit in words, and
-/// storage. Gold appears only on a verified SHA-256 hallmark. Downloads are labelled as leaving this Mac.
+/// The Settings Models pane: This Mac, the language models (add-llm-service D16), installed speech and cleanup
+/// models, the dictation engine choice, fit in words, and storage. Gold appears only on a verified SHA-256 hallmark.
+/// Downloads are labelled as leaving this Mac with one cartouche wording.
 public struct ModelsSettingsView: View {
     private typealias S = ModelsSettingsViewState
 
     private let state: ModelsSettingsViewState
     private let actions: ModelsSettingsActions
+    private let languageInput: LanguageModelsInput?
+    private let languageActions: LanguageModelsActions
     @State private var pending: Pending?
+    @State private var removingLanguageModel: LanguageModelsViewState.Row?
+    @State private var showsCatalog = false
 
-    public init(state: ModelsSettingsViewState, actions: ModelsSettingsActions) {
+    public init(
+        state: ModelsSettingsViewState, actions: ModelsSettingsActions, languageModels: LanguageModelsInput? = nil,
+        languageActions: LanguageModelsActions = LanguageModelsActions()
+    ) {
         self.state = state
         self.actions = actions
+        self.languageInput = languageModels
+        self.languageActions = languageActions
     }
 
     public var body: some View {
@@ -22,7 +32,17 @@ public struct ModelsSettingsView: View {
                 }
             }
             Section {
-                SettingsLine(text: state.macLine)
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+                    SettingsLine(text: state.macLine)
+                    if let addition = language?.macAddition {
+                        SettingsLine(text: addition)
+                    }
+                }
+            }
+            if let language {
+                LanguageModelsSection(
+                    state: language, actions: languageActions, removing: $removingLanguageModel,
+                    showsCatalog: $showsCatalog)
             }
             Section {
                 Picker(S.choiceTitle, selection: binding(state.speechChoice, actions.setChoice)) {
@@ -36,7 +56,7 @@ public struct ModelsSettingsView: View {
             } header: {
                 Text(S.speechTitle)
             } footer: {
-                SettingsLine(text: S.leavesMac)
+                LeavesMacCartouche(S.leavesMac)
             }
             Section {
                 ForEach(state.cleanupRows) { row in
@@ -45,7 +65,7 @@ public struct ModelsSettingsView: View {
             } header: {
                 Text(S.cleanupTitle)
             } footer: {
-                SettingsLine(text: S.leavesMac)
+                LeavesMacCartouche(S.leavesMac)
             }
             if let title = state.downloadTitle {
                 Section {
@@ -74,10 +94,39 @@ public struct ModelsSettingsView: View {
         } message: {
             Text(pending?.message ?? "")
         }
+        .confirmationDialog(
+            removingLanguageModel?.confirmRemove.title ?? "", isPresented: removingPresented,
+            titleVisibility: .visible
+        ) {
+            Button(removingLanguageModel?.confirmRemove.confirm ?? "", role: .destructive) {
+                if let row = removingLanguageModel { languageActions.perform(.remove, row.id) }
+                removingLanguageModel = nil
+            }
+            Button(LanguageModelsViewState.cancelTitle, role: .cancel) { removingLanguageModel = nil }
+        } message: {
+            Text(removingLanguageModel?.confirmRemove.message ?? "")
+        }
+        .sheet(isPresented: $showsCatalog) {
+            CatalogListView(
+                rows: language?.catalogRows ?? [], labLine: language?.best?.labLine,
+                download: { languageActions.perform(.download, $0) }, done: { showsCatalog = false })
+        }
+        .onChange(of: languageInput) { old, new in
+            guard let new else { return }
+            LanguageModelsAnnouncer.post(LanguageModelsViewState.announcements(from: old, to: new))
+        }
+    }
+
+    private var language: LanguageModelsViewState? {
+        languageInput.map(LanguageModelsViewState.make)
     }
 
     private var pendingPresented: Binding<Bool> {
         Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+    }
+
+    private var removingPresented: Binding<Bool> {
+        Binding(get: { removingLanguageModel != nil }, set: { if !$0 { removingLanguageModel = nil } })
     }
 }
 
@@ -141,6 +190,7 @@ private struct ModelRowView: View {
                     .disabled(!row.removeEnabled)
                 }
             }
+            .controlSize(.small)
             if let reason = row.removeReason {
                 SettingsLine(text: reason)
             }

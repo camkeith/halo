@@ -136,18 +136,31 @@ for f in $(find "$SPEECH" "$LLM" -name '*.framework' 2>/dev/null); do p+="$(base
 for f in $(find "$APP" -name HaloCore.framework 2>/dev/null); do p+="HaloCore.framework at ${f#"$APP"/}; "; done
 report 11 no-embedded-frameworks "$p"
 
-# 12. FluidAudio stays in HaloSpeech. Debug builds keep the app's code in Halo.debug.dylib.
+# 12. FluidAudio stays in HaloSpeech, and the language model modules (mlx-swift-lm's MLXLMCommon,
+# swift-transformers' Tokenizers, swift-jinja) stay in HaloLLM (add-llm-service D2), matched by their
+# Swift mangled module prefixes. A module reference is followed by the length of the next identifier, so the
+# trailing digit keeps word-substituted identifiers (HaloCore's EngineVersion init `...0H5JinjaAC...`) out.
+# Debug builds keep the app's code in Halo.debug.dylib.
 p=""
-bins=("$(executable "$APP")" "$(executable "$LLM")")
+LM_SYMBOLS='(^|[^0-9])(11MLXLMCommon|10Tokenizers|5Jinja)[0-9]'
+bins=("$(executable "$APP")" "$(executable "$LLM")" "$(executable "$SPEECH")")
 [ -f "$APP/Contents/MacOS/Halo.debug.dylib" ] && bins+=("$APP/Contents/MacOS/Halo.debug.dylib")
 for b in "${bins[@]}"; do
     if [ ! -f "$b" ]; then
         p+="missing ${b#"$APP"/}; "
-    elif nm -j "$b" 2>/dev/null | grep -q FluidAudio; then
+        continue
+    fi
+    # Captured first and searched through a here-string: with pipefail, grep -q closing a pipe early
+    # fails its writer with SIGPIPE, which would read as no match.
+    symbols=$(nm -j "$b" 2>/dev/null)
+    if [ "$b" != "$(executable "$SPEECH")" ] && grep -q FluidAudio <<< "$symbols"; then
         p+="FluidAudio symbols in $(basename "$b"); "
     fi
+    if [ "$b" != "$(executable "$LLM")" ] && grep -qE "$LM_SYMBOLS" <<< "$symbols"; then
+        p+="language model symbols in $(basename "$b"); "
+    fi
 done
-report 12 fluidaudio-confinement "$p"
+report 12 ml-confinement "$p"
 
 # 13. One signer for the app and both services: all ad hoc, or all one certificate leaf with the
 # designated requirement `identifier "<bundle id>" and certificate leaf = H"<sha1>"`. Release stays

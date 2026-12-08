@@ -214,6 +214,8 @@ import Testing
         #expect(
             M.boosting(readiness: .downloading(completedBytes: 42, totalBytes: 100), service: nil)
                 == .downloading(percent: 42))
+        #expect(M.boosting(readiness: .queued(position: 1), service: nil) == .downloading(percent: 0))
+        #expect(M.boosting(readiness: .paused(completedBytes: 42, totalBytes: 100), service: nil) == .missing)
         #expect(M.boosting(readiness: .verifying, service: nil) == .checking)
         #expect(M.boosting(readiness: .failed(.download(description: "x")), service: nil) == .downloadFailed(.network))
         #expect(

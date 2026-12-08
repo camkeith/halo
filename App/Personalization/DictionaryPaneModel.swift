@@ -316,11 +316,14 @@ import Observation
         case .downloading(let completed, let total):
             let percent = total > 0 ? Int(Double(completed) / Double(total) * 100) : 0
             return .downloading(percent: min(max(percent, 0), 99))
+        case .queued:
+            return .downloading(percent: 0)
         case .verifying:
             return .checking
         case .failed(let failure):
             return .downloadFailed(Self.downloadFailure(failure))
-        case .missing, nil:
+        // A paused download keeps its bytes; Download resumes it (add-llm-service D12).
+        case .missing, .paused, nil:
             return .missing
         case .ready:
             switch service {

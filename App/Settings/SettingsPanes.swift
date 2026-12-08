@@ -126,7 +126,9 @@ enum ModelsPaneBuilder {
             return .ready
         case .failed(let failure):
             return .failed(failure.sentence)
-        case .missing, nil:
+        case .paused(let completed, _):
+            return .partial(stagedBytes: completed)
+        case .missing, .queued, nil:
             let staged = coordinator?.stagedByteCount(id) ?? 0
             if staged > 0 { return .partial(stagedBytes: staged) }
             return .missing
@@ -190,20 +192,21 @@ enum PrivacyPaneBuilder {
 }
 
 enum AboutPaneBuilder {
-    static func state(version: String, build: String) -> AboutSettingsViewState {
+    /// The speech and cleanup models, then each installed language model (add-llm-service D4).
+    static func state(version: String, build: String, languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
         AboutSettingsViewState(
             version: version, build: build,
-            models: (ModelRegistry.all + ModelRegistry.meetings).map {
+            models: (ModelRegistry.all + ModelRegistry.meetings + languageModels).map {
                 AboutSettingsViewState.Credit(
                     id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
             })
     }
 
-    static func current() -> AboutSettingsViewState {
+    static func current(languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
-        return state(version: version, build: build)
+        return state(version: version, build: build, languageModels: languageModels)
     }
 }
 
@@ -223,8 +226,11 @@ enum MeetingModelRows {
             case .downloading(let completed, let total):
                 .downloading(total > 0 ? Double(completed) / Double(total) : nil)
             case .verifying: .downloading(1)
+            case .queued: .downloading(nil)
             case .failed(let failure): .failed(failure.sentence)
-            case .missing, nil: .missing
+            // A paused queue entry keeps its staged bytes; Download (`install`) continues from them (add-llm-service
+            // D12). The meeting ledger has no paused state of its own.
+            case .paused, .missing, nil: .missing
             }
         return MeetingModelRow(
             id: spec.id, name: spec.displayName,
@@ -237,8 +243,8 @@ enum MeetingModelRows {
     static func echo(coordinator: ResourceCoordinator?) -> MeetingEchoState {
         switch coordinator?.readiness[ModelRegistry.localVqe.id] {
         case .ready: .downloaded
-        case .downloading, .verifying: .downloading
-        case .missing, .failed, nil: .notDownloaded
+        case .queued, .downloading, .verifying: .downloading
+        case .paused, .missing, .failed, nil: .notDownloaded
         }
     }
 }
