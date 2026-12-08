@@ -16,8 +16,10 @@ import Testing
         harness = try await Harness()
         let responder = LLMServiceResponder(
             ping: PingResponder(kind: .llm, version: "1", build: "1"), manager: harness.manager, gate: harness.gate)
+        // As `Services/HaloLLM/main.swift` builds it, with the stream sink's interface (add-ask D4).
         delegate = ServiceListenerDelegate(
-            responder: responder, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
+            makeRemoteInterface: { NSXPCInterface(with: HaloLLMStreamSinkXPC.self) })
         listener = NSXPCListener.anonymous()
         listener.delegate = delegate
         listener.resume()
@@ -41,6 +43,29 @@ import Testing
         #expect(result.stats.promptTokens > 0)
         let status = try await client.status()
         #expect(status.residency.map(\.modelID) == [spec4B.id])
+    }
+
+    /// Events reach the client's sink while the generation runs, before its reply (add-ask D4).
+    @Test func aStreamingGenerationSendsEventsBeforeTheReply() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B, loadNow: true)) != .selected)
+        harness.log.stepSeconds.withLock { $0 = 0.01 }
+        let events = Recorder<LLMStreamEvent>()
+        let request = LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4)
+
+        let result = try await client.generateStreaming(request) { events.append($0) }
+
+        #expect(result.text == "OK")
+        #expect(result.finish == .stop)
+        let received = events.all
+        #expect(!received.isEmpty)
+        #expect(received.first?.kind == .phase(.prefill))
+        #expect(received.allSatisfy { $0.requestID == request.id })
+        #expect(zip(received, received.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
+        let text = received.compactMap { event -> String? in
+            if case .text(let text) = event.kind { return text }
+            return nil
+        }
+        #expect(result.text.hasPrefix(text.joined()))
     }
 
     @Test func embeddingsReplyUnsupportedRole() async throws {

@@ -20,5 +20,6 @@ let monitor = MemoryPressureMonitor { level in Task { await manager.handlePressu
 withExtendedLifetime(monitor) {
     ServiceHost.run(
         kind: .llm, interface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
+        makeRemoteInterface: { NSXPCInterface(with: HaloLLMStreamSinkXPC.self) },
         makeResponder: { LLMServiceResponder(ping: $0, manager: manager, gate: gate) })
 }

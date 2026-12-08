@@ -18,6 +18,8 @@ public actor LLMServiceClient {
 
     private let endpoint: NSXPCListenerEndpoint?
     private let sleep: Sleep
+    /// Exported on every connection; routes stream events to the call that is waiting for them (add-ask D4).
+    nonisolated let sink = LLMStreamSink()
     private var connection: NSXPCConnection?
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
@@ -56,6 +58,24 @@ public actor LLMServiceClient {
         let data = try generation.jsonData()
         do {
             return try await request { service, reply in service.generate(data, withReply: reply) }
+        } catch LLMServiceError.cancelled {
+            return .cancelled()
+        }
+    }
+
+    /// `generate` with stream events (add-ask D4). `onEvent` gets this request's events in order, on XPC's queue,
+    /// each once, and none after this returns; it should only hand them on. NSXPC delivers replies on another
+    /// queue than incoming messages, so the reply can overtake the last events, which are then dropped: the
+    /// returned result is authoritative and holds the full text. Returns finish `.cancelled` when the call is
+    /// cancelled or the connection drops while it runs.
+    public func generateStreaming(
+        _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+    ) async throws -> LLMResult {
+        let data = try generation.jsonData()
+        sink.open(generation.id, handler: onEvent)
+        defer { sink.close(generation.id) }
+        do {
+            return try await request { service, reply in service.generateStreaming(data, withReply: reply) }
         } catch LLMServiceError.cancelled {
             return .cancelled()
         }
@@ -150,6 +170,7 @@ public actor LLMServiceClient {
         if let connection { return connection }
         let connection = XPCConnection.open(
             kind: .llm, endpoint: endpoint, interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
+            exportedInterface: NSXPCInterface(with: HaloLLMStreamSinkXPC.self), exportedObject: sink,
             interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
@@ -172,5 +193,45 @@ public actor LLMServiceClient {
         guard let connection, ObjectIdentifier(connection) == id else { return }
         self.connection = nil
         restartHeartbeat()
+    }
+}
+
+/// The client's stream sink (add-ask D4). XPC delivers a connection's messages in order on one queue; each event
+/// goes to its request's handler only while that request's call runs, and only when its sequence is newer than the
+/// last one delivered, so a repeated or stale event is dropped. A handler is never called after `close` returns.
+final class LLMStreamSink: NSObject, HaloLLMStreamSinkXPC, Sendable {
+    private final class Route: @unchecked Sendable {  // `last` and `open` are guarded by `lock`.
+        let lock = NSLock()
+        let handler: @Sendable (LLMStreamEvent) -> Void
+        var last = Int.min
+        var open = true
+
+        init(handler: @escaping @Sendable (LLMStreamEvent) -> Void) {
+            self.handler = handler
+        }
+    }
+
+    private let routes = OSAllocatedUnfairLock(initialState: [UUID: Route]())
+
+    func open(_ requestID: UUID, handler: @escaping @Sendable (LLMStreamEvent) -> Void) {
+        routes.withLock { $0[requestID] = Route(handler: handler) }
+    }
+
+    func close(_ requestID: UUID) {
+        guard let route = routes.withLock({ $0.removeValue(forKey: requestID) }) else { return }
+        route.lock.lock()
+        route.open = false
+        route.lock.unlock()
+    }
+
+    func deliver(_ event: Data) {
+        guard let event = try? LLMStreamEvent(jsonData: event),
+            let route = routes.withLock({ $0[event.requestID] })
+        else { return }
+        route.lock.lock()
+        defer { route.lock.unlock() }
+        guard route.open, event.sequence > route.last else { return }
+        route.last = event.sequence
+        route.handler(event)
     }
 }

@@ -103,6 +103,38 @@ public struct LLMResult: Codable, Hashable, Sendable {
     }
 }
 
+/// Where a streaming generation is (add-ask D4). Every phase is a preview; the final `LLMResult` is authoritative.
+public enum LLMPhase: Codable, Hashable, Sendable {
+    /// The model is loading; the fraction is 0 when the loader reports no progress.
+    case loading(fraction: Double)
+    case waitingForMemory
+    /// The dictation guard holds the GPU.
+    case pausedForDictation
+    /// Another interactive job holds the step (add-ask D5).
+    case waitingForTurn
+    case prefill
+    case writing
+}
+
+/// One event of a streaming generation, sent one way to the client's sink (add-ask D4). `sequence` grows by one
+/// per event of a request; text events carry only the newly stable suffix, never a partial UTF-8 sequence.
+public struct LLMStreamEvent: Codable, Hashable, Sendable {
+    public enum Kind: Codable, Hashable, Sendable {
+        case phase(LLMPhase)
+        case text(String)
+    }
+
+    public var requestID: UUID
+    public var sequence: Int
+    public var kind: Kind
+
+    public init(requestID: UUID, sequence: Int, kind: Kind) {
+        self.requestID = requestID
+        self.sequence = sequence
+        self.kind = kind
+    }
+}
+
 /// The resident main model, or a second model beside it or borrowing its slot (D6).
 public enum ModelSlot: String, Codable, Hashable, Sendable {
     case main, second
@@ -290,6 +322,7 @@ extension LLMRequest: LLMJSONMessage {}
 extension ActivateRequest: LLMJSONMessage {}
 extension ModelSpec: LLMJSONMessage {}
 extension LLMReply: LLMJSONMessage {}
+extension LLMStreamEvent: LLMJSONMessage {}
 
 /// The language model service's interface (D3). It inherits `ping`, so the launch diagnostic still works. Every
 /// `Data` is JSON; every reply is an `LLMReply` of the named type.
@@ -300,6 +333,9 @@ extension LLMReply: LLMJSONMessage {}
     func activate(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
     /// `request` is an `LLMRequest`; replies `LLMReply<LLMResult>`.
     func generate(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// Like `generate`; while it runs, the service sends `LLMStreamEvent`s to the `HaloLLMStreamSinkXPC` the client
+    /// exported on this connection (add-ask D4). Replies `LLMReply<LLMResult>` with the full text.
+    func generateStreaming(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `requestID` is an `LLMRequest.id` UUID string.
     func cancel(requestID: String)
     /// One way, ordered by `sequence`; a repeated `held` with the same sequence is the heartbeat (D9).
@@ -313,4 +349,12 @@ extension LLMReply: LLMJSONMessage {}
     /// One way. `level` is an `LLMPressure` raw value. Debug only: a Release service logs a code and does nothing
     /// (D18).
     func simulatePressure(level: String)
+}
+
+/// The object a client exports on its language model connection to receive stream events (add-ask D4). The
+/// service only sends one-way events to it for the duration of a `generateStreaming` call the client made; it never
+/// calls a method with a reply. `Sendable` lets the service capture the proxy in a `@Sendable` closure.
+@objc(HaloLLMStreamSinkXPC) public protocol HaloLLMStreamSinkXPC: NSObjectProtocol, Sendable {
+    /// One way. `event` is an `LLMStreamEvent`.
+    func deliver(_ event: Data)
 }
