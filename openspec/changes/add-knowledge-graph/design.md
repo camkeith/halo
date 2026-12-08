@@ -138,6 +138,16 @@ No new packages, models or vendored code. System `NaturalLanguage` (`NLTagger`),
 | Static SQLCipher | [4.20.0](https://github.com/sqlcipher/sqlcipher/blob/355d4db92d3404e71faa8088d071a71d767807f4/LICENSE.md) (`355d4db92d3404e71faa8088d071a71d767807f4`), BSD-3-Clause. No system SQLite or SQLCipher.swift link. |
 | `HaloNotes` parser | [swift-markdown 0.9.0](https://github.com/swiftlang/swift-markdown/blob/25cb61d3482054b09ae76ca4f281b1bfe7fe5a43/LICENSE.txt) (`25cb61d3482054b09ae76ca4f281b1bfe7fe5a43`), Apache-2.0 with Runtime Library Exception; [swift-cmark 0.9.0](https://github.com/swiftlang/swift-cmark/blob/08ddb528923cc1a6527e02b7a1aee9e516ca749a/COPYING) (`08ddb528923cc1a6527e02b7a1aee9e516ca749a`), BSD-2-Clause plus bundled notices. |
 
+### Preliminary pin and SDK receipt (task 1.2)
+
+On the proposal baseline `c67bcb47a8115270aa48be6826f3e820b796836f`, the `.xcode-version`, project `Package.resolved` and `Packages/HaloData/Vendor` comparison against the Graph worktree returned no differences. The pinned toolchain is installed: `xcodebuild -version` returned `Xcode 26.0.1` and `Build version 17A400`; `xcrun --sdk macosx --show-sdk-version` returned `26.0`. Neither command built the app.
+
+- **GRDB:** Upstream `v7.12.1` resolves directly to the commit in the pin table. The vendored MIT notice matches upstream byte for byte.
+- **SQLCipher:** Upstream `v4.20.0` is annotated tag object `52252487a5cada9b430e8d4b20025790c5a6ba20`, which resolves to the commit in the pin table. The vendored amalgamation declares `CIPHER_VERSION_NUMBER 4.20.0`. The vendored `LICENSE.txt` adds a `BSD-3-Clause License` heading and blank line to the upstream notice; the notice body is unchanged.
+- **Notes parser donor only:** Both upstream `0.9.0` tags resolve directly to the revisions in the pin table and match 15a's `Package.resolved` at `d4426399ee567d2115d5395dd0329bfce54006fb`. The donor's `App/Resources/Acknowledgements/swift-markdown-license.txt` and `cmark-gfm-license.txt` match upstream `LICENSE.txt` and `COPYING` respectively, including the Runtime Library Exception and cmark notices. Retain these acknowledgements when 15a is integrated. No donor files or vendor notices changed in this preflight.
+
+This is not the Apply receipt. Task 1.2 remains open: repeat the comparison on the `GRAPH_APPLY_BASE` approved in 1.1, including the actual integrated parser pins and acknowledgements.
+
 ## Risks
 
 | ID | Risk and mitigation |
