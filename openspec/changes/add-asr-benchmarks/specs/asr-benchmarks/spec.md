@@ -144,11 +144,15 @@ The report SHALL show, per default set, Halo's raw and cleaned WER beside the co
 - **THEN** that row's leaderboard and difference columns show a dash and the score still exits 0
 
 ### Requirement: Cleanup attribution
-The report SHALL split each set's cleaned-minus-raw WER difference by cleanup route and SHALL list, by id only, the model-route clips whose cleaned WER exceeds raw by more than 20 points.
+The report SHALL split each set's cleaned-minus-raw WER difference by cleanup route and SHALL list, by id only, the model-route clips whose cleaned WER exceeds raw by more than 20 points. Earnings-22 SHALL be omitted from this list because the pinned reference transcripts cover whole calls only.
 
 #### Scenario: Route split
 - **WHEN** a set has clips on the model, rules and no-cleanup routes
 - **THEN** the report gives one difference per route and the listed ids carry no text
+
+#### Scenario: Earnings-22 cleanup attribution
+- **WHEN** the report includes Earnings-22
+- **THEN** it shows the cleanup effect by route using whole-call references and explains next to the per-clip reporting that Earnings-22 is not listed because it has no chunk-level references
 
 ### Requirement: Timings carry their conditions
 RTFx and millisecond figures SHALL be printed and stored with the Mac's chip, memory, macOS build, power source and load averages, and RTFx SHALL never be shown as a ratio to the leaderboard's RTFx.

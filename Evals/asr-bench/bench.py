@@ -495,7 +495,8 @@ def format_report(report: dict) -> str:
         lines.append("  cleaned minus raw, points by route: " + ", ".join(
             f"{route} {fmt_signed(v)}" for route, v in s["routeDifference"].items()))
         if s["id"] == E22:
-            lines.append("  clips over 20 points worse: not listed (scored per call)")
+            lines.append(f"  Earnings-22 is not in the per-clip list of model cleanup regressions over "
+                         f"{WORSE_POINTS:.0f} WER points because the reference transcripts cover whole calls only.")
         else:
             lines.append(f"  model-route clips over {WORSE_POINTS:.0f} points worse: "
                          + (" ".join(s["worse"]) if s["worse"] else "none"))
@@ -893,6 +894,9 @@ def selftest_run(check) -> None:
     check("route split voxpopuli", close(vox["routeDifference"]["model"], -100 / 13)
           and close(vox["routeDifference"]["rules"], -100 / 13), str(vox["routeDifference"]))
     check("route split earnings-22", close(e22["routeDifference"]["rules"], -100 / 18), str(e22["routeDifference"]))
+    check("earnings-22 model cleanup still changes call-level WER",
+          close(e22["routeDifference"]["model"], 300 / 18), str(e22["routeDifference"]))
+    check("earnings-22 has no per-clip regressions listed", e22["worse"] == [], str(e22["worse"]))
     check("20-point list", ami["worse"] == ["a2"] and vox["worse"] == [] and monsoon["worse"] == [],
           f"{ami['worse']} {vox['worse']}")
     check("cleanup timing excludes rules-only clips and exactly 250 ms",
@@ -907,6 +911,19 @@ def selftest_run(check) -> None:
     check("leaderboard row", close(ami["leaderboard"], 1.0) and close(ami["difference"], -1.0), str(ami["leaderboard"]))
     check("leaderboard row missing", vox["leaderboard"] is None and vox["difference"] is None)
     text = format_report(report)
+    e22_section = text.split(f"\n{E22}:\n", 1)[1].split("\nmonsoon-en-in:\n", 1)[0].splitlines()
+    check("earnings-22 report explains the exception next to the call-level route split",
+          e22_section[-2:] == [
+              "  cleaned minus raw, points by route: model +16.67, rules -5.56, none -",
+              "  Earnings-22 is not in the per-clip list of model cleanup regressions over 20 WER points "
+              "because the reference transcripts cover whole calls only.",
+          ], "\n".join(e22_section))
+    check("report lists per-clip regressions for the other three sets",
+          [line for line in text.splitlines() if line.startswith("  model-route clips over 20 points worse:")] == [
+              "  model-route clips over 20 points worse: a2",
+              "  model-route clips over 20 points worse: none",
+              "  model-route clips over 20 points worse: none",
+          ])
     for needle in ("Test Leaderboard 0.0.1", "Test Chip", "power AC Power", "load 1.50 2.50 3.50 at start",
                    "4.50 5.50 6.50 at end", f"unicode {unicodedata.unidata_version}", "python 3.",
                    MEAN_LABEL):

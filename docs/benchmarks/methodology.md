@@ -35,12 +35,14 @@ The benchmark drives the same code the speech service runs inside Halo, in one p
 
 ## Before and after cleanup
 
-Each clip is scored twice.
+Each recording is scored twice, by clip for most sets and by whole call for Earnings-22.
 
 - **Before cleanup** is Parakeet's words as the speech model wrote them. It is the like-for-like figure: the published leaderboard scores the speech model alone, so this is the one placed next to it, and the one on the features page.
 - **After cleanup** is close to what Halo would type, with one difference. In a dictation the cleanup model has 250 milliseconds to answer, and a later answer is replaced by the rules. The benchmark lifts that deadline to 10,000 milliseconds, so it measures what the model writes rather than how busy the Mac was. When the run was timed, the tables give the number of model answers that took longer than 250 milliseconds, which in a dictation would have been answered by the rules.
 
 The figure after cleanup can be higher than the one before it without any change in meaning. The references keep repeated words, false starts and self-corrections, and the normalizer removes only a short list of fillers such as "um". Cleanup removes the rest, and each removed word counts as an error. The detailed report that `make bench` writes splits the difference by route: the model, the rules, or no cleanup.
+
+The detailed report lists clip IDs where model cleanup raises the word error rate by more than 20 points. Earnings-22 is not in that list because its reference transcripts cover whole calls, not individual clips. The report still shows how each cleanup route changes word error rate when scored against those whole-call transcripts.
 
 ## Normalizer and scoring
 

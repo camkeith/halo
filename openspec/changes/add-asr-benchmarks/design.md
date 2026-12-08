@@ -110,7 +110,7 @@ Why not uv for every score: CI runs `make bench-check` on GitHub's runner with `
 - Four-set mean = the unweighted mean of the four default sets' WER, labelled "mean of four public sets" and never placed next to the leaderboard average (D1).
 - RTFx per set = audio seconds / `asrMs` seconds; `finalMs` p50 and p95 per length bucket for batch clips; cleanup `cleanupMs` p50 and p95 on the model route; with `vm.loadavg` and power source from `meta.json`.
 - Paired comparison between two runs on the same set (`bench.py compare <runA> <runB>`): per clip (per call for Earnings-22) error and word counts, the WER difference, a 95% paired bootstrap interval (1,000 resamples of clips, `random.Random(0)`), as in report 09, and the number of clips whose `mode` differs between the runs. A difference whose interval includes 0 is reported as "no detectable difference".
-- Cleanup attribution (`score`): per set, the cleaned-minus-raw WER difference split by route (`model`, `rules`, none), and the ids (never text) of model-route clips whose cleaned WER exceeds raw by more than 20 points.
+- Cleanup attribution (`score`): per set, the cleaned-minus-raw WER difference split by route (`model`, `rules`, none), and the ids (never text) of model-route clips whose cleaned WER exceeds raw by more than 20 points. Earnings-22 is excluded only from the clip list because its pinned reference transcripts cover whole calls only; its route differences still use those whole-call references.
 
 ### D8. Results files
 
@@ -128,7 +128,7 @@ Where Halo is behind the leaderboard row for the same model, the change tests th
 
 - **E1 engine.** `engine: parakeetV2` (Parakeet TDT 0.6B v2, already a Halo engine) against Ultra, if v2 is installed; the leaderboard has v2 better on Monsoon and VoxPopuli and worse on AMI and Earnings-22. Outcome feeds owner decision "English engine default" (Settings already offers the engine choice), not a code change here.
 - **E2 long clips.** `variant: split2` for clips longer than 15 s and at most 30 s: cut at the centre of the 200 ms window with the lowest RMS between `max(seconds - 15, 5)` s and 15 s, transcribe the two parts as two batch sessions, join with a space. Compared with the default sliding window on the clips that qualify (242 of the 341 Earnings-22 chunks are longer than 15 s; the other sets' qualifying clips are counted at prep). It lives only in `AsrBenchTests`.
-- **E3 cleanup.** No run: the default run already scores raw and cleaned. The report attributes the cleaned-minus-raw difference to routes; a model-route clip whose cleaned WER exceeds raw by more than 20 points is listed (ids only) for reading against the 83-case harness rules.
+- **E3 cleanup.** No run: the default run already scores raw and cleaned. The report attributes the cleaned-minus-raw difference to routes and lists model-route clip ids for the other three sets as described in D7, for reading against the 83-case harness rules.
 
 Adoption rule (recorded, not executed here): an experiment is proposed as a follow-up change only if its paired 95% interval excludes 0 in Halo's favour on at least one set and is not worse on any, and the follow-up must keep the synthesis section 7 budgets, pass `make g0`, and show no slower `finalMs` p50 on the dictation lengths. This change edits no product code, so dictation cannot get slower.
 

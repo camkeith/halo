@@ -1,4 +1,4 @@
-{"id": "e2", "raw": "improved as well.", "cleaned": "improved as well.", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
+{"id": "e2", "raw": "improved as well.", "cleaned": "", "route": "model", "reason": null, "trip": null, "cleanupMs": 120, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
 {"id": "e0", "raw": "Revenue grew strongly", "cleaned": "Revenue grew strongly", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
 {"id": "e1", "raw": "this quarter and margins", "cleaned": "this quarter and margins", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
 {"id": "e4", "raw": "", "cleaned": "", "route": "rules", "reason": "empty", "trip": null, "cleanupMs": 0, "seconds": 2.0, "asrMs": 20, "finalMs": 10, "mode": "batch"}
