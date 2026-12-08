@@ -15,7 +15,7 @@ Conventions for every task:
 
 ## 1. Preflight
 
-- [ ] 1.1 Confirm the branch and baseline the two packages this change touches first, so a later failure is known to be new. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && test "$(git branch --show-current)" = feature/add-date-picker && mkdir -p build && rm -f build/baseline-core.log build/baseline-ui.log && swift test --package-path Packages/HaloCore > build/baseline-core.log 2>&1; swift test --package-path Packages/HaloUI > build/baseline-ui.log 2>&1; for f in build/baseline-core.log build/baseline-ui.log; do grep -qE 'Test run with [0-9]+ tests? (in [0-9]+ suites? )?passed' "$f" || exit 1; done; ! grep -E '(Test|Suite) .* failed' build/baseline-core.log build/baseline-ui.log && echo ok` prints `ok`.
+- [x] 1.1 Confirm the branch and baseline the two packages this change touches first, so a later failure is known to be new. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && test "$(git branch --show-current)" = feature/add-date-picker && mkdir -p build && rm -f build/baseline-core.log build/baseline-ui.log && swift test --package-path Packages/HaloCore > build/baseline-core.log 2>&1; swift test --package-path Packages/HaloUI > build/baseline-ui.log 2>&1; for f in build/baseline-core.log build/baseline-ui.log; do grep -qE 'Test run with [0-9]+ tests? (in [0-9]+ suites? )?passed' "$f" || exit 1; done; ! grep -E '(Test|Suite) .* failed' build/baseline-core.log build/baseline-ui.log && echo ok` prints `ok`.
 
 ## 2. Date resolution in HaloCore (D3, D4, D5, D18)
 
