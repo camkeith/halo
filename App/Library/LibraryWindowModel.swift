@@ -240,6 +240,9 @@ final class LibraryWindowModel {
             let arrived = RailArrivals.detect(previous: loadedDictationIDs, current: dictations)
             loadedDictationIDs = Set(dictations.map(\.id))
             if !arrived.isEmpty { showArrivals(arrived) }
+            // The clock first: a dictation's `createdAt` is its recording start, later than a clock that last moved
+            // at the minute, so the row lands above the now line rather than after it (D2, D13).
+            tick()
             state.snapshot = LibrarySnapshot(
                 meetings: meetings, notes: notes, dictations: dictations, folders: folders, tags: tags)
             state.trash = trash

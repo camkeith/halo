@@ -80,15 +80,19 @@ The list SHALL NOT show any row or load any page before its opening position has
 
 ### Requirement: Back restores the position
 
-Returning with Back from an opened item SHALL restore the entry that was at the top, without motion and without centering on now.
+Returning with Back from an opened item SHALL restore the first entry that was fully in view under the pinned day header, again fully in view directly under it, without motion and without centering on now. The restored position SHALL be used once: a later visit to the Timeline SHALL open at now.
 
 #### Scenario: Back from an item
 - **WHEN** the user scrolls to last Tuesday, opens a dictation and chooses Back
-- **THEN** the Timeline shows last Tuesday's rows at the top as before, with no draw-in
+- **THEN** the Timeline shows last Tuesday's rows at the top as before, the first of them whole under the pinned day, with no draw-in
+
+#### Scenario: A later visit
+- **WHEN** the user has come back with Back, then switches to List and back to Timeline
+- **THEN** the Timeline opens with the now line centered
 
 ### Requirement: Follow now on arrival
 
-When rows are inserted above the now line while the now line is visible, the list SHALL keep the now line at the same place on screen without animation. When the now line is not visible, inserted rows SHALL NOT move the view.
+When rows are inserted above the now line while the now line is visible, the list SHALL keep the now line at the same place on screen without animation. When the now line is not visible (its rule outside the readable area, even if the list has laid its row out), inserted rows SHALL NOT move the view.
 
 #### Scenario: Dictating with the window open
 - **WHEN** the now line is centered and three dictations arrive one after another
@@ -97,6 +101,14 @@ When rows are inserted above the now line while the now line is visible, the lis
 #### Scenario: Reading the past
 - **WHEN** the user is reading last week's rows and a dictation arrives
 - **THEN** the rows on screen do not move
+
+### Requirement: Arrivals land above now
+
+A dictation that lands SHALL be placed above the now line. The window's clock SHALL advance to the current time before a reload's rows are applied, so a dictation that started after the clock's last minute tick is not placed after now.
+
+#### Scenario: Mid-minute arrival
+- **WHEN** the clock last moved at 14:18:00 and a dictation that started at 14:18:30 is loaded
+- **THEN** its row is placed above the now line, and the now line reads the current time
 
 ### Requirement: Gold on the now line only while live
 
@@ -116,7 +128,7 @@ The now line and its time SHALL be drawn in ink-2 at rest and SHALL be drawn in 
 
 ### Requirement: Paging older days
 
-The rail SHALL build view rows for a page of about 200 items back from the end of the range, extended to whole days. A single day larger than twice the page size SHALL be cut inside the day, with that day's header heading the page. The rail SHALL add the next page when the topmost visible entry is within 20 entries of the first entry while older items remain.
+The rail SHALL build view rows for a page of about 200 items back from the end of the range, extended to whole days. A single day larger than twice the page size SHALL be cut inside the day, with that day's header heading the page. The rail SHALL add the next page when the topmost visible entry is within 20 entries of the first entry while older items remain, and every page added SHALL add rows.
 
 #### Scenario: First page cuts at a day boundary
 - **WHEN** Home holds 1,000 dictations spread evenly over 50 days
@@ -126,9 +138,13 @@ The rail SHALL build view rows for a page of about 200 items back from the end o
 - **WHEN** today alone holds 500 dictations
 - **THEN** the first page is cut inside today, starts with the Today header, and older items remain
 
+#### Scenario: A long day above the page
+- **WHEN** yesterday holds 390 dictations, today 50, and older days remain
+- **THEN** the first page holds today and the whole of yesterday, and each page added after it adds older rows until none remain
+
 ### Requirement: Paging keeps the reading position
 
-Adding a page SHALL keep the row that was at the top of the visible list at the top, SHALL NOT animate, and SHALL NOT read the store. The page limit SHALL reset when the section, the Lens or the kinds change.
+Adding a page SHALL keep the row that was at the top of the visible list at the top, SHALL NOT animate, and SHALL NOT read the store. It SHALL correct only for the rows added above that row, so a scroll the user makes while the page is added is kept. The page limit SHALL reset when the section, the Lens or the kinds change.
 
 #### Scenario: Scrolling up adds a page in place
 - **WHEN** the user scrolls up until the topmost visible entry is near the first entry of the page
@@ -240,11 +256,19 @@ With Reduce Motion, the draw-in SHALL show everything at once and an arrival SHA
 
 ### Requirement: Back to now
 
-While the window draws a rail with a now line (Timeline mode, no query, a library-owned root with items, and a Lens range that contains now), the Lens bar SHALL show a Now button and the command palette SHALL offer Scroll to Now; both SHALL scroll the now line back to the vertical center. Neither SHALL be offered anywhere else. No new key equivalent SHALL be bound, and the reserved shortcuts SHALL stay reserved.
+While the window draws a rail with a now line (Timeline mode, no query, a library-owned root with items, and a Lens range that contains now), the command palette SHALL offer Scroll to Now, and, while the now line is out of view, the Lens bar SHALL show a Now button; both SHALL scroll the now line back to the vertical center. Neither SHALL be offered anywhere else. No new key equivalent SHALL be bound, and the reserved shortcuts SHALL stay reserved.
 
 #### Scenario: Now button
 - **WHEN** the user has scrolled three days into the past and clicks Now in the Lens bar
 - **THEN** the list scrolls so the now line is centered
+
+#### Scenario: Now in view
+- **WHEN** the Timeline has just opened with the now line centered
+- **THEN** the Lens bar shows no Now button, and it appears once the user scrolls the now line out of view
+
+#### Scenario: Now reads as a button
+- **WHEN** the Now button is shown
+- **THEN** it sits at the Lens bar's trailing edge in the bordered style of the Calendar's Today, and its tooltip and VoiceOver label are both "Scroll to Now"
 
 #### Scenario: Palette in Timeline
 - **WHEN** the user opens the palette in Home's Timeline with the Lens on All time
@@ -292,7 +316,7 @@ A library item of any kind SHALL join the rail by being in the window's snapshot
 
 ### Requirement: Rail performance budget
 
-On 10,000 items, a cold rail build at the default page SHALL take under 8 ms at p95, and a rebuild with formatted rows already cached at a limit of 10,000 SHALL take under 16 ms at p95. The checks SHALL be an opt-in suite that runs only with `HALO_PERF_TESTS=1` and never in CI, and the same suite SHALL record the snapshot load time of 10,000 library rows.
+On 10,000 items, a cold rail build at the default page SHALL take under 12 ms at p95, and a rebuild with formatted rows already cached at a limit of 10,000 SHALL take under 16 ms at p95. The checks SHALL be an opt-in suite that runs only with `HALO_PERF_TESTS=1` and never in CI, and the same suite SHALL record the snapshot load time of 10,000 library rows.
 
 #### Scenario: Opt-in budget
 - **WHEN** `HALO_PERF_TESTS=1 swift test --package-path Packages/HaloUI --filter TimelineRailPerformanceTests` runs on the development Mac

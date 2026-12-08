@@ -502,7 +502,41 @@ import Testing
         #expect(model.state.arrivals.isEmpty)
     }
 
+    /// A dictation stamped after the clock's last minute tick lands above the now line: the reload moves the clock
+    /// before it applies the rows (improve-timeline D2, D13).
+    @Test func aMidMinuteDictationLandsAboveNow() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let seconds = Date().timeIntervalSinceReferenceDate
+        let minute = Date(timeIntervalSinceReferenceDate: seconds - seconds.truncatingRemainder(dividingBy: 60))
+        let wall = WallClock(minute)
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(), calendar: LibraryFixtures.calendar,
+            currentDate: { wall.now })
+        _ = try await store.store.insertDictation(
+            rawText: "Earlier words.", cleanedText: nil, bundleID: nil, createdAt: minute.addingTimeInterval(-600))
+        await model.storeOpened()
+        #expect(model.state.clock == minute)
+
+        let fresh = try await store.store.insertDictation(
+            rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil,
+            createdAt: minute.addingTimeInterval(30))
+        wall.now = minute.addingTimeInterval(40)
+        await model.reload()
+        #expect(model.state.now == wall.now)
+        let ids = Self.railEntryIDs(model.state)
+        let row = try #require(ids.firstIndex(of: "dictation:\(fresh)"), "\(ids)")
+        let now = try #require(ids.firstIndex(of: "now"), "\(ids)")
+        #expect(row < now, "\(ids)")
+    }
+
     // MARK: Helpers
+
+    /// The rail's entry ids in drawing order, read by reflection (the entries are internal to HaloUI).
+    private static func railEntryIDs(_ state: LibraryWindowState) -> [String] {
+        let entries = Mirror(reflecting: state.timelineRail).descendant("entries") as? [Any] ?? []
+        return entries.compactMap { Mirror(reflecting: $0).descendant("id") as? String }
+    }
 
     private static func dictation(_ id: String, minutesAgo: Double) -> HaloUI.LibraryItem {
         HaloUI.LibraryItem(

@@ -571,11 +571,13 @@ struct LibraryTableView: View {
     }
 }
 
-/// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), Now
-/// while the Timeline draws the now line (improve-timeline D9), and Clear when the Lens is not All time with no
-/// tags. A pinned row on opaque `ground`, never glass.
+/// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), Clear
+/// when the Lens is not All time with no tags, and, trailing, Now while the Timeline draws the now line off screen
+/// (improve-timeline D9), so it never shows where it cannot act. A pinned row on opaque `ground`, never glass.
 struct LensBar: View {
     @Binding var state: LibraryWindowState
+    /// The rail's now line is in view: Now would do nothing, so it hides.
+    var nowOnScreen = false
     @State private var customShown = false
 
     var body: some View {
@@ -631,19 +633,21 @@ struct LensBar: View {
                 .fixedSize()
             }
             Spacer(minLength: 0)
-            if state.timelineShowsNow {
-                // "Now", not "Today": the range menu beside it already offers a Today range (improve-timeline D9).
-                Button("Now") { state.scrollTimelineToNow() }
-                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
-                    .help("Scroll to now")
-                    .accessibilityLabel("Scroll to Now")
-            }
             if state.lens.showsClear {
                 Button("Clear") {
                     state.lens.range = nil
                     state.lens.tagPaths = []
                 }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
+            }
+            if state.timelineShowsNow && !nowOnScreen {
+                // "Now", not "Today": the range menu beside it already offers a Today range (improve-timeline D9).
+                // Bordered like the Calendar's Today, the other way back to the present; trailing, so Clear never
+                // moves when it shows or hides.
+                Button("Now") { state.scrollTimelineToNow() }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .help("Scroll to Now")
+                    .accessibilityLabel("Scroll to Now")
             }
         }
         .haloTextStyle(HaloTokens.Typography.body)

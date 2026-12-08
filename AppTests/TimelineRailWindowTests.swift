@@ -60,6 +60,32 @@ import Testing
         #expect(host.model.state.timelinePageLimit == 2 * TimelineRail.pageSize)
     }
 
+    /// A scroll the user makes while a page is added is kept: paging corrects only for the rows added above the
+    /// reading row, never back to where that row was (K1).
+    @Test func pagingKeepsTheUsersScroll() async throws {
+        let host = try await RailHost.shown(RailFixture.days(100, perDay: 10))
+        defer { host.close() }
+        host.scrollToTop()
+        let top = try #require(host.topmostID, "\(host.report)")
+        let lead = try #require(host.frame(of: top)).minY - host.readable.minY
+        try await waitUntil { host.model.state.timelinePageLimit == 2 * TimelineRail.pageSize && host.railTable != nil }
+        // Once the page is above the row (so there is room to scroll up), the user keeps scrolling up, 6 pt a step,
+        // while the row heights may still settle.
+        try await waitUntil {
+            guard let frame = host.frame(of: top) else { return false }
+            return abs(frame.minY - host.readable.minY - lead) <= frame.height
+        }
+        var scrolled: CGFloat = 0
+        for _ in 0..<10 {
+            host.scroll(toY: host.scrollView.contentView.bounds.minY - 6)
+            scrolled += 6
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        let moved = try #require(host.frame(of: top), "\(host.report)").minY - host.readable.minY - lead
+        #expect(abs(moved - scrolled) <= 8, "\(top) moved \(moved) for a \(scrolled) pt scroll; \(host.report)")
+    }
+
     @Test func nowScrollsBack() async throws {
         let host = try await RailHost.shown(RailFixture.days(3))
         defer { host.close() }
@@ -90,10 +116,28 @@ import Testing
         host.controller.libraryBack(nil)
         try await waitUntil { host.window.title == "Home" }
         try await Task.sleep(for: .milliseconds(500))
+        // The recorded row is whole under the pinned day, not hidden behind it.
         let frame = try #require(host.frame(of: top), "\(host.report)")
-        #expect(abs(frame.minY - host.readable.minY) <= frame.height, "\(top) at \(frame); \(host.report)")
+        let band = host.readable.minY + RailHost.pinnedBand
+        #expect(frame.minY >= band - 1, "\(top) at \(frame), band ends at \(band); \(host.report)")
+        #expect(frame.minY - band <= frame.height, "\(top) at \(frame), band ends at \(band); \(host.report)")
         let back = try #require(host.frame(of: reading)).minY - host.readable.minY
         #expect(abs(back - offset) <= frame.height, "\(reading) moved from \(offset) to \(back); \(host.report)")
+        // Used once: the next visit opens at now.
+        #expect(host.model.state.timelineTopID == nil)
+    }
+
+    /// A list built with a recorded entry (Back to a rebuilt list, the past fixtures) opens with that entry whole,
+    /// right under the pinned day, and uses it once.
+    @Test func restoredEntrySitsUnderThePinnedDay() async throws {
+        var state = RailFixture.days(3)
+        state.timelineTopID = "dictation:rail-1-3"
+        let host = try await RailHost.shown(state)
+        defer { host.close() }
+        let frame = try #require(host.frame(of: "dictation:rail-1-3"), "\(host.report)")
+        let band = host.readable.minY + RailHost.pinnedBand
+        #expect(abs(frame.minY - band) <= 1, "row at \(frame), band ends at \(band); \(host.report)")
+        #expect(host.model.state.timelineTopID == nil)
     }
 
     @Test func nowStaysPutWhenRowsArrive() async throws {
@@ -109,6 +153,31 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         let after = try #require(host.frame(of: RailHost.nowID)).minY - host.readable.minY
         #expect(abs(after - before) <= 1, "now moved from \(before) to \(after); \(host.report)")
+    }
+
+    /// Reading the past: rows that arrive above the now line do not move the rows on screen, whether the now line is
+    /// far away or laid out just past the bottom edge.
+    @Test(arguments: [false, true]) func readingThePastStaysPutWhenRowsArrive(nowJustBelow: Bool) async throws {
+        let host = try await RailHost.shown(RailFixture.days(3))
+        defer { host.close() }
+        if nowJustBelow {
+            let now = try #require(host.frame(of: RailHost.nowID), "\(host.report)")
+            // The rule (the row's middle) 4 pt under the readable area's bottom edge.
+            host.scroll(toY: host.scrollView.contentView.bounds.minY + now.midY - 4 - host.readable.maxY)
+        } else {
+            host.scrollToTop()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let top = try #require(host.topmostID, "\(host.report)")
+        let before = try #require(host.frame(of: top)).minY - host.readable.minY
+        host.model.state.snapshot.dictations += [
+            RailFixture.dictation("arrived-1", at: RailFixture.today(hour: 12, minute: 40)),
+            RailFixture.dictation("arrived-2", at: RailFixture.today(hour: 13, minute: 10)),
+        ]
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(host.topmostID == top, "\(host.report)")
+        let after = try #require(host.frame(of: top)).minY - host.readable.minY
+        #expect(abs(after - before) <= 1, "\(top) moved from \(before) to \(after); \(host.report)")
     }
 
     @Test func scrollingNeverRebuildsTheRail() async throws {
@@ -223,6 +292,16 @@ import Testing
         #expect(now.value == LibraryFormat.time(RailFixture.now, calendar: LibraryFixtures.calendar))
         let frame = try #require(host.frame(of: RailHost.nowID))
         #expect(host.inMiddleThird(frame), "now \(frame); \(host.report)")
+        // The Lens bar's Now shows only while the now line is out of view (D9).
+        let scrollToNow = { AXTree.read(windowIdentifier: identifier).filter { $0.label == "Scroll to Now" } }
+        #expect(scrollToNow().isEmpty, "Now shown while now is in view")
+        host.scrollToTop()
+        var shown: [AXNode] = []
+        for _ in 0..<12 where shown.isEmpty {
+            try await Task.sleep(for: .milliseconds(250))
+            shown = scrollToNow()
+        }
+        #expect(shown.count == 1, "\(shown.map(\.path))")
     }
 }
 
@@ -266,6 +345,8 @@ import Testing
 /// The main window on a `LibraryWindowModel`, with no saved frame, at 1,000 by 700.
 @MainActor struct RailHost {
     static let nowID = "now"
+    /// `RailViewport.pinnedBand`: the band the pinned day covers under the Lens bar.
+    static let pinnedBand: CGFloat = 36
 
     let model: LibraryWindowModel
     let controller: MainWindowController

@@ -445,10 +445,12 @@ public struct LibraryWindowState: Equatable, Sendable {
         timelineTopID = nil
     }
 
-    /// Adds one page of older items to the rail when any remain (D3).
+    /// Adds one page of older items to the rail when any remain (D3). The page grows from the rows shown, not from
+    /// the last limit: a page cut back to a whole day can already hold more rows than its limit, and growing the
+    /// limit alone could then land in that same day and add nothing.
     public mutating func loadOlderTimeline() {
         guard timelineRail.hasOlder else { return }
-        timelinePageLimit += TimelineRail.pageSize
+        timelinePageLimit = max(timelinePageLimit, timelineRail.rowIDs.count) + TimelineRail.pageSize
     }
 
     /// Now, in the Lens bar and the palette: scrolls the now line back to the center (D9).

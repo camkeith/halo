@@ -331,11 +331,38 @@ import Testing
         let firstPage = state.timelineRail.rowIDs.count
         #expect(firstPage >= TimelineRail.pageSize)
         state.loadOlderTimeline()
-        #expect(state.timelinePageLimit == 2 * TimelineRail.pageSize)
+        #expect(state.timelinePageLimit == firstPage + TimelineRail.pageSize)
         #expect(!state.timelineRail.hasOlder)
         #expect(state.timelineRail.rowIDs.count == 300)
         state.loadOlderTimeline()
-        #expect(state.timelinePageLimit == 2 * TimelineRail.pageSize)
+        #expect(state.timelinePageLimit == firstPage + TimelineRail.pageSize)
+    }
+
+    /// A page cut back to a long day (over one page, at most two) still grows: each load adds rows while older
+    /// items remain, so paging never stalls at the top of the list.
+    @Test func everyOlderPageAddsRowsPastALongDay() {
+        let today = calendar.startOfDay(for: now)
+        func item(_ id: String, _ date: Date) -> LibraryItem {
+            LibraryItem(id: id, title: "Dictation", createdAt: date, kind: .dictation)
+        }
+        var items = (1...50).map { item("t\($0)", now.addingTimeInterval(Double(-10 * $0))) }
+        let yesterday = today.addingTimeInterval(-86_400 + 3_600)
+        items += (0..<390).map { item("y\($0)", yesterday.addingTimeInterval(Double(60 * $0))) }
+        for day in 2...31 {
+            let noon = today.addingTimeInterval(Double(-86_400 * day + 43_200))
+            items += (0..<20).map { item("o\(day)-\($0)", noon.addingTimeInterval(Double(60 * $0))) }
+        }
+        var state = state(.shipping, snapshot: LibrarySnapshot(dictations: items))
+        #expect(state.timelineRail.rowIDs.count == 440)
+        var loads = 0
+        while state.timelineRail.hasOlder {
+            let before = state.timelineRail.rowIDs.count
+            state.loadOlderTimeline()
+            #expect(state.timelineRail.rowIDs.count > before, "load \(loads) added nothing")
+            loads += 1
+            if loads > 10 { break }
+        }
+        #expect(state.timelineRail.rowIDs.count == items.count)
     }
 
     @Test func theRailPositionResetsOnSectionLensTagsAndKinds() {
@@ -343,7 +370,7 @@ import Testing
             var state = state(LibraryTestSupport.fixtureRegistry, snapshot: hourly(300))
             state.loadOlderTimeline()
             state.timelineTopID = "dictation:h150"
-            #expect(state.timelinePageLimit == 2 * TimelineRail.pageSize)
+            #expect(state.timelinePageLimit > TimelineRail.pageSize)
             change(&state)
             return state
         }
@@ -364,7 +391,7 @@ import Testing
             state.selection = ["dictation:h3"]
             state.open(.item(.dictation, "h3"))
         }
-        #expect(kept.timelinePageLimit == 2 * TimelineRail.pageSize)
+        #expect(kept.timelinePageLimit > TimelineRail.pageSize)
         #expect(kept.timelineTopID == "dictation:h150")
     }
 
