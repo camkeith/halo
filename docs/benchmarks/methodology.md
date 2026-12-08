@@ -9,7 +9,7 @@ Halo turns speech into text on your Mac. The benchmark measures how many words t
 
 Every figure on this page comes from one run of Halo's own pipeline on one Mac, read from the results file at the end of this page. The page shows each figure with the date, the Mac and the commands that produced it, so anyone with a Mac and the same files can run it again.
 
-The fair comparison is per set. A published score and a Halo score can stand side by side only when both use the same public recordings, the same reference text, the same normalizer and the same way of counting errors. That holds for the four public English sets below, each scored the way the Open ASR Leaderboard scores it, so each set gets its own row. Halo never adds the sets into one average and never compares an average.
+The fair comparison is per set. A published score and a Halo score can stand side by side only when both use the same public recordings, the same reference text, the same normalizer and the same way of counting errors. That holds for the four public English sets below, each scored the way the Open ASR Leaderboard scores it, so each set gets its own row. The local score report also gives Halo's own "mean of four public sets," weighting each set equally. That figure is never compared with the leaderboard's nine-set average.
 
 ## Dictation-length speech comes first
 
