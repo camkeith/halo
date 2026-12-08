@@ -171,4 +171,6 @@ Plan review (2026-12-07), applied:
 - The `-test-iterations` fallback now triggers on a concrete per-case pass count in a saved log (D7, tasks 7.3 and 7.5).
 - Task 7.1 adds one HaloPlatform run at `HALO_TIMING_SLACK=1000`.
 
+Implementation note (2026-12-07): task 6.5 first asked for a `project.pbxproj` grep for the two new test files. `project.yml` includes `AppTests` as a `syncedFolder`, so no test file is named there (existing ones such as `TimingBudget.swift` print 0 too); the task now relies on the suite actually running. It also first expected six passed tests; xcresult counts a test that records a known issue as an expected failure, so the missing display and off-Space cases show as two expected failures and four passed, which is the intended D6 behavior.
+
 Rejected: none.
