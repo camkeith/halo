@@ -170,7 +170,7 @@ Conventions for every task:
   Verified: all five commands exited 0. The site check used the canonical results file, and Terraform initialized without a backend and validated the configuration.
 - [x] 10.6 Verify: `openspec validate add-asr-benchmarks --strict` prints that it is valid.
   Verified: strict validation printed `Change 'add-asr-benchmarks' is valid` and exited 0. The validator noted that archiving the modified `build-system` and `website` requirements still needs their base specs (D15).
-- [ ] 10.7 Verify:
+- [x] 10.7 Verify:
   - `git diff --name-only develop... -- . ':!Evals/asr-bench/vendor' | xargs rg -l $'\u2014'` prints nothing (no em dash in any changed file; the vendored upstream files are exempt because they must stay byte-identical);
   - `git ls-files '*.wav' '*.flac' '*.mp3' '*.aiff' '*.parquet' | wc -l` prints `0`;
   - `git diff develop... --stat` lists no file under `build/`;
