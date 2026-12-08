@@ -1021,7 +1021,9 @@ public actor LocalStore {
         defer { prefix.resetBytes(in: 0..<prefix.count) }
         let relative = "Staging/\(id).haloaudio"
         let staging = try fileURL(relative)
-        let header = AudioFile.header(recordingID: uuid, noncePrefix: prefix)
+        // A meeting's audio is 16-bit PCM like its journaled tracks (add-meeting-capture D6); other subjects Float32.
+        let format: AudioFile.SampleFormat = subject == .meeting ? .int16 : .float32
+        let header = AudioFile.header(recordingID: uuid, noncePrefix: prefix, format: format)
         do {
             try header.write(to: staging, options: [.atomic])
         } catch {
@@ -1055,7 +1057,8 @@ public actor LocalStore {
             let count = min(AudioFile.samplesPerFrame, samples.count - offset)
             let chunk = Array(samples[offset..<(offset + count)])
             let frame = try AudioFile.frame(
-                index: frameIndex, samples: chunk, recordingID: uuid, noncePrefix: prefix, fileKey: fileKey)
+                index: frameIndex, samples: chunk, recordingID: uuid, noncePrefix: prefix, fileKey: fileKey,
+                format: format)
             try handle.write(contentsOf: frame)
             bytes += frame.count
             try AudioFile.synchronize(handle, frameNumber: Int(frameIndex) + 1)

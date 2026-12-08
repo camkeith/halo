@@ -159,6 +159,11 @@ func appendMeetingInChunks(
 }
 
 /// A second fixture that differs from `sineSamples` at every index, so a mixed-up track fails byte comparison.
+/// `samples` as a meeting track stores them: 16-bit PCM, read back (add-meeting-capture D6).
+func pcm16(_ samples: [Float]) -> [Float] {
+    AudioFile.decode(AudioFile.encode(samples, format: .int16), format: .int16) ?? []
+}
+
 func rampSamples(_ count: Int) -> [Float] {
     (0..<count).map { Float($0 % 1_000) / 1_000 - 0.75 }
 }

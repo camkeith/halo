@@ -7,7 +7,7 @@ import Testing
 @testable import HaloData
 
 @Suite struct MeetingJournalTests {
-    private let fullFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+    private let fullFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame, format: .int16)
 
     @Test func thirtySecondsPerTrackRoundTripByteForByte() async throws {
         let fixture = StoreFixture()
@@ -44,7 +44,7 @@ import Testing
             let audio = fixture.root.appending(path: "Audio/\(recording.id).haloaudio")
             #expect(fileSize(audio) == AudioFile.headerLength + 30 * fullFrame)
             let samples = try await store.readSamples(recordingID: recording.id)
-            #expect(samples == (recording.track == .me ? me : others))
+            #expect(samples == pcm16(recording.track == .me ? me : others))
         }
         #expect(Set(record.recordings.map(\.track)) == Set(MeetingTrack.allCases))
         #expect(record.state == .recording)
@@ -74,7 +74,7 @@ import Testing
         let audioKey = try #require(await fixture.keys.audioKey())
         let key = try unwrapFileKey(try #require(wrapped), audioKey: audioKey)
         let frames = try AudioFile.readCompleteFrames(from: url, fileKey: key)
-        #expect(frames.samples == input)
+        #expect(frames.samples == pcm16(input))
         #expect(!frames.tornTail)
         #expect(!frames.corrupt)
     }
@@ -175,7 +175,7 @@ import Testing
 }
 
 @Suite struct MeetingRecoveryTests {
-    private let fullFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+    private let fullFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame, format: .int16)
 
     /// Journals `seconds` on both tracks plus live captions, then closes without finishing.
     private func interrupted(_ fixture: StoreFixture, seconds: Int) async throws -> (String, [MeetingTrack: URL]) {
@@ -212,7 +212,7 @@ import Testing
             #expect(recording.frameCount >= 29)
             let samples = try await store.readSamples(recordingID: recording.id)
             #expect(samples.count >= 29 * 16_000)
-            #expect(samples == (recording.track == .me ? sineSamples(480_000) : rampSamples(480_000)))
+            #expect(samples == pcm16(recording.track == .me ? sineSamples(480_000) : rampSamples(480_000)))
             #expect(
                 FileManager.default.fileExists(
                     atPath: fixture.root.appending(path: "Audio/\(recording.id).haloaudio").path))
@@ -245,7 +245,8 @@ import Testing
         let record = try #require(try await store.meeting(id: id))
         let recovered = try #require(record.recordings.first { $0.track == .others })
         #expect(recovered.frameCount == 4)
-        #expect(try await store.readSamples(recordingID: recovered.id) == Array(rampSamples(80_000).prefix(64_000)))
+        #expect(
+            try await store.readSamples(recordingID: recovered.id) == pcm16(Array(rampSamples(80_000).prefix(64_000))))
         let me = try #require(record.recordings.first { $0.track == .me })
         #expect(me.frameCount == 5)
         #expect(record.durationMs == 5_000)

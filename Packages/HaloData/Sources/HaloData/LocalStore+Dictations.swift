@@ -13,6 +13,8 @@ struct OpenJournal {
     let handle: FileHandle
     var fileKey: Data
     let noncePrefix: Data
+    /// Float32 for a dictation, 16-bit PCM for a meeting track (add-meeting-capture D6).
+    var format: AudioFile.SampleFormat = .float32
     var frameIndex: UInt32 = 0
     var pending: [Float] = []
     var journaledSamples = 0
@@ -736,7 +738,7 @@ extension LocalStore {
     private static func writeFrame(_ journal: inout OpenJournal, samples: [Float]) throws {
         let frame = try AudioFile.frame(
             index: journal.frameIndex, samples: samples, recordingID: journal.recordingUUID,
-            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey))
+            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey), format: journal.format)
         try journal.handle.write(contentsOf: frame)
         journal.bytes += frame.count
         journal.frameIndex += 1

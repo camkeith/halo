@@ -519,12 +519,13 @@ extension LocalStore {
         let header = AudioFile.headerLength
         let overhead = AudioFile.frameOverhead
         let rate = SpeechAudioFormat.sampleRate
+        // Meeting tracks are 16-bit PCM, two bytes a sample (D6).
         try await durableWrite { db in
             try db.execute(
                 sql: """
                     UPDATE meeting SET state = 'interrupted',
                       duration_ms = COALESCE(duration_ms, (
-                        SELECT MAX(start_offset_ms + ((byte_count - \(header) - \(overhead) * frame_count) / 4) * 1000
+                        SELECT MAX(start_offset_ms + ((byte_count - \(header) - \(overhead) * frame_count) / 2) * 1000
                           / \(rate))
                         FROM recording WHERE subject_kind = 'meeting' AND subject_id = ? AND frame_count > 0))
                     WHERE id = ?
@@ -601,7 +602,7 @@ extension LocalStore {
         let prefix = try randomBytes(4)
         let relative = "Staging/\(recordingID).haloaudio"
         let staging = try fileURL(relative)
-        let header = AudioFile.header(recordingID: recordingUUID, noncePrefix: prefix)
+        let header = AudioFile.header(recordingID: recordingUUID, noncePrefix: prefix, format: .int16)
         do {
             try header.write(to: staging, options: [.atomic])
         } catch {
@@ -649,7 +650,7 @@ extension LocalStore {
         }
         openJournals[key] = OpenJournal(
             recordingID: recordingID, recordingUUID: recordingUUID, relativePath: relative, handle: handle,
-            fileKey: fileKey, noncePrefix: prefix, bytes: headerBytes)
+            fileKey: fileKey, noncePrefix: prefix, format: .int16, bytes: headerBytes)
         opened = true
     }
 
