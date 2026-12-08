@@ -1,0 +1,251 @@
+import Foundation
+
+/// A cut of an item's text around search matches. Ranges are UTF-16 offsets into the item's full text.
+public struct AskPassageWindow: Equatable, Sendable {
+    public var range: Range<Int>
+    public var text: String
+    public var matches: [Range<Int>]
+
+    public init(range: Range<Int>, text: String, matches: [Range<Int>]) {
+        self.range = range
+        self.text = text
+        self.matches = matches
+    }
+}
+
+/// A paragraph chunk of an attachment's text. `range` is in UTF-16 offsets; `score` counts the distinct question
+/// terms it contains.
+public struct AskChunk: Equatable, Sendable {
+    public var range: Range<Int>
+    public var text: String
+    public var score: Int
+
+    public init(range: Range<Int>, text: String, score: Int) {
+        self.range = range
+        self.text = text
+        self.score = score
+    }
+}
+
+/// Passages for the prompt (add-ask D8): windows around matches in library items, ranked chunks of attachments and
+/// the evidence line.
+public enum AskPassages {
+    public static let windowsPerItem = 2
+    public static let windowLimit = 600
+    public static let chunkLimit = 1_200
+    public static let noWordsLine = "No words to search for in that question."
+
+    /// Where the terms occur in `text`: whole words equal to a term or starting with its prefix, and phrases
+    /// anywhere, ignoring case. Sorted, in UTF-16 offsets.
+    public static func matches(in text: String, terms: [AskQuery.Term]) -> [Range<Int>] {
+        let string = text as NSString
+        var found: [Range<Int>] = []
+        for term in terms where term.isPhrase {
+            var search = NSRange(location: 0, length: string.length)
+            while search.length > 0 {
+                let hit = string.range(of: term.text, options: [.caseInsensitive], range: search)
+                if hit.location == NSNotFound { break }
+                found.append(hit.location..<NSMaxRange(hit))
+                search = NSRange(location: NSMaxRange(hit), length: string.length - NSMaxRange(hit))
+            }
+        }
+        let words = terms.filter { !$0.isPhrase }
+        if !words.isEmpty {
+            string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: .byWords) {
+                word, range, _, _ in
+                guard let word else { return }
+                let folded = AskQueryTerms.tokens(word).joined()
+                if words.contains(where: { $0.text == folded || ($0.prefix.map(folded.hasPrefix) ?? false) }) {
+                    found.append(range.location..<NSMaxRange(range))
+                }
+            }
+        }
+        return found.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// At most two windows of at most 600 UTF-16 units around the matches, grown by whole sentences. A sentence
+    /// longer than the limit is cut around its match at word boundaries.
+    public static func windows(text: String, matches: [Range<Int>]) -> [AskPassageWindow] {
+        let string = text as NSString
+        guard string.length > 0, !matches.isEmpty else { return [] }
+        let sentences = sentenceRanges(string)
+        var windows: [Range<Int>] = []
+        for match in matches.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if windows.count == windowsPerItem { break }
+            if windows.contains(where: { $0.contains(match.lowerBound) }) { continue }
+            let window = window(around: match, sentences: sentences, string: string)
+            if windows.contains(where: { $0.overlaps(window) }) { continue }
+            windows.append(window)
+        }
+        return windows.sorted { $0.lowerBound < $1.lowerBound }.map { range in
+            AskPassageWindow(
+                range: range, text: string.substring(with: NSRange(location: range.lowerBound, length: range.count)),
+                matches: matches.filter { range.contains($0.lowerBound) })
+        }
+    }
+
+    /// Paragraph chunks of at most 1,200 UTF-16 units, the best by term overlap first, filling at most
+    /// `budgetCharacters`; returned in document order.
+    public static func rankChunks(text: String, terms: [AskQuery.Term], budgetCharacters: Int) -> [AskChunk] {
+        let string = text as NSString
+        let chunks = paragraphChunks(string).map { range -> AskChunk in
+            let chunkText = string.substring(with: NSRange(location: range.lowerBound, length: range.count))
+            let score = terms.filter { !matches(in: chunkText, terms: [$0]).isEmpty }.count
+            return AskChunk(range: range, text: chunkText, score: score)
+        }
+        let ranked = chunks.enumerated().sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }
+        var used = 0
+        var chosen: [AskChunk] = []
+        for (_, chunk) in ranked where used + chunk.range.count <= budgetCharacters {
+            chosen.append(chunk)
+            used += chunk.range.count
+        }
+        return chosen.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    }
+
+    /// "Looked in your dictations · 14 passages in 6 dictations", or "Nothing in your dictations matched.".
+    public static func evidenceLine(kinds: [AskScope.Kind], passages: Int, items: Int) -> String {
+        let ordered = AskScope.Kind.displayOrder.filter(kinds.contains)
+        let place = AskScope.phrase(kinds: ordered)
+        guard passages > 0 else { return "Nothing in \(place) matched." }
+        let noun: String
+        if ordered.count == 1 {
+            noun = items == 1 ? String(ordered[0].noun.dropLast()) : ordered[0].noun
+        } else {
+            noun = items == 1 ? "item" : "items"
+        }
+        return "Looked in \(place) · \(passages) \(passages == 1 ? "passage" : "passages") in \(items) \(noun)"
+    }
+
+    // MARK: - Cutting
+
+    private static func sentenceRanges(_ string: NSString) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        string.enumerateSubstrings(
+            in: NSRange(location: 0, length: string.length), options: [.bySentences, .substringNotRequired]
+        ) { _, range, _, _ in
+            ranges.append(range.location..<NSMaxRange(range))
+        }
+        return ranges.isEmpty ? [0..<string.length] : ranges
+    }
+
+    private static func window(around match: Range<Int>, sentences: [Range<Int>], string: NSString) -> Range<Int> {
+        guard let index = sentences.firstIndex(where: { $0.contains(match.lowerBound) }) else {
+            return cut(0..<string.length, around: match, limit: windowLimit, string: string)
+        }
+        var window = sentences[index]
+        if window.count > windowLimit { return cut(window, around: match, limit: windowLimit, string: string) }
+        var before = index - 1
+        var after = index + 1
+        var grew = true
+        while grew {
+            grew = false
+            if after < sentences.count, sentences[after].upperBound - window.lowerBound <= windowLimit {
+                window = window.lowerBound..<sentences[after].upperBound
+                after += 1
+                grew = true
+            }
+            if before >= 0, window.upperBound - sentences[before].lowerBound <= windowLimit {
+                window = sentences[before].lowerBound..<window.upperBound
+                before -= 1
+                grew = true
+            }
+        }
+        return trimmed(window, string: string)
+    }
+
+    /// `limit` units of `range` centred on `match`, moved inward to word boundaries.
+    private static func cut(_ range: Range<Int>, around match: Range<Int>, limit: Int, string: NSString)
+        -> Range<Int>
+    {
+        guard range.count > limit else { return trimmed(range, string: string) }
+        var start = max(range.lowerBound, match.lowerBound - limit / 2)
+        let end = min(range.upperBound, start + limit)
+        start = max(range.lowerBound, end - limit)
+        var lower = start
+        var upper = end
+        if lower > range.lowerBound {
+            while lower < match.lowerBound, !isSpace(string, lower - 1) { lower += 1 }
+        }
+        if upper < range.upperBound {
+            while upper > match.upperBound, !isSpace(string, upper) { upper -= 1 }
+        }
+        return trimmed(lower..<upper, string: string)
+    }
+
+    private static func isSpace(_ string: NSString, _ index: Int) -> Bool {
+        guard index >= 0, index < string.length, let scalar = Unicode.Scalar(string.character(at: index)) else {
+            return false
+        }
+        return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+
+    private static func trimmed(_ range: Range<Int>, string: NSString) -> Range<Int> {
+        var lower = range.lowerBound
+        var upper = range.upperBound
+        while lower < upper, isSpace(string, lower) { lower += 1 }
+        while upper > lower, isSpace(string, upper - 1) { upper -= 1 }
+        return lower..<upper
+    }
+
+    /// Blank-line paragraphs, neighbours merged up to the limit, long ones split by sentence and then by length.
+    private static func paragraphChunks(_ string: NSString) -> [Range<Int>] {
+        var paragraphs: [Range<Int>] = []
+        var start = 0
+        var index = 0
+        let length = string.length
+        while index < length {
+            if string.character(at: index) == 10 {
+                var probe = index + 1
+                while probe < length, isSpace(string, probe), string.character(at: probe) != 10 { probe += 1 }
+                if probe < length, string.character(at: probe) == 10 {
+                    paragraphs.append(start..<index)
+                    start = probe + 1
+                    index = probe + 1
+                    continue
+                }
+            }
+            index += 1
+        }
+        paragraphs.append(start..<length)
+        let pieces = paragraphs.map { trimmed($0, string: string) }.filter { !$0.isEmpty }.flatMap { piece in
+            piece.count <= chunkLimit ? [piece] : split(piece, string: string)
+        }
+        var chunks: [Range<Int>] = []
+        for piece in pieces {
+            if let last = chunks.last, piece.upperBound - last.lowerBound <= chunkLimit {
+                chunks[chunks.count - 1] = last.lowerBound..<piece.upperBound
+            } else {
+                chunks.append(piece)
+            }
+        }
+        return chunks
+    }
+
+    private static func split(_ range: Range<Int>, string: NSString) -> [Range<Int>] {
+        let sentences = sentenceRanges(string).compactMap { sentence -> Range<Int>? in
+            let clamped = sentence.clamped(to: range)
+            return clamped.isEmpty ? nil : clamped
+        }
+        var pieces: [Range<Int>] = []
+        for sentence in sentences {
+            var rest = sentence
+            while rest.count > chunkLimit {
+                let head = cut(rest, around: rest.lowerBound..<rest.lowerBound, limit: chunkLimit, string: string)
+                let end = head.isEmpty ? rest.lowerBound + chunkLimit : head.upperBound
+                pieces.append(trimmed(rest.lowerBound..<end, string: string))
+                rest = end..<rest.upperBound
+            }
+            if !trimmed(rest, string: string).isEmpty { pieces.append(trimmed(rest, string: string)) }
+        }
+        var merged: [Range<Int>] = []
+        for piece in pieces where !piece.isEmpty {
+            if let last = merged.last, piece.upperBound - last.lowerBound <= chunkLimit {
+                merged[merged.count - 1] = last.lowerBound..<piece.upperBound
+            } else {
+                merged.append(piece)
+            }
+        }
+        return merged
+    }
+}
