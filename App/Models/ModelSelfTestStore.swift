@@ -32,23 +32,24 @@ import HaloCore
         ModelSelfTestStore(osBuild: osBuild, appBuild: appBuild)
     }
 
-    var records: [String: ModelSelfTestRecord] {
+    var records: [String: ModelSelfTestRecord] { readRecords() ?? [:] }
+
+    /// An absent preference is empty; an unreadable one must not be overwritten.
+    private func readRecords() -> [String: ModelSelfTestRecord]? {
         guard let defaults else { return memory }
-        guard let json = defaults.string(forKey: Self.key), let data = json.data(using: .utf8),
-            let records = try? JSONDecoder().decode([String: ModelSelfTestRecord].self, from: data)
-        else { return [:] }
-        return records
+        guard let raw = defaults.object(forKey: Self.key) else { return [:] }
+        guard let json = raw as? String else { return nil }
+        return try? JSONDecoder().decode([String: ModelSelfTestRecord].self, from: Data(json.utf8))
     }
 
     func save(_ record: ModelSelfTestRecord) {
-        var all = records
+        guard var all = readRecords() else { return }
         all[record.modelID] = record
         write(all)
     }
 
     func remove(_ id: String) {
-        var all = records
-        guard all.removeValue(forKey: id) != nil else { return }
+        guard var all = readRecords(), all.removeValue(forKey: id) != nil else { return }
         write(all)
     }
 

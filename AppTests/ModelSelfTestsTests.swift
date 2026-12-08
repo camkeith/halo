@@ -381,6 +381,24 @@ import Testing
         #expect(harness.begins == 1)
     }
 
+    @Test func passingCheckPreservesUndecodableHistory() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let store = harness.makeStore()
+        store.save(
+            ModelSelfTestRecord(
+                modelID: Self.v2, stamp: store.currentStamp(for: Self.v2),
+                outcome: .passed(milliseconds: 71, engine: .parakeetV2)))
+        let key = ModelSelfTestStore.key
+        let valid = try #require(harness.defaults.string(forKey: key))
+        let unreadable = String(valid.dropLast()) + ",\"legacy\":null}"
+        harness.defaults.set(unreadable, forKey: key)
+
+        harness.start()
+        try #require(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.defaults.string(forKey: key) == unreadable)
+    }
+
     @Test("the OS build read is non-empty") func osBuildIsRead() {
         #expect(!SystemBuild.os.isEmpty)
     }
