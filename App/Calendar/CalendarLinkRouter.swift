@@ -1,0 +1,144 @@
+import AppKit
+import HaloCore
+
+/// Every action a calendar surface can offer (add-calendar-views D19). Actions carry identifiers and links only,
+/// never an event's title.
+nonisolated enum CalendarAction: Hashable, Sendable {
+    /// Opens the Calendar app (reply, invite, attachments and anything else EventKit cannot do).
+    case openInCalendar
+    /// Opens the call link with its registered app or the browser.
+    case join(URL)
+    /// Opens an event's URL or a link in its notes.
+    case openURL(URL)
+    /// Writes the link alone to the general pasteboard.
+    case copyLink(URL)
+    case openDictation(String)
+    case openMeeting(String)
+    case openRecording(String)
+    case openNote(String)
+    /// Reads whether "Record When It Starts" is on for one occurrence (D8).
+    case recordIntent(OccurrenceKey)
+    case setRecordIntent(OccurrenceKey, Bool)
+    /// The occurrence was deleted (D14); identifiers only.
+    case forgetRecordIntent(OccurrenceKey)
+}
+
+/// Whether a surface draws an action. A hidden action is absent everywhere at once, never disabled (D19).
+nonisolated enum CalendarActionAvailability: Equatable, Sendable {
+    case hidden
+    /// Drawn, with its tooltip and VoiceOver hint.
+    case shown(help: String)
+
+    var isShown: Bool { self != .hidden }
+}
+
+/// The one router every calendar surface asks before it draws an action and performs through (D19, D29).
+/// add-calendar-links supplies the production router for meetings, recordings, notes and the Record intent.
+protocol CalendarLinkRouter: AnyObject {
+    func availability(_ action: CalendarAction) -> CalendarActionAvailability
+    /// Whether the Record intent is on for `key`; asked only when `.recordIntent(key)` is shown.
+    func isRecordIntentOn(_ key: OccurrenceKey) -> Bool
+    func perform(_ action: CalendarAction) async
+}
+
+/// What the default router needs from `NSWorkspace`; tests pass a fake.
+protocol CalendarWorkspace: AnyObject {
+    /// The app LaunchServices opens `url` with, nil when none.
+    func applicationURL(toOpen url: URL) -> URL?
+    /// The installed app with this bundle identifier, nil when none.
+    func applicationURL(bundleIdentifier: String) -> URL?
+    func open(_ url: URL)
+    func openApplication(at url: URL)
+}
+
+/// The system workspace.
+final class SystemCalendarWorkspace: CalendarWorkspace {
+    func applicationURL(toOpen url: URL) -> URL? { NSWorkspace.shared.urlForApplication(toOpen: url) }
+
+    func applicationURL(bundleIdentifier: String) -> URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+    }
+
+    func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    func openApplication(at url: URL) {
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// The production router on develop (D19): Open in Calendar, Join, links, Copy Link and Open in Dictations. Open
+/// Meeting, Open Recording, Open Note and the Record intent are hidden until add-calendar-links serves them. Nothing
+/// here makes a network call: links are handed to LaunchServices, and the tooltip names the app that will open them,
+/// never guessed from the link's host (review E13, M13).
+final class CalendarDefaultRouter: CalendarLinkRouter {
+    static let calendarBundleID = "com.apple.iCal"
+
+    private let workspace: any CalendarWorkspace
+    private let pasteboard: NSPasteboard
+    private let library: LibraryWindowModel
+
+    init(workspace: any CalendarWorkspace, pasteboard: NSPasteboard = .general, library: LibraryWindowModel) {
+        self.workspace = workspace
+        self.pasteboard = pasteboard
+        self.library = library
+    }
+
+    func availability(_ action: CalendarAction) -> CalendarActionAvailability {
+        switch action {
+        case .openInCalendar:
+            workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) == nil
+                ? .hidden : .shown(help: "Opens the Calendar app")
+        case .join(let url):
+            opener(for: url).map { .shown(help: "Opens the call \($0)") } ?? .hidden
+        case .openURL(let url):
+            opener(for: url).map { .shown(help: "Opens \($0)") } ?? .hidden
+        case .copyLink:
+            .shown(help: "Copies the link")
+        case .openDictation:
+            .shown(help: "Opens in Dictations")
+        case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
+            .hidden
+        }
+    }
+
+    func isRecordIntentOn(_ key: OccurrenceKey) -> Bool { false }
+
+    func perform(_ action: CalendarAction) async {
+        guard availability(action).isShown else { return }
+        switch action {
+        case .openInCalendar:
+            if let app = workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) {
+                workspace.openApplication(at: app)
+            }
+        case .join(let url), .openURL(let url):
+            workspace.open(url)
+        case .copyLink(let url):
+            pasteboard.clearContents()
+            pasteboard.setString(url.absoluteString, forType: .URL)
+            pasteboard.setString(url.absoluteString, forType: .string)
+        case .openDictation(let id):
+            library.showDictations(selecting: id)
+        case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
+            break
+        }
+    }
+
+    /// "in your browser" when the link's handler is the default browser (the handler of a plain https URL), else "in"
+    /// and the handler's name; nil when nothing opens it.
+    private func opener(for url: URL) -> String? {
+        guard let handler = workspace.applicationURL(toOpen: url) else { return nil }
+        if let browserProbe = URL(string: "https:"), workspace.applicationURL(toOpen: browserProbe) == handler {
+            return "in your browser"
+        }
+        return "in \(Self.displayName(of: handler))"
+    }
+
+    /// The app's display name from its bundle, else its file name without ".app".
+    static func displayName(of app: URL) -> String {
+        let bundle = Bundle(url: app)
+        let name =
+            bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String
+        return name ?? app.deletingPathExtension().lastPathComponent
+    }
+}
