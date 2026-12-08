@@ -34,6 +34,14 @@ struct SettingsInputs: Equatable {
     var showHaloIn = "automatic"
     var showLatency = true
     var showLastDictation = true
+    // The notch (improve-notch-island D20).
+    var openNotch: NotchOpenOn = .hover
+    var trackpadFeedback = true
+    var showRecentDictations = false
+    /// Dictation history keeps dictations (Settings › Privacy).
+    var historyOn = true
+    var showControlsChord: String?
+    var presentingChord: String?
     // Cleanup (add-dictation-cleanup D10).
     var cleanupEnabled = true
     var cleanupStyle: CleanupStyle = .standard
@@ -53,7 +61,8 @@ struct SettingsInputs: Equatable {
         listener: ListenerState = .listening, backgroundDelivery: BackgroundDelivery = .unknown,
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
         level: Double = MicrophoneCapture.floor, cleanup: CleanupSettings? = nil, apps: AppLookup = .live,
-        cleanupModel: ModelReadiness? = nil, lowPower: Bool = false
+        cleanupModel: ModelReadiness? = nil, lowPower: Bool = false, historyOn: Bool = true,
+        shortcuts: ShortcutLookup = .fixed()
     ) {
         self.report = report
         self.environment = environment
@@ -70,6 +79,12 @@ struct SettingsInputs: Equatable {
         showHaloIn = settings.showHaloIn
         showLatency = settings.showLatency
         showLastDictation = settings.showLastDictation
+        openNotch = settings.notchOpenOn
+        trackpadFeedback = settings.trackpadFeedback
+        showRecentDictations = settings.showRecentDictations
+        self.historyOn = historyOn
+        showControlsChord = Self.shortcutText(.showHaloControls, lookup: shortcuts)
+        presentingChord = Self.shortcutText(.hideWhilePresenting, lookup: shortcuts)
         language = settings.language
         microphone = settings.microphone
         microphoneName = settings.microphoneName
@@ -140,6 +155,12 @@ struct SettingsInputs: Equatable {
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
             showLastDictation: inputs.showLastDictation,
+            openNotch: DictationSettingsViewState.OpenNotch(rawValue: inputs.openNotch.rawValue) ?? .hover,
+            trackpadFeedback: inputs.trackpadFeedback,
+            showRecentDictations: inputs.showRecentDictations,
+            historyOn: inputs.historyOn,
+            showControlsChord: inputs.showControlsChord,
+            presentingChord: inputs.presentingChord,
             cleanup: cleanup(inputs, locale: locale)
         )
     }

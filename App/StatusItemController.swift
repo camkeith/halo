@@ -7,9 +7,11 @@ import HaloUI
 /// the capture dot while a dictation listens. Until onboarding is complete "Finish Setting Up Halo…" takes Open
 /// Halo's place, because onboarding replaces the main window (D12); after it, "Halo Needs Attention" leads while a
 /// check needs the user and stands in for Diagnostics…, which it opens, so Open Halo stays
-/// (add-permissions-onboarding D11). The dictation items follow the lead: Start or Stop, Pause or Resume, the last
-/// outcome's notice, Paste and Copy Last Transcript with their recorded chords and their Option alternates that use the
-/// words as spoken (add-dictation-cleanup D9), and the engine line.
+/// (add-permissions-onboarding D11). The dictation items follow the lead: Start Dictation or Insert Now, Pause or
+/// Resume, Cancel Dictation, the last outcome's notice, Paste and Copy Last Transcript with their recorded chords and
+/// their Option alternates that use the words as spoken (add-dictation-cleanup D9), Undo AI Edit, then the notch's
+/// tools with the same titles as the dial (improve-notch-island D21): Open Dictations, Microphone, Language, Clean Up
+/// Dictation, Listening Mode, Show Halo Controls, Hide While Presenting and Hide Halo, and the engine line.
 final class StatusItemController: NSObject, NSMenuDelegate {
     /// Which items the menu shows, above the separator and Quit Halo.
     struct Layout: Equatable {
@@ -53,10 +55,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         var imageName = plainImage
         var accessibilityLabel = "Halo"
-        /// A session listens or is paused: the first dictation item stops it.
+        /// A session listens or is paused: the first dictation item inserts it.
         var sessionActive = false
-        /// "Start Dictation" or "Stop Dictation".
-        var dictationTitle: String { sessionActive ? "Stop Dictation" : "Start Dictation" }
+        /// A session listens, is paused or is writing: Cancel Dictation shows (while writing it keeps the words for
+        /// Paste Last, as the dial's Don't insert does).
+        var cancellable = false
+        /// "Start Dictation" or "Insert Now" (D21: the dial's `start` and `insert` titles).
+        var dictationTitle: String {
+            DialCatalog.menuTitle(sessionActive ? .insert : .start) ?? "Start Dictation"
+        }
         /// "Pause Dictation" or "Resume Dictation" for a locked session; nil hides the item.
         var pauseTitle: String?
         /// The last outcome's notice line; nil hides it.
@@ -74,12 +81,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.imageName = listeningImage
                 content.accessibilityLabel = "Halo, listening"
                 content.sessionActive = true
-                if mode != .pushToTalk { content.pauseTitle = "Pause Dictation" }
+                content.cancellable = true
+                if mode != .pushToTalk { content.pauseTitle = DialCatalog.menuTitle(.pause) }
             case .paused:
                 content.accessibilityLabel = "Halo, paused"
                 content.sessionActive = true
-                content.pauseTitle = "Resume Dictation"
-            case .idle, .finalizing, .inserted, .failed: break
+                content.cancellable = true
+                content.pauseTitle = DialCatalog.menuTitle(.pause, paused: true)
+            case .finalizing:
+                content.cancellable = true
+            case .idle, .inserted, .failed: break
             }
             if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
                 let outcome = dictation.lastOutcome
@@ -127,11 +138,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The Option alternates: the raw words, before cleanup (`LastTranscript.rawText`).
         var pasteLastAsSpoken: () -> Void = {}
         var copyLastAsSpoken: () -> Void = {}
-        var recordMeeting: () -> Void = {}
-        var chooseListening: () -> Void = {}
-        var hideHalo: () -> Void = {}
         var insertNow: () -> Void = {}
         var cancelDictation: () -> Void = {}
+    }
+
+    /// The notch's tools the status menu shares with the dial and More (improve-notch-island D21), read when the
+    /// menu opens; nil until the dictation pipeline exists.
+    struct Tools {
+        var microphone: @MainActor () -> NSMenu
+        var language: @MainActor () -> NSMenu
+        var listeningMode: @MainActor () -> NSMenu
+        var cleanUp: @MainActor () -> Bool
+        var toggleCleanUp: @MainActor () -> Void
+        /// Nil when Undo AI Edit does not apply now; otherwise whether the AI edit is undone (Redo AI Edit).
+        var aiEdit: @MainActor () -> Bool?
+        var toggleAIEdit: @MainActor () -> Void
+        var openDictations: @MainActor () -> Void
+        /// The notch is the surface and may draw its controls.
+        var showControlsAvailable: @MainActor () -> Bool
+        var showControls: @MainActor () -> Void
+        var hideState: @MainActor () -> CaptureHideState
+        var setHideState: @MainActor (CaptureHideState) -> Void
     }
 
     /// The menu itself, apart from the status bar so tests can build it (D11 order).
@@ -151,12 +178,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
         let copySpokenItem = NSMenuItem(
             title: "Copy Last Transcript as Spoken", action: #selector(copyLastAsSpoken), keyEquivalent: "")
-        let recordItem = NSMenuItem(title: "Record a meeting", action: #selector(recordMeeting), keyEquivalent: "")
-        let modeItem = NSMenuItem(
-            title: "Choose how Halo listens", action: #selector(chooseListening), keyEquivalent: "")
-        let hideItem = NSMenuItem(title: "Hide Halo", action: #selector(hideHalo), keyEquivalent: "")
-        let insertItem = NSMenuItem(title: "Insert now", action: #selector(insertNow), keyEquivalent: "")
-        let cancelItem = NSMenuItem(title: "Cancel dictation", action: #selector(cancelDictation), keyEquivalent: "")
+        let cancelItem = NSMenuItem(
+            title: DialCatalog.menuTitle(.cancel)!, action: #selector(cancelDictation), keyEquivalent: "")
+        let aiEditItem = NSMenuItem(title: "", action: #selector(toggleAIEdit), keyEquivalent: "")
+        let dictationsItem = NSMenuItem(
+            title: DialCatalog.menuTitle(.dictations)!, action: #selector(openDictations), keyEquivalent: "")
+        let microphoneItem = NSMenuItem(title: DialCatalog.menuTitle(.microphone)!, action: nil, keyEquivalent: "")
+        let languageItem = NSMenuItem(title: DictationSettingsViewState.languageTitle, action: nil, keyEquivalent: "")
+        let cleanUpItem = NSMenuItem(
+            title: NotchTools.cleanUpTitle, action: #selector(toggleCleanUp), keyEquivalent: "")
+        let listeningItem = NSMenuItem(title: "Listening Mode", action: nil, keyEquivalent: "")
+        let controlsItem = NSMenuItem(
+            title: ShortcutAction.showHaloControls.title, action: #selector(showControls), keyEquivalent: "")
+        let presentingItem = NSMenuItem(
+            title: NotchTools.presentingTitle, action: #selector(togglePresenting), keyEquivalent: "")
+        /// Hide Halo ▸ (For 1 Hour, Until Halo Relaunches); "Show Halo" while Halo is hidden.
+        let hideItem = NSMenuItem(title: "Hide Halo", action: nil, keyEquivalent: "")
         let engineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         let openItem = NSMenuItem(title: "Open Halo", action: #selector(openMain), keyEquivalent: "")
         /// Nil-targeted, like Halo › Settings…, so the app delegate opens the Settings window.
@@ -165,6 +202,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let diagnosticsItem = NSMenuItem(title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
 
         var actions: Actions?
+        /// The notch's tools (D21); nil hides their rows.
+        var tools: Tools?
         /// The dictation key's name, used for the Start dictation accessibility label.
         var chord = "Fn"
         var openWindow: () -> Void = {}
@@ -174,30 +213,44 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
         private var content = Content()
+        /// The two separators around the notch's tools, hidden with them.
+        private let toolsSeparator = NSMenuItem.separator()
+        private let haloSeparator = NSMenuItem.separator()
+        /// Keeps the Hide Halo submenu's target alive.
+        private let hideMenu = NSMenu(title: "Hide Halo")
 
         override init() {
             super.init()
             let dictationItems = [
-                dictationItem, pauseItem, noticeItem, pasteItem, pasteSpokenItem, copyItem, copySpokenItem, recordItem,
-                modeItem, hideItem, insertItem, cancelItem, engineItem,
+                dictationItem, pauseItem, cancelItem, noticeItem, pasteItem, pasteSpokenItem, copyItem,
+                copySpokenItem, aiEditItem,
+            ]
+            let toolItems = [
+                toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
+                haloSeparator, controlsItem, presentingItem, hideItem, engineItem,
             ]
             for item in [pasteSpokenItem, copySpokenItem] {
                 item.isAlternate = true
                 item.keyEquivalentModifierMask = .option
                 item.setAccessibilityLabel(item.title)
             }
-            recordItem.setAccessibilityLabel(recordItem.title)
-            modeItem.setAccessibilityLabel(modeItem.title)
-            hideItem.setAccessibilityLabel(hideItem.title)
-            insertItem.setAccessibilityLabel(insertItem.title)
             cancelItem.setAccessibilityLabel(cancelItem.title)
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
-            for item in [leadItem, recoveredItem] + dictationItems + [openItem, diagnosticsItem]
+            hideMenu.autoenablesItems = false
+            for (title, state) in [
+                ("For 1 Hour", CaptureHideState.hiddenForOneHour), ("Until Halo Relaunches", .hiddenUntilNextLaunch),
+            ] {
+                let item = NSMenuItem(title: title, action: #selector(hide(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = state == .hiddenForOneHour ? "hour" : "relaunch"
+                hideMenu.addItem(item)
+            }
+            for item in [leadItem, recoveredItem] + dictationItems + toolItems + [openItem, diagnosticsItem]
             where item.action != nil {
                 item.target = self
             }
-            for item in [leadItem, recoveredItem] + dictationItems { menu.addItem(item) }
+            for item in [leadItem, recoveredItem] + dictationItems + toolItems { menu.addItem(item) }
             menu.addItem(.separator())
             for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
@@ -219,22 +272,64 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             dictationItem.isHidden = !dictation
             pauseItem.title = content.pauseTitle ?? ""
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
+            cancelItem.isHidden = !dictation || !content.cancellable
             noticeItem.title = content.notice ?? ""
             noticeItem.isHidden = !dictation || content.notice == nil
             for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem] { item.isHidden = !dictation }
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
-                content.pauseTitle == "Resume Dictation" ? "Resume dictation" : "Pause dictation")
-            for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
+                content.pauseTitle == DialCatalog.menuTitle(.pause, paused: true)
+                    ? "Resume dictation" : "Pause dictation")
+            // Esc cancels as a session key; a menu key equivalent would take Esc from the open menu itself.
+            DictationShortcuts.apply(shortcuts.menuKey(.toggleDictation), to: dictationItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.pauseDictation), to: pauseItem)
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.undoAIEdit), to: aiEditItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.openDictations), to: dictationsItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.showHaloControls), to: controlsItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.hideWhilePresenting), to: presentingItem)
             for (alternate, primary) in [(pasteSpokenItem, pasteItem), (copySpokenItem, copyItem)] {
                 alternate.keyEquivalent = primary.keyEquivalent
                 alternate.keyEquivalentModifierMask = Self.alternateMask(primary.keyEquivalentModifierMask)
             }
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
+            refreshTools()
+        }
+
+        /// The notch's rows from `tools` (D21): submenus are built only when the menu opens (`withSubmenus`), so no
+        /// device list is read on a dictation state change.
+        func refreshTools(withSubmenus: Bool = false) {
+            let tools = actions == nil ? nil : self.tools
+            let toolItems = [
+                toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
+                haloSeparator, controlsItem, presentingItem, hideItem,
+            ]
+            guard let tools else {
+                for item in toolItems + [aiEditItem] { item.isHidden = true }
+                return
+            }
+            for item in toolItems { item.isHidden = false }
+            let undone = tools.aiEdit()
+            aiEditItem.isHidden = undone == nil
+            aiEditItem.title = DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: undone ?? false) ?? ""
+            aiEditItem.toolTip = DialCatalog.aiEditConfirmation(undone: !(undone ?? false))
+            cleanUpItem.state = tools.cleanUp() ? .on : .off
+            controlsItem.isHidden = !tools.showControlsAvailable()
+            let hide = tools.hideState()
+            presentingItem.state = hide == .hiddenWhilePresenting ? .on : .off
+            let hidden = hide == .hiddenForOneHour || hide == .hiddenUntilNextLaunch
+            hideItem.title = hidden ? "Show Halo" : "Hide Halo"
+            hideItem.action = hidden ? #selector(showHalo) : nil
+            hideItem.target = hidden ? self : nil
+            let submenu = hidden ? nil : hideMenu
+            if hideItem.submenu !== submenu { hideItem.submenu = submenu }
+            guard withSubmenus else { return }
+            microphoneItem.submenu = tools.microphone()
+            languageItem.submenu = tools.language()
+            listeningItem.submenu = tools.listeningMode()
         }
 
         /// An alternate shares its primary's key and adds Option, so AppKit pairs them. AppKit folds the pair only
@@ -247,7 +342,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             switch menuItem {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
-            case dictationItem, pauseItem: actions != nil
+            case dictationItem, pauseItem, cancelItem: actions != nil
             default: true
             }
         }
@@ -255,18 +350,27 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// Finish Setting Up Halo… opens onboarding; Halo Needs Attention opens Diagnostics.
         @objc private func openLead() { onboardingComplete ? openDiagnostics() : openOnboarding() }
 
-        @objc private func startOrStop() { content.sessionActive ? actions?.stop() : actions?.start() }
+        @objc private func startOrStop() { content.sessionActive ? actions?.insertNow() : actions?.start() }
 
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { actions?.copyLast() }
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
-        @objc private func recordMeeting() { actions?.recordMeeting() }
-        @objc private func chooseListening() { actions?.chooseListening() }
-        @objc private func hideHalo() { actions?.hideHalo() }
-        @objc private func insertNow() { actions?.insertNow() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
+        @objc private func toggleAIEdit() { tools?.toggleAIEdit() }
+        @objc private func openDictations() { tools?.openDictations() }
+        @objc private func toggleCleanUp() { tools?.toggleCleanUp() }
+        @objc private func showControls() { tools?.showControls() }
+        @objc private func togglePresenting() {
+            guard let tools else { return }
+            tools.setHideState(tools.hideState() == .hiddenWhilePresenting ? .shown : .hiddenWhilePresenting)
+        }
+        @objc private func hide(_ item: NSMenuItem) {
+            tools?.setHideState(
+                item.representedObject as? String == "hour" ? .hiddenForOneHour : .hiddenUntilNextLaunch)
+        }
+        @objc private func showHalo() { tools?.setHideState(.shown) }
         @objc private func openMain() { openWindow() }
         @objc private func openRecoveredDictations() {
             if let id = content.recoveredID { openRecovered(id) }
@@ -309,6 +413,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
+    /// The notch's tools the menu shares (D21), set once they exist.
+    func attach(tools: Tools) {
+        menu.tools = tools
+        render()
+    }
+
+    /// The menu as it opens now, submenus included: More copies its rows while the status item is hidden (D7).
+    func preparedMenu() -> NSMenu {
+        menuWillShow()
+        menu.refreshTools(withSubmenus: true)
+        return menu.menu
+    }
+
     func update(attention: Bool, onboardingComplete: Bool) {
         self.onboardingComplete = onboardingComplete
         layout = Layout.make(attention: attention, onboardingComplete: onboardingComplete)
@@ -320,7 +437,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) { menuWillShow() }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === self.menu.menu else { return }
+        menuWillShow()
+        self.menu.refreshTools(withSubmenus: true)
+    }
 
     /// The status item's window, for `StatusItemPlacement` (D7).
     var buttonWindow: NSWindow? { statusItem.button?.window }
@@ -328,8 +449,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// Pops the full status menu up at a point in global coordinates: More, and a secondary click on the notch
     /// (D7, D12).
     func popUpMenu(at point: CGPoint) {
-        menuWillShow()
-        menu.menu.popUp(positioning: nil, at: point, in: nil)
+        preparedMenu().popUp(positioning: nil, at: point, in: nil)
     }
 
     private func render() {

@@ -46,6 +46,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     /// A recorded shortcut row; raw values match HaloPlatform's `ShortcutAction`.
     public enum Shortcut: String, Sendable, Equatable, CaseIterable, Identifiable {
         case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+        /// The notch's four (improve-notch-island D20): Show Halo Controls and Hide While Presenting are bound.
+        case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
         public var id: String { rawValue }
 
@@ -55,12 +57,22 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .pauseDictation: "Pause or resume"
             case .pasteLastTranscript: "Paste last transcript"
             case .copyLastTranscript: "Copy last transcript"
+            case .showHaloControls: "Show Halo controls"
+            case .hideWhilePresenting: "Hide while presenting"
+            case .undoAIEdit: "Undo AI edit"
+            case .openDictations: "Open Dictations"
             }
         }
 
         /// The line under the title, nil for most rows.
         public var footnote: String? {
-            self == .pauseDictation ? "Works while a hands-free dictation runs." : nil
+            switch self {
+            case .pauseDictation: "Works while a hands-free dictation runs."
+            case .showHaloControls: "Opens Paste, Copy and more at the notch. Arrow keys move, Return chooses."
+            case .hideWhilePresenting: "Hides the notch and the floating bar until you press it again."
+            case .undoAIEdit: "Paste and Copy then use your last dictation as spoken. Press it again to redo."
+            case .toggleDictation, .pasteLastTranscript, .copyLastTranscript, .openDictations: nil
+            }
         }
     }
 
@@ -192,9 +204,31 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         }
     }
 
+    /// "Open the notch" (improve-notch-island D20). Raw values match the stored `dictation.notch.openOn` string.
+    public enum OpenNotch: String, Sendable, Equatable, CaseIterable, Identifiable {
+        case hover, click
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .hover: "On hover"
+            case .click: "On click"
+            }
+        }
+    }
+
     public var showHaloIn: HaloIn
     public var showLatency: Bool
     public var showLastDictation: Bool
+    public var openNotch: OpenNotch
+    public var trackpadFeedback: Bool
+    public var showRecentDictations: Bool
+    /// Dictation history keeps dictations: without it there are no recent dictations to show.
+    public var historyOn: Bool
+    /// The bound Show Halo Controls and Hide While Presenting chords, "⌃⇧⌘N"; nil when unbound.
+    public var showControlsChord: String?
+    public var presentingChord: String?
     /// The Cleanup section (add-dictation-cleanup D10).
     public var cleanup: CleanupRowsState
 
@@ -224,6 +258,12 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         showHaloIn: HaloIn = .automatic,
         showLatency: Bool = true,
         showLastDictation: Bool = true,
+        openNotch: OpenNotch = .hover,
+        trackpadFeedback: Bool = true,
+        showRecentDictations: Bool = false,
+        historyOn: Bool = true,
+        showControlsChord: String? = nil,
+        presentingChord: String? = nil,
         cleanup: CleanupRowsState = CleanupRowsState()
     ) {
         self.hotkeyReady = hotkeyReady
@@ -251,6 +291,12 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showHaloIn = showHaloIn
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
+        self.openNotch = openNotch
+        self.trackpadFeedback = trackpadFeedback
+        self.showRecentDictations = showRecentDictations
+        self.historyOn = historyOn
+        self.showControlsChord = showControlsChord
+        self.presentingChord = presentingChord
         self.cleanup = cleanup
     }
 
@@ -380,6 +426,41 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showsDownloadModels: Bool {
         languageAvailability == .notDownloaded(downloading: false)
     }
+
+    // MARK: Notch (improve-notch-island D20)
+
+    public static let notchTitle = "Notch"
+    public static let showHaloInTitle = "Show Halo in"
+    public static let showHaloInFootnote =
+        "Automatic uses the notch on a notched built-in display, otherwise the "
+        + "floating bar."
+    public static let presentingTitle = "Hide While Presenting"
+    public static let openNotchTitle = "Open the notch"
+    public static let trackpadFeedbackTitle = "Trackpad feedback when the notch opens"
+    public static let showLatencyTitle = "Show the latency after each dictation"
+    public static let showLastDictationTitle = "Show last dictation in the notch"
+    public static let showRecentTitle = "Show recent dictations in the notch"
+    public static let showRecentOffLine = "Turn on Keep dictations in Privacy"
+
+    /// Hide While Presenting's footer: screen sharing can capture the notch, and the chord that hides Halo.
+    public var presentingFootnote: String {
+        guard let presentingChord else {
+            return "Screen sharing can capture the notch. Presenting? Choose Hide While Presenting in Halo's menu."
+        }
+        return "Screen sharing can capture the notch. Presenting? \(presentingChord) hides Halo."
+    }
+
+    /// Open the notch's footer: the T1 tip's words, then when the notch always waits for a click.
+    public var openNotchFootnote: String {
+        let verb = openNotch == .click ? "Click" : "Point at"
+        let reach = showControlsChord.map { "\(verb) the notch, or press \($0)," } ?? "\(verb) the notch"
+        let first = "\(reach) for Paste, Copy and more."
+        guard openNotch == .hover else { return first }
+        return first + " Full-screen apps and an auto-hiding menu bar always open on click."
+    }
+
+    /// Show recent dictations needs dictation history.
+    public var showRecentEnabled: Bool { historyOn }
 
     // MARK: Microphone
 
@@ -639,6 +720,9 @@ public struct DictationSettingsActions: Sendable {
     public var setShowHaloIn: @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void
     public var setShowLatency: @MainActor @Sendable (Bool) -> Void
     public var setShowLastDictation: @MainActor @Sendable (Bool) -> Void
+    public var setOpenNotch: @MainActor @Sendable (DictationSettingsViewState.OpenNotch) -> Void
+    public var setTrackpadFeedback: @MainActor @Sendable (Bool) -> Void
+    public var setShowRecentDictations: @MainActor @Sendable (Bool) -> Void
     public var setCleanupEnabled: @MainActor @Sendable (Bool) -> Void
     public var setCleanupStyle: @MainActor @Sendable (CleanupRowsState.Style) -> Void
     public var setCleanupLists: @MainActor @Sendable (Bool) -> Void
@@ -663,6 +747,9 @@ public struct DictationSettingsActions: Sendable {
         setShowHaloIn: @escaping @MainActor @Sendable (DictationSettingsViewState.HaloIn) -> Void = { _ in },
         setShowLatency: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setShowLastDictation: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setOpenNotch: @escaping @MainActor @Sendable (DictationSettingsViewState.OpenNotch) -> Void = { _ in },
+        setTrackpadFeedback: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setShowRecentDictations: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupEnabled: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         setCleanupStyle: @escaping @MainActor @Sendable (CleanupRowsState.Style) -> Void = { _ in },
         setCleanupLists: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
@@ -684,6 +771,9 @@ public struct DictationSettingsActions: Sendable {
         self.setShowHaloIn = setShowHaloIn
         self.setShowLatency = setShowLatency
         self.setShowLastDictation = setShowLastDictation
+        self.setOpenNotch = setOpenNotch
+        self.setTrackpadFeedback = setTrackpadFeedback
+        self.setShowRecentDictations = setShowRecentDictations
         self.setCleanupEnabled = setCleanupEnabled
         self.setCleanupStyle = setCleanupStyle
         self.setCleanupLists = setCleanupLists

@@ -55,7 +55,7 @@ import QuartzCore
     }
 
     /// T1 was shown once (D16).
-    static let tipShownKey = "dictation.notch.tipShown"
+    static let tipShownKey = DictationSettings.Key.tipShown
     /// `kCGAnyInputEventType` is a C macro Swift does not import; `~0` is the same value.
     static let anyInputEventType = CGEventType(rawValue: ~0)!
 

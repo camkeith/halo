@@ -49,9 +49,7 @@ import Testing
         #expect(
             Self.titles(menu)
                 == [
-                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Record a meeting",
-                    "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
-                    "Parakeet Ultra · On this Mac",
+                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation(), now: Self.now)
         #expect(content.imageName == "halo-menubar-18")
@@ -63,9 +61,8 @@ import Testing
         #expect(
             Self.titles(Self.menu(dictation))
                 == [
-                    "Stop Dictation", "Pause Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Record a meeting", "Choose how Halo listens", "Hide Halo", "Insert now", "Cancel dictation",
-                    "Parakeet Ultra · On this Mac",
+                    "Insert Now", "Pause Dictation", "Cancel Dictation", "Paste Last Transcript",
+                    "Copy Last Transcript", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation, now: Self.now)
         #expect(content.imageName == "halo-menubar-listening-18")
@@ -74,7 +71,7 @@ import Testing
 
     @Test func paused() {
         let dictation = Dictation(state: .paused(.toggle, sessionID: Self.session), speech: Self.ultraReady)
-        #expect(Self.titles(Self.menu(dictation)).prefix(2) == ["Stop Dictation", "Resume Dictation"])
+        #expect(Self.titles(Self.menu(dictation)).prefix(3) == ["Insert Now", "Resume Dictation", "Cancel Dictation"])
         let content = Content.make(dictation, now: Self.now)
         #expect(content.imageName == "halo-menubar-18")
         #expect(content.accessibilityLabel == "Halo, paused")
@@ -82,7 +79,7 @@ import Testing
 
     @Test func pushToTalkListeningOffersNoPause() {
         let dictation = Dictation(state: .listening(.pushToTalk, sessionID: Self.session))
-        #expect(Self.titles(Self.menu(dictation)).prefix(2) == ["Stop Dictation", "Paste Last Transcript"])
+        #expect(Self.titles(Self.menu(dictation)).prefix(2) == ["Insert Now", "Cancel Dictation"])
         #expect(Content.make(dictation, now: Self.now).imageName == "halo-menubar-listening-18")
     }
 
@@ -220,17 +217,23 @@ import Testing
         #expect(none.copyItem.keyEquivalentModifierMask == [])
     }
 
-    @Test func dialActionsMatchMenuLabels() {
-        let menu = Self.menu(Dictation(speech: Self.ultraReady))
-        let labels = [
-            menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.recordItem, menu.modeItem,
-            menu.hideItem, menu.insertItem, menu.cancelItem,
-        ].compactMap { $0.accessibilityLabel() }
-        let helps = IslandV1DialCatalog.all(chord: "Fn").map(\.help)
-        for help in helps {
-            #expect(labels.contains(help))
-            #expect(!help.isEmpty)
+    /// Writing keeps Cancel Dictation, which keeps the words for Paste Last (the dial's Don't insert).
+    @Test func writingOffersCancelOnly() {
+        let dictation = Dictation(state: .finalizing(sessionID: Self.session))
+        #expect(Self.titles(Self.menu(dictation)).prefix(2) == ["Start Dictation", "Cancel Dictation"])
+    }
+
+    /// Insert Now inserts (the toggle's stop), Cancel Dictation cancels.
+    @Test func insertNowAndCancelRunTheirActions() {
+        var calls: [String] = []
+        let menu = Self.menu(Dictation(state: .listening(.handsFree, sessionID: Self.session)))
+        menu.actions = StatusItemController.Actions(
+            start: { calls.append("start") }, stop: { calls.append("stop") }, togglePause: {}, pasteLast: {},
+            copyLast: {}, insertNow: { calls.append("insertNow") }, cancelDictation: { calls.append("cancel") })
+        for item in [menu.dictationItem, menu.cancelItem] {
+            menu.menu.performActionForItem(at: menu.menu.index(of: item))
         }
+        #expect(calls == ["insertNow", "cancel"])
     }
 
     @Test func withoutDictationOnlyTheLayoutShows() {

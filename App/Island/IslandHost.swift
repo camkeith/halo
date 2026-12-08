@@ -99,6 +99,10 @@ struct NotchEnvironment: Equatable {
         var hallmark: NotchContentState.Hallmark?
         /// The facts a failure's notice needs.
         var noticeContext = NoticeMapping.Context()
+        /// The bound Hide While Presenting chord, for the one-time hint; nil when unbound.
+        var presentingChord: String?
+        /// The one-time presenting hint has shown (D8, `dictation.notch.presentingHintShown`).
+        var presentingHintShown = false
     }
 
     struct Dependencies {
@@ -129,6 +133,12 @@ struct NotchEnvironment: Equatable {
         var download: @MainActor () -> StatusFigure? = { nil }
         /// The dial was pinned or unpinned (D17): `DictationController.setDialPinned` registers its keys.
         var dialPinned: @MainActor (Bool) -> Void = { _ in }
+        /// The one trackpad haptic of a hover open (O12), aligned with the frame that draws it.
+        var haptic: @MainActor () -> Void = {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .drawCompleted)
+        }
+        /// The dial showed the one-time presenting hint (D8): `DictationSettings.presentingHintShown` is set.
+        var presentingHintSeen: @MainActor () -> Void = {}
     }
 
     /// The pointer reached the sensor: the live link refreshes the full-screen fact for click-only (never on the
@@ -183,6 +193,10 @@ struct NotchEnvironment: Equatable {
     private var pinnedFocus: PinnedFocus?
     /// The pinned state last handed to `deps.dialPinned`.
     private(set) var pinned = false
+    /// The clock time of the last haptic (at most one per 0.5 s, O12).
+    private var hapticAt: TimeInterval?
+    /// This dial open shows the one-time presenting hint (D8) until it closes.
+    private var presentingHintOpen = false
 
     init(_ deps: Dependencies) {
         self.deps = deps
@@ -814,12 +828,14 @@ struct NotchEnvironment: Equatable {
         deps.bar?.setPresentation(env.bar)
         deps.status?.setPresentingBadge(env.presenting)
         guard env.notchDraws, let metrics = snapshot.metrics else {
+            presentingHintOpen = false
             hideAll()
             return
         }
         let canvas = self.canvas ?? makeCanvas(metrics)
         canvas.sensorActive = env.sensorOn && committed == nil
         let shape = shapeState(env: env, metrics: metrics)
+        updatePresentingHint(shape)
         guard shape != .rest else {
             retractToRest(canvas, metrics: metrics, now: now, cause: cause)
             return
@@ -837,6 +853,7 @@ struct NotchEnvironment: Equatable {
         canvas.sensorActive = false
         canvas.commit(content, target: NotchLayout.target(shape, metrics: metrics), spring: spring, at: now)
         if let signpost { deps.signposter.endInterval("notchOpen", signpost) }
+        if open, cause == .pointer { hapticForHoverOpen(shape, now: now) }
         if from != shape {
             let byPointer = cause == .pointer
             hover.shapeChanged(to: gateContent(shape), byPointer: byPointer, at: now)
@@ -849,6 +866,37 @@ struct NotchEnvironment: Equatable {
             bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics), metrics: metrics)
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
         armSettle(spring)
+    }
+
+    /// The first dial ever opened at rest shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
+    /// ever and only with the chord bound (D8); later opens show the meta row.
+    private func updatePresentingHint(_ shape: NotchShapeState) {
+        func isDial(_ shape: NotchShapeState?) -> Bool {
+            switch shape {
+            case .dial?, .hub?: true
+            default: false
+            }
+        }
+        guard isDial(shape) else {
+            presentingHintOpen = false
+            return
+        }
+        guard case .dial = shape, !isDial(committed), !snapshot.presentingHintShown, snapshot.presentingChord != nil
+        else { return }
+        presentingHintOpen = true
+        snapshot.presentingHintShown = true
+        deps.presentingHintSeen()
+    }
+
+    /// One generic haptic when a hover, not a click, opens the dial while nothing captures and no button is down,
+    /// at most once per 0.5 s, only with "Trackpad feedback when the notch opens" on (O12; v1's trackpad haptic).
+    private func hapticForHoverOpen(_ shape: NotchShapeState, now: TimeInterval) {
+        guard case .dial = shape, !openedByClick, snapshot.settings.trackpadFeedback,
+            !Self.capturing(snapshot.state), deps.pointer().buttons == 0
+        else { return }
+        if let hapticAt, now - hapticAt < 0.5 { return }
+        hapticAt = now
+        deps.haptic()
     }
 
     private func makeCanvas(_ metrics: NotchMetrics) -> NotchCanvas {
@@ -1099,7 +1147,13 @@ struct NotchEnvironment: Equatable {
                 showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: focusedRowID(limit: rows))
         }
         let meta: NotchContentState.Meta =
-            if case .rest = inputs.layout, let aiEditMeta { aiEditMeta } else { .text(metaRow(inputs)) }
+            if case .rest = inputs.layout, let aiEditMeta {
+                aiEditMeta
+            } else if case .rest = inputs.layout, presentingHintOpen, let chord = snapshot.presentingChord {
+                .presentingHint(chord: chord)
+            } else {
+                .text(metaRow(inputs))
+            }
         return NotchContentState.Dial(
             slots: DialCatalog.slots(for: inputs), meta: meta, text: text,
             hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure)

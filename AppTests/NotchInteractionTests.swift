@@ -343,4 +343,93 @@ import Testing
         #expect(menu.items.first?.title == "Change the microphone after this dictation")
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.isEnabled })
     }
+
+    // MARK: One-time hints (task 13.5)
+
+    /// The dial body's meta row last committed.
+    private static func meta(_ rig: NotchRig) -> NotchContentState.Meta? {
+        guard case .dial(let dial)? = rig.canvas.commits.last?.content.body else { return nil }
+        return dial.meta
+    }
+
+    @Test func theFirstDialOpenShowsThePresentingHintOnce() {
+        let rig = NotchToolsRig()
+        rig.rig.update { $0.presentingChord = "⌃⇧⌘H" }
+        _ = rig.openDial()
+        #expect(Self.meta(rig.rig) == .presentingHint(chord: "⌃⇧⌘H"))
+        #expect(Self.meta(rig.rig)?.text == "Presenting? ⌃⇧⌘H hides Halo")
+        #expect(rig.rig.host.snapshot.presentingHintShown)
+        // Closed by a click outside, then opened again: the meta row, not the hint.
+        let away = rig.rig.global(x: 400, y: 400)
+        rig.rig.pointer.location = away
+        rig.rig.host.pointer(.leftDown, NotchPointer(location: away, buttons: 1))
+        #expect(rig.dial == nil)
+        _ = rig.openDial()
+        guard case .text? = Self.meta(rig.rig) else {
+            Issue.record("the second open showed \(String(describing: Self.meta(rig.rig)))")
+            return
+        }
+    }
+
+    @Test func noHintWithoutABoundChordOrOnceShown() {
+        let unbound = NotchToolsRig()
+        _ = unbound.openDial()
+        #expect(Self.meta(unbound.rig).map { if case .text = $0 { true } else { false } } == true)
+        #expect(!unbound.rig.host.snapshot.presentingHintShown)
+        let shown = NotchToolsRig()
+        shown.rig.update {
+            $0.presentingChord = "⌃⇧⌘H"
+            $0.presentingHintShown = true
+        }
+        _ = shown.openDial()
+        #expect(Self.meta(shown.rig).map { if case .text = $0 { true } else { false } } == true)
+    }
+
+    /// Drives one dictation on the notch from the hotkey to Ready and waits until the wings have landed.
+    private static func dictate(_ rig: NotchRig) async {
+        let session = UUID()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
+        rig.update { $0.state = .finalizing(sessionID: session) }
+        rig.update { $0.state = .inserted(.verified, appName: "Notes") }
+        let deadline = ContinuousClock.now + timingBudget(.milliseconds(1_500))
+        while rig.host.capture != .rest, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        rig.update { $0.state = .idle }
+    }
+
+    private static func showedTip(_ rig: NotchRig) -> Bool {
+        rig.canvas.commits.contains {
+            if case .notice(let notice) = $0.content.body { return notice.row == .t1 }
+            return false
+        }
+    }
+
+    @Test func theTipShowsAfterTheFirstNotchDictationOnly() async {
+        let defaults = NotchRig.scratchDefaults()
+        let rig = NotchRig(tipChord: "⌃⇧⌘N", defaults: defaults)
+        await Self.dictate(rig)
+        #expect(Self.showedTip(rig))
+        #expect(rig.notices.queue.tipShown)
+        #expect(defaults.bool(forKey: DictationSettings.Key.tipShown))
+        rig.notices.close()
+        rig.canvas.commits = []
+        await Self.dictate(rig)
+        #expect(!Self.showedTip(rig))
+        // A relaunch reads the stored flag: still once ever.
+        let relaunched = NotchRig(tipChord: "⌃⇧⌘N", defaults: defaults)
+        await Self.dictate(relaunched)
+        #expect(!Self.showedTip(relaunched))
+    }
+
+    @Test func theTipNeverShowsWhilePresenting() async {
+        let defaults = NotchRig.scratchDefaults()
+        let rig = NotchRig(tipChord: "⌃⇧⌘N", defaults: defaults)
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        await Self.dictate(rig)
+        #expect(!Self.showedTip(rig))
+        #expect(!rig.notices.queue.tipShown)
+        #expect(!defaults.bool(forKey: DictationSettings.Key.tipShown))
+    }
 }

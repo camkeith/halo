@@ -493,8 +493,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         InAppShortcuts.recorder(action) { [weak self] in
                             self?.updateDictationStatus()
                             self?.applyLibraryInputs()
+                            self?.island?.shortcutsChanged()
+                            self?.settingsWindowController?.shortcutsChanged()
                         })
                 },
+                shortcuts: { DictationShortcuts.live.lookup },
                 openPane: { $0.open() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
                 showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
@@ -632,9 +635,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             copyLast: { controller.copyLast() },
             pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
             copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
-            recordMeeting: {},
-            chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
-            hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
             insertNow: { controller.stop() },
             cancelDictation: { controller.cancelFromMenu() })
         statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
@@ -664,6 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recent.onLastDeleted = { [weak island] session in island?.host.lastDictationDeleted(session) }
         recentDictations = recent
         installNotchShortcuts(controller: controller, island: island, tools: tools)
+        attachStatusTools(wiring, island: island, tools: tools)
         bar.start()
         island.start()
         observeDictation()
@@ -686,6 +687,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.handlers.openDictations = { [weak self] in self?.openDictations(selecting: nil) }
     }
 
+    /// The status menu's share of the notch's tools (improve-notch-island D21): the same submenus, toggles and
+    /// actions as More and the dial, so each row reads and does the same thing in both places.
+    private func attachStatusTools(_ wiring: DictationWiring, island: IslandLiveLink, tools: NotchTools) {
+        let controller = wiring.controller
+        let cleanup = wiring.cleanupSettings
+        let host = island.host
+        statusItemController?.attach(
+            tools: StatusItemController.Tools(
+                microphone: { tools.microphoneMenuForDial() },
+                language: { tools.languageMenu() },
+                listeningMode: { tools.listeningMenu() },
+                cleanUp: { cleanup.enabled },
+                toggleCleanUp: { cleanup.enabled.toggle() },
+                aiEdit: { tools.aiEditAvailable ? tools.lastAIEditUndone : nil },
+                toggleAIEdit: { Task { await tools.toggleAIEdit() } },
+                openDictations: { [weak self] in self?.openDictations(selecting: nil) },
+                showControlsAvailable: { host.environment.notchShowsCapture },
+                showControls: { host.showControls() },
+                hideState: { controller.hideState },
+                setHideState: { controller.setHideState($0) }))
+    }
+
     /// The dial's controls and menus over the status item's actions (improve-notch-island D12, D13).
     private func makeNotchTools(
         _ wiring: DictationWiring, actions: StatusItemController.Actions, keeps: @escaping @MainActor () -> Bool
@@ -703,7 +726,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openSettings: { [weak self] in self?.showSettings(nil) },
                 devices: { InputDevice.all() },
                 statusItemHidden: { StatusItemPlacement.current.hidden },
-                statusMenu: { [weak self] in self?.statusItemController?.menu.menu }))
+                statusMenu: { [weak self] in self?.statusItemController?.preparedMenu() },
+                shortcuts: { DictationShortcuts.live.lookup }))
         return tools
     }
 
@@ -756,6 +780,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(announcement.text, priority: announcement.priority == .high ? .high : .medium))
         }
         deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
+        // T1 names the bound Show Halo Controls chord; it waits while that shortcut is unbound (D16).
+        deps.tipChord = { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.showHaloControls)) }
         deps.effects = effects
         return NoticeCenter(deps)
     }

@@ -53,15 +53,37 @@ public struct DictationSettingsView: View {
         }
     }
 
+    /// The Notch rows (improve-notch-island D20). Each footer sits under its own row, so it reads with its control.
     private var notch: some View {
-        Section("Notch") {
-            Picker("Show Halo in", selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
+        Section(S.notchTitle) {
+            Picker(selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
                 ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text(S.showHaloInTitle)
+                Text(S.showHaloInFootnote)
             }
-            Toggle("Show the latency after each dictation", isOn: binding(state.showLatency, actions.setShowLatency))
+            LabeledContent {
+                recorder(.hideWhilePresenting)
+            } label: {
+                Text(S.presentingTitle)
+                Text(state.presentingFootnote)
+            }
+            Picker(selection: binding(state.openNotch, actions.setOpenNotch)) {
+                ForEach(S.OpenNotch.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text(S.openNotchTitle)
+                Text(state.openNotchFootnote)
+            }
+            Toggle(S.trackpadFeedbackTitle, isOn: binding(state.trackpadFeedback, actions.setTrackpadFeedback))
+            Toggle(S.showLatencyTitle, isOn: binding(state.showLatency, actions.setShowLatency))
+            Toggle(S.showLastDictationTitle, isOn: binding(state.showLastDictation, actions.setShowLastDictation))
             Toggle(
-                "Show last dictation in the notch", isOn: binding(state.showLastDictation, actions.setShowLastDictation)
-            )
+                isOn: binding(state.showRecentDictations && state.showRecentEnabled, actions.setShowRecentDictations)
+            ) {
+                Text(S.showRecentTitle)
+                if !state.showRecentEnabled { Text(S.showRecentOffLine) }
+            }
+            .disabled(!state.showRecentEnabled)
         }
     }
 

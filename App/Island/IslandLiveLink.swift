@@ -76,6 +76,8 @@ import HaloUI
         deps.copyRow = sources.copyRow
         deps.download = sources.download
         deps.dialPinned = { pinned in controller.setDialPinned(pinned) }
+        let settings = sources.settings
+        deps.presentingHintSeen = { settings.presentingHintShown = true }
         deps.secondaryClick = { point in status?.popUpMenu(at: point) }
         deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
         let host = IslandHost(deps)
@@ -144,6 +146,11 @@ import HaloUI
         }
     }
 
+    /// A recorded chord changed (chords are not observable): the dial's captions and the hint read it again.
+    func shortcutsChanged() {
+        push()
+    }
+
     private func push() {
         let controller = sources.controller
         let settings = sources.settings
@@ -157,7 +164,10 @@ import HaloUI
             IslandSettings(
                 showHaloIn: HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic,
                 showLatency: settings.showLatency, showLastDictation: settings.showLastDictation,
-                showRecentDictations: settings.showRecentDictations))
+                openOnClick: settings.notchOpenOn == .click, trackpadFeedback: settings.trackpadFeedback,
+                showRecentDictations: settings.showRecentDictations,
+                keepNotices: Self.keep(settings.keepNoticesOnScreen),
+                attentionNotices: settings.showAttentionNotices, backgroundNotices: settings.showBackgroundNotices))
         if !capturing {
             applyGate.stateBoundary()
             // The surface is chosen at state boundaries only (D3).
@@ -192,6 +202,8 @@ import HaloUI
             toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
             pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)),
             openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)))
+        snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
+        snapshot.presentingHintShown = settings.presentingHintShown
         snapshot.hallmark = hallmark
         snapshot.noticeContext = noticeContext()
         host.update(snapshot)
@@ -399,6 +411,15 @@ import HaloUI
         case .fn: "Fn"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        }
+    }
+
+    /// "Keep notices on screen" as the notice queue takes it.
+    static func keep(_ value: KeepNoticesOnScreen) -> NoticeQueue.KeepOnScreen {
+        switch value {
+        case .standard: .standard
+        case .longer: .longer
+        case .untilClosed: .untilClosed
         }
     }
 

@@ -34,6 +34,8 @@ import HaloUI
             menu.popUp(positioning: nil, at: point, in: nil)
         }
         var pointer: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+        /// The recorded chords More's rows show, as the status menu does.
+        var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
     }
 
     weak var host: IslandHost?
@@ -170,20 +172,24 @@ import HaloUI
         menu.addItem(recent)
         menu.addItem(.separator())
         let presenting = deps.hideState() == .hiddenWhilePresenting
-        menu.addItem(
-            item(Self.presentingTitle, on: presenting) { [deps] in
-                deps.setHideState(presenting ? .shown : .hiddenWhilePresenting)
-            })
+        let presentingItem = item(Self.presentingTitle, on: presenting) { [deps] in
+            deps.setHideState(presenting ? .shown : .hiddenWhilePresenting)
+        }
+        DictationShortcuts.apply(deps.shortcuts().menuKey(.hideWhilePresenting), to: presentingItem)
+        menu.addItem(presentingItem)
         menu.addItem(submenu("Hide Halo", hideMenu()))
         menu.addItem(.separator())
-        menu.addItem(item(DialCatalog.menuTitle(.dictations)!) { [weak self] in self?.perform(.openDictations) })
+        let dictations = item(DialCatalog.menuTitle(.dictations)!) { [weak self] in self?.perform(.openDictations) }
+        DictationShortcuts.apply(deps.shortcuts().menuKey(.openDictations), to: dictations)
+        menu.addItem(dictations)
         menu.addItem(item("Open Halo") { [deps] in deps.openHalo() })
         menu.addItem(item("Settings…") { [deps] in deps.openSettings() })
         if deps.statusItemHidden() { appendStatusMenu(to: menu) }
         return menu
     }
 
-    private func languageMenu() -> NSMenu {
+    /// Language ▸, shared with the status menu (D21).
+    func languageMenu() -> NSMenu {
         let menu = NSMenu(title: DictationSettingsViewState.languageTitle)
         menu.autoenablesItems = false
         let current = deps.settings.language.rawValue
@@ -203,7 +209,8 @@ import HaloUI
         return menu
     }
 
-    private func listeningMenu() -> NSMenu {
+    /// Listening Mode ▸, shared with the status menu (D21).
+    func listeningMenu() -> NSMenu {
         let menu = NSMenu(title: "Listening Mode")
         menu.autoenablesItems = false
         let settings = deps.settings

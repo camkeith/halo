@@ -129,4 +129,76 @@ struct DictationSettingsTests {
         #expect(!settings.controlOption)
         #expect(settings.keySpace)
     }
+
+    /// The notch and notice keys (improve-notch-island D20, task 13.1): their defaults, their stored values, unknown
+    /// values falling back, and Reset Settings restoring every one.
+    @Test func notchAndNoticeKeysRoundTripAndReset() {
+        let fresh = settings()
+        #expect(fresh.notchOpenOn == .hover)
+        #expect(fresh.trackpadFeedback)
+        #expect(!fresh.showRecentDictations)
+        #expect(!fresh.presentingHintShown)
+        #expect(!fresh.tipShown)
+        #expect(fresh.showAttentionNotices)
+        #expect(fresh.showBackgroundNotices)
+        #expect(fresh.keepNoticesOnScreen == .standard)
+        #expect(fresh.announceListening == .headphonesElseTone)
+
+        fresh.notchOpenOn = .click
+        fresh.trackpadFeedback = false
+        fresh.showRecentDictations = true
+        fresh.presentingHintShown = true
+        fresh.tipShown = true
+        fresh.showAttentionNotices = false
+        fresh.showBackgroundNotices = false
+        fresh.keepNoticesOnScreen = .untilClosed
+        fresh.announceListening = .never
+        let defaults = suite.defaults
+        typealias Key = DictationSettings.Key
+        #expect(defaults.string(forKey: Key.notchOpenOn) == "click")
+        #expect(defaults.object(forKey: Key.trackpadFeedback) as? Bool == false)
+        #expect(defaults.object(forKey: Key.showRecentDictations) as? Bool == true)
+        #expect(defaults.object(forKey: Key.presentingHintShown) as? Bool == true)
+        #expect(defaults.object(forKey: Key.tipShown) as? Bool == true)
+        #expect(defaults.object(forKey: Key.showAttentionNotices) as? Bool == false)
+        #expect(defaults.object(forKey: Key.showBackgroundNotices) as? Bool == false)
+        #expect(defaults.string(forKey: Key.keepNoticesOnScreen) == "untilClosed")
+        #expect(defaults.string(forKey: Key.announceListening) == "never")
+        #expect(Key.notchOpenOn == "dictation.notch.openOn")
+        #expect(Key.trackpadFeedback == "dictation.notch.trackpadFeedback")
+        #expect(Key.showRecentDictations == "dictation.notch.showRecent")
+        #expect(Key.presentingHintShown == "dictation.notch.presentingHintShown")
+        #expect(Key.tipShown == "dictation.notch.tipShown")
+        #expect(Key.showAttentionNotices == "notices.showAttention")
+        #expect(Key.showBackgroundNotices == "notices.showBackground")
+        #expect(Key.keepNoticesOnScreen == "notices.keepOnScreen")
+        #expect(Key.announceListening == "notices.announceListening")
+
+        let stored = settings()
+        #expect(stored.notchOpenOn == .click)
+        #expect(!stored.trackpadFeedback)
+        #expect(stored.presentingHintShown)
+        #expect(stored.tipShown)
+        #expect(!stored.showAttentionNotices)
+        #expect(!stored.showBackgroundNotices)
+        #expect(stored.keepNoticesOnScreen == .untilClosed)
+        #expect(stored.announceListening == .never)
+
+        stored.resetDictation()
+        let reset = settings()
+        #expect(reset.notchOpenOn == .hover)
+        #expect(reset.trackpadFeedback)
+        #expect(!reset.showRecentDictations)
+        #expect(!reset.presentingHintShown)
+        #expect(!reset.tipShown)
+        #expect(reset.showAttentionNotices)
+        #expect(reset.showBackgroundNotices)
+        #expect(reset.keepNoticesOnScreen == .standard)
+        #expect(reset.announceListening == .headphonesElseTone)
+
+        defaults.set("press", forKey: Key.notchOpenOn)
+        defaults.set("forever", forKey: Key.keepNoticesOnScreen)
+        #expect(settings().notchOpenOn == .hover)
+        #expect(settings().keepNoticesOnScreen == .standard)
+    }
 }

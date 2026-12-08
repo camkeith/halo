@@ -35,6 +35,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var makeCapture: @MainActor () -> any MicrophoneCapturing
         var loginItem: LoginItem
         var recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
+        /// The recorded chords, for the Notch footers that name them.
+        var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
         var openPane: @MainActor (SystemSettingsPane) -> Void
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
@@ -179,7 +181,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func makeLiveWindow() -> NSWindow {
         let panes = [
-            Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
+            Tab(
+                label: "General", symbol: "gearshape",
+                view: AnyView(GeneralHost(live: live, settings: sources.settings, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -211,7 +215,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
             openMenuBarSettings: {
                 if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
+            },
+            setShowAttention: { [settings = sources.settings] in settings.showAttentionNotices = $0 },
+            setShowBackground: { [settings = sources.settings] in settings.showBackgroundNotices = $0 },
+            setKeepNotices: { [settings = sources.settings] keep in
+                settings.keepNoticesOnScreen = KeepNoticesOnScreen(rawValue: keep.rawValue) ?? .standard
+            },
+            setAnnounceListening: { [settings = sources.settings] value in
+                settings.announceListening = AnnounceListening(rawValue: value.rawValue) ?? .headphonesElseTone
             })
+    }
+
+    /// A recorded chord changed: the footers that name it read it again (chords are not observable).
+    func shortcutsChanged() {
+        live.shortcutsRevision += 1
     }
 
     var dictationActions: DictationSettingsActions {
@@ -234,6 +251,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setShowHaloIn: { settings.showHaloIn = $0.rawValue },
             setShowLatency: { settings.showLatency = $0 },
             setShowLastDictation: { settings.showLastDictation = $0 },
+            setOpenNotch: { settings.notchOpenOn = NotchOpenOn(rawValue: $0.rawValue) ?? .hover },
+            setTrackpadFeedback: { settings.trackpadFeedback = $0 },
+            setShowRecentDictations: { settings.showRecentDictations = $0 },
             setCleanupEnabled: { cleanup.enabled = $0 },
             setCleanupStyle: { style in cleanup.style = CleanupStyle(rawValue: style.rawValue) ?? .standard },
             setCleanupLists: { cleanup.lists = $0 },
@@ -404,17 +424,30 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
+    var shortcutsRevision = 0
 }
 
 private struct GeneralHost: View {
     let live: SettingsLive
+    let settings: DictationSettings
     let actions: GeneralSettingsActions
 
     var body: some View {
         GeneralSettingsView(
             state: GeneralSettingsViewState(
-                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden),
+                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
+                notices: Self.notices(settings)),
             actions: actions)
+    }
+
+    /// The Notices rows from the stored settings (improve-notch-island D20).
+    static func notices(_ settings: DictationSettings) -> GeneralSettingsViewState.Notices {
+        GeneralSettingsViewState.Notices(
+            showAttention: settings.showAttentionNotices, showBackground: settings.showBackgroundNotices,
+            keep: GeneralSettingsViewState.KeepNotices(rawValue: settings.keepNoticesOnScreen.rawValue) ?? .standard,
+            announceListening: GeneralSettingsViewState.AnnounceListening(
+                rawValue: settings.announceListening.rawValue) ?? .headphonesElseTone)
     }
 }
 
@@ -431,7 +464,9 @@ private struct DictationHost: View {
             ultraDownloading: sources.ultraDownloading(),
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
-            lowPower: sources.lowPower.isOn)
+            lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
+            shortcuts: sources.shortcuts())
+        let _ = live.shortcutsRevision
         DictationSettingsView(
             state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
             appIcon: SettingsInputs.appIcon)
