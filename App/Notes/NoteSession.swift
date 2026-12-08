@@ -100,10 +100,10 @@ import HaloUI
     /// Commits pending text now at the caller's priority, after any commit already running. Blur, a mode switch,
     /// close, terminate and the coordinator call it; it never waits for the dictation gate.
     @discardableResult
-    func flush() async -> Bool {
+    func flush(whileBusy: Bool = false) async -> Bool {
         idleTask?.cancel()
         idleTask = nil
-        guard await commitPending() else { return false }
+        guard await commitPending(whileBusy: whileBusy) else { return false }
         return !hasPendingEdits
     }
 
@@ -139,6 +139,11 @@ import HaloUI
         view.isBusy = true
     }
 
+    /// Release a hold that could not save, without replacing the unsaved draft.
+    func cancelBusy() {
+        view.isBusy = false
+    }
+
     /// The write ended: the editor shows the stored body by the smallest edit (selection and scroll kept), then
     /// takes input again, replaying keys and dictation that waited.
     func endBusy() async {
@@ -149,23 +154,23 @@ import HaloUI
                 savedBody = record.body
                 savedRuns = runs.map(Self.editorRun)
                 view.reload(record.body, runs: savedRuns)
+                savedGeneration = editGeneration
             }
         } catch {
             HaloLog.notes.notice("notes reload failed reason=\(DictationHistory.reason(error), privacy: .public)")
         }
-        // The reload is the stored text, so nothing is pending until the waiting keys replay.
-        savedGeneration = editGeneration
+        // Replaying waiting input can make the session dirty again.
         view.isBusy = false
         didSave?()
     }
 
     // MARK: Commit
 
-    private func commitPending() async -> Bool {
+    private func commitPending(whileBusy: Bool = false) async -> Bool {
         while let running = inFlight {
             guard await running.value else { return false }
         }
-        guard hasPendingEdits, !view.isBusy else { return !hasPendingEdits }
+        guard hasPendingEdits, whileBusy || !view.isBusy else { return !hasPendingEdits }
         let generation = editGeneration
         // A native copy: the view's string is bridged from its text storage, which keeps changing.
         var body = view.string

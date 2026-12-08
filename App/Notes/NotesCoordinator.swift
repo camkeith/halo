@@ -26,6 +26,8 @@ import HaloUI
 
     private let clock: any Clock<Duration>
     private var sessions: [String: NoteSession] = [:]
+    private var heldNoteIDs: Set<String> = []
+    private var holdWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         store: LocalStore, settings: NotesSettings, gate: NotesWorkGate, days: DailyNoteCalendar = .current,
@@ -66,6 +68,7 @@ import HaloUI
     /// The view leaves the note: its text is saved, and a note left as an empty "Untitled" is deleted (D7).
     @discardableResult
     func close(_ session: NoteSession) async -> Bool {
+        await waitForHolds(on: [session.noteID])
         guard await session.close() else {
             if session.hasPendingEdits { showSaveFailure() }
             return false
@@ -85,7 +88,7 @@ import HaloUI
         return saved && !hasPendingEdits
     }
 
-    var hasPendingEdits: Bool { sessions.values.contains(where: \.hasPendingEdits) }
+    var hasPendingEdits: Bool { sessions.values.contains { $0.hasPendingEdits || $0.view.isBusy } }
 
     func showSaveFailure() {
         undoNotice(.changeNotMade("Halo couldn't save your edits. Reopen the note to retry."))
@@ -465,14 +468,32 @@ import HaloUI
         if let setID { registerUndo(name: name, notes: noteIDs) { [setID] } }
     }
 
-    /// Runs `body` with the open notes among `noteIDs` saved first and read-only during it, then reloaded.
-    private func held<T>(_ noteIDs: [String], _ body: @MainActor () async throws -> T) async throws -> T {
-        let open = Set(noteIDs).compactMap { sessions[$0] }
-        for session in open where !(await session.flush()) {
-            showSaveFailure()
-            throw StoreError.invalidJournal
+    private func waitForHolds(on ids: Set<String>) async {
+        while !heldNoteIDs.isDisjoint(with: ids) {
+            await withCheckedContinuation { holdWaiters.append($0) }
         }
+    }
+
+    /// Hold every affected editor before flushing any of them. Keys typed during the save are queued too.
+    private func held<T>(_ noteIDs: [String], _ body: @MainActor () async throws -> T) async throws -> T {
+        let ids = Set(noteIDs)
+        while !heldNoteIDs.isDisjoint(with: ids) { await waitForHolds(on: ids) }
+        heldNoteIDs.formUnion(ids)
+        defer {
+            heldNoteIDs.subtract(ids)
+            let waiting = holdWaiters
+            holdWaiters.removeAll()
+            for waiter in waiting { waiter.resume() }
+        }
+        let open = ids.compactMap { sessions[$0] }
         for session in open { session.beginBusy() }
+        for session in open {
+            guard await session.flush(whileBusy: true) else {
+                for editor in open { editor.cancelBusy() }
+                showSaveFailure()
+                throw StoreError.invalidJournal
+            }
+        }
         do {
             let value = try await body()
             for session in open { await session.endBusy() }
@@ -582,6 +603,7 @@ import HaloUI
     }
 
     private func closeIfOpen(_ noteID: String) async -> Bool {
+        await waitForHolds(on: [noteID])
         guard let session = sessions[noteID] else { return true }
         guard await session.close() else {
             showSaveFailure()

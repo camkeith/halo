@@ -3,6 +3,7 @@ import Foundation
 import HaloData
 import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -41,6 +42,59 @@ import Testing
         #expect(try await rig.body(id) == "draft")
         #expect(try await rig.store.noteTaintRuns(id: id) == runs.map(NoteSession.storeRun))
     }
+
+    @Test func inputDuringDirtyPreflushSurvivesTodayAppend() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let today = try await rig.coordinator.openToday()
+        let session = try await rig.open(today)
+        let runs = [EditorTaintRun(start: 0, end: 5, label: .thirdParty)]
+        session.view.insert("draft", runs: runs)
+        try #require(session.hasPendingEdits)
+
+        let indexer = PausedNoteIndexer()
+        await rig.store.setNoteIndexer(indexer)
+        defer { indexer.resume() }
+        let write = Task { try await rig.coordinator.appendToToday(text: "call back", at: rig.now) }
+        try await waitForCondition { indexer.isWaiting }
+        // Direct delivery to the editor, with no posted system event or window.
+        session.view.setSelectedRange(NSRange(location: 0, length: 0))
+        session.view.insert("keep ")
+        indexer.resume()
+        _ = try await write.value
+        await session.flush()
+
+        let clock = rig.coordinator.days.title(rig.now, format: "HH:mm")
+        let expected = "keep draft\n\n- \(clock) call back\n"
+        #expect(session.view.string == expected)
+        #expect(try await rig.body(today) == expected)
+        #expect(try await rig.store.noteTaintRuns(id: today) == [TaintRun(start: 5, end: 10, label: .thirdParty)])
+    }
+}
+
+private final class PausedNoteIndexer: NoteIndexing, Sendable {
+    private let waiting = Mutex(false)
+    private let barrier = DispatchSemaphore(value: 0)
+    var isWaiting: Bool { waiting.withLock { $0 } }
+
+    func index(title: String, body: String) -> NoteIndexInput {
+        let first = waiting.withLock { waiting in
+            defer { waiting = true }
+            return !waiting
+        }
+        if first { barrier.wait() }
+        return NoteIndexAdapter().index(title: title, body: body)
+    }
+
+    func resume() { barrier.signal() }
+}
+
+@MainActor private func waitForCondition(_ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !ready(), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    try #require(ready())
 }
 
 /// Real encrypted store and detached text views. Never creates a window or starts Halo.
