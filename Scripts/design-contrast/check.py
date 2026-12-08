@@ -1,0 +1,492 @@
+"""Read and validate Touchstone's contrast inputs without modifying them."""
+
+import argparse
+from dataclasses import dataclass, field
+from itertools import product
+import json
+import math
+from pathlib import Path
+import re
+import sys
+from typing import NamedTuple, Optional
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SLOTS = {"light": "", "dark": "-dark", "lightHC": "-hc", "darkHC": "-hc-dark"}
+BASE_SLOTS = ("light", "dark")
+HC_BASE = {"lightHC": "light", "darkHC": "dark"}
+NAME = r"[a-zA-Z][a-zA-Z0-9_-]*"
+ENTRY = re.compile(rf"( *)({NAME}):(?:[ \t]+(.*)|$)")
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
+COLOR_REF = re.compile(rf"\{{colors\.({NAME})\}}")
+# This deliberately does not implement YAML escapes or multiline scalars.
+SCALAR = re.compile(r'''(?:"([^"\\]*)"|'([^']*)'|([^"'\s#][^"']*?))(?:[ \t]+#.*)?[ \t]*''')
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+COLOR_FIELDS = {"fillTop", "fillBottom"}
+BAR_GROUP = "bar_labels_4.5_device"
+BAR_DESCRIPTOR = "bar-tint composited over white, black, #7d7f80 photo, video"
+DIAL_STEP = "dial_hover_step_sidebar_vs_sunken"
+RIBBON = "island_ghost_and_processing"
+ORDINARY_TEXT = {
+    "text", "text_on_gold_wash", "text_on_sidebar_selection",
+    "text_on_control_pressed", "text_on_strata_band_b", "text_on_graphite",
+}
+ORDINARY_NONTEXT = {"nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed"}
+GROUP_POLICIES = {
+    **{name: ("text", "ordinary") for name in ORDINARY_TEXT},
+    **{name: ("nontext", "ordinary") for name in ORDINARY_NONTEXT},
+    "text_on_island_hull": ("text", "fixed-dark"),
+    "nontext_on_island_hull": ("nontext", "fixed-dark"),
+    "dial_hover_ink_on_sidebar_selection": ("text", "fixed-dark"),
+}
+
+
+class Diagnostic(NamedTuple):
+    rule: str
+    key: str
+    message: str
+    status: int = 2
+
+    def __str__(self):
+        return f"{self.rule}: {self.key}: {self.message}"
+
+
+class InvalidInput(ValueError):
+    def __init__(self, rule, key, message):
+        self.diagnostic = Diagnostic(rule, key, message)
+        super().__init__(str(self.diagnostic))
+
+
+@dataclass
+class DesignInput:
+    colors: dict
+    component_colors: dict
+    tint_opacity: float
+
+
+@dataclass(frozen=True)
+class PairGroup:
+    foregrounds: tuple
+    backgrounds: tuple
+    floor: float
+    role: str
+    appearance_policy: str
+
+    def pairs(self):
+        return product(self.foregrounds, self.backgrounds)
+
+
+@dataclass(frozen=True)
+class BarDevice:
+    foregrounds: tuple
+    tint: str = "bar-tint"
+    static_backdrops: tuple = ("#ffffff", "#000000", "#7d7f80")
+    device_backdrops: tuple = ("white", "black", "photo", "video")
+    floor: float = 4.5
+
+
+@dataclass
+class TokenInput:
+    colors: Optional[dict] = None
+    groups: dict = field(default_factory=dict)
+    bar_device: Optional[BarDevice] = None
+    tint_opacity: Optional[float] = None
+    island_opacities: dict = field(default_factory=dict)
+    declarations: dict = field(default_factory=dict)
+    diagnostics: list = field(default_factory=list)
+    unknown_references: set = field(default_factory=set)
+
+    def effective_color(self, token, appearance):
+        """Only an absent HC override falls back; never cross themes."""
+        slots = (self.colors or {}).get(token, {})
+        return slots.get(appearance, slots.get(HC_BASE.get(appearance)))
+
+
+def hex_color(value, key):
+    if not isinstance(value, str) or not HEX.fullmatch(value):
+        raise InvalidInput("invalid-hex", key, f"expected #RRGGBB, found {value!r}")
+    return value.lower()
+
+
+def number(value, key, minimum, maximum=math.inf):
+    if isinstance(value, float) and not math.isfinite(value):
+        raise InvalidInput("invalid-number", key, "expected a finite number")
+    if type(value) not in (int, float) or not minimum <= value <= maximum:
+        ceiling = f", at most {maximum:g}" if math.isfinite(maximum) else ""
+        raise InvalidInput("invalid-number", key,
+                           f"expected a finite number at least {minimum:g}{ceiling}, found {value!r}")
+    return value
+
+
+def front_matter(text):
+    lines = text.splitlines()
+    if not lines or lines[0] != "---":
+        raise InvalidInput("invalid-front-matter", "line 1", "expected opening ---")
+    for index, line in enumerate(lines[1:], 2):
+        if line == "---":
+            return lines[1:index - 1]
+    raise InvalidInput("invalid-front-matter", "line 1", "missing closing ---")
+
+
+def design_sections(text):
+    """Read flat colors and component scalars; ignore other sections' contents."""
+    sections = {}
+    top_keys = set()
+    section = component = None
+    for line_number, line in enumerate(front_matter(text), 2):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith(" ") and section not in ("colors", "components"):
+            continue
+        entry = ENTRY.fullmatch(line.rstrip(" \t"))
+        if not entry:
+            raise InvalidInput("invalid-shape", f"line {line_number}", "expected a space-indented mapping entry")
+        spaces, name, value = entry.groups()
+        value = value or ""
+        if not spaces:
+            section, component = name, None
+            if name in top_keys:
+                raise InvalidInput("duplicate-key", name, f"repeated on line {line_number}")
+            top_keys.add(name)
+            if name in ("colors", "components"):
+                require_block_map(value, name)
+                sections[name] = {}
+            continue
+        if section == "colors" and len(spaces) == 2:
+            target, path = sections[section], f"colors.{name}"
+        elif section == "components" and len(spaces) == 2:
+            component = name
+            target, path = sections[section], f"components.{name}"
+        elif section == "components" and len(spaces) == 4 and component is not None:
+            target, path = sections[section][component], f"components.{component}.{name}"
+        else:
+            raise InvalidInput("invalid-shape", f"{section} line {line_number}", "unexpected indentation")
+        if name in target:
+            raise InvalidInput("duplicate-key", path, f"repeated on line {line_number}")
+        if section == "components" and len(spaces) == 2:
+            require_block_map(value, path)
+            target[name] = {}
+        else:
+            target[name] = value
+    for name in ("colors", "components"):
+        if not sections.get(name):
+            raise InvalidInput("invalid-shape", name, "expected a nonempty mapping")
+    return sections
+
+
+def require_block_map(value, path):
+    if value and not value.startswith("#"):
+        raise InvalidInput("invalid-shape", path, "expected an indented block mapping")
+
+
+def scalar(raw, path):
+    match = SCALAR.fullmatch(raw)
+    if not match or raw.startswith(("[", "|", ">", "&", "*", "!")):
+        raise InvalidInput("invalid-shape", path, "expected a supported scalar")
+    double, single, plain = match.groups()
+    if plain is not None:
+        return plain, False
+    return double if double is not None else single, True
+
+
+def parse_design(text):
+    sections = design_sections(text)
+    colors = {}
+    for name, raw in sections["colors"].items():
+        path = f"colors.{name}"
+        value, quoted = scalar(raw, path)
+        if not quoted:
+            raise InvalidInput("invalid-hex", path, "expected quoted #RRGGBB")
+        colors[name] = hex_color(value, path)
+
+    component_colors = {}
+    tint_opacity = None
+    for component, fields in sections["components"].items():
+        if not fields:
+            raise InvalidInput("invalid-shape", f"components.{component}", "expected scalar fields")
+        for name, raw in fields.items():
+            path = f"components.{component}.{name}"
+            value, quoted = scalar(raw, path)
+            if path == "components.floating-bar.tintOpacity":
+                opacity = float(value) if not quoted and DECIMAL.fullmatch(value) else value
+                tint_opacity = number(opacity, path, 0, 1)
+            # Discover by scalar value before any inventory can filter by field name.
+            if quoted and value.startswith("#"):
+                component_colors[path] = hex_color(value, path)
+            elif quoted and (reference := COLOR_REF.fullmatch(value)):
+                if reference[1] not in colors:
+                    raise InvalidInput("invalid-reference", path, f"unknown front-matter color {reference[1]!r}")
+                component_colors[path] = value
+            elif (name.lower().endswith("color") or name in COLOR_FIELDS
+                  or "{colors." in value or HEX.search(value)):
+                raise InvalidInput("invalid-color-syntax", path, "expected quoted hex or {colors.token}")
+    if tint_opacity is None:
+        raise InvalidInput("invalid-shape", "components.floating-bar.tintOpacity", "missing opacity")
+    return DesignInput(colors, component_colors, tint_opacity)
+
+
+class ObjectPairs(list):
+    """Distinguish decoded JSON objects from arrays until their paths are known."""
+
+
+def json_objects(value, diagnostics, path=""):
+    if isinstance(value, ObjectPairs):
+        result = {}
+        for key, item in value:
+            child = f"{path}.{key}" if path else key
+            if key in result:
+                raise InvalidInput("duplicate-key", child, "repeated JSON key")
+            result[key] = json_objects(item, diagnostics, child)
+        return result
+    if isinstance(value, list):
+        return [json_objects(item, diagnostics, f"{path}[{index}]") for index, item in enumerate(value)]
+    if isinstance(value, float) and not math.isfinite(value):
+        diagnostics.append(Diagnostic("invalid-number", path or "root", "expected a finite number"))
+    return value
+
+
+def mapping(value, path, *, keys=None):
+    if not isinstance(value, dict) or not value:
+        raise InvalidInput("invalid-shape", path, "expected a nonempty object")
+    if keys is not None:
+        for key in sorted(value.keys() - keys):
+            raise InvalidInput("invalid-shape", f"{path}.{key}", "unsupported field")
+    return value
+
+
+def strings(value, path, *, count=None):
+    if (not isinstance(value, list) or not value or (count is not None and len(value) != count)
+            or any(not isinstance(item, str) or not item.strip() for item in value)):
+        size = "one or more" if count is None else str(count)
+        raise InvalidInput("invalid-shape", path, f"expected an array of {size} nonempty strings")
+    if len(set(value)) != len(value):
+        raise InvalidInput("invalid-shape", path, "duplicate array entry")
+    return tuple(value)
+
+
+def validate_text(value, path):
+    if not isinstance(value, str):
+        raise InvalidInput("invalid-shape", path, "expected a string")
+
+
+def read_palette(document, result):
+    palette = mapping(document.get("color"), "color")
+    colors = {}
+    mapped_names = {}
+    for token, raw in palette.items():
+        path = f"color.{token}"
+        if not re.fullmatch(NAME, token):
+            raise InvalidInput("invalid-shape", path, "invalid token name")
+        if not isinstance(raw, dict):
+            raise InvalidInput("invalid-shape", path, "expected an object of color slots")
+        slots = {}
+        for slot, value in raw.items():
+            key = f"{path}.{slot}"
+            if slot in SLOTS:
+                slots[slot] = hex_color(value, key)
+            elif slot == "allowedText":
+                references(value, key, palette, result)
+            elif slot == "role":
+                validate_text(value, key)
+            else:
+                raise InvalidInput("invalid-slot", key, "unknown color slot")
+        for slot, suffix in SLOTS.items():
+            name = token + suffix
+            if name in mapped_names:
+                raise InvalidInput("invalid-slot", f"colors.{name}",
+                                   f"ambiguous mapping from {mapped_names[name]} and {path}.{slot}")
+            mapped_names[name] = f"{path}.{slot}"
+        colors[token] = slots
+        for slot in BASE_SLOTS:
+            if slot not in slots:
+                result.diagnostics.append(Diagnostic("missing-base-slot", f"{path}.{slot}",
+                                                     "required base slot absent", 1))
+    return colors
+
+
+def references(value, path, palette, result, *, count=None):
+    names = strings(value, path, count=count)
+    for index, token in enumerate(names):
+        if token not in palette:
+            result.unknown_references.add(token)
+            result.diagnostics.append(Diagnostic("invalid-reference", f"{path}[{index}]",
+                                                 f"unknown JSON token {token!r}"))
+    return names
+
+
+def decode_bar_device(value, palette, result):
+    path = f"contrastTests.{BAR_GROUP}"
+    group = mapping(value, path, keys={"fg", "bg", "note"})
+    if group.get("bg") != [BAR_DESCRIPTOR]:
+        raise InvalidInput("invalid-bar-descriptor", f"{path}.bg", f"expected [{BAR_DESCRIPTOR!r}]")
+    foregrounds = references(group.get("fg"), f"{path}.fg", palette, result)
+    bar = BarDevice(foregrounds)
+    if bar.tint not in palette:
+        result.unknown_references.add(bar.tint)
+        result.diagnostics.append(Diagnostic("invalid-reference", f"{path}.bg",
+                                             f"unknown JSON tint token {bar.tint!r}"))
+    validate_text(group.get("note", ""), f"{path}.note")
+    return bar
+
+
+def read_group(name, value, palette, result):
+    path = f"contrastTests.{name}"
+    if name == BAR_GROUP:
+        result.bar_device = decode_bar_device(value, palette, result)
+    elif name == DIAL_STEP:
+        group = mapping(value, path, keys={"pair", "minStep", "note"})
+        pair = references(group.get("pair"), f"{path}.pair", palette, result, count=2)
+        floor = number(group.get("minStep"), f"{path}.minStep", 1, 21)
+        validate_text(group.get("note", ""), f"{path}.note")
+        result.declarations[name] = (pair, floor)
+    elif name == RIBBON:
+        group = mapping(value, path, keys={"bg", "renditions", "note"})
+        backgrounds = references(group.get("bg"), f"{path}.bg", palette, result)
+        renditions = mapping(group.get("renditions"), f"{path}.renditions")
+        for label, raw in renditions.items():
+            key = f"{path}.renditions.{label}"
+            rendition = mapping(raw, key, keys={"opacity", "stops"})
+            number(rendition.get("opacity"), f"{key}.opacity", 0, 1)
+            stops = mapping(rendition.get("stops"), f"{key}.stops")
+            references(list(stops), f"{key}.stops", palette, result)
+            for stop, ratio in stops.items():
+                number(ratio, f"{key}.stops.{stop}", 1, 21)
+        validate_text(group.get("note", ""), f"{path}.note")
+        # Historical ratios are validated but are not measurement floors.
+        result.declarations[name] = backgrounds
+    else:
+        suffix = re.fullmatch(r"(.+)_([0-9]+(?:\.[0-9]+)?)", name)
+        if not suffix or suffix[1] not in GROUP_POLICIES:
+            raise InvalidInput("invalid-shape", path, "unknown contrast group")
+        role, policy = GROUP_POLICIES[suffix[1]]
+        floor = number(float(suffix[2]), path, 1, 21)
+        group = mapping(value, path, keys={"fg", "bg", "note"})
+        foregrounds = references(group.get("fg"), f"{path}.fg", palette, result)
+        backgrounds = references(group.get("bg"), f"{path}.bg", palette, result)
+        validate_text(group.get("note", ""), f"{path}.note")
+        result.groups[name] = PairGroup(foregrounds, backgrounds, floor, role, policy)
+
+
+def gold_bounds(value, path):
+    bounds = mapping(value, path, keys=set(BASE_SLOTS))
+    decoded = {}
+    for slot, direction in (("light", "darker"), ("dark", "lighter")):
+        key = f"{path}.{slot}"
+        ending = f" or {direction}"
+        bound = bounds.get(slot)
+        if not isinstance(bound, str) or not bound.endswith(ending):
+            raise InvalidInput("invalid-shape", key, f"expected '#RRGGBB{ending}'")
+        decoded[slot] = hex_color(bound[:-len(ending)], key)
+    return decoded
+
+
+def appearances(value, path):
+    slots = strings(value, path)
+    for index, slot in enumerate(slots):
+        if slot not in SLOTS:
+            raise InvalidInput("invalid-slot", f"{path}[{index}]", f"unknown appearance {slot!r}")
+    return slots
+
+
+DECLARATIONS = {
+    "goldTextBounds": gold_bounds,
+    "neutralChromaMax": lambda value, path: number(value, path, 0, 1),
+    "warningVsGoldInkMinDE76": lambda value, path: number(value, path, 0),
+    "appearances": appearances,
+}
+
+
+def parse_tokens(text):
+    result = TokenInput()
+    try:
+        raw = json.loads(text, object_pairs_hook=ObjectPairs)
+        document = mapping(json_objects(raw, result.diagnostics), "root")
+    except json.JSONDecodeError as error:
+        raise InvalidInput("invalid-json", f"line {error.lineno}:{error.colno}", error.msg) from error
+    except (ValueError, RecursionError) as error:
+        if isinstance(error, InvalidInput):
+            raise
+        raise InvalidInput("invalid-json", "root", str(error)) from error
+
+    try:
+        result.colors = read_palette(document, result)
+    except InvalidInput as error:
+        result.diagnostics.append(error.diagnostic)
+    try:
+        bar = mapping(document.get("floatingBar"), "floatingBar")
+        result.tint_opacity = number(bar.get("tintOpacity"), "floatingBar.tintOpacity", 0, 1)
+    except InvalidInput as error:
+        result.diagnostics.append(error.diagnostic)
+    try:
+        island = mapping(document.get("island"), "island")
+        for key in ("ghostOpacity", "processingRibbonMarkLight", "processingRibbonMarkShadow"):
+            result.island_opacities[key] = number(island.get(key), f"island.{key}", 0, 1)
+    except InvalidInput as error:
+        result.diagnostics.append(error.diagnostic)
+    try:
+        suite = mapping(document.get("contrastTests"), "contrastTests")
+    except InvalidInput as error:
+        result.diagnostics.append(error.diagnostic)
+        return result
+
+    for name, reader in DECLARATIONS.items():
+        try:
+            result.declarations[name] = reader(suite.get(name), f"contrastTests.{name}")
+        except InvalidInput as error:
+            result.diagnostics.append(error.diagnostic)
+    palette = document.get("color")
+    for name, value in suite.items():
+        if name in DECLARATIONS:
+            continue
+        try:
+            if name == "everyTextFillCovered":
+                validate_text(value, "contrastTests.everyTextFillCovered")
+            elif isinstance(palette, dict):
+                read_group(name, value, palette, result)
+        except InvalidInput as error:
+            result.diagnostics.append(error.diagnostic)
+    return result
+
+
+def read_input(path, parser, diagnostics):
+    try:
+        return parser(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as error:
+        diagnostics.append(Diagnostic("invalid-file", str(path), str(error)))
+    except InvalidInput as error:
+        issue = error.diagnostic
+        diagnostics.append(issue._replace(key=f"{path}:{issue.key}"))
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--design", type=Path, default=ROOT / "DESIGN.md")
+    parser.add_argument("--tokens", type=Path, default=ROOT / "Design/System/tokens.json")
+    args = parser.parse_args(argv)
+    diagnostics = []
+    design = read_input(args.design, parse_design, diagnostics)
+    tokens = read_input(args.tokens, parse_tokens, diagnostics)
+    if tokens is not None:
+        diagnostics.extend(issue._replace(key=f"{args.tokens}:{issue.key}") for issue in tokens.diagnostics)
+        if design is not None and tokens.colors is not None:
+            # Keep the independently known missing counterpart even when references
+            # make the overall input invalid. Full parity belongs to task 2.2.
+            for token in tokens.unknown_references:
+                if any(token + suffix in design.colors for suffix in SLOTS.values()):
+                    diagnostics.append(Diagnostic("missing-counterpart", f"{args.tokens}:color.{token}",
+                                                  f"absent; {args.design}:colors.{token} is declared", 1))
+    status = max((issue.status for issue in diagnostics), default=0)
+    if status != 2:
+        # A structurally valid input is not yet a contrast pass.
+        diagnostics.append(Diagnostic("checks-pending", "contrast", "parity, coverage and measurements not run", 1))
+        print(f"Inputs read: {len(design.component_colors)} component color fields, "
+              f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
+              f"{int(tokens.bar_device is not None)} bar device declarations.")
+    for issue in sorted(set(diagnostics)):
+        print(issue, file=sys.stderr)
+    return max(status, 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

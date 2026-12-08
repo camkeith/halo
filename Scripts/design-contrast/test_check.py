@@ -1,0 +1,299 @@
+"""Offline fixture tests for the design-contrast checker."""
+
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+
+
+CHECKER = Path(__file__).resolve().with_name("check.py")
+ROOT = CHECKER.parents[2]
+BAR_DESCRIPTOR = "bar-tint composited over white, black, #7d7f80 photo, video"
+DESIGN = '''---
+# gstack: design-md-format=spec
+name: Halo fixture
+colors: # committed-style comment
+  ink: "#101010" # not part of the color
+  ink-dark: '#EEEEEE'
+  ink-2: "#202020"
+  ink-2-dark: "#DDDDDD"
+  ground: "#EEEEEE"
+  ground-dark: "#101010"
+  bar-tint: "#FFFFFF"
+  bar-tint-dark: "#000000"
+components:
+  floating-bar:
+    backgroundColor: "{colors.bar-tint}"
+    tintOpacity: 0.92 # model input
+  label:
+    textColor: '{colors.ink}'
+    rounded: "{rounded.xl}"
+---
+colors:
+  ink: "not a color; prose is ignored"
+'''
+
+
+def fixture_tokens():
+    return {
+        "color": {
+            "ink": {"light": "#101010", "dark": "#eeeeee"},
+            "ink-2": {"light": "#202020", "dark": "#dddddd"},
+            "ground": {"light": "#eeeeee", "dark": "#101010"},
+            "bar-tint": {"light": "#ffffff", "dark": "#000000"},
+        },
+        "floatingBar": {"tintOpacity": 0.92},
+        "island": {
+            "ghostOpacity": 0.45,
+            "processingRibbonMarkLight": 0.6,
+            "processingRibbonMarkShadow": 0.72,
+        },
+        "contrastTests": {
+            "text_4.5": {"fg": ["ink", "ink-2"], "bg": ["ground", "bar-tint"]},
+            "bar_labels_4.5_device": {"fg": ["ink", "ink-2"], "bg": [BAR_DESCRIPTOR]},
+            "goldTextBounds": {"light": "#815923 or darker", "dark": "#cfb077 or lighter"},
+            "neutralChromaMax": 0.01,
+            "warningVsGoldInkMinDE76": 40,
+            "appearances": ["light", "dark", "lightHC", "darkHC"],
+        },
+    }
+
+
+class InputTests(unittest.TestCase):
+    def run_checker(self, *args, cwd=None):
+        result = subprocess.run(
+            ["/usr/bin/python3", "-I", "-S", str(CHECKER), *map(str, args)],
+            cwd=cwd, capture_output=True, text=True, timeout=10,
+        )
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+    def run_fixture(self, *, design=DESIGN, tokens=None, raw_tokens=None):
+        # Fixtures live under the approved tooling path and are removed even on failure.
+        with tempfile.TemporaryDirectory(dir=CHECKER.parent) as directory:
+            directory = Path(directory)
+            design_path, tokens_path = directory / "DESIGN.md", directory / "tokens.json"
+            if design is not None:
+                design_path.write_text(design, encoding="utf-8")
+            tokens_path.write_text(
+                raw_tokens if raw_tokens is not None else json.dumps(
+                    fixture_tokens() if tokens is None else tokens
+                ), encoding="utf-8",
+            )
+            return self.run_checker("--design", design_path, "--tokens", tokens_path, cwd=directory)
+
+    def assert_invalid(self, result, diagnostic, key):
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn(diagnostic, result.stderr)
+        self.assertIn(key, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def reader(self):
+        self.assertTrue(CHECKER.is_file(), "the input reader has not been implemented")
+        return runpy.run_path(str(CHECKER))
+
+    def test_committed_comment_and_quote_syntax(self):
+        result = self.run_fixture()
+        # Task 2.1 must not report a passing contrast check before measurement exists.
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("checks-pending", result.stderr)
+        self.assertIn("4 declared pairs", result.stdout)
+        self.assertIn("1 bar device declaration", result.stdout)
+        design = self.reader()["parse_design"](DESIGN)
+        self.assertEqual(design.colors["ink-dark"], "#eeeeee")
+        self.assertEqual(design.tint_opacity, 0.92)
+        self.assertEqual(design.component_colors["components.label.textColor"], "{colors.ink}")
+        self.assertNotIn("components.label.rounded", design.component_colors)
+
+    def test_accepts_committed_sources_from_another_working_directory(self):
+        result = self.run_checker(cwd=CHECKER.parent)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("checks-pending", result.stderr)
+        self.assertNotIn("invalid-", result.stderr)
+        self.assertIn("1 bar device declaration", result.stdout)
+
+    def test_ordinary_cartesian_group_exposes_all_pairs(self):
+        tokens = self.reader()["parse_tokens"](json.dumps(fixture_tokens()))
+        group = tokens.groups["text_4.5"]
+        self.assertEqual(group.floor, 4.5)
+        self.assertEqual(list(group.pairs()), [
+            ("ink", "ground"), ("ink", "bar-tint"),
+            ("ink-2", "ground"), ("ink-2", "bar-tint"),
+        ])
+
+    def test_bar_device_descriptor_decodes_to_model_inputs(self):
+        tokens = self.reader()["parse_tokens"]((ROOT / "Design/System/tokens.json").read_text())
+        self.assertNotIn("bar_labels_4.5_device", tokens.groups)
+        self.assertEqual(tokens.bar_device.foregrounds, ("ink", "ink-2"))
+        self.assertEqual(tokens.bar_device.tint, "bar-tint")
+        self.assertEqual(tokens.bar_device.static_backdrops, ("#ffffff", "#000000", "#7d7f80"))
+        self.assertEqual(tokens.bar_device.device_backdrops, ("white", "black", "photo", "video"))
+        self.assertEqual(tokens.bar_device.floor, 4.5)
+
+    def test_discovers_unknown_component_fields_before_inventory_lookup(self):
+        design = DESIGN.replace("  label:\n", '''  label:
+    unexpectedAccent: "{colors.ink}"
+    unexpectedLiteral: '#ABCDEF'
+''')
+        fields = self.reader()["parse_design"](design).component_colors
+        self.assertEqual(fields["components.label.unexpectedAccent"], "{colors.ink}")
+        self.assertEqual(fields["components.label.unexpectedLiteral"], "#abcdef")
+
+    def test_missing_or_unterminated_front_matter(self):
+        for design in ("# heading\n" + DESIGN, DESIGN.rsplit("---", 1)[0]):
+            with self.subTest(design=design[:25]):
+                self.assert_invalid(self.run_fixture(design=design), "invalid-front-matter", "DESIGN.md")
+
+    def test_missing_or_empty_consumed_sections(self):
+        for design, key in ((DESIGN.replace("colors: #", "palette: #"), "colors"),
+                            (DESIGN.split("components:")[0] + "components:\n---\n", "components")):
+            with self.subTest(key=key):
+                self.assert_invalid(self.run_fixture(design=design), "invalid-shape", key)
+
+    def test_malformed_bar_descriptor(self):
+        for bad in (["bar-tint"], [BAR_DESCRIPTOR + " "], [BAR_DESCRIPTOR, "ground"]):
+            with self.subTest(bg=bad):
+                tokens = fixture_tokens()
+                tokens["contrastTests"]["bar_labels_4.5_device"]["bg"] = bad
+                self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-bar-descriptor",
+                                    "contrastTests.bar_labels_4.5_device.bg")
+
+    def test_unknown_token_in_ordinary_group(self):
+        for bad in ("not-a-token", BAR_DESCRIPTOR):
+            with self.subTest(token=bad):
+                tokens = fixture_tokens()
+                tokens["contrastTests"]["text_4.5"]["bg"] = [bad]
+                self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-reference",
+                                    "contrastTests.text_4.5.bg[0]")
+
+    def test_bar_foregrounds_are_still_token_references(self):
+        tokens = fixture_tokens()
+        tokens["contrastTests"]["bar_labels_4.5_device"]["fg"] = ["absent"]
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-reference",
+                            "contrastTests.bar_labels_4.5_device.fg[0]")
+
+    def test_missing_referenced_json_token_preserves_parity_finding(self):
+        tokens = fixture_tokens()
+        del tokens["color"]["ink"]
+        result = self.run_fixture(tokens=tokens)
+        self.assert_invalid(result, "invalid-reference", "contrastTests.text_4.5.fg[0]")
+        self.assertIn("missing-counterpart", result.stderr)
+        self.assertIn("colors.ink", result.stderr)
+        self.assertIn("color.ink", result.stderr)
+
+    def test_nonfinite_opacity_does_not_hide_independent_findings(self):
+        tokens = fixture_tokens()
+        del tokens["color"]["ink"]
+        tokens["floatingBar"]["tintOpacity"] = float("inf")
+        result = self.run_fixture(tokens=tokens)
+        self.assert_invalid(result, "invalid-number", "floatingBar.tintOpacity")
+        self.assertIn("invalid-reference", result.stderr)
+        self.assertIn("missing-counterpart", result.stderr)
+
+    def test_malformed_hex_in_each_consumed_source(self):
+        for bad in ("#GG0000", "#123", "#12345678"):
+            with self.subTest(value=bad):
+                self.assert_invalid(self.run_fixture(design=DESIGN.replace('"#101010"', f'"{bad}"', 1)),
+                                    "invalid-hex", "colors.ink")
+                tokens = fixture_tokens()
+                tokens["color"]["ink"]["light"] = bad
+                self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-hex", "color.ink.light")
+
+    def test_unsupported_component_color_syntax(self):
+        design = DESIGN.replace("'{colors.ink}'", '"blend({colors.ink}, #ffffff)"')
+        self.assert_invalid(self.run_fixture(design=design), "invalid-color-syntax",
+                            "components.label.textColor")
+
+    def test_duplicate_front_matter_keys(self):
+        for line, key in (("colors: # committed-style comment", "colors"),
+                          ('  ink: "#101010" # not part of the color', "colors.ink"),
+                          ("  label:", "components.label"),
+                          ("    textColor: '{colors.ink}'", "components.label.textColor")):
+            with self.subTest(key=key):
+                self.assert_invalid(self.run_fixture(design=DESIGN.replace(line, line + "\n" + line)),
+                                    "duplicate-key", key)
+
+    def test_duplicate_json_keys(self):
+        raw = json.dumps(fixture_tokens()).replace('"ink": {', '"ink": {}, "ink": {', 1)
+        self.assert_invalid(self.run_fixture(raw_tokens=raw), "duplicate-key", "color.ink")
+
+    def test_unreadable_input(self):
+        self.assert_invalid(self.run_fixture(design=None), "invalid-file", "DESIGN.md")
+        self.assert_invalid(self.run_checker("--tokens", CHECKER), "invalid-json", "check.py")
+        with tempfile.TemporaryDirectory(dir=CHECKER.parent) as directory:
+            self.assert_invalid(self.run_checker("--tokens", Path(directory) / "absent.json"),
+                                "invalid-file", "absent.json")
+
+    def test_unknown_slot_name(self):
+        tokens = fixture_tokens()
+        tokens["color"]["ink"]["darkHc"] = "#ffffff"
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-slot", "color.ink.darkHc")
+
+    def test_ambiguous_front_matter_slot_mapping(self):
+        tokens = fixture_tokens()
+        tokens["color"]["ink-dark"] = tokens["color"]["ink"].copy()
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-slot", "colors.ink-dark")
+
+    def test_weaker_floor_does_not_change_group_role(self):
+        tokens = fixture_tokens()
+        groups = tokens["contrastTests"]
+        groups["text_3"] = groups.pop("text_4.5")
+        result = self.run_fixture(tokens=tokens)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("checks-pending", result.stderr)
+        group = self.reader()["parse_tokens"](json.dumps(tokens)).groups["text_3"]
+        self.assertEqual((group.role, group.appearance_policy, group.floor), ("text", "ordinary", 3))
+
+    def test_invalid_opacities(self):
+        for value in (True, "0.92", float("nan"), float("inf"), 1.1, -0.1):
+            with self.subTest(value=value):
+                tokens = fixture_tokens()
+                tokens["floatingBar"]["tintOpacity"] = value
+                self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-number",
+                                    "floatingBar.tintOpacity")
+        for value in ("true", '"0.92"', ".inf", "1.1"):
+            with self.subTest(design_value=value):
+                self.assert_invalid(self.run_fixture(design=DESIGN.replace("0.92", value)),
+                                    "invalid-number", "components.floating-bar.tintOpacity")
+
+    def test_invalid_threshold_and_appearance(self):
+        tokens = fixture_tokens()
+        tokens["contrastTests"]["neutralChromaMax"] = True
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-number",
+                            "contrastTests.neutralChromaMax")
+        tokens = fixture_tokens()
+        tokens["contrastTests"]["appearances"][-1] = "darkHc"
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-slot", "contrastTests.appearances[3]")
+
+    def test_empty_duplicate_and_unsupported_pair_shapes(self):
+        for bad in ([], ["ink", "ink"], "ink"):
+            with self.subTest(fg=bad):
+                tokens = fixture_tokens()
+                tokens["contrastTests"]["text_4.5"]["fg"] = bad
+                self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-shape", "contrastTests.text_4.5.fg")
+        tokens = fixture_tokens()
+        tokens["contrastTests"]["text_4.5"]["pairs"] = [["ink", "ground"]]
+        self.assert_invalid(self.run_fixture(tokens=tokens), "invalid-shape", "contrastTests.text_4.5.pairs")
+
+    def test_missing_dark_slot_remains_resolvable_but_has_no_fallback(self):
+        tokens = fixture_tokens()
+        del tokens["color"]["ink"]["dark"]
+        parsed = self.reader()["parse_tokens"](json.dumps(tokens))
+        self.assertEqual(parsed.effective_color("ink", "lightHC"), "#101010")
+        self.assertIsNone(parsed.effective_color("ink", "darkHC"))
+        result = self.run_fixture(tokens=tokens)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("missing-base-slot", result.stderr)
+        self.assertIn("color.ink.dark", result.stderr)
+        self.assertNotIn("invalid-reference", result.stderr)
+
+    def test_invalid_arguments(self):
+        result = self.run_checker("--design")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--design", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
