@@ -34,6 +34,28 @@ import Testing
         #expect(try await store.libraryRows(.note).isEmpty)
     }
 
+    /// A meeting row carries its source app, duration, state and in-person flag, never its transcript.
+    @Test func aMeetingRowCarriesItsSourceDurationAndState() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let call = try await store.createMeeting(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000), title: nil, sourceApp: "Zoom", inPerson: false,
+            language: "en", calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.setMeetingState(id: call, .processing, endedAt: Date(), durationMs: 2_520_000)
+        let room = try await store.createMeeting(
+            createdAt: Date(timeIntervalSince1970: 1_700_000_300), title: "Standup", sourceApp: nil, inPerson: true,
+            language: "en", calendarSeriesKey: nil, occurrenceDate: nil)
+        let rows = try await store.libraryRows(.meeting)
+        #expect(rows.map(\.id) == [room, call])
+        #expect(rows.map(\.title) == ["Standup", "Meeting"])
+        #expect(rows.map(\.appName) == [nil, "Zoom"])
+        #expect(rows.map(\.audioMilliseconds) == [nil, 2_520_000])
+        #expect(rows.map(\.meetingState) == [.recording, .processing])
+        #expect(rows.map(\.inPerson) == [true, false])
+    }
+
     @Test func listsOneRow() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

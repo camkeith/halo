@@ -123,8 +123,8 @@
             return paneWindow(5, privacy: state)
         }
 
-        /// Privacy scrolled to its Meetings rows with Keep meeting audio at 7 days; with `shortening`, the question that
-        /// a shorter window asks before it erases audio (add-meeting-capture D17).
+        /// Privacy scrolled to its Meetings rows with Keep my meeting audio at 7 days; with `shortening`, the question
+        /// that a shorter window asks before it erases audio (add-meeting-capture D17).
         static func privacyMeetingsWindow(shortening: Bool) -> NSWindow {
             var state = privacyState
             state.meetings = PrivacySettingsViewState.Meetings(
@@ -144,10 +144,10 @@
 
         private static func paneWindow(
             _ index: Int, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
-            meetings: MeetingsSettingsViewState = meetingsState(installed: false)
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced, meetings: meetings)
+            let window = SettingsFixtures.window(
+                dictation, privacy: privacy, advanced: advanced, meetings: meetingsState(installed: false))
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }

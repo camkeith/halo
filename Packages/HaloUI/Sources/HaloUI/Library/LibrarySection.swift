@@ -68,7 +68,8 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     }
 
     /// The one item kind a section lists, or nil for Home (every visible kind) and sections without items here.
-    /// Folders and tags hold notes only; Trash holds notes and meetings (add-meeting-capture D16).
+    /// Folders and tags hold notes only. Trash maps to notes here; the Trash view lists its rows from
+    /// `LibraryWindowState.trash`, trashed meetings included (add-meeting-capture D16).
     public var itemKind: ItemKind? {
         switch self {
         case .notes, .folders, .tags, .trash: .note

@@ -23,12 +23,14 @@ protocol MeetingStore: Sendable {
     func setMeetingLanguage(id: String, language: String?) async throws
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws
     func markFinalFailed(id: String, stoppedMs: Int) async throws
+    func markFinalDone(id: String) async throws
     func replaceSegments(
         meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int)
         async throws
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String?
     func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws
     func trashMeeting(id: String, at time: Date) async throws
+    func deleteMeetingNow(id: String) async throws
     func recoverMeeting(id: String) async throws -> Bool
     func meeting(id: String) async throws -> MeetingRecord?
     func meetingIDs(in states: [MeetingState]) async throws -> [String]
@@ -51,18 +53,19 @@ protocol MeetingSpeech: Sendable {
 extension SpeechServiceClient: MeetingSpeech {}
 
 /// The recorder's journal: each track's whole seconds into the store's encrypted meeting journal (D6). `offsetMs`
-/// places a resumed meeting's new recordings after the earlier ones.
+/// places a resumed meeting's new recordings after the earlier ones. Each track keeps its audio for its own window
+/// (Keep my audio and Keep call audio), nil for Forever.
 struct MeetingJournalSink: MeetingTrackSink {
     let store: any MeetingStore
     let meetingID: String
     let offsetMs: Int
     let createdAt: Date
-    let audioExpiresAt: Date?
+    let audioExpiresAt: [MeetingTrack: Date]
 
     func begin(_ track: MeetingTrack, at index: Int) async throws {
         try await store.beginMeetingJournal(
             id: meetingID, track: track, startOffsetMs: offsetMs + index / 16, createdAt: createdAt,
-            audioExpiresAt: audioExpiresAt)
+            audioExpiresAt: audioExpiresAt[track])
     }
 
     func append(_ samples: [Float], to track: MeetingTrack) async throws {
@@ -77,7 +80,8 @@ struct MeetingJournalSink: MeetingTrackSink {
 /// Live captions for one recording (D7, D9): one `meetingLive` session per track, opened at the track's first
 /// second, fed one `appendAudioForUpdate` per second. Segment times come back on the recorder's timeline. A
 /// language change finishes both sessions at the next second and opens new ones; the finished sessions' last
-/// segments come with that second's update. A track whose session cannot open (no engine) gets no captions.
+/// segments come with that second's update. A track whose session cannot open (no engine) gets no captions; a
+/// session lost mid-meeting (the service restarted) is reopened at the next second.
 actor LiveCaptions: MeetingCaptioner {
     private struct Track {
         var session: UUID?
@@ -110,6 +114,10 @@ actor LiveCaptions: MeetingCaptioner {
             return carried.isEmpty ? nil : LiveTranscriptUpdate(confirmed: carried, volatile: "", speech: [])
         }
         guard var update = try? await speech.appendAudioForUpdate(sessionID: session, samples: samples) else {
+            // The session is gone (the service restarted, or it dropped the session): the next second opens a new
+            // one at its own index, so captions and speech flags resume.
+            if tracks[track]?.session == session { tracks[track]?.session = nil }
+            await speech.cancelSession(sessionID: session)
             return carried.isEmpty ? nil : LiveTranscriptUpdate(confirmed: carried, volatile: "", speech: [])
         }
         update.confirmed = carried + update.confirmed.map { Self.shifted($0, by: base) }

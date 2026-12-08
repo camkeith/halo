@@ -185,10 +185,14 @@ The migration SHALL add the tables `meeting_span` and `transcript_segment`, the 
 - **THEN** `search(.meeting, <its title>)` and `libraryRows(.meeting)` no longer return it
 
 ### Requirement: Retention of meeting audio
-Meeting audio SHALL expire after the Keep meeting audio setting (default 30 days; 7 days, 90 days, Until transcribed and Forever available) while transcript text is kept. The retention sweep SHALL never shred a recording that is still journaling or whose final pass has not finished.
+Each track's audio SHALL expire after its own window (owner decision 2026-12-07): the Me track after Keep my meeting audio (default 30 days) and the Others track after Keep call audio (default 7 days); each offers Until transcribed, 7 days, 30 days, 90 days and Forever. Transcript text is kept. The retention sweep SHALL never shred a recording that is still journaling or whose final pass has not finished.
+
+#### Scenario: Default windows
+- **WHEN** retention runs 8 days after a finished meeting with the default settings
+- **THEN** the Others recording is shredded, the Me recording is kept, and the meeting and its final segments remain
 
 #### Scenario: Thirty days
-- **WHEN** retention runs 31 days after a finished meeting with the default setting
+- **WHEN** retention runs 31 days after a finished meeting with the default settings
 - **THEN** both recordings are shredded and the meeting and its final segments remain
 
 #### Scenario: Not yet transcribed

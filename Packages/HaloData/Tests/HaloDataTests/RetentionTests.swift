@@ -277,6 +277,26 @@ import Testing
         #expect(try await store.search(.meeting, query: "ship") == [id])
     }
 
+    /// Spec "Default windows": the call's audio (7 days) goes before my side's (30 days); each track's window is
+    /// applied to its own recordings only.
+    @Test func eachTrackKeepsItsOwnWindow() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await finishedMeeting(store, at: Self.created, title: "Call", state: .done)
+        let at = Self.created.addingTimeInterval(8 * Self.day)
+        try await store.applyMeetingRetention(track: .me, audioSeconds: 30 * Self.day, untilTranscribed: false, at: at)
+        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
+        #expect(try await store.meetingAudioCount(track: .others, createdBefore: Self.created) == 1)
+        try await store.applyMeetingRetention(
+            track: .others, audioSeconds: 7 * Self.day, untilTranscribed: false, at: at)
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.recordings.map(\.track) == [.me])
+        #expect(try await store.meetingAudioCount(track: .others, createdBefore: nil) == 0)
+        #expect(try await store.meetingAudioCount(track: .me, createdBefore: nil) == 1)
+    }
+
     /// Spec "Not yet transcribed": an `interrupted` meeting keeps its audio past the window, and so does a
     /// `processing` or `failed` one.
     @Test func meetingAudioWaitsForTheFinalPass() async throws {

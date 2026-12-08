@@ -50,6 +50,17 @@ public struct MainWindowView: View {
             .overlay(alignment: .top) {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
+            .toolbar {
+                // Record, or Stop Recording while a meeting is open, in Meetings and on its pages (DESIGN.md "Main
+                // window"); on the stack, so a pushed meeting keeps it.
+                if state.registry.shipped.contains(.meetings) && state.section == .meetings {
+                    ToolbarItem(placement: .primaryAction) {
+                        RecordMeetingButton(open: state.meetingOpen, hint: state.recordMeetingHint) {
+                            actions.recordMeeting()
+                        }
+                    }
+                }
+            }
         }
         .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
@@ -287,7 +298,10 @@ private struct LibraryDetailRoot: View {
             LibraryUnavailableView(copy: copy, tryAgain: actions.tryAgain)
         case .empty(let copy):
             // With no action there is no title, so no button.
-            EmptyStateView(title: copy.title, sentence: copy.sentence, actionTitle: copy.action?.title) {
+            EmptyStateView(
+                title: copy.title, sentence: copy.sentence, actionTitle: copy.action?.title,
+                actionHint: copy.action == .recordMeeting ? state.recordMeetingHint : nil
+            ) {
                 if let action = copy.action { perform(action) }
             }
         case .filteredEmpty(let filtered):
@@ -391,4 +405,21 @@ struct Ground: View {
     let _ = try? HaloFonts.registerBundledFonts()
     MainWindowView(state: $state)
         .preferredColorScheme(.dark)
+}
+
+/// The Meetings toolbar's Record, or Stop Recording while a meeting records or is paused. Ink, never gold: the bar's
+/// dot is what says Halo is listening.
+private struct RecordMeetingButton: View {
+    let open: Bool
+    let hint: String?
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        let title = open ? "Stop Recording" : "Record"
+        Button(action: action) {
+            Label(title, systemImage: open ? "stop.circle" : "record.circle")
+        }
+        .help(hint.map { "\(title) (\($0))" } ?? title)
+        .accessibilityLabel(open ? "Stop recording meeting" : "Record a meeting")
+    }
 }

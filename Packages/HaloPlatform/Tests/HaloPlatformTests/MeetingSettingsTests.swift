@@ -21,6 +21,9 @@ import Testing
         #expect(!settings.firstUseDone)
         #expect(!settings.presentingHintShown)
         #expect(settings.audioRetention == .thirtyDays)
+        #expect(settings.othersAudioRetention == .sevenDays)
+        #expect(settings.audioRetention(for: .me) == .thirtyDays)
+        #expect(settings.audioRetention(for: .others) == .sevenDays)
         #expect(settings.lastProbe == nil)
     }
 
@@ -34,10 +37,12 @@ import Testing
         settings.firstUseDone = true
         settings.presentingHintShown = true
         settings.audioRetention = .untilTranscribed
+        settings.setAudioRetention(.ninetyDays, for: .others)
         settings.lastProbe = .notGranted
 
         #expect(defaults.bool(forKey: "meetings.askWhenCallStarts") == false)
         #expect(defaults.string(forKey: "meetings.audioRetention") == "untilTranscribed")
+        #expect(defaults.string(forKey: "meetings.othersAudioRetention") == "ninetyDays")
         #expect(defaults.string(forKey: "meetings.lastProbe") == "notGranted")
         let reread = MeetingSettings(defaults: defaults)
         #expect(!reread.askWhenCallStarts)
@@ -47,6 +52,7 @@ import Testing
         #expect(reread.firstUseDone)
         #expect(reread.presentingHintShown)
         #expect(reread.audioRetention == .untilTranscribed)
+        #expect(reread.othersAudioRetention == .ninetyDays)
         #expect(reread.lastProbe == .notGranted)
 
         reread.lastProbe = nil
@@ -69,6 +75,9 @@ import Testing
         defaults.set("maybe", forKey: "meetings.lastProbe")
         let settings = MeetingSettings(defaults: defaults)
         #expect(settings.audioRetention == .thirtyDays)
+        #expect(settings.othersAudioRetention == .sevenDays)
+        #expect(settings.audioRetention(for: .me) == .thirtyDays)
+        #expect(settings.audioRetention(for: .others) == .sevenDays)
         #expect(settings.lastProbe == nil)
     }
 }

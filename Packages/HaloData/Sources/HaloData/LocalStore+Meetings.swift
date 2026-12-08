@@ -106,36 +106,63 @@ extension LocalStore {
     }
 
     /// Stores the state in a durable commit, with the end time, duration and auto-stop reason when given. Reaching
-    /// `done` runs the retention sweep when this meeting's audio window has passed, so Until transcribed audio goes
-    /// as soon as the final transcript is stored.
+    /// `recording` (a start, or Resume after a stop) clears the end time, duration and auto-stop reason, so a later
+    /// recovery measures the recordings and a later stop stores its own. Reaching `done` runs the retention sweep
+    /// when this meeting's audio window has passed, so Until transcribed audio goes as soon as the final transcript
+    /// is stored.
     public func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date? = nil, durationMs: Int? = nil, autoStopReason: String? = nil
     ) async throws {
         let ended = endedAt.map { StoreTime.string(from: $0) }
         let now = Date()
         let stamp = StoreTime.string(from: now)
+        let sql =
+            state == .recording
+            ? "UPDATE meeting SET state = ?, ended_at = ?, duration_ms = ?, auto_stop_reason = ? WHERE id = ?"
+            : """
+            UPDATE meeting SET state = ?, ended_at = COALESCE(?, ended_at),
+              duration_ms = COALESCE(?, duration_ms), auto_stop_reason = COALESCE(?, auto_stop_reason)
+            WHERE id = ?
+            """
         try await exclusive {
             let due = try await self.durableWrite { db -> Bool in
-                try db.execute(
-                    sql: """
-                        UPDATE meeting SET state = ?, ended_at = COALESCE(?, ended_at),
-                          duration_ms = COALESCE(?, duration_ms), auto_stop_reason = COALESCE(?, auto_stop_reason)
-                        WHERE id = ?
-                        """,
-                    arguments: [state.rawValue, ended, durationMs, autoStopReason, id])
+                try db.execute(sql: sql, arguments: [state.rawValue, ended, durationMs, autoStopReason, id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
                 guard state == .done else { return false }
-                return try Bool.fetchOne(
-                    db,
-                    sql: """
-                        SELECT EXISTS (
-                          SELECT 1 FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?
-                            AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?)
-                        """,
-                    arguments: [id, stamp]) ?? false
+                return try Self.audioDue(db, meetingID: id, at: stamp)
             }
             if due { try await self.retainNow(at: now) }
         }
+    }
+
+    /// The final pass finished: `done` in a durable commit, then the retention sweep when the audio window has
+    /// passed. Refused (`invalidJournal`) while the meeting is journaling again, so a pass that loses the race with
+    /// Resume never ends a recording meeting or lets the sweep reach its open journal.
+    public func markFinalDone(id: String) async throws {
+        let now = Date()
+        let stamp = StoreTime.string(from: now)
+        try await exclusive {
+            let due = try await self.durableWrite { db -> Bool in
+                try db.execute(
+                    sql: "UPDATE meeting SET state = 'done' WHERE id = ? AND state NOT IN ('recording', 'paused')",
+                    arguments: [id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                return try Self.audioDue(db, meetingID: id, at: stamp)
+            }
+            if due { try await self.retainNow(at: now) }
+        }
+    }
+
+    /// True when one of the meeting's recordings has an audio window that has passed.
+    private static func audioDue(_ db: Database, meetingID: String, at stamp: String) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?
+                    AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?)
+                """,
+            arguments: [meetingID, stamp]) ?? false
     }
 
     /// The meeting language (D9): a setting of the meeting, not journaled.
@@ -148,10 +175,16 @@ extension LocalStore {
             id: id, sql: "UPDATE meeting SET others_captured = ? WHERE id = ?", [value.rawValue, id])
     }
 
-    /// A final pass that stopped part way: state `failed` and where it stopped on the meeting timeline.
+    /// A final pass that stopped part way: state `failed` and where it stopped on the meeting timeline. Refused
+    /// (`invalidJournal`) while the meeting is journaling again (Resume won the race).
     public func markFinalFailed(id: String, stoppedMs: Int) async throws {
         try await updateMeeting(
-            id: id, sql: "UPDATE meeting SET state = 'failed', final_stopped_ms = ? WHERE id = ?", [stoppedMs, id])
+            id: id,
+            sql: """
+                UPDATE meeting SET state = 'failed', final_stopped_ms = ?
+                WHERE id = ? AND state NOT IN ('recording', 'paused')
+                """,
+            [stoppedMs, id])
     }
 
     /// The final pass for one track in one transaction: the track's `live` (and any earlier `final`) segments go,
@@ -252,14 +285,17 @@ extension LocalStore {
 
     // MARK: Retention
 
-    /// Recomputes every meeting recording's audio window from its `created_at`, then sweeps. `audioSeconds` nil
-    /// keeps audio forever; `untilTranscribed` expires it now, so it goes once the final pass is done. The sweep
-    /// never removes audio of a meeting that is not `done` (journaling, waiting for or failing its final pass).
-    public func applyMeetingRetention(audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date)
-        async throws
-    {
+    /// Recomputes the meeting recordings' audio window from their `created_at`, then sweeps: one track's when `track`
+    /// is given (Keep my audio and Keep call audio are separate windows, owner decision 2026-12-07), every track's
+    /// when nil. `audioSeconds` nil keeps audio forever; `untilTranscribed` expires it now, so it goes once the final
+    /// pass is done. The sweep never removes audio of a meeting that is not `done` (journaling, waiting for or
+    /// failing its final pass).
+    public func applyMeetingRetention(
+        track: MeetingTrack? = nil, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
+    ) async throws {
         let audio = untilTranscribed ? nil : audioSeconds.map { "+\(Int($0.rounded())) seconds" }
         let stamp = StoreTime.string(from: instant)
+        let only = track?.rawValue
         try await exclusive {
             try await self.write { db in
                 let window = """
@@ -269,18 +305,23 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         UPDATE recording SET audio_expires_at = \(window)
-                        WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT \(window)
+                        WHERE subject_kind = 'meeting' AND (? IS NULL OR track = ?)
+                          AND audio_expires_at IS NOT \(window)
                         """,
-                    arguments: [untilTranscribed, stamp, audio, audio, untilTranscribed, stamp, audio, audio])
+                    arguments: [
+                        untilTranscribed, stamp, audio, audio, only, only, untilTranscribed, stamp, audio, audio,
+                    ])
             }
             try await self.retainNow(at: instant)
         }
     }
 
-    /// How many finished meetings have audio recorded at or before `date`: the meetings a shorter Keep meeting audio
-    /// window erases now (D17). Nil counts every finished meeting with audio (Until transcribed).
-    public func meetingAudioCount(createdBefore date: Date?) async throws -> Int {
+    /// How many finished meetings have audio of `track` (every track when nil) recorded at or before `date`: the
+    /// meetings a shorter window erases now (D17). Nil `date` counts every finished meeting with that audio (Until
+    /// transcribed).
+    public func meetingAudioCount(track: MeetingTrack? = nil, createdBefore date: Date?) async throws -> Int {
         let stamp = date.map { StoreTime.string(from: $0) }
+        let only = track?.rawValue
         return try await exclusive {
             try await self.read { db in
                 try Int.fetchOne(
@@ -288,9 +329,9 @@ extension LocalStore {
                     sql: """
                         SELECT COUNT(DISTINCT m.id) FROM meeting m
                         JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
-                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?)
+                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?) AND (? IS NULL OR r.track = ?)
                         """,
-                    arguments: [stamp, stamp]) ?? 0
+                    arguments: [stamp, stamp, only, only]) ?? 0
             }
         }
     }

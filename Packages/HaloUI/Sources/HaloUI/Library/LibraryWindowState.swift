@@ -143,6 +143,8 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
+    case toggleMeeting
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -180,6 +182,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The recorded Record Meeting chord as text ("⌥⌘R"), or nil when none is recorded.
+    public var recordMeetingHint: String? = nil
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
@@ -412,7 +416,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
         guard count > 0 else { return "" }
-        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if case .section(.trash) = destination { return Self.trashCount(trash) }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }
@@ -531,7 +535,13 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint)
+            copyLastTranscriptHint: copyLastTranscriptHint, meetingOpen: meetingOpen,
+            recordMeetingHint: recordMeetingHint)
+    }
+
+    /// A meeting records or is paused: Record reads Stop Recording.
+    public var meetingOpen: Bool {
+        snapshot.meetings.contains { $0.meetingPhase == .recording || $0.meetingPhase == .paused }
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -552,6 +562,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .recordMeeting, .stopRecording: return .toggleMeeting
             }
         case .item(let kind, let id):
             open(.item(kind, id))

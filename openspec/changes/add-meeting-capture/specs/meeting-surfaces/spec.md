@@ -190,14 +190,26 @@ The meeting models SHALL NOT appear in the onboarding ledger, `DownloadChoice` o
 - **THEN** none lists `silero-vad-coreml` or `localvqe-coreml`
 
 ### Requirement: Privacy and About rows for meetings
-Privacy SHALL show Keep meeting audio (7 days, 30 days default, 90 days, Until transcribed with the note "Removes the audio that later passes need, such as telling voices apart.", Forever) and Delete All Meeting Audio, which asks first and keeps transcripts. About SHALL list Silero VAD (MIT) and LocalVQE (Apache-2.0). Links that leave the Mac SHALL open the browser and say so.
+Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (default 7 days) and Delete All Meeting Audio, which asks first and keeps transcripts. About SHALL list Silero VAD (MIT) and LocalVQE (Apache-2.0). Links that leave the Mac SHALL open the browser and say so.
+
+#### Scenario: Two windows
+- **WHEN** Privacy is shown
+- **THEN** each window offers Until transcribed, 7 days, 30 days, 90 days and Forever, Keep call audio reads "Other people's voices from the call.", and Until transcribed shows "Removes the audio that later passes need, such as telling voices apart."
 
 #### Scenario: Shorten retention
-- **WHEN** the owner changes Keep meeting audio from 30 days to 7 days
-- **THEN** a confirmation names how many meetings lose audio now, and on confirm the sweep runs
+- **WHEN** the owner changes Keep my meeting audio from 30 days to 7 days
+- **THEN** a confirmation names how many meetings lose their audio now ("Delete your audio of 3 meetings older than 7 days now? Transcripts stay."), and on confirm the sweep runs on the Me track only
+
+#### Scenario: Shorten call audio
+- **WHEN** the owner changes Keep call audio to Until transcribed
+- **THEN** the confirmation says "Delete the call audio of 1 transcribed meeting now? Transcripts stay.", and on confirm only the Others recordings are shredded
 
 ### Requirement: Privacy Policy covers meetings
-`docs/legal/privacy.md` SHALL describe meeting capture (both tracks stay on the Mac, encrypted; System Audio Recording and Calendar permissions and their uses, with the calendar sentence of design.md D13; audio kept 30 days by default and text kept; deleting a meeting erases its audio at once), and `App/Resources/Legal/privacy.md` SHALL be a byte copy.
+`docs/legal/privacy.md` SHALL describe meeting capture: both tracks on the Mac, encrypted; System Audio Recording and Calendar and their uses (design.md D13); the default audio windows with text kept; and deleting. `App/Resources/Legal/privacy.md` SHALL be a byte copy.
+
+#### Scenario: What the policy says
+- **WHEN** the policy is read
+- **THEN** it says your side's audio is kept 30 days and the call's 7 days by default, that deleting a meeting erases its audio at once, that Delete Now and Empty Trash erase a trashed meeting's title, transcript and search entries at once, and that Settings › Meetings only checks Calendar access
 
 #### Scenario: Copies match
 - **WHEN** `make lint` and `make smoke` run

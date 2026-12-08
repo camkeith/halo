@@ -1,7 +1,9 @@
 import Foundation
+import HaloCore
 import Observation
 
-/// Keep meeting audio (add-meeting-capture D6, D17; synthesis section 11): the transcript text is always kept.
+/// Keep meeting audio (add-meeting-capture D6, D17; synthesis section 11), one window per track: the transcript text
+/// is always kept.
 public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
     case sevenDays
     case thirtyDays
@@ -40,7 +42,9 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         public static let consentShown = "meetings.consentShown"
         public static let firstUseDone = "meetings.firstUseDone"
         public static let presentingHintShown = "meetings.presentingHintShown"
+        /// The Me track's window (the key predates the split; it is the owner's side).
         public static let audioRetention = "meetings.audioRetention"
+        public static let othersAudioRetention = "meetings.othersAudioRetention"
         public static let lastProbe = "meetings.lastProbe"
     }
 
@@ -76,9 +80,24 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         didSet { defaults.set(presentingHintShown, forKey: Key.presentingHintShown) }
     }
 
-    /// Keep meeting audio. Default 30 days.
+    /// Keep my audio: the Me track. Default 30 days (owner decision 2026-12-07).
     public var audioRetention: MeetingAudioRetention {
         didSet { defaults.set(audioRetention.rawValue, forKey: Key.audioRetention) }
+    }
+
+    /// Keep call audio: the Others track, other people's voices. Default 7 days (owner decision 2026-12-07).
+    public var othersAudioRetention: MeetingAudioRetention {
+        didSet { defaults.set(othersAudioRetention.rawValue, forKey: Key.othersAudioRetention) }
+    }
+
+    /// The window of `track`'s audio.
+    public func audioRetention(for track: MeetingTrack) -> MeetingAudioRetention {
+        track == .me ? audioRetention : othersAudioRetention
+    }
+
+    /// Sets the window of `track`'s audio.
+    public func setAudioRetention(_ retention: MeetingAudioRetention, for track: MeetingTrack) {
+        if track == .me { audioRetention = retention } else { othersAudioRetention = retention }
     }
 
     /// The last self-probe verdict (D3); nil until the probe has run.
@@ -96,6 +115,9 @@ public enum MeetingAudioRetention: String, Sendable, CaseIterable, Equatable {
         presentingHintShown = defaults.bool(forKey: Key.presentingHintShown)
         audioRetention =
             defaults.string(forKey: Key.audioRetention).flatMap(MeetingAudioRetention.init(rawValue:)) ?? .thirtyDays
+        othersAudioRetention =
+            defaults.string(forKey: Key.othersAudioRetention).flatMap(MeetingAudioRetention.init(rawValue:))
+            ?? .sevenDays
         lastProbe = defaults.string(forKey: Key.lastProbe).flatMap(TapProbeVerdict.init(rawValue:))
     }
 }

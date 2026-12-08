@@ -43,7 +43,7 @@ struct MeetingAnnouncer {
         case .stopped:
             let resume = notice.actions.contains(.resume) ? " Resume is available for 2 minutes." : ""
             return (notice.message + resume, .high)
-        case .othersSilent:
+        case .othersSilent, .microphoneUnavailable:
             return (notice.message, .high)
         case .offer(let appName):
             return ("\(appName) is using your mic. Record from the Halo menu or press Option-Command-R.", .medium)

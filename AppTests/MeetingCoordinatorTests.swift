@@ -792,4 +792,124 @@ import Testing
         #expect(log.values == [.idle, .recording(id), .processing(id), .idle])
         #expect(rig.announcements.first.map { $0.text == "Recording started" && $0.priority == .medium } == true)
     }
+
+    // MARK: Review fixes
+
+    /// Redo Final Transcript on another meeting while one records keeps the recording's activity through its pass.
+    @Test func redoingAnotherMeetingKeepsTheRecordingActivity() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let earlier = try await startManual(rig)
+        await rig.tick()
+        await stopAndSettle(rig, earlier)
+        #expect(try await rig.meeting(earlier)?.state == .done)
+        let id = try await startManual(rig)
+        await rig.coordinator.redoFinalTranscript(meetingID: earlier)
+        #expect(rig.coordinator.activity == .recording(id))
+        #expect(await rig.state(earlier, is: .done))
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+        #expect(rig.coordinator.activity == .recording(id))
+        await stopAndSettle(rig, id)
+    }
+
+    /// The speech service restarted mid-meeting: live captions reopen at the next second, so speech flags keep
+    /// coming and the silence rule never stops a call in which people still talk.
+    @Test func liveCaptionsReopenAfterTheServiceLosesTheirSessions() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { $0.meSpeech = [true] }
+        let id = try await startManual(rig)
+        await rig.tick(2)
+        #expect(await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) >= 1 })
+        rig.speech.dropLiveSessions()
+        // The next second's update fails and drops the lost session.
+        await rig.tick()
+        #expect(await rig.until { !rig.speech.snapshot.cancelled.isEmpty })
+        // Then 20 minutes of talk, a minute per second, each second's flag handled before the next.
+        for _ in 0..<20 {
+            let before = rig.speech.snapshot.updates.values.reduce(0, +)
+            await rig.tick(1, dateStep: 60)
+            _ = await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) > before }
+        }
+        #expect(rig.speech.liveBegins(.me).count == 2)
+        #expect(rig.coordinator.currentMeetingID == id)
+        #expect(!rig.notices.contains { if case .stopped = $0 { true } else { false } })
+        await stopAndSettle(rig, id)
+    }
+
+    /// A microphone that cannot start: the bar and VoiceOver say so and no empty meeting is left in the library.
+    @Test func aMicrophoneThatCannotStartSaysSoAndKeepsNoMeeting() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.micFails = true
+        await rig.coordinator.toggle()
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.coordinator.activity == .idle)
+        #expect(rig.notices.last == .microphoneUnavailable)
+        #expect(MeetingNotice.microphoneUnavailable.message == "Microphone unavailable.")
+        #expect(rig.announcements.contains { $0.text == "Microphone unavailable." && $0.priority == .high })
+        #expect(try await rig.temporary.store.meetingIDs(in: MeetingState.allCases).isEmpty)
+        #expect(rig.power.calls.isEmpty)
+    }
+
+    /// Resume after Pause with a microphone that cannot start says so and stays paused.
+    @Test func aResumeWhoseMicrophoneCannotStartSaysSo() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        await rig.coordinator.pause()
+        rig.mics.last?.setFails(true)
+        await rig.coordinator.resume()
+        #expect(rig.notices.last == .microphoneUnavailable)
+        #expect(rig.coordinator.activity == .paused(id))
+        rig.mics.last?.setFails(false)
+        await stopAndSettle(rig, id)
+    }
+
+    /// Spec "In-person meetings": on stops the tap; off starts a new one with an `othersUnavailable` span before it.
+    @Test func turningInPersonOnAndOffDuringARecordingStopsAndStartsTheTap() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        let on = await rig.coordinator.setInPerson(true, meetingID: id)
+        #expect(on != nil)
+        #expect(rig.systems.first?.stops == 1)
+        #expect(try await rig.meeting(id)?.inPerson == true)
+        await rig.tick(2)
+        let off = await rig.coordinator.setInPerson(false, meetingID: id)
+        #expect(off != nil)
+        #expect(rig.systems.count == 2)
+        #expect(rig.systems.last?.starts == 1)
+        await rig.tick(2)
+        await stopAndSettle(rig, id)
+        let record = try #require(try await rig.meeting(id))
+        #expect(!record.inPerson)
+        let unavailable = try #require(record.spans.first { $0.reason == .othersUnavailable })
+        #expect(unavailable.track == .others)
+        #expect(unavailable.startMs == 2_000)
+        #expect(unavailable.endMs == 4_000)
+    }
+
+    /// Spec "Free-space floor": free space is checked every 60 s, and below 1 GB the meeting stops with `diskFull`.
+    @Test func runningOutOfSpaceMidMeetingStopsWithDiskFull() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.free = 5_000_000_000
+        let id = try await startManual(rig)
+        #expect(!rig.notices.contains { if case .diskLow = $0 { true } else { false } })
+        await rig.tick(1)
+        rig.free = 500_000_000
+        await rig.tick(1, dateStep: 58)
+        #expect(rig.coordinator.currentMeetingID == id)
+        await rig.tick(1)
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let notice = try #require(rig.notices.last)
+        #expect(notice == .stopped(.diskFull, nobodySpoke: true))
+        #expect(notice.message == "Recording stopped: your Mac is almost out of space.")
+        #expect(notice.actions == [.open])
+        #expect(rig.coordinator.resumeDeadline(for: id) == nil)
+        #expect(try await rig.meeting(id)?.autoStopReason == "diskFull")
+        _ = await rig.until { rig.coordinator.postPass.isIdle }
+    }
 }

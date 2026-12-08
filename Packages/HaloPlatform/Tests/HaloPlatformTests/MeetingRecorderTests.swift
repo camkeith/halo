@@ -55,6 +55,31 @@ final class FlagCaptioner: MeetingCaptioner {
     func count(_ track: MeetingTrack) -> Int { counts.withLock { $0[track] ?? 0 } }
 }
 
+/// A captioner that does not answer until `release()`, as a hung speech service would.
+final class HungCaptioner: MeetingCaptioner {
+    private let state = Mutex((calls: 0, waiting: [CheckedContinuation<Void, Never>]()))
+
+    func update(_ track: MeetingTrack, samples: [Float], at index: Int) async -> LiveTranscriptUpdate? {
+        await withCheckedContinuation { continuation in
+            state.withLock { state in
+                state.calls += 1
+                state.waiting.append(continuation)
+            }
+        }
+        return nil
+    }
+
+    func release() {
+        let waiting = state.withLock { state in
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume() }
+    }
+
+    var count: Int { state.withLock { $0.calls } }
+}
+
 /// A Me source that yields chunks a test hands it; each `timedChunks()` is a new recording.
 final class FixtureMic: MeetingMicSource {
     private struct State {
@@ -361,6 +386,35 @@ final class FixtureMic: MeetingMicSource {
         #expect(await eventually { events.value.contains(.journalFailed(.me)) })
         await recorder.stop()
         #expect(events.value.filter { $0 == .journalFailed(.me) }.count == 1)
+    }
+
+    /// D6: the journal never waits for live captions. With a captioner that never answers, every second still
+    /// reaches the sink, and the stop finishes the journal and returns after the bounded caption wait.
+    @Test func aHungCaptionerNeverHoldsTheJournalOrTheStop() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let clock = Locked(base)
+        let sink = CollectingSink()
+        let captioner = HungCaptioner()
+        let recorder = MeetingRecorder(
+            MeetingRecorder.Dependencies(
+                mic: mic, sink: sink, captioner: captioner, probe: FakeProbe(samples: [0, 0]),
+                timebase: Self.appleSilicon, now: { clock.value }, candidateRunsOutput: { false }),
+            system: nil)
+        try recorder.start()
+        mic.deliver(0.5, from: 0, to: 3, base: base)
+        #expect(await eventually { recorder.timeline.position(of: .me) >= 48_000 })
+        for second in 1...3 {
+            clock.set(base + SyntheticInput.ticks(seconds: Double(second)))
+            recorder.process(through: clock.value)
+        }
+        #expect(await eventually { sink.snapshot.samples[.me]?.count == 48_000 })
+        #expect(await eventually { captioner.count == 1 })
+        let started = ContinuousClock.now
+        await recorder.stop()
+        #expect(sink.snapshot.finished == [.me])
+        #expect(started.duration(to: .now) < MeetingRecorder.captionDrainLimit + .seconds(2))
+        captioner.release()
     }
 
     @Test func inPersonCreatesNoSystemSource() async throws {

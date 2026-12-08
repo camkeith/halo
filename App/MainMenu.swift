@@ -45,6 +45,10 @@ enum MainMenu {
                 // Opens the Settings window (add-dictation D11).
                 item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
                 .separator(),
+                // Record Meeting or Stop Recording Meeting (add-meeting-capture D18). Its chord is a global hotkey,
+                // so the item carries none; the palette and the status menu show it.
+                item("Record Meeting", #selector(AppDelegate.toggleMeetingRecording(_:))),
+                .separator(),
                 item("Hide Halo", #selector(NSApplication.hide(_:)), "h"),
                 item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
                 item("Show All", #selector(NSApplication.unhideAllApplications(_:))),

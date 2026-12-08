@@ -31,7 +31,8 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// "Trashed 12/03/2026".
     public var trashedText: String { "Trashed " + trashedDate }
 
-    public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
+    /// "Vendor call, meeting, Trashed 12/02/2026, Erased in 28 days": the kind, since Trash holds notes and meetings.
+    public var accessibilityLabel: String { "\(title), \(kind.singular), \(trashedText), \(erasedText)" }
 }
 
 /// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with

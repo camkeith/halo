@@ -235,20 +235,46 @@ public enum DictationMarker: Equatable, Sendable {
 }
 
 /// A ledger row's trailing column (DESIGN.md: the duration and the summary state on the right): a dictation's
-/// length over its marker, or its fineness when no marker applies. One builder for the Dictations list, Home,
-/// folders, tags and search, so the same dictation reads the same everywhere.
+/// length over its marker, or its fineness when no marker applies; a meeting's duration over its phase. One builder
+/// for the Dictations list, Home, folders, tags and search, so the same item reads the same everywhere.
 public struct DictationLedger: Equatable, Sendable {
     /// "0:12".
     public let length: String?
     public let marker: DictationMarker?
     /// "96% your words": only below 1000, only when no marker applies and fineness is shown.
     public let fineness: String?
+    /// A meeting's phase: recording draws the solid gold dot; writing is the Writing motion in the row's slot.
+    public let phase: MeetingPhase?
 
-    /// An empty column, for items that are not dictations.
+    /// An empty column, for notes.
     public init() {
         length = nil
         marker = nil
         fineness = nil
+        phase = nil
+    }
+
+    /// A meeting's column: its duration ("42:10"), over its phase while it records, waits for its final transcript,
+    /// or after that pass stopped.
+    public init(meetingMilliseconds: Int?, phase: MeetingPhase?) {
+        // "42:10" under an hour, "1:02:03" from an hour on.
+        length = meetingMilliseconds.map {
+            $0 < 3_600_000 ? DictationsViewState.duration($0) : TimerFormat.meeting($0 / 1_000)
+        }
+        marker = nil
+        fineness = nil
+        self.phase = phase == .done ? nil : phase
+    }
+
+    /// The phase in words, for the column and VoiceOver.
+    public static func words(for phase: MeetingPhase) -> String? {
+        switch phase {
+        case .recording: "Recording"
+        case .paused: "Paused"
+        case .writing: "Writing transcript"
+        case .failed: "Transcription stopped"
+        case .done: nil
+        }
     }
 
     public init(
@@ -260,12 +286,15 @@ public struct DictationLedger: Equatable, Sendable {
         self.marker = marker
         self.fineness =
             if marker == nil, showFineness, let fineness, fineness.perMille < 1000 { fineness.compactLine } else { nil }
+        phase = nil
     }
 
-    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil }
+    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil && phase == nil }
 
-    /// The column in words, for one-line forms and VoiceOver: the length, then the marker or the fineness.
-    public var words: [String] { [length, marker?.title, fineness].compactMap { $0 } }
+    /// The column in words, for one-line forms and VoiceOver: the length, then the marker, fineness or phase.
+    public var words: [String] {
+        [length, marker?.title, fineness, phase.flatMap(Self.words(for:))].compactMap { $0 }
+    }
 }
 
 /// One row menu entry, built from the same rules as the detail controls.

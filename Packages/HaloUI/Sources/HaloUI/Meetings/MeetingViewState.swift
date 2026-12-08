@@ -309,8 +309,10 @@ public struct MeetingViewState: Equatable, Sendable {
     /// Call audio gaps shorter than this are device switches nobody would read; they are not drawn.
     public static let shortestCallAudioGap = 1_000
 
-    public static func liveCaptionsUnavailable(_ language: String) -> String {
-        "Live captions aren't available in \(language). Halo writes the transcript when the meeting ends."
+    /// While recording, the transcript comes when the meeting ends; once it has ended, it is being written.
+    public static func liveCaptionsUnavailable(_ language: String, writing: Bool = false) -> String {
+        "Live captions aren't available in \(language). "
+            + (writing ? "Halo is writing the transcript now." : "Halo writes the transcript when the meeting ends.")
     }
 
     public static func noEngine(_ language: String) -> String {
@@ -449,7 +451,10 @@ public struct MeetingViewState: Equatable, Sendable {
             break
         case .afterMeeting:
             if input.phase == .recording || input.phase == .paused || input.phase == .writing {
-                notes.append(MeetingNote(text: liveCaptionsUnavailable(input.language.name), status: .info))
+                notes.append(
+                    MeetingNote(
+                        text: liveCaptionsUnavailable(input.language.name, writing: input.phase == .writing),
+                        status: .info))
             }
         case .none:
             notes.append(MeetingNote(text: noEngine(input.language.name), status: .attention))

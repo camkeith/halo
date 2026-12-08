@@ -79,7 +79,7 @@ extension SettingsWindowTests {
         let model = MeetingRetentionModel(settings: settings)
         model.store = store
         await model.set(.sevenDays)
-        #expect(model.state.confirmation == "Delete the audio of 1 meeting older than 7 days now? Transcripts stay.")
+        #expect(model.state.confirmation == "Delete your audio of 1 meeting older than 7 days now? Transcripts stay.")
         #expect(model.state.keepAudio == "sevenDays")
         #expect(settings.audioRetention == .thirtyDays)
         #expect(try await store.meeting(id: id)?.hasAudio == true)
@@ -101,6 +101,41 @@ extension SettingsWindowTests {
         #expect(
             PrivacySettingsViewState.untilTranscribedNote
                 == "Removes the audio that later passes need, such as telling voices apart.")
+    }
+
+    /// Owner decision 2026-12-07: my side keeps 30 days and the call 7 days, as separate windows; shortening the
+    /// call's window asks about and erases only the Others track.
+    @Test func callAudioHasItsOwnWindow() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let now = Date()
+        let id = try await store.createMeeting(
+            createdAt: now, title: "Call", sourceApp: "Zoom", inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        for track in MeetingTrack.allCases {
+            try await store.beginMeetingJournal(
+                id: id, track: track, startOffsetMs: 0, createdAt: now, audioExpiresAt: nil)
+            try await store.appendMeetingAudio(id: id, track: track, samples: [Float](repeating: 0.1, count: 16_000))
+            try await store.finishMeetingJournal(id: id, track: track)
+        }
+        try await store.setMeetingState(id: id, .done, endedAt: now, durationMs: 1_000, autoStopReason: nil)
+
+        let settings = freshSettings()
+        let model = MeetingRetentionModel(settings: settings)
+        model.store = store
+        #expect(model.state.keepAudio == "thirtyDays")
+        #expect(model.state.keepOthersAudio == "sevenDays")
+        #expect(PrivacySettingsViewState.Meetings.defaults == model.state)
+        await model.set(.untilTranscribed, track: .others)
+        #expect(model.state.confirmation == "Delete the call audio of 1 transcribed meeting now? Transcripts stay.")
+        #expect(model.state.keepOthersAudio == "untilTranscribed")
+        #expect(model.state.keepAudio == "thirtyDays")
+        await model.confirm()
+        #expect(settings.othersAudioRetention == .untilTranscribed)
+        #expect(settings.audioRetention == .thirtyDays)
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.recordings.map(\.track) == [.me])
     }
 
     @Test func deleteAllMeetingAudioKeepsTheTranscript() async throws {

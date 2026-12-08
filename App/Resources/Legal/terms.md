@@ -1,7 +1,7 @@
 # Terms of Service
 Effective date: 2026-12-07
 
-These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: their audio for 30 days unless you change it, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch.
+These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch.
 
 ## Agreement and scope
 

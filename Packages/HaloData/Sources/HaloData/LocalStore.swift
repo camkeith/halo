@@ -52,6 +52,7 @@ public enum SubjectKind: String, Sendable {
 
 /// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
 /// that title is empty. It never carries transcript text. `folderID` and `tagIDs` (sorted) are filled for notes only.
+/// A meeting carries its source app in `appName`, its duration in `audioMilliseconds`, its state and in-person flag.
 public struct LibraryRow: Equatable, Sendable {
     public let id: String
     public let createdAt: Date
@@ -65,11 +66,15 @@ public struct LibraryRow: Equatable, Sendable {
     public let state: DictationState?
     public let outcome: DictationOutcomeCode?
     public let recovered: Bool
+    /// A meeting's state; nil for other kinds.
+    public let meetingState: MeetingState?
+    public let inPerson: Bool
 
     public init(
         id: String, createdAt: Date, title: String, folderID: String? = nil, tagIDs: [String] = [],
         appName: String? = nil, audioMilliseconds: Int? = nil, state: DictationState? = nil,
-        outcome: DictationOutcomeCode? = nil, recovered: Bool = false
+        outcome: DictationOutcomeCode? = nil, recovered: Bool = false, meetingState: MeetingState? = nil,
+        inPerson: Bool = false
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -81,6 +86,8 @@ public struct LibraryRow: Equatable, Sendable {
         self.state = state
         self.outcome = outcome
         self.recovered = recovered
+        self.meetingState = meetingState
+        self.inPerson = inPerson
     }
 }
 
@@ -938,7 +945,8 @@ public actor LocalStore {
         case .meeting:
             sql = """
                 SELECT id, created_at,
-                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title
+                  CASE WHEN title IS NULL OR trim(title) = '' THEN 'Meeting' ELSE title END AS title,
+                  source_app, duration_ms, state, in_person
                 FROM meeting
                 WHERE trashed_at IS NULL
                 ORDER BY created_at DESC, id DESC
@@ -976,8 +984,14 @@ public actor LocalStore {
                             outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1))
                     continue
                 }
-                guard scope == .note else {
-                    items.append(LibraryRow(id: id, createdAt: createdAt, title: title))
+                if scope == .meeting {
+                    let state: String = row["state"]
+                    let inPerson: Int = row["in_person"]
+                    items.append(
+                        LibraryRow(
+                            id: id, createdAt: createdAt, title: title, appName: row["source_app"],
+                            audioMilliseconds: row["duration_ms"], meetingState: MeetingState(rawValue: state),
+                            inPerson: inPerson == 1))
                     continue
                 }
                 let tagIDs: String? = row["tag_ids"]

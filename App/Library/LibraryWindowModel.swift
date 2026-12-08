@@ -138,7 +138,8 @@ final class LibraryWindowModel {
                         id: row.id, title: row.title, createdAt: row.createdAt, kind: kind, folderID: row.folderID,
                         tagIDs: row.tagIDs, appName: row.appName, audioMilliseconds: row.audioMilliseconds,
                         status: row.state == .untranscribed ? .untranscribed : .done,
-                        outcome: row.outcome.map(DictationsModel.outcome), recovered: row.recovered)
+                        outcome: row.outcome.map(DictationsModel.outcome), recovered: row.recovered,
+                        meetingPhase: row.meetingState.map(Self.phase), inPerson: row.inPerson)
                 }
             }
             var dictations = try await rows(.dictation)
@@ -218,7 +219,8 @@ final class LibraryWindowModel {
 
     /// The footer's model, the dictation key the empty states name, and the palette's Copy Last Transcript row.
     func setInputs(
-        modelName: String?, dictationKeyName: String, hasLastTranscript: Bool, copyLastTranscriptHint: String?
+        modelName: String?, dictationKeyName: String, hasLastTranscript: Bool, copyLastTranscriptHint: String?,
+        recordMeetingHint: String? = nil
     ) {
         let footer = LibraryFooter(modelName: modelName)
         if state.footer != footer { state.footer = footer }
@@ -227,6 +229,7 @@ final class LibraryWindowModel {
         if state.copyLastTranscriptHint != copyLastTranscriptHint {
             state.copyLastTranscriptHint = copyLastTranscriptHint
         }
+        if state.recordMeetingHint != recordMeetingHint { state.recordMeetingHint = recordMeetingHint }
     }
 
     /// What the Dictations list shows (add-dictation-history D10): each row's fineness and whether it shows, so Home
@@ -452,6 +455,7 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .toggleMeeting: host.recordMeeting()
                 }
             },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },
@@ -603,6 +607,17 @@ final class LibraryWindowModel {
     }
 
     // MARK: Kinds
+
+    /// A stored meeting state as the ledger shows it (DESIGN.md "Meeting list").
+    static func phase(_ state: MeetingState) -> MeetingPhase {
+        switch state {
+        case .recording: .recording
+        case .paused: .paused
+        case .processing, .interrupted: .writing
+        case .done: .done
+        case .failed: .failed(stoppedMilliseconds: 0)
+        }
+    }
 
     static func scope(_ kind: ItemKind) -> SearchScope {
         switch kind {

@@ -50,26 +50,29 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
             keep: defaultKeep, audio: defaultAudio, audioChoices: audioOptions.map(\.id))
     }
 
-    /// The "Meetings" section (add-meeting-capture D17): Keep meeting audio by id, the shortening question while one
-    /// is open, and Delete All Meeting Audio.
+    /// The "Meetings" section (add-meeting-capture D17): Keep my meeting audio (the Me track) and Keep call audio
+    /// (the Others track) by id, the shortening question while one is open, and Delete All Meeting Audio.
     public struct Meetings: Sendable, Equatable {
         public var keepAudio: String
+        public var keepOthersAudio: String
         public var confirmation: String?
         /// The library is open, so Delete All Meeting Audio can act; the button is absent otherwise.
         public var canDeleteAll: Bool
         public var deleteAllFailed: Bool
 
         public init(
-            keepAudio: String, confirmation: String? = nil, canDeleteAll: Bool = true, deleteAllFailed: Bool = false
+            keepAudio: String, keepOthersAudio: String = "sevenDays", confirmation: String? = nil,
+            canDeleteAll: Bool = true, deleteAllFailed: Bool = false
         ) {
             self.keepAudio = keepAudio
+            self.keepOthersAudio = keepOthersAudio
             self.confirmation = confirmation
             self.canDeleteAll = canDeleteAll
             self.deleteAllFailed = deleteAllFailed
         }
 
-        /// 30 days (synthesis section 11).
-        public static let defaults = Meetings(keepAudio: "thirtyDays")
+        /// My side 30 days, the call 7 days (owner decision 2026-12-07).
+        public static let defaults = Meetings(keepAudio: "thirtyDays", keepOthersAudio: "sevenDays")
     }
 
     public struct Option: Sendable, Equatable, Identifiable {
@@ -114,7 +117,9 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteAllFailed = "Couldn't delete your dictations. They are still on this Mac."
 
     public static let meetingsTitle = "Meetings"
-    public static let meetingAudioTitle = "Keep meeting audio"
+    public static let meetingAudioTitle = "Keep my meeting audio"
+    public static let othersAudioTitle = "Keep call audio"
+    public static let othersAudioNote = "Other people's voices from the call."
     public static let meetingsFooter =
         "Encrypted on this Mac. Transcripts stay. Deleting a meeting erases its audio at once."
     public static let untilTranscribedNote =
@@ -134,14 +139,21 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         Option(id: "forever", title: "Forever"),
     ]
 
-    /// "Delete the audio of 3 meetings older than 7 days now? Transcripts stay."
-    public static func shortenMeetingAudio(count: Int, window: String) -> String {
-        "Delete the audio of \(count) \(count == 1 ? "meeting" : "meetings") older than \(window) now? Transcripts stay."
+    /// "Delete your audio of 3 meetings older than 7 days now? Transcripts stay." `track` is `me` or `others`
+    /// ("the call audio").
+    public static func shortenMeetingAudio(count: Int, window: String, track: String = "me") -> String {
+        "Delete \(audioWords(track)) of \(count) \(count == 1 ? "meeting" : "meetings") older than \(window) now? "
+            + "Transcripts stay."
     }
 
-    /// Until transcribed erases the audio of every transcribed meeting.
-    public static func shortenMeetingAudioUntilTranscribed(count: Int) -> String {
-        "Delete the audio of \(count) transcribed \(count == 1 ? "meeting" : "meetings") now? Transcripts stay."
+    /// Until transcribed erases the track's audio of every transcribed meeting.
+    public static func shortenMeetingAudioUntilTranscribed(count: Int, track: String = "me") -> String {
+        "Delete \(audioWords(track)) of \(count) transcribed \(count == 1 ? "meeting" : "meetings") now? "
+            + "Transcripts stay."
+    }
+
+    private static func audioWords(_ track: String) -> String {
+        track == "others" ? "the call audio" : "your audio"
     }
 
     /// The dictation windows, shortest to longest, then Don't keep. Ids are `DictationKeep`'s raw values.
@@ -256,8 +268,10 @@ public struct PrivacySettingsActions: Sendable {
     public var confirmHistoryChange: @MainActor @Sendable () -> Void
     public var cancelHistoryChange: @MainActor @Sendable () -> Void
     public var deleteAllDictations: @MainActor @Sendable () -> Void
-    /// Asks for a Keep meeting audio window by id; the App applies it, or asks first when it would erase audio.
+    /// Asks for a Keep my meeting audio window by id; the App applies it, or asks first when it would erase audio.
     public var setMeetingAudio: @MainActor @Sendable (String) -> Void
+    /// The same for Keep call audio.
+    public var setOthersMeetingAudio: @MainActor @Sendable (String) -> Void
     public var confirmMeetingChange: @MainActor @Sendable () -> Void
     public var cancelMeetingChange: @MainActor @Sendable () -> Void
     public var deleteAllMeetingAudio: @MainActor @Sendable () -> Void
@@ -274,6 +288,7 @@ public struct PrivacySettingsActions: Sendable {
         cancelHistoryChange: @escaping @MainActor @Sendable () -> Void = {},
         deleteAllDictations: @escaping @MainActor @Sendable () -> Void = {},
         setMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        setOthersMeetingAudio: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         confirmMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
         cancelMeetingChange: @escaping @MainActor @Sendable () -> Void = {},
         deleteAllMeetingAudio: @escaping @MainActor @Sendable () -> Void = {}
@@ -289,6 +304,7 @@ public struct PrivacySettingsActions: Sendable {
         self.cancelHistoryChange = cancelHistoryChange
         self.deleteAllDictations = deleteAllDictations
         self.setMeetingAudio = setMeetingAudio
+        self.setOthersMeetingAudio = setOthersMeetingAudio
         self.confirmMeetingChange = confirmMeetingChange
         self.cancelMeetingChange = cancelMeetingChange
         self.deleteAllMeetingAudio = deleteAllMeetingAudio
@@ -405,7 +421,13 @@ public struct PrivacySettingsView: View {
             Picker(S.meetingAudioTitle, selection: binding(state.meetings.keepAudio, actions.setMeetingAudio)) {
                 ForEach(S.meetingAudioOptions) { Text($0.title).tag($0.id) }
             }
-            if state.meetings.keepAudio == "untilTranscribed" {
+            Picker(
+                S.othersAudioTitle, selection: binding(state.meetings.keepOthersAudio, actions.setOthersMeetingAudio)
+            ) {
+                ForEach(S.meetingAudioOptions) { Text($0.title).tag($0.id) }
+            }
+            SettingsLine(text: S.othersAudioNote)
+            if state.meetings.keepAudio == "untilTranscribed" || state.meetings.keepOthersAudio == "untilTranscribed" {
                 SettingsLine(text: S.untilTranscribedNote)
             }
             if state.meetings.canDeleteAll {

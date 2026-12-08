@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import Observation
+import Synchronization
 
 /// Where a meeting recorder's whole seconds go (add-meeting-capture D6): the store's meeting journal in the app,
 /// a collecting fake in tests. Calls for one track arrive in order.
@@ -38,8 +39,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
 /// Records one meeting (add-meeting-capture D2 to D4): the Me track from a `MeetingMicSource`, the Others track from
 /// a `SystemAudioSource` (none in person, or until Meeting audio is allowed), both placed on one `TrackTimeline` and
-/// never mixed. Each whole second goes to the sink per track (the encrypted journal) and then to the captioner (live
-/// captions); each track has its own ordered writer, so a slow journal never reorders seconds.
+/// never mixed. Each whole second goes to the sink per track (the encrypted journal) and to the captioner (live
+/// captions) through two ordered loops per track, so seconds never reorder and a slow caption call never delays the
+/// journal.
 ///
 /// A dictation inside the meeting zeroes the Me track from its `keyDown` instant (uptime nanoseconds, converted to
 /// host ticks through the injected timebase) to its `settled` signal and reports a `dictation` gap; the Others track
@@ -73,10 +75,22 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         }
     }
 
+    /// One track's two ordered loops: the journal and the live captions take the same seconds independently, so a
+    /// slow caption call never holds a second back from the journal (D6).
     private struct Writer {
-        let input: AsyncStream<(samples: [Float], index: Int)>.Continuation
-        let task: Task<Void, Never>
+        let journal: AsyncStream<(samples: [Float], index: Int)>.Continuation
+        let journalTask: Task<Void, Never>
+        let captions: AsyncStream<(samples: [Float], index: Int)>.Continuation
+        let captionTask: Task<Void, Never>
+
+        func yield(_ samples: [Float], at index: Int) {
+            journal.yield((samples, index))
+            captions.yield((samples, index))
+        }
     }
+
+    /// How long `stop()` waits for the last caption updates after the journals are finished.
+    static let captionDrainLimit = Duration.seconds(5)
 
     private struct Mute {
         var start: Int
@@ -112,6 +126,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     /// An Others source given while paused: it starts at `resume()`, never while the microphone is stopped.
     @ObservationIgnored private var othersAtResume = false
     @ObservationIgnored private var stopped = false
+    /// Set after `stop()`'s caption wait: a caption update still in flight is dropped.
+    @ObservationIgnored private var captionsClosed = false
 
     /// A recorder for one meeting; `system` is nil in person and until Meeting audio is allowed.
     public init(_ dependencies: Dependencies, system: (any SystemAudioSource)?) {
@@ -238,9 +254,20 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         stopped = true
         micTask?.cancel()
         for task in systemTasks { task.cancel() }
-        let open = writers.values
-        for writer in open { writer.input.finish() }
-        for writer in open { await writer.task.value }
+        let open = Array(writers.values)
+        for writer in open {
+            writer.journal.finish()
+            writer.captions.finish()
+        }
+        // The journals first: every second is sealed whatever the speech service does.
+        for writer in open { await writer.journalTask.value }
+        // Then the captions, for at most `captionDrainLimit`: a hung service never holds the stop.
+        let captionTasks = open.map(\.captionTask)
+        _ = await withDeadline(Self.captionDrainLimit) {
+            for task in captionTasks { await task.value }
+        }
+        for task in captionTasks { task.cancel() }
+        captionsClosed = true
     }
 
     // MARK: Placement
@@ -334,9 +361,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let taken = timeline.take(through: index)
         guard var me = taken[.me], !me.isEmpty else { return }
         applyMutes(to: &me, from: start)
-        writers[.me]?.input.yield((me, start))
+        writers[.me]?.yield(me, at: start)
         guard let othersWriter = writers[.others], let others = taken[.others] else { return }
-        othersWriter.input.yield((others, start))
+        othersWriter.yield(others, at: start)
         guard othersRecording else { return }
         var offset = 0
         while offset < others.count {
@@ -383,31 +410,36 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     }
 
     private func makeWriter(_ track: MeetingTrack, at index: Int) -> Writer {
-        let (stream, input) = AsyncStream.makeStream(of: (samples: [Float], index: Int).self)
+        let (journalStream, journal) = AsyncStream.makeStream(of: (samples: [Float], index: Int).self)
+        let (captionStream, captions) = AsyncStream.makeStream(of: (samples: [Float], index: Int).self)
         let sink = dependencies.sink
         let captioner = dependencies.captioner
-        let task = Task { [weak self] in
+        let journalTask = Task { [weak self] in
             var journaling = (try? await sink.begin(track, at: index)) != nil
             if !journaling { self?.onEvent?(.journalFailed(track)) }
-            for await (samples, start) in stream {
-                if journaling {
-                    do {
-                        try await sink.append(samples, to: track)
-                    } catch {
-                        journaling = false
-                        self?.onEvent?(.journalFailed(track))
-                    }
-                }
-                if let update = await captioner.update(track, samples: samples, at: start) {
-                    self?.received(update, on: track)
+            for await (samples, _) in journalStream where journaling {
+                do {
+                    try await sink.append(samples, to: track)
+                } catch {
+                    journaling = false
+                    self?.onEvent?(.journalFailed(track))
                 }
             }
             if journaling { try? await sink.finish(track) }
         }
-        return Writer(input: input, task: task)
+        let captionTask = Task { [weak self] in
+            for await (samples, start) in captionStream {
+                guard !Task.isCancelled else { return }
+                if let update = await captioner.update(track, samples: samples, at: start) {
+                    self?.received(update, on: track)
+                }
+            }
+        }
+        return Writer(journal: journal, journalTask: journalTask, captions: captions, captionTask: captionTask)
     }
 
     private func received(_ update: LiveTranscriptUpdate, on track: MeetingTrack) {
+        guard !captionsClosed else { return }
         if track == .me, update.speech.contains(true) { meSpeech = true }
         onEvent?(.captions(track, update))
     }
@@ -417,5 +449,35 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let numer = UInt64(max(dependencies.timebase.numer, 1))
         let denom = UInt64(max(dependencies.timebase.denom, 1))
         return uptimeNanoseconds / numer * denom + uptimeNanoseconds % numer * denom / numer
+    }
+}
+
+/// `operation`'s result, or nil when it does not finish within `limit` (add-meeting-capture D6: a hung speech
+/// service never holds a meeting's stop). Past the limit the operation keeps running and nothing waits for it.
+public func withDeadline<T: Sendable>(_ limit: Duration, _ operation: @escaping @Sendable () async -> T) async -> T? {
+    let first = FirstResult<T>()
+    return await withCheckedContinuation { continuation in
+        first.set(continuation)
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            first.resume(nil)
+        }
+        Task {
+            first.resume(await operation())
+            timer.cancel()
+        }
+    }
+}
+
+/// Resumes one continuation with whichever answer comes first.
+private final class FirstResult<T: Sendable>: Sendable {
+    private let continuation = Mutex<CheckedContinuation<T?, Never>?>(nil)
+
+    func set(_ continuation: CheckedContinuation<T?, Never>) {
+        self.continuation.withLock { $0 = continuation }
+    }
+
+    func resume(_ value: T?) {
+        continuation.withLock { $0.take() }?.resume(returning: value)
     }
 }

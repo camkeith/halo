@@ -308,6 +308,54 @@ import Testing
         #expect(!(try await store.recoverMeeting(id: id)))
     }
 
+    /// Resume after an automatic stop clears the first stop's duration, end and reason, so recovery measures every
+    /// recording: 2 s, a resume at 10 s and 3 s more recover as 13 s.
+    @Test func aResumedMeetingRecoversItsWholeDuration() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await startMeeting(store)
+        try await store.beginMeetingJournal(
+            id: id, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
+        try await store.appendMeetingAudio(id: id, track: .me, samples: sineSamples(32_000))
+        try await store.finishMeetingJournal(id: id, track: .me)
+        try await store.setMeetingState(
+            id: id, .processing, endedAt: Date(), durationMs: 2_000, autoStopReason: "callEnded")
+
+        try await store.setMeetingState(id: id, .recording)
+        let reopened = try #require(try await store.meeting(id: id))
+        #expect(reopened.durationMs == nil)
+        #expect(reopened.endedAt == nil)
+        #expect(reopened.autoStopReason == nil)
+        try await store.beginMeetingJournal(
+            id: id, track: .me, startOffsetMs: 10_000, createdAt: Date(), audioExpiresAt: nil)
+        try await store.appendMeetingAudio(id: id, track: .me, samples: sineSamples(48_000))
+
+        #expect(try await store.recoverMeeting(id: id))
+        let record = try #require(try await store.meeting(id: id))
+        #expect(record.state == .interrupted)
+        #expect(record.durationMs == 13_000)
+        #expect(record.autoStopReason == nil)
+    }
+
+    /// A final pass that loses the race with Resume never ends the recording meeting.
+    @Test func theFinalPassCannotEndAJournalingMeeting() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await startMeeting(store)
+        await #expect(throws: StoreError.invalidJournal) { try await store.markFinalDone(id: id) }
+        await #expect(throws: StoreError.invalidJournal) { try await store.markFinalFailed(id: id, stoppedMs: 0) }
+        try await store.setMeetingState(id: id, .paused)
+        await #expect(throws: StoreError.invalidJournal) { try await store.markFinalDone(id: id) }
+        #expect(try await store.meeting(id: id)?.state == .paused)
+        try await store.setMeetingState(id: id, .processing)
+        try await store.markFinalDone(id: id)
+        #expect(try await store.meeting(id: id)?.state == .done)
+    }
+
     /// Launch recovery's list: meetings still waiting for a final pass, oldest first, never trashed ones.
     @Test func meetingIDsByStateSkipTrashedMeetings() async throws {
         let fixture = StoreFixture()

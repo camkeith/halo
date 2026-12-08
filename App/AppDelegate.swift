@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The first-use window, or Set Up Meetings… from Settings (D14).
     private var meetingSetup: MeetingAudioStepWindowController?
     private lazy var meetingCalendar = CalendarLink()
-    /// Keep meeting audio and Delete All Meeting Audio (D17); its store is set when the library opens.
+    /// Keep my meeting audio, Keep call audio and Delete All Meeting Audio (D17); its store is set when the library
+    /// opens.
     private lazy var meetingRetention = MeetingRetentionModel(settings: meetingSettings)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -249,6 +250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
                 clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
         meetings = coordinator
+        // The palette's Record Meeting shows the recorded chord once meetings exist.
+        applyLibraryInputs()
         coordinator.activate()
         floatingBar?.attach(meetings: coordinator)
         libraryModel.host.recordMeeting = { [weak coordinator] in
@@ -373,6 +376,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let meetings else { return }
         withObservationTracking {
             _ = meetings.activity
+            // A Retry or Redo while another meeting records leaves the activity alone; its pass still shows.
+            _ = meetings.postPass.running
         } onChange: { [weak self] in
             Task { @MainActor in
                 await self?.libraryModel.reload()
@@ -506,7 +511,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inputs = libraryInputs()
         libraryModel.setInputs(
             modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
-            copyLastTranscriptHint: inputs.copyHint)
+            copyLastTranscriptHint: inputs.copyHint,
+            recordMeetingHint: meetings == nil
+                ? nil : DictationShortcuts.live.lookup.menuKey(.recordMeeting).map(Self.chordDisplay))
         if let rows = dictations?.libraryInputs {
             libraryModel.setDictationRows(
                 fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
@@ -964,12 +971,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func moveLibraryItemsToTrash(_ sender: Any?) {
         performLibrary(.moveToTrash)
     }
+
+    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
+    @objc func toggleMeetingRecording(_ sender: Any?) {
+        toggleMeeting()
+    }
 }
 
 extension AppDelegate: NSMenuItemValidation {
     /// The library's items while the main window is not in the responder chain (it is closed, or another app window
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
+        if menuItem.action == #selector(toggleMeetingRecording(_:)) {
+            menuItem.title = meetings?.currentMeetingID == nil ? "Record Meeting" : "Stop Recording Meeting"
+            return meetings != nil
+        }
+        return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
 }

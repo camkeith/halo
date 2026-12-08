@@ -139,6 +139,15 @@ import Testing
             live.notes.map(\.text) == [
                 "Live captions aren't available in Japanese. Halo writes the transcript when the meeting ends."
             ])
+        let writing = MeetingViewState.make(
+            input(phase: .writing) {
+                $0.language = japanese
+                $0.languageSupport = .afterMeeting
+            })
+        #expect(
+            writing.notes.map(\.text) == [
+                "Live captions aren't available in Japanese. Halo is writing the transcript now."
+            ])
         let none = MeetingViewState.make(
             input {
                 $0.language = MeetingLanguageOption(id: "el", name: "Greek")

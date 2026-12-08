@@ -128,18 +128,33 @@ final class FakeMeetingSpeech: MeetingSpeech {
         state.withLock { $0.cancelled.append(sessionID) }
     }
 
+    /// The service restarted: every open live session is gone, so its next update throws `sessionNotFound`.
+    func dropLiveSessions() {
+        state.withLock { state in
+            state.requests = state.requests.filter { $0.value.kind != .meetingLive }
+        }
+    }
+
     /// Live sessions opened for `track`, in order.
     func liveBegins(_ track: MeetingTrack) -> [SpeechSessionRequest] {
         snapshot.begins.filter { $0.kind == .meetingLive && $0.track == track }
     }
 }
 
-/// A Me source with no audio: every recording ends at `stopInput()`.
+/// A Me source with no audio: every recording ends at `stopInput()`. With `fails` it cannot start, as with no
+/// input device or microphone access turned off.
 final class NullMic: MeetingMicSource {
     private let continuation = Mutex<AsyncStream<TimedChunk>.Continuation?>(nil)
     private let starts = Mutex(0)
+    private let failing: Mutex<Bool>
+
+    init(fails: Bool = false) { failing = Mutex(fails) }
+
+    /// Later starts throw (or start again).
+    func setFails(_ fails: Bool) { failing.withLock { $0 = fails } }
 
     func startInput() throws {
+        if failing.withLock({ $0 }) { throw CocoaError(.featureUnsupported) }
         starts.withLock { $0 += 1 }
     }
 
@@ -341,6 +356,10 @@ final class GatedMeetingStore: MeetingStore {
         try await base.markFinalFailed(id: id, stoppedMs: stoppedMs)
     }
 
+    func markFinalDone(id: String) async throws {
+        try await base.markFinalDone(id: id)
+    }
+
     func replaceSegments(
         meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int
     ) async throws {
@@ -357,6 +376,10 @@ final class GatedMeetingStore: MeetingStore {
 
     func trashMeeting(id: String, at time: Date) async throws {
         try await base.trashMeeting(id: id, at: time)
+    }
+
+    func deleteMeetingNow(id: String) async throws {
+        try await base.deleteMeetingNow(id: id)
     }
 
     func recoverMeeting(id: String) async throws -> Bool {
@@ -399,6 +422,8 @@ final class GatedMeetingStore: MeetingStore {
     var route = OutputRoute.headphones
     var hide = CaptureHideState.shown
     var language = DictationLanguage.en
+    /// Microphones made from now on cannot start.
+    var micFails = false
     private(set) var systems: [FakeSystemAudio] = []
     private(set) var mics: [NullMic] = []
     private(set) var notices: [MeetingNotice] = []
@@ -435,7 +460,7 @@ final class GatedMeetingStore: MeetingStore {
             MeetingCoordinator.Dependencies(
                 store: store, speech: speech,
                 makeMic: { [unowned self] in
-                    let mic = NullMic()
+                    let mic = NullMic(fails: micFails)
                     mics.append(mic)
                     return mic
                 },

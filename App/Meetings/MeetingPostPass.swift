@@ -143,8 +143,10 @@ import Observation
             echoMissing = echoMissing || transcript.echoNotRemoved
         }
         if echoMissing { echoNotRemoved.insert(id) } else { echoNotRemoved.remove(id) }
+        // The store refuses `done` if Resume reopened the meeting after the last check.
+        guard !Task.isCancelled else { return false }
         do {
-            try await store.setMeetingState(id: id, .done, endedAt: nil, durationMs: nil, autoStopReason: nil)
+            try await store.markFinalDone(id: id)
         } catch {
             return false
         }

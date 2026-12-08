@@ -1,7 +1,7 @@
 # Privacy Policy
 Effective date: 2026-12-07
 
-This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: their audio for 30 days unless you change it, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
+This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by the Halo project ("we", "us").
 
 ## Summary
 
@@ -78,7 +78,7 @@ macOS asks for your permission before Halo can use these. Every permission can b
 - **Accessibility** (called Device Control and Data Access, or System & App Protection Override, in some versions of macOS): to type text into other apps, and for the context read described below. Without it, Halo puts your text on the clipboard so you can paste it.
 - **Input Monitoring:** to notice the Fn key and your shortcuts. Halo only listens for them; it does not record your typing.
 - **Meeting audio** (System Audio Recording, in Privacy & Security, Screen & System Audio Recording, System Audio Recording Only): to hear the other side of a call while you record a meeting. Halo asks the first time you record a meeting. Without it, meetings record your microphone only.
-- **Calendar:** to name a meeting after the calendar event it happens during and to stop recording when the event ends. Halo reads your calendar when a meeting starts, when an app starts using the microphone, and when you open Settings › Meetings. It stays on your Mac. Halo does not keep what it read to decide whether a call started.
+- **Calendar:** to name a meeting after the calendar event it happens during and to stop recording when the event ends. Halo reads your calendar when a meeting starts and when an app starts using the microphone. Settings › Meetings only checks whether access is allowed; it does not read your calendar. What Halo reads stays on your Mac. Halo does not keep what it read to decide whether a call started.
 - **Contacts** and **Notifications** are not in this build. Halo does not ask for them.
 
 Halo never asks for Screen Recording or Full Disk Access, and never takes screenshots.
@@ -103,9 +103,9 @@ Dictation settings stay in UserDefaults. Reset Settings returns the dictation, c
 
 **Dictation history.** In Settings, Privacy, **Keep dictations** is 30 days unless you choose 24 hours, 7 days, Forever or Don't keep. **Keep dictation audio** is Same as dictations unless you choose Until transcribed, 24 hours, 7 days or 30 days, and audio is never kept longer than its dictation. A dictation that has not been transcribed yet keeps its audio, because that audio is the only copy of its words. With Don't keep, Halo still writes each dictation into the library while you speak, so a crash cannot lose it, and deletes it when the dictation ends. A dictation recovered after a crash, and one whose words could not be transcribed, keeps its audio and is kept for 24 hours so that you can see it and transcribe it again. Dictations from the 24 hours before you choose Don't keep also stay until they are 24 hours old. When a shorter choice would delete dictations or audio you already have, Halo tells you how many and asks first. Halo applies these choices when it opens, when you change them, when your Mac wakes and every hour.
 
-**Meetings.** In Settings, Privacy, **Keep meeting audio** is 30 days unless you choose Until transcribed, 7 days, 90 days or Forever. Titles and transcripts are kept until you delete the meeting. Halo never removes a meeting's audio before its final transcript is written. When a shorter choice would erase audio you already have, Halo tells you how many meetings and asks first. **Delete All Meeting Audio** erases the audio of every meeting that is not still recording or waiting for its final transcript, and keeps the transcripts.
+**Meetings.** Halo keeps your side of a meeting (your microphone) and the call (other people's voices) as separate audio, each for its own time. In Settings, Privacy, **Keep my meeting audio** is 30 days and **Keep call audio** is 7 days unless you choose Until transcribed, 7 days, 30 days, 90 days or Forever for either. Titles and transcripts are kept until you delete the meeting. Halo never removes a meeting's audio before its final transcript is written. When a shorter choice would erase audio you already have, Halo tells you how many meetings and asks first. **Delete All Meeting Audio** erases the audio of every meeting that is not still recording or waiting for its final transcript, and keeps the transcripts.
 
-**Deleting a meeting.** Deleting a meeting erases its audio at once: Halo deletes the keys to its audio from the library and then deletes its audio files. Its title and transcript go to Trash, which keeps them for 30 days and then deletes them, with their search index entries, for good.
+**Deleting a meeting.** Deleting a meeting erases its audio at once: Halo deletes the keys to its audio from the library and then deletes its audio files. Its title and transcript go to Trash, which keeps them for 30 days and then deletes them, with their search index entries, for good. In Trash, **Delete Now** deletes one meeting's title, transcript and search index entries for good at once, and **Empty Trash** does the same for every meeting in Trash. Neither can be undone.
 
 **Deleting dictations.** You can delete one dictation in Dictations, or every dictation with **Delete All Dictations** in Settings, Privacy. Deleting a dictation deletes its record and the key to its audio from the library, removes its words from the search index, and then deletes its audio file. macOS can keep local snapshots of your disk for up to 24 hours, and a backup of your Mac can keep older copies; a deleted dictation in such a copy stays encrypted, and Halo cannot remove it from there.
 
@@ -117,7 +117,7 @@ The defaults below describe a later release, not this build:
 - **Calendar and Contacts changes by Ask:** not in this build. Halo does not keep a copy of calendar or contact fields.
 - **Trash** would also keep deleted notes for 30 days, then remove them.
 
-**Delete now**, **Forget this source**, **Redact** and **Remove from history** are not in this build.
+**Forget this source**, **Redact** and **Remove from history** are not in this build.
 
 Reset Settings writes the default dictation choices back into UserDefaults. Quitting Halo drops the last transcript from memory; your dictations stay in the library until their time is up or you delete them. The encrypted library and its recovery file stay on disk, and a backup of your Mac can still hold them and the preferences file. Halo does not promise that a copy you made yourself is gone.
 

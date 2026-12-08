@@ -137,6 +137,19 @@ import Testing
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
     }
 
+    /// Trash's subtitle counts what it holds: meetings, notes, or items for both (add-meeting-capture D16).
+    @Test func trashSubtitleNamesItsKinds() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "a", title: "Vendor call", trashedAt: now, eraseAt: erase, kind: .meeting),
+            LibraryTrashItem(id: "b", title: "Meeting", trashedAt: now, eraseAt: erase, kind: .meeting),
+        ]
+        #expect(state.subtitle == "2 meetings")
+        state.trash.append(LibraryTrashItem(id: "c", title: "Q1 planning", trashedAt: now, eraseAt: erase))
+        #expect(state.subtitle == "3 items")
+    }
+
     @Test func footer() {
         #expect(LibraryFooter(modelName: "Parakeet Ultra").subtitle == "On this Mac")
         #expect(LibraryFooter().title == "Get a speech model")

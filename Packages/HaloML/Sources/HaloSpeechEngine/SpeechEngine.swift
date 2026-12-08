@@ -181,10 +181,12 @@ public actor SpeechEngine {
             return .success((engine, session))
         case .meetingRepass:
             let decoder: MeetingRepass.Decoder = runners[engine].map { .parakeet($0) } ?? .apple(apple)
-            let gatedRanges = request.gatedRanges ?? []
-            let wantsEcho = request.echoReference == true && !(request.speakerRanges ?? []).isEmpty
+            // Ranges arrive over XPC: an inverted, negative or overflowing one is dropped, never trapped on.
+            let gatedRanges = (request.gatedRanges ?? []).filter(Self.isPlausible)
+            let speakerRanges = (request.speakerRanges ?? []).filter(Self.isPlausible)
+            let wantsEcho = request.echoReference == true && !speakerRanges.isEmpty
             let canceller = wantsEcho ? await loadedEchoCanceller() : nil
-            let echo = canceller.map { EchoRemoval(canceller: $0, speakerRanges: request.speakerRanges ?? []) }
+            let echo = canceller.map { EchoRemoval(canceller: $0, speakerRanges: speakerRanges) }
             var voice: VoiceGate?
             if !gatedRanges.isEmpty, let detector = await loadedVoiceDetector() {
                 voice = VoiceGate(stream: await detector.makeStream())
@@ -196,6 +198,12 @@ public actor SpeechEngine {
         case .dictation, .alwaysOn, .history:
             return .failure(.engineFailed(description: "not a meeting session kind"))
         }
+    }
+
+    /// A meeting range the service can index: from 0 to at most a week, start before or at end.
+    static func isPlausible(_ range: MeetingTimeRange) -> Bool {
+        range.startMilliseconds >= 0 && range.endMilliseconds >= range.startMilliseconds
+            && range.endMilliseconds <= 7 * 86_400_000
     }
 
     private func loadedVoiceDetector() async -> (any VoiceActivityDetector)? {

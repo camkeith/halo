@@ -148,7 +148,7 @@ Sources: [gap-whole-stack-budget-min-hardware §1], [gap-local-llm-agent-summary
   Models/                      excluded from backup; <repo>@<revision>/, SHA-256 verified at download and load
 ```
 
-Startup: `umask(077)`, resolve the container (fail closed, never fall back to Application Support), load the key, open the pool, verify `PRAGMA cipher_version` and that the header is not `SQLite format 3`, re-assert exclusions and protection classes, run retention, warn once if FileVault is off ([gap-local-data-protection §9.3]). Dictation history default retention 30 days; meeting audio retention is an owner decision (30 days proposed). **H** for mechanism.
+Startup: `umask(077)`, resolve the container (fail closed, never fall back to Application Support), load the key, open the pool, verify `PRAGMA cipher_version` and that the header is not `SQLite format 3`, re-assert exclusions and protection classes, run retention, warn once if FileVault is off ([gap-local-data-protection §9.3]). Dictation history default retention 30 days; meeting audio retention was decided by the owner on 2026-12-07 (the Others track 7 days, my side 30 days). **H** for mechanism.
 
 Interim before a Team ID exists (owner decision, see section 11): development builds may use an explicitly dev-only data root with SQLCipher and a login-keychain key, never shipped, migrated on first launch of a signed build. This is the lead's recommendation, not a measured result. **M**
 
@@ -776,7 +776,7 @@ Release: after 25 and QA, cut `release/0.1.0` from `develop` to `main`.
 | macOS and Xcode upgrade on the dev Mac | upgrade to macOS 27.2.1 (or 26.6+) and Xcode 27.2 before change 16 | also gives a macOS 27 test target |
 | LICENSE | none chosen; all rights reserved until the owner decides | owner's IP |
 | Recovery key | ThisDeviceOnly key plus a user-held recovery key; losing both loses the library | strongest local protection |
-| Meeting audio retention | 30 days, text kept | balance of retry ability and exposure |
+| Meeting audio retention | decided by the owner 2026-12-07: the Others track (other people's voices) 7 days, my side 30 days, as two settings; text kept | less exposure for other people's voices, retry ability for my own |
 | Dictation history retention | 30 days | [gap-local-data-protection §9.5] |
 | Private disclaim API for MCP children | use it, with runtime check and fallback | only measured way to stop TCC inheritance |
 | v1 language promise | English, plus de, fr, es, pt, it, nl; others beta | measured |

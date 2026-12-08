@@ -100,6 +100,7 @@ private struct TrashRow: View {
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                Text(row.kind.title)
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
                     Text("Trashed")
                     Text(row.trashedDate)

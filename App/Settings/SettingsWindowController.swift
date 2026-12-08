@@ -580,7 +580,11 @@ private struct PrivacyHost: View {
                 deleteAllDictations: { Task { await history.deleteAll() } },
                 setMeetingAudio: { id in
                     guard let choice = MeetingAudioRetention(rawValue: id) else { return }
-                    Task { await meetings?.set(choice) }
+                    Task { await meetings?.set(choice, track: .me) }
+                },
+                setOthersMeetingAudio: { id in
+                    guard let choice = MeetingAudioRetention(rawValue: id) else { return }
+                    Task { await meetings?.set(choice, track: .others) }
                 },
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },

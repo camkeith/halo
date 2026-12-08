@@ -43,7 +43,10 @@
 
         static let snapshot = LibrarySnapshot(
             meetings: meetingSeeds.map { seed in
-                LibraryItem(id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting)
+                let facts = meetingFacts[seed.id]
+                return LibraryItem(
+                    id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting, appName: facts?.app,
+                    audioMilliseconds: facts?.ms, meetingPhase: facts?.phase, inPerson: facts?.app == nil)
             },
             notes: noteSeeds.map { seed in
                 LibraryItem(
@@ -58,6 +61,14 @@
                     fineness: index % 3 == 1 ? cleanedUp : nil)
             },
             folders: folders, tags: tags)
+
+        /// Each sample meeting's call app (nil in person), duration and phase.
+        private static let meetingFacts: [String: (app: String?, ms: Int, phase: MeetingPhase)] = [
+            "meeting-1": ("Zoom", 2_530_000, .done),
+            "meeting-2": ("Microsoft Teams", 3_482_000, .failed(stoppedMilliseconds: 1_122_000)),
+            "meeting-3": (nil, 1_540_000, .done),
+            "meeting-4": ("Zoom", 3_723_000, .done),
+        ]
 
         /// The apps the sample dictations were spoken into.
         private static let fixtureApps = ["Mail", "Notes", "Slack", "Messages", "Safari"]
@@ -130,6 +141,24 @@
         @MainActor static func emptyLibrary(_ section: LibrarySection) -> LibraryWindowState {
             var state = shipped(.section(section))
             state.snapshot = .empty
+            state.recordMeetingHint = "⌥⌘R"
+            return state
+        }
+
+        /// Meetings while a call records: the now line and the recording row's gold dot, a meeting writing its final
+        /// transcript, and the earlier meetings with their source, duration and state.
+        @MainActor static var meetingsRecording: LibraryWindowState {
+            var state = shipped(.section(.meetings))
+            state.recordMeetingHint = "⌥⌘R"
+            state.snapshot.meetings.insert(
+                contentsOf: [
+                    LibraryItem(
+                        id: "meeting-live", title: "Weekly sync", createdAt: local(day: 0, hour: 6, minute: 48),
+                        kind: .meeting, appName: "Zoom", meetingPhase: .recording),
+                    LibraryItem(
+                        id: "meeting-writing", title: "Meeting", createdAt: local(day: 0, hour: 6, minute: 2),
+                        kind: .meeting, appName: "Slack", audioMilliseconds: 1_204_000, meetingPhase: .writing),
+                ], at: 0)
             return state
         }
 

@@ -76,6 +76,8 @@ public enum MeetingNotice: Sendable, Equatable {
     case diskLow(freeBytes: Int64)
     /// Less than 1 GB free: the start was refused.
     case diskTooLow
+    /// The microphone could not start (no input, or access was turned off): nothing records.
+    case microphoneUnavailable
     /// The first call recorded while share detection is manual; nil when no Hide while presenting chord is set.
     case presentingHint(chord: String?)
 
@@ -109,6 +111,8 @@ public enum MeetingNotice: Sendable, Equatable {
             "Only \(Self.gigabytes(freeBytes)) GB free. Halo stops recording at 1 GB."
         case .diskTooLow:
             "Not enough space to record. Free up space and try again."
+        case .microphoneUnavailable:
+            "Microphone unavailable."
         case .presentingHint(let chord):
             chord.map { "Presenting? \($0) hides this bar." } ?? "Presenting? Hide this bar from the Halo menu."
         }
@@ -127,7 +131,7 @@ public enum MeetingNotice: Sendable, Equatable {
         case .othersSilent: [.openSettings]
         case .consentReminder: [.copyMessage]
         case .recovered: [.open]
-        case .othersUnavailable, .diskLow, .diskTooLow, .presentingHint: []
+        case .othersUnavailable, .diskLow, .diskTooLow, .microphoneUnavailable, .presentingHint: []
         }
     }
 
@@ -142,7 +146,7 @@ public enum MeetingNotice: Sendable, Equatable {
         switch self {
         case .offer, .consentReminder, .recovered, .presentingHint: .info
         case .stopped(.diskFull, _), .othersUnavailable, .diskLow: .attention
-        case .stopped(.saveFailed, _), .othersSilent, .diskTooLow: .problem
+        case .stopped(.saveFailed, _), .othersSilent, .diskTooLow, .microphoneUnavailable: .problem
         case .stopped: .info
         }
     }
@@ -156,7 +160,7 @@ public enum MeetingNotice: Sendable, Equatable {
         case .stopped: actions.contains(.resume) ? 120 : 8
         case .othersSilent: 8
         case .recovered: 4
-        case .othersUnavailable, .diskLow, .diskTooLow, .presentingHint: 6
+        case .othersUnavailable, .diskLow, .diskTooLow, .microphoneUnavailable, .presentingHint: 6
         }
     }
 

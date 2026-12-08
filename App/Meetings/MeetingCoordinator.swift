@@ -265,6 +265,8 @@ enum MeetingStartSource: Sendable, Equatable {
         do {
             try live.recorder.resume()
         } catch {
+            HaloLog.app.notice("meeting resume failed reason=microphone")
+            notify(.microphoneUnavailable)
             return
         }
         live.paused = false
@@ -288,7 +290,9 @@ enum MeetingStartSource: Sendable, Equatable {
         let id = live.id
         await live.recorder.stop()
         HaloLog.app.notice("meeting skew count=\(live.recorder.skewCount, privacy: .public)")
-        let tails = await live.captions.finishAll()
+        // A hung speech service never holds the save: the last captions get the same bounded wait as the recorder's.
+        let captions = live.captions
+        let tails = await withDeadline(.seconds(5)) { await captions.finishAll() } ?? [:]
         for (track, segments) in tails { store(segments, of: track, in: live) }
         let end = live.milliseconds
         close(live, at: end)
@@ -322,7 +326,8 @@ enum MeetingStartSource: Sendable, Equatable {
         let store = dependencies.store
         if let language { try? await store.setMeetingLanguage(id: id, language: language.rawValue) }
         try? await store.setMeetingState(id: id, .processing, endedAt: nil, durationMs: nil, autoStopReason: nil)
-        activity = .processing(id)
+        // Another meeting recording or paused keeps its activity, so the bar and the menu keep showing it.
+        if live == nil { activity = .processing(id) }
         postPass.enqueue(id)
     }
 
@@ -478,7 +483,13 @@ enum MeetingStartSource: Sendable, Equatable {
         guard
             let live = launch(
                 id: id, offsetMs: 0, inPerson: inPerson, language: language, startedAt: now, tap: tap)
-        else { return }
+        else {
+            // Nothing was recorded: the new row goes at once, so no empty meeting is left in the library.
+            try? await dependencies.store.setMeetingState(
+                id: id, .processing, endedAt: now, durationMs: 0, autoStopReason: nil)
+            try? await dependencies.store.deleteMeetingNow(id: id)
+            return
+        }
         live.candidate = candidate
         live.calendarEnd = link?.end
         HaloLog.app.notice("meeting others=\((captured ?? .unknown).rawValue, privacy: .public)")
@@ -517,9 +528,15 @@ enum MeetingStartSource: Sendable, Equatable {
         }
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? dependencies.language()
         let tap = !record.inPerson && dependencies.settings.lastProbe == .granted
-        _ = launch(
-            id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
-            tap: tap)
+        guard
+            launch(
+                id: stopped.id, offsetMs: offset, inPerson: record.inPerson, language: language, startedAt: now,
+                tap: tap) == nil
+        else { return }
+        // The microphone could not start: the meeting keeps what it had and gets its final pass.
+        try? await store.setMeetingState(
+            id: stopped.id, .processing, endedAt: now, durationMs: stopped.durationMs, autoStopReason: nil)
+        postPass.enqueue(stopped.id)
     }
 
     /// Starts the recorder and its live captions for a meeting row already `recording`.
@@ -528,9 +545,12 @@ enum MeetingStartSource: Sendable, Equatable {
     ) -> Live? {
         let store = dependencies.store
         let captions = LiveCaptions(speech: dependencies.speech, language: language)
+        let settings = dependencies.settings
         let sink = MeetingJournalSink(
             store: store, meetingID: id, offsetMs: offsetMs, createdAt: startedAt,
-            audioExpiresAt: dependencies.settings.audioRetention.seconds.map { startedAt.addingTimeInterval($0) })
+            audioExpiresAt: MeetingTrack.allCases.reduce(into: [:]) { windows, track in
+                windows[track] = settings.audioRetention(for: track).seconds.map { startedAt.addingTimeInterval($0) }
+            })
         let recorder = MeetingRecorder(
             MeetingRecorder.Dependencies(
                 mic: dependencies.makeMic(), sink: sink, captioner: captions, probe: dependencies.probe,
@@ -540,11 +560,7 @@ enum MeetingStartSource: Sendable, Equatable {
         // Never two recordings at once; the start and resume guards keep this from happening.
         if live != nil || (try? recorder.start()) == nil {
             HaloLog.app.notice("meeting state=notStarted")
-            Task {
-                try? await store.setMeetingState(
-                    id: id, .processing, endedAt: startedAt, durationMs: offsetMs, autoStopReason: nil)
-            }
-            postPass.enqueue(id)
+            notify(.microphoneUnavailable)
             return nil
         }
         let route = dependencies.route()
@@ -563,22 +579,23 @@ enum MeetingStartSource: Sendable, Equatable {
         dependencies.announcer.announce(.started)
         HaloLog.app.notice("meeting state=recording")
         HaloLog.app.notice("meeting route=\(route.rawValue, privacy: .public)")
-        startTicking(id)
+        startTicking(live)
         return live
     }
 
     // MARK: Time
 
-    private func startTicking(_ id: String) {
+    /// One loop per recording: a resumed meeting has a new `Live`, so the stopped recording's loop ends.
+    private func startTicking(_ recording: Live) {
         let clock = dependencies.clock
-        Task { [weak self] in
+        Task { [weak self, weak recording] in
             while true {
                 do {
                     try await clock.sleep(for: .seconds(1))
                 } catch {
                     return
                 }
-                guard let self, self.live?.id == id else { return }
+                guard let self, let recording, self.live === recording else { return }
                 await self.tick()
             }
         }
