@@ -95,7 +95,7 @@ import Testing
         #expect(DictationsViewState.dayTitle(old, clock: usClock) == "Sunday, November 29")
         #expect(DictationsViewState.time(Self.at1402, clock: gbClock) == "14:02")
         let usTime = DictationsViewState.time(Self.at1402, clock: usClock)
-        #expect(usTime == "02:02 PM")
+        #expect(usTime == "2:02 PM")
 
         let gb = detailState(detail())
         #expect(gb.hallmark == "on this Mac \u{00B7} Parakeet Ultra \u{00B7} 0.21 s \u{00B7} 14:02")
@@ -103,9 +103,9 @@ import Testing
         #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
-        #expect(us.hallmark?.hasSuffix("02:02 PM") == true)
+        #expect(us.hallmark?.hasSuffix("2:02 PM") == true)
         #expect(us.title == "Thursday, December 3")
-        #expect(us.time == "02:02 PM")
+        #expect(us.time == "2:02 PM")
     }
 
     @Test func dayHeadersUseTheLibraryLedgerWords() {

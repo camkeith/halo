@@ -6,11 +6,14 @@ import Synchronization
 /// puts them ("Friday, December 4" in en_US, "Friday 4 December" in en_GB). The calendar carries the time zone and
 /// locale, so tests pin both.
 public enum LibraryFormat {
-    /// The start time in the user's hour cycle with a two-digit hour, so a column of times lines up: "03:42 PM" in
-    /// en_US, "15:42" in en_GB.
+    /// The start time in the user's hour cycle: "2:18 PM" in en_US, "14:18" in en_GB.
     public static func time(_ date: Date, calendar: Calendar) -> String {
-        var style = Date.FormatStyle().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits)
-        style.locale = calendar.locale ?? .current
+        let locale = calendar.locale ?? .current
+        let is24Hour = locale.hourCycle == .zeroToTwentyThree || locale.hourCycle == .oneToTwentyFour
+        var style = Date.FormatStyle()
+            .hour(is24Hour ? .twoDigits(amPM: .abbreviated) : .defaultDigits(amPM: .abbreviated))
+            .minute(.twoDigits)
+        style.locale = locale
         style.calendar = calendar
         style.timeZone = calendar.timeZone
         // ICU puts a narrow no-break space before the day period; labels and Martian Mono read a plain space.

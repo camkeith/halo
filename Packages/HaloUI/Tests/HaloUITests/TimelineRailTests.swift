@@ -278,7 +278,7 @@ import Testing
     @Test func rowLabelsAreUnchanged() {
         let snapshot = LibrarySnapshot(dictations: [dictation("a", local(2026, 12, 4, 6, 30), "Send the pricing deck")])
         let rail = home(snapshot).rail(lens: .allTime, kinds: [.dictation], calendar: losAngeles, now: now)
-        #expect(rail.rows.map(\.accessibilityLabel) == ["06:30 AM, Send the pricing deck, dictation"])
+        #expect(rail.rows.map(\.accessibilityLabel) == ["6:30 AM, Send the pricing deck, dictation"])
         #expect(RailEntry(id: "gap:x", kind: .gap(hours: 3)).gapText == "3 hours later")
     }
 

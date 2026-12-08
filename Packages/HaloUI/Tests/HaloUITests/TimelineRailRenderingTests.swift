@@ -1,0 +1,55 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import HaloUI
+
+@MainActor @Suite struct TimelineRailRenderingTests {
+    @Test(arguments: [ColorScheme.light, .dark])
+    func linkedRowsShareTheTimestampEdgeAndRail(_ scheme: ColorScheme) throws {
+        try HaloFonts.registerBundledFonts()
+        let item = TimelineRowView(
+            time: "12:30 PM", title: AttributedString("Earlier item"), caption: nil,
+            copied: false, label: "Earlier item",
+            rail: RailCell(mark: .dot, linksAbove: false, linksBelow: true), reduceMotion: true)
+        let now = RailNowRow(time: "2:18 PM", live: false, linksAbove: true)
+        let itemHeight = try render(item, scheme: scheme).pixelsHigh
+        let rows = VStack(spacing: 0) {
+            item
+            now
+        }
+        let image = try render(rows, scheme: scheme)
+        let nowHeight = image.pixelsHigh - itemHeight
+        // NSBitmapImageRep uses top-left pixel coordinates. The title and rail are to the right of this crop.
+        let gutter = 0..<Int(HaloTokens.Layout.transcriptTimestampGutter * 2)
+        let itemTime = try #require(rightmostInk(image, x: gutter, y: 0..<itemHeight))
+        let nowTime = try #require(rightmostInk(image, x: gutter, y: itemHeight..<image.pixelsHigh))
+        #expect(abs(itemTime - nowTime) <= 1)
+
+        // Find the vertical stroke independently in each row, away from the dot and horizontal rule.
+        let railBand = gutter.upperBound..<Int(RailGeometry.titleLeading * 2)
+        let itemStroke = try #require(rightmostInk(image, x: railBand, y: (itemHeight - 6)..<(itemHeight - 5)))
+        let nowStroke = try #require(rightmostInk(image, x: railBand, y: (itemHeight + 5)..<(itemHeight + 6)))
+        #expect(itemStroke == nowStroke)
+        for y in (itemHeight - 6)..<(itemHeight + nowHeight / 2) {
+            #expect(rightmostInk(image, x: itemStroke..<(itemStroke + 1), y: y..<(y + 1)) != nil, "rail gap at y=\(y)")
+        }
+    }
+
+    private func render(_ view: some View, scheme: ColorScheme) throws -> NSBitmapImageRep {
+        let renderer = ImageRenderer(
+            content: view.frame(width: 320).background(HaloTokens.Color.ground.color).environment(\.colorScheme, scheme)
+        )
+        renderer.scale = 2
+        return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+
+    private func rightmostInk(_ image: NSBitmapImageRep, x: Range<Int>, y: Range<Int>) -> Int? {
+        let ground = image.colorAt(x: image.pixelsWide - 1, y: 0)!.redComponent
+        let inkByColumn = x.map { column in
+            y.map { abs(image.colorAt(x: column, y: $0)!.redComponent - ground) }.max() ?? 0
+        }
+        guard let strongestInk = inkByColumn.max(), strongestInk > 0.1 else { return nil }
+        return inkByColumn.lastIndex(where: { $0 > strongestInk * 0.3 }).map { x.lowerBound + $0 }
+    }
+}

@@ -155,3 +155,7 @@ Conventions for every task:
 - [ ] 15.5 Snapshots of the rail re-rendered after the Back and Now changes. Verify: `make snapshots` writes `build/snapshots/library-rail-past-light.png` with the 11:04 AM row whole under the pinned day, and `library-rail-now-light.png` with no Now in the Lens bar.
 - [ ] 15.6 Final checks: `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` pass.
 
+## 16. Now line alignment (owner review, 2026-12-07)
+
+- [x] 16.1 Format US 12-hour times without a padded hour and keep the locale's 24-hour format. Align the Now and item timestamps to the trailing edge of the Timeline gutter and join the last linked item rail to the Now rule. Verify with locale and rendered row tests.
+- [ ] 16.2 Run `make snapshots` and verify the `library-*` Timeline images at 2x in light and dark. The timestamp ends must align within one pixel, and the rail must meet the Now rule without an offset or gap when linked directly. Run `make test`.

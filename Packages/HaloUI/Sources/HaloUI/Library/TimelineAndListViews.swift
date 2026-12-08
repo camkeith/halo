@@ -151,7 +151,7 @@ struct TimelineRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            ZStack(alignment: .leading) {
+            ZStack(alignment: rail == nil ? .leading : .trailing) {
                 Text(time)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .monospacedDigit()
@@ -165,7 +165,10 @@ struct TimelineRowView: View {
                     .opacity(copied ? 1 : 0)
             }
             .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
-            .frame(minWidth: gutter, alignment: .leading)
+            .frame(
+                minWidth: gutter, maxWidth: rail == nil ? nil : gutter,
+                alignment: rail == nil ? .leading : .trailing
+            )
             .opacity(textOpacity)
             if let rail {
                 RailMarkColumn(mark: rail.mark, lineStyle: titleStyle, shown: markShown || !inMotion, scales: scales)

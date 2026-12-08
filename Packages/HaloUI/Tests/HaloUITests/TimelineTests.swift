@@ -18,10 +18,10 @@ import Testing
         #expect(rail.dayHeaders.map(\.date) == ["Tue, Dec 1", "Thu, Dec 3", "Fri, Dec 4"])
         #expect(rail.rows.map(\.title) == ["Draft the agenda", "Book the venue", "Send the pricing deck"])
         let today = rail.rows[2]
-        #expect(today.time == "06:30 AM")
+        #expect(today.time == "6:30 AM")
         // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
         #expect(today.detail == "")
-        #expect(today.accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
+        #expect(today.accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
     }
 
     /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
@@ -128,7 +128,7 @@ import Testing
         #expect(today.showsClear)
         let rows = state(.home, snapshot).list(lens: today, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(rows.map(\.title) == ["Today one"])
-        #expect(rows[0].created == "12/04/2026 06:30 AM")
+        #expect(rows[0].created == "12/04/2026 6:30 AM")
         #expect(rows[0].kindTitle == "Dictation")
     }
 
@@ -220,12 +220,12 @@ import Testing
     @Test func timesFollowTheHourCycle() {
         let us = LibraryTestSupport.calendar("Europe/London", locale: "en_US")
         let gb = LibraryTestSupport.calendar("Europe/London", locale: "en_GB")
-        let instant = LibraryTestSupport.local(us, 2026, 12, 4, 15, 42)
+        let instant = LibraryTestSupport.local(us, 2026, 12, 4, 14, 18)
         let morning = LibraryTestSupport.local(us, 2026, 12, 4, 6, 41)
         let lastYear = LibraryTestSupport.local(us, 2025, 11, 27, 9, 0)
-        #expect(LibraryFormat.time(instant, calendar: us) == "03:42 PM")
-        #expect(LibraryFormat.time(morning, calendar: us) == "06:41 AM")
-        #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
+        #expect(LibraryFormat.time(instant, calendar: us) == "2:18 PM")
+        #expect(LibraryFormat.time(morning, calendar: us) == "6:41 AM")
+        #expect(LibraryFormat.time(instant, calendar: gb) == "14:18")
         #expect(LibraryFormat.time(morning, calendar: gb) == "06:41")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
         #expect(LibraryFormat.rowDate(instant, calendar: us, now: instant) == "Dec 4")

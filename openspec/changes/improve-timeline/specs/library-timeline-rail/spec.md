@@ -26,6 +26,14 @@ The library's Timeline mode SHALL list items oldest to newest: days in ascending
 
 When the Lens range contains the current time and admits at least one item, the rail SHALL draw a now line between the last item at or before now and the first item after now: a rule that crosses the time gutter, with the current time in Martian Mono set on the rule in the gutter. The rail SHALL draw the Today header and the now line even when today has no item.
 
+#### Scenario: Now follows a linked item
+- **WHEN** the last item and the Now line are adjacent and linked
+- **THEN** the time labels share the trailing edge of the Timeline gutter and the item's rail reaches the Now rule along one uninterrupted vertical line
+
+#### Scenario: The locale determines the hour format
+- **WHEN** Now is 14:18 in the user's local time zone
+- **THEN** its label is "2:18 PM" in en_US or "14:18" in en_GB
+
 #### Scenario: Today before the first dictation
 - **WHEN** the Lens is All time, the latest dictation was yesterday and the window opens
 - **THEN** the Today header and the now line are drawn below yesterday's rows, and nothing but empty ground is drawn below the now line

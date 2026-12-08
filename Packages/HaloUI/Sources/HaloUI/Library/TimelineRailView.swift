@@ -34,7 +34,15 @@ struct LibraryTimelineView: View {
                         .onAppear { appeared(entry.id) }
                 }
             }
-            .background(ScrollViewLocator { viewport.scrollView = $0 })
+            .background(
+                ScrollViewLocator { scrollView in
+                    // A native table gap leaves a break even when both cell segments reach their row edges.
+                    if let table = scrollView.documentView as? NSTableView, table.intercellSpacing.height != 0 {
+                        table.intercellSpacing.height = 0
+                    }
+                    viewport.scrollView = scrollView
+                }
+            )
             // The offset and the content height: rows added or removed move the now line without a scroll.
             .onScrollGeometryChange(for: [CGFloat].self) {
                 [$0.contentOffset.y, $0.contentSize.height]
@@ -664,17 +672,16 @@ struct RailNowRow: View {
 
     var body: some View {
         let ink = (live ? HaloTokens.Color.goldInk : HaloTokens.Color.ink2).color
-        // The row has the ledger's insets, so the time sits in the rows' time column and the rail link on the rail;
-        // the rule and the link are drawn behind, the rule reaching `lead` before the time.
+        // The shared ledger inset and time gutter line up the time and the rail with the item rows.
         Text(time)
             .haloTextStyle(HaloTokens.Typography.monoMeta)
             .monospacedDigit()
             .foregroundStyle(ink)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, HaloTokens.Spacing.xs)
+            .frame(width: HaloTokens.Layout.transcriptTimestampGutter, alignment: .trailing)
+            .padding(.trailing, HaloTokens.Spacing.xs)
             .background(HaloTokens.Color.ground.color)
-            .offset(x: -HaloTokens.Spacing.xs)
             .padding(.vertical, HaloTokens.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
