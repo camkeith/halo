@@ -94,6 +94,64 @@ import Testing
         #expect(blocks.union(more.hidden) == Set(items.map(\.key)))
     }
 
+    @Test func floatingAndAllDayEventsKeepTheirWallTimeInAnotherZone() throws {
+        let fetch = try zonedCalendar("America/Los_Angeles")
+        let display = try zonedCalendar("Europe/London")
+        let start = date(7, hour: 9, in: fetch)
+        let events = [
+            FakeCalendar.fields("floating", start: start, timeZone: nil, repeats: true),
+            FakeCalendar.fields("zoned", start: start, timeZone: fetch.timeZone),
+            FakeCalendar.fields(
+                "all-day", start: date(7, in: fetch), end: date(8, in: fetch), allDay: true),
+        ].map {
+            CalendarEventMapper.occurrence($0, calendar: nil, participants: nil, notes: nil, fetchZone: fetch.timeZone)
+        }
+        let originalDefault = NSTimeZone.default
+        let grid = CalendarWeekGrid(
+            days: [date(7, in: display), date(8, in: display)], occurrences: events, calendar: display,
+            settings: CalendarSettings(), dayWidth: 120, allDayOpen: false)
+
+        let blocks = grid.layout.days[0].blocks
+        #expect(blocks.first { $0.key == events[0].key }?.minutes == (540.0...600.0))
+        #expect(blocks.first { $0.key == events[1].key }?.minutes == (1020.0...1080.0))
+        let bar = try #require(grid.layout.allDay.segments.first { $0.key == events[2].key })
+        #expect(bar.firstColumn == 0 && bar.columnCount == 1)
+        let displayed = try #require(grid.occurrences[events[0].key])
+        let content = CalendarBlockContent.content(displayed, calendar: display)
+        #expect(content.startTime == CalendarTimeText.time(date(7, hour: 9, in: display), calendar: display))
+        let expectedRange = CalendarTimeText.range(
+            date(7, hour: 9, in: display), date(7, hour: 10, in: display), calendar: display)
+        #expect(content.timeRange == expectedRange)
+        #expect(displayed.occurrenceDate == start)
+        #expect(events[0].start == start)
+        #expect(NSTimeZone.default == originalDefault)
+    }
+
+    @Test func aFloatingEventIsKeptWhenOnlyItsProjectedDatesOverlapTheDay() throws {
+        let fetch = try zonedCalendar("America/Los_Angeles")
+        let display = try zonedCalendar("Europe/London")
+        let fields = FakeCalendar.fields("late", start: date(7, hour: 22, in: fetch), timeZone: nil)
+        let event = CalendarEventMapper.occurrence(
+            fields, calendar: nil, participants: nil, notes: nil, fetchZone: fetch.timeZone)
+        let day = date(7, in: display)
+        try #require(event.start >= date(8, in: display))
+        let grid = CalendarWeekGrid(
+            days: [day], occurrences: [event], calendar: display, settings: CalendarSettings(), dayWidth: 120,
+            allDayOpen: false)
+        #expect(grid.layout.days[0].blocks.first?.key == event.key)
+        #expect(grid.layout.days[0].blocks.first?.minutes == (1320.0...1380.0))
+    }
+
+    private func zonedCalendar(_ id: String) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: id))
+        return calendar
+    }
+
+    private func date(_ day: Int, hour: Int = 0, in calendar: Calendar) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
     @Test func declinedEventsAreLeftOutUnlessShown() {
         var declined = occurrence("no", day: 8, hour: 10)
         declined.ownStatus = .declined

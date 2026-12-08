@@ -32,7 +32,6 @@ import SwiftUI
 /// Everything a grid view needs from the section, read once per body.
 struct CalendarGridContext {
     var grid: CalendarWeekGrid
-    var occurrences: [OccurrenceKey: CalendarOccurrence]
     var selection: CalendarObjectKey?
     var isFocused: Bool
     var now: Date
@@ -82,7 +81,7 @@ struct CalendarDayColumnView: View {
                 isToday: calendar.isDate(day.date, inSameDayAs: context.now), dayStart: grid.settings.dayStart,
                 dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight)
             ForEach(day.blocks, id: \.key) { block in
-                if let occurrence = context.occurrences[block.key] {
+                if let occurrence = grid.occurrences[block.key] {
                     let selected = context.selection == .event(block.key)
                     EventBlockView(
                         content: CalendarBlockContent.content(occurrence, calendar: calendar),
@@ -197,7 +196,7 @@ struct CalendarDayHeaderView: View {
     }
 
     @ViewBuilder private func allDayBar(_ segment: TimeGridAllDaySegment<OccurrenceKey>) -> some View {
-        if let occurrence = context.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
+        if let occurrence = context.grid.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
             let day = context.grid.days[segment.firstColumn]
             let width = CGFloat(segment.columnCount) * strip.columnWidth - 2
             let selected = context.selection == .event(segment.key)

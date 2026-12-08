@@ -80,13 +80,11 @@ struct CalendarDayWeekView: View {
 
     private func gridContext(columnWidth: CGFloat) -> CalendarGridContext {
         let days = strip.realizedDays
-        let interval = CalendarWeekGrid.interval(of: days, calendar: calendar)
-        let items = model.occurrences.values.filter { $0.end > interval.start && $0.start < interval.end }
         let grid = CalendarWeekGrid(
-            days: days, occurrences: Array(items), calendar: calendar, settings: settings,
+            days: days, occurrences: Array(model.occurrences.values), calendar: calendar, settings: settings,
             dayWidth: max(1, columnWidth - 8), allDayOpen: model.allDayExpanded)
         return CalendarGridContext(
-            grid: grid, occurrences: model.occurrences, selection: model.selection, isFocused: isFocused, now: now,
+            grid: grid, selection: model.selection, isFocused: isFocused, now: now,
             increaseContrast: model.increaseContrast,
             select: { key in
                 model.selection = key

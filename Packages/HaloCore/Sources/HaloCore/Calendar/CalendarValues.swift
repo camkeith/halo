@@ -176,6 +176,9 @@ public struct CalendarOccurrence: Hashable, Sendable, Identifiable {
     public var isAllDay: Bool
     /// The event's own time zone; nil for a floating event.
     public var timeZone: TimeZone?
+    /// The fetch zone that encoded the wall-clock dates of a floating or all-day event. Nil for zoned events
+    /// and for values already expressed in the display zone.
+    public var fetchZone: TimeZone?
     public var location: String?
     public var url: URL?
     public var hasNotes: Bool
@@ -206,7 +209,8 @@ public struct CalendarOccurrence: Hashable, Sendable, Identifiable {
         hasInvitees: Bool = false, hasAlarms: Bool = false, recurrence: CalendarRecurrence? = nil,
         isDetached: Bool = false, availability: CalendarAvailability = .busy, status: CalendarEventStatus = .none,
         ownStatus: CalendarReplyStatus = .none, isInvitation: Bool = false,
-        readOnlyReason: CalendarReadOnlyReason? = nil, callLinkHost: String? = nil, callLinkURL: URL? = nil
+        readOnlyReason: CalendarReadOnlyReason? = nil, callLinkHost: String? = nil, callLinkURL: URL? = nil,
+        fetchZone: TimeZone? = nil
     ) {
         self.key = key
         self.occurrenceDate = occurrenceDate
@@ -219,6 +223,7 @@ public struct CalendarOccurrence: Hashable, Sendable, Identifiable {
         self.end = end
         self.isAllDay = isAllDay
         self.timeZone = timeZone
+        self.fetchZone = fetchZone
         self.location = location
         self.url = url
         self.hasNotes = hasNotes

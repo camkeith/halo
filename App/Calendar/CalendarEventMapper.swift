@@ -58,7 +58,8 @@ nonisolated enum CalendarEventMapper {
             recurrence: fields.recurrence, isDetached: fields.isDetached, availability: fields.availability,
             status: fields.status, ownStatus: ownStatus, isInvitation: organizerIsSomeoneElse,
             readOnlyReason: readOnlyReason(calendar: calendar, organizerIsSomeoneElse: organizerIsSomeoneElse),
-            callLinkHost: link?.host, callLinkURL: link?.url)
+            callLinkHost: link?.host, callLinkURL: link?.url,
+            fetchZone: fields.isAllDay || fields.timeZone == nil ? fetchZone : nil)
     }
 
     /// The popover's extra fields (D13): invitee names (the address when EventKit has no name), every invitee but the

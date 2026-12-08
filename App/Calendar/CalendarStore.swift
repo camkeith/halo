@@ -123,10 +123,11 @@ actor CalendarStore {
         var occurrences: [CalendarOccurrence] = []
         if !shown.isEmpty {
             let calendarIDs = shown.count == calendarsByID.count ? nil : shown.sorted()
+            let fetchZone = TimeZone.current
             guard let records = try? backend.events(in: interval, calendarIDs: calendarIDs) else {
                 throw CalendarFetchFailed()
             }
-            occurrences = records.map { map($0, depth: depth) }.sorted { $0.start < $1.start }
+            occurrences = records.map { map($0, depth: depth, fetchZone: fetchZone) }.sorted { $0.start < $1.start }
         }
         let elapsed = ContinuousClock.now - started
         let line = CalendarLogLine.fetch(
@@ -140,18 +141,20 @@ actor CalendarStore {
     /// `CalendarLink` becomes a client of in add-calendar-links (D9 contract).
     func occurrences(overlapping interval: DateInterval) -> [CalendarOccurrence] {
         refreshCalendarsIfStale()
+        let fetchZone = TimeZone.current
         let records = (try? backend.events(in: interval, calendarIDs: nil)) ?? []
-        return records.map { map($0, depth: .full) }.sorted { $0.start < $1.start }
+        return records.map { map($0, depth: .full, fetchZone: fetchZone) }.sorted { $0.start < $1.start }
     }
 
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
     /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
     func detail(for occurrence: CalendarOccurrence) -> CalendarEventDetail? {
-        guard let record = locate(occurrence) else { return nil }
+        let fetchZone = TimeZone.current
+        guard let record = locate(occurrence, fetchZone: fetchZone) else { return nil }
         held[occurrence.key] = record
         let fields = record.fields
         let detail = CalendarEventMapper.detail(
-            key: CalendarEventMapper.key(fields, fetchZone: .current),
+            key: CalendarEventMapper.key(fields, fetchZone: fetchZone),
             participants: fields.hasAttendees ? record.participants() : nil,
             notes: fields.hasNotes ? record.notes() : nil,
             alarms: fields.hasAlarms ? record.alarms() : [])
@@ -163,9 +166,10 @@ actor CalendarStore {
     /// changes every `occurrenceDate`, and the occurrence is the one of the same item on the same day (review E4),
     /// else the refreshed object itself.
     func resolve(_ occurrence: CalendarOccurrence) -> PopoverResolve {
-        if let record = locate(occurrence) {
+        let fetchZone = TimeZone.current
+        if let record = locate(occurrence, fetchZone: fetchZone) {
             held[occurrence.key] = record
-            let now = map(record, depth: .full)
+            let now = map(record, depth: .full, fetchZone: fetchZone)
             if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
             if now.isReadOnly && !occurrence.isReadOnly { return .readOnly(now) }
             return .present(now)
@@ -176,8 +180,8 @@ actor CalendarStore {
             return .deleted
         }
         held[occurrence.key] = nil
-        let sameDay = sameDayOccurrence(of: occurrence)
-        return .moved(sameDay ?? map(last, depth: .full))
+        let sameDay = sameDayOccurrence(of: occurrence, fetchZone: fetchZone)
+        return .moved(sameDay ?? map(last, depth: .full, fetchZone: fetchZone))
     }
 
     /// The popover for this key closed: drop its object.
@@ -200,23 +204,24 @@ actor CalendarStore {
 
     /// Bulk read cost (review E2): attendees only with `hasAttendees`, notes only with `hasNotes`, never alarms; a
     /// light read takes neither.
-    private func map(_ record: any CalendarEventRecord, depth: CalendarReadDepth) -> CalendarOccurrence {
+    private func map(_ record: any CalendarEventRecord, depth: CalendarReadDepth, fetchZone: TimeZone)
+        -> CalendarOccurrence
+    {
         let fields = record.fields
         let full = depth == .full
         return CalendarEventMapper.occurrence(
             fields, calendar: calendarsByID[fields.calendarID],
             participants: full && fields.hasAttendees ? record.participants() : nil,
-            notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: .current)
+            notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: fetchZone)
     }
 
     /// Exactly this occurrence (review E1): never the first occurrence EventKit returns for an identifier, found by a
     /// fetch around its dates and its key; a dropped local identifier falls back to the external identifier with the
     /// same occurrence date. Zero or several matches resolve to nothing.
-    private func locate(_ occurrence: CalendarOccurrence) -> (any CalendarEventRecord)? {
+    private func locate(_ occurrence: CalendarOccurrence, fetchZone: TimeZone) -> (any CalendarEventRecord)? {
         let key = occurrence.key
-        let zone = TimeZone.current
         if case .single = key.instance, let record = backend.event(withIdentifier: key.itemID),
-            CalendarEventMapper.key(record.fields, fetchZone: zone) == key
+            CalendarEventMapper.key(record.fields, fetchZone: fetchZone) == key
         {
             return record
         }
@@ -225,27 +230,28 @@ actor CalendarStore {
             start: min(occurrence.start, occurrence.occurrenceDate).addingTimeInterval(-day),
             end: max(occurrence.end, occurrence.occurrenceDate).addingTimeInterval(day))
         guard let records = try? backend.events(in: window, calendarIDs: nil) else { return nil }
-        let byKey = records.filter { CalendarEventMapper.key($0.fields, fetchZone: zone) == key }
+        let byKey = records.filter { CalendarEventMapper.key($0.fields, fetchZone: fetchZone) == key }
         if byKey.count == 1 { return byKey[0] }
         guard byKey.isEmpty, let externalID = occurrence.externalID else { return nil }
         let byExternal = records.filter { record in
             record.fields.externalID == externalID
-                && CalendarEventMapper.key(record.fields, fetchZone: zone).instance == key.instance
+                && CalendarEventMapper.key(record.fields, fetchZone: fetchZone).instance == key.instance
         }
         return byExternal.count == 1 ? byExternal[0] : nil
     }
 
     /// The one occurrence of the same item on the calendar day of `occurrence`'s original date, after a series moved.
-    private func sameDayOccurrence(of occurrence: CalendarOccurrence) -> CalendarOccurrence? {
-        let calendar = Calendar.current
+    private func sameDayOccurrence(of occurrence: CalendarOccurrence, fetchZone: TimeZone) -> CalendarOccurrence? {
+        var calendar = Calendar.current
+        calendar.timeZone = fetchZone
         let dayStart = calendar.startOfDay(for: occurrence.occurrenceDate)
         guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart),
             let records = try? backend.events(in: DateInterval(start: dayStart, end: dayEnd), calendarIDs: nil)
         else { return nil }
         let matches = records.filter { $0.fields.itemID == occurrence.key.itemID }
         guard matches.count == 1 else { return nil }
-        held[CalendarEventMapper.key(matches[0].fields, fetchZone: .current)] = matches[0]
-        return map(matches[0], depth: .full)
+        held[CalendarEventMapper.key(matches[0].fields, fetchZone: fetchZone)] = matches[0]
+        return map(matches[0], depth: .full, fetchZone: fetchZone)
     }
 }
 

@@ -24,6 +24,7 @@ nonisolated enum CalendarGridFocus: Hashable, Sendable {
 nonisolated struct CalendarWeekGrid: Sendable {
     let days: [Date]
     let layout: TimeGridLayout<OccurrenceKey>
+    let occurrences: [OccurrenceKey: CalendarOccurrence]
     let calendar: Calendar
     let settings: CalendarSettings
 
@@ -53,12 +54,30 @@ nonisolated struct CalendarWeekGrid: Sendable {
         self.days = days
         self.calendar = calendar
         self.settings = settings
+        let interval = Self.interval(of: days, calendar: calendar)
         let shown = occurrences.filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { Self.project($0, to: calendar.timeZone) }
+            .filter { CalendarOccurrenceCache.overlaps($0, interval) }
             .sorted { ($0.start, $0.end, $0.title) < ($1.start, $1.end, $1.title) }
+        self.occurrences = Dictionary(shown.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         layout = TimeGridLayout(
             items: shown.map { TimeGridItem(key: $0.key, start: $0.start, end: $0.end, isAllDay: $0.isAllDay) },
             days: days, calendar: calendar, rules: CalendarGridRules.rules, hourHeight: settings.hourHeight,
             dayWidth: dayWidth, allDayOpen: allDayOpen)
+    }
+
+    /// Make a display-only copy so filtering, layout, labels and progress use the same endpoints.
+    private static func project(_ event: CalendarOccurrence, to displayZone: TimeZone) -> CalendarOccurrence {
+        guard let fetchZone = event.fetchZone, fetchZone != displayZone else { return event }
+        var projected = event
+        projected.start = CalendarTimeRules.displayDate(
+            event.start, eventZone: event.timeZone, isAllDay: event.isAllDay, fetchZone: fetchZone,
+            displayZone: displayZone)
+        projected.end = CalendarTimeRules.displayDate(
+            event.end, eventZone: event.timeZone, isAllDay: event.isAllDay, fetchZone: fetchZone,
+            displayZone: displayZone)
+        projected.fetchZone = nil
+        return projected
     }
 
     /// A column's grounds, top to bottom: `sunken` outside the day start and end, `surface` for today inside them,
