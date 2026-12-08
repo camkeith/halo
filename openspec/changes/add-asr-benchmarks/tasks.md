@@ -164,7 +164,8 @@ Conventions for every task:
   Verified: the Debug build through the shared build slot with `BUILD_SETTINGS='-jobs 6'` returned `** BUILD SUCCEEDED **` (exit 0).
 - [x] 10.3 Verify: `make smoke` exits 0 (run on the plain build, before `make test`).
   Verified on the plain Debug app from 10.2: no embedded test bundles; all 17 smoke checks passed (exit 0).
-- [ ] 10.4 Verify: `make test` exits 0 with `AsrBenchTests` skipped and `SplitPointTests` passing.
+- [x] 10.4 Verify: `make test` exits 0 with `AsrBenchTests` skipped and `SplitPointTests` passing.
+  Verified: three full hosted runs through the GUI lock and shared build slot with `BUILD_SETTINGS='-jobs 6'` returned `** TEST SUCCEEDED **` (exit 0). Each result bundle showed `AsrBenchTests` skipped and all three `SplitPointTests` passing.
 - [ ] 10.5 Verify: `make docs-check`, `make bench-check`, `make g0-check`, `make site-check` and `make infra-check` exit 0.
 - [ ] 10.6 Verify: `openspec validate add-asr-benchmarks --strict` prints that it is valid.
 - [ ] 10.7 Verify:
