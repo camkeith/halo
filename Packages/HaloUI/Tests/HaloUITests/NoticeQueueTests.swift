@@ -291,6 +291,33 @@ import Testing
         #expect(queue.visible == nil)
     }
 
+    @Test(arguments: [false, true])
+    func lockDiscardsPreLockP1WithoutPublishingIt(queued: Bool) {
+        var queue = restingQueue()
+        if queued { queue.post(C.b1(), at: 9) }
+        queue.post(C.d9(), at: 10)
+        #expect(queue.visible?.notice.row == (queued ? .b1 : .d9))
+        _ = queue.takeAnnouncements()
+
+        queue.update(with(queue) { $0.locked = true }, at: 11)
+        #expect(queue.visible == nil)
+        #expect(queue.menuLine(at: 11) == nil)
+        #expect(queue.statusFigure(at: 11) == nil)
+
+        let interrupted = C.d8()
+        queue.post(interrupted, at: 12)
+        #expect(queue.visible == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
+        queue.update(with(queue) { $0.locked = false }, at: 20)
+        #expect(queue.visible?.notice == interrupted)
+        #expect(queue.takeAnnouncements() == [interrupted.announce])
+        #expect(queue.menuLine(at: 20) == nil)
+        #expect(queue.statusFigure(at: 20) == nil)
+        queue.tick(at: 27)
+        #expect(queue.visible == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
+    }
+
     @Test func presentingDrawsNothingButTheMenuLineAndVoiceOverStillHear() {
         var queue = restingQueue { $0.presenting = true }
         for notice in [C.b1(), C.d12(), C.h3(), C.m2(modelID: "a", modelName: "A")] {

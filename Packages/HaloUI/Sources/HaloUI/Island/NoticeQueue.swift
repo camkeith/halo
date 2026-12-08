@@ -169,9 +169,6 @@ public struct NoticeQueue: Sendable {
                 visible = nil
                 retract(shown, at: time)
             }
-            for entry in pending where entry.notice.tier == .p1 && entry.notice.row != .d8 {
-                route(entry.notice, at: time, announce: false)
-            }
             pending.removeAll { $0.notice.tier == .p0 || ($0.notice.tier == .p1 && $0.notice.row != .d8) }
         }
         if old.locked && !new.locked { repostAwaiting() }
@@ -411,8 +408,7 @@ public struct NoticeQueue: Sendable {
         }
     }
 
-    /// A visible notice taken down by the hotkey, a lock or a higher tier: P0 is gone, P1 goes to the menu
-    /// line as unseen, P2 and P3 wait again.
+    /// P2 and P3 wait again. A P1 goes to the menu line as unseen unless locked, when only D8 waits.
     private mutating func retract(_ shown: Shown, at time: TimeInterval) {
         var front: [Entry] = []
         retract(shown, at: time, requeueInto: &front)
@@ -424,10 +420,10 @@ public struct NoticeQueue: Sendable {
         case .p0:
             if shown.notice.home == .menuLine { menu = Held(notice: shown.notice, until: time + Self.menuLineLife) }
         case .p1:
-            if conditions.locked && shown.notice.row == .d8 {
-                list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: false), at: 0)
-            } else {
+            if !conditions.locked {
                 route(shown.notice, at: time, announce: false)
+            } else if shown.notice.row == .d8 {
+                list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: false), at: 0)
             }
         case .p2, .p3:
             list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: shown.returnShow), at: 0)
