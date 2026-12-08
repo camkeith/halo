@@ -30,7 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check bench-data bench-golden bench bench-check bench-publish
+	g0 g0-check bench-data bench-golden bench bench-check bench-publish bench-latency
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -204,6 +204,47 @@ bench-publish:
 	@if [ -z "$(RUN)" ]; then echo "usage: make bench-publish RUN=<run> [LATENCY=<file>] [WER_ONLY=1]" >&2; exit 1; fi
 	$(PYTHON) -I Evals/asr-bench/bench.py publish build/bench/runs/$(RUN) $(if $(LATENCY),--latency $(LATENCY)) \
 		$(if $(WER_ONLY),--wer-only)
+
+# End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
+# fixture one launch of this build with the add-dictation file harness inserting into TextEdit. The harness never quits
+# the app, so the recipe never uses open -W: it waits for <wav>.txt (at most 30 minutes), kills the instance it started
+# and summarizes that instance's `dictation done` lines into build/bench/latency.json. It drives TextEdit, so the full
+# run is the lead's idle-Mac run; LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
+LATENCY_REPEAT ?= 30
+LATENCY_INSERT ?= YES
+LATENCY_DIR := build/bench/latency
+LATENCY_EXE = $(CURDIR)/$(APP)/Contents/MacOS/Halo
+bench-latency:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	@if pgrep -f "$(LATENCY_EXE)" >/dev/null; then echo "error: Halo from this build is running; quit it" >&2; exit 1; fi
+	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
+	mkdir -p $(LATENCY_DIR) && rm -f $(LATENCY_DIR)/*.txt build/bench/latency.json
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-3s.aiff "Um, please send the final draft to Maya before lunch today."
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-6s.aiff \
+		"So I think we should, uh, move the design review to Thursday morning and keep the budget notes for the next team call."
+	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-10s.aiff \
+		"Okay, um, the plan for next week is to finish the onboarding copy, then test the new build on the older \
+		laptop, and, uh, send everyone a short summary on Friday afternoon."
+	for name in latency-3s latency-6s latency-10s; do \
+		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
+	done
+	$(if $(filter YES,$(LATENCY_INSERT)),touch $(LATENCY_DIR)/scratch.txt && open -a TextEdit $(LATENCY_DIR)/scratch.txt)
+	for name in latency-3s latency-6s latency-10s; do \
+		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
+		open -g -n $(APP) --args -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
+			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit || exit 1; \
+		pid=""; tries=0; while [ -z "$$pid" ] && [ $$tries -lt 30 ]; do \
+			sleep 1; tries=$$((tries + 1)); pid="$$(pgrep -n -f "$(LATENCY_EXE)")"; done; \
+		if [ -z "$$pid" ]; then echo "error: $$name: Halo did not start" >&2; exit 1; fi; \
+		waited=0; while [ ! -f "$$wav.txt" ] && [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
+			sleep 1; waited=$$((waited + 1)); done; \
+		kill $$pid 2>/dev/null; tries=0; while kill -0 $$pid 2>/dev/null && [ $$tries -lt 30 ]; do \
+			sleep 1; tries=$$((tries + 1)); done; \
+		if [ ! -f "$$wav.txt" ]; then echo "error: $$name: no transcript (Halo quit or 30 minutes passed)" >&2; exit 1; fi; \
+		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
+			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" || exit 1; \
+		echo "$$name: $${waited}s"; \
+	done
 
 # Every check runs even after an earlier one fails; the target fails if any did.
 lint:

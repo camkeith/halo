@@ -838,6 +838,11 @@ def selftest() -> int:
         check("prep.check_file mismatch", reason is not None and actual in reason and wrong in reason, str(reason))
         check("prep.check_file match", check_file(path, 4, actual) is None)
 
+    # The latency summary of make bench-latency (task 6.1).
+    from latency import selftest_checks
+
+    selftest_checks(check)
+
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:
