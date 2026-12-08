@@ -6,8 +6,10 @@ public enum ModelSelfTestSample {
     /// English words with no names and no numbers, so a digit never stands in for a word.
     public static let sentence = "This short sentence checks that speech recognition works on this computer."
 
-    /// Run through the cleanup pipeline on the model route.
-    public static let cleanupInput = "um so this is a quick check that cleanup works on this computer you know"
+    /// Run through the cleanup pipeline on the model route. The rule pre-pass removes "um"; every other word is
+    /// one a faithful cleanup keeps, so the output guard accepts a good answer (a discourse "so" or "you know",
+    /// which the model drops and the rules keep, would trip its lost-word check).
+    public static let cleanupInput = "um this is a quick check that cleanup works on this computer"
 }
 
 /// Judges a self-test transcript (add-model-self-test D2 step 7).

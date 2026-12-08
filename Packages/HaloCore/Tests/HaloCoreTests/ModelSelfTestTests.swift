@@ -12,6 +12,12 @@ import Testing
         #expect(!ModelSelfTestSample.cleanupInput.isEmpty)
     }
 
+    /// Found by the real s1-mini run (task 10.2): every word the rules keep must be one a faithful cleanup keeps.
+    @Test("the guard accepts a faithful cleanup of the cleanup input") func cleanupInputPassesGuard() {
+        let faithful = "This is a quick check that cleanup works on this computer."
+        #expect(CleanupGuard.check(input: ModelSelfTestSample.cleanupInput, output: faithful) == nil)
+    }
+
     @Test("the exact sentence passes") func exactSentencePasses() {
         #expect(ModelSelfTestCheck.transcriptPasses(Self.sentence))
     }

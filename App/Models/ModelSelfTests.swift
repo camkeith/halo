@@ -88,6 +88,8 @@ struct SelfTestService: Sendable {
     private(set) var checks: [String: ModelCheckPhase] = [:]
     /// The speech service's latest status from a `prepare()` or the poll; nil until one answers.
     private(set) var speechStatus: SpeechServiceStatus?
+    /// How long each model's latest engine wait took, in milliseconds (the `selfTest load` figure; the probe, D13).
+    @ObservationIgnored private(set) var loadMilliseconds: [String: Int] = [:]
 
     /// False only while S1-mini's latest check failed; the app's `DictationCleaner` reads it (D10).
     nonisolated let cleanupModelAllowed: @Sendable () -> Bool
@@ -424,10 +426,12 @@ struct SelfTestService: Sendable {
             switch state {
             case .ready?:
                 log("load model=\(id) ms=\(ms) state=ready")
+                loadMilliseconds[id] = ms
                 loading[id] = nil
                 runnable.insert(id)
             case .failed?:
                 log("load model=\(id) ms=\(ms) state=failed")
+                loadMilliseconds[id] = ms
                 loading[id] = nil
                 finish(id, .failed(.loadFailed))
             default:

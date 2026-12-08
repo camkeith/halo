@@ -17,9 +17,8 @@ import Testing
     private static let s1 = ModelRegistry.s1MiniQ4KM.id
     private static let apple = ModelSelfTestStore.appleSpeechID
     private static let installed = ModelReadiness.ready(URL(filePath: "/nonexistent"))
-    /// Keeps every word the rules keep ("you know" is not a filler), so the output guard accepts it.
-    private nonisolated static let goodCleanup =
-        "So this is a quick check that cleanup works on this computer, you know."
+    /// Keeps every word the rules keep, so the output guard accepts it.
+    private nonisolated static let goodCleanup = "This is a quick check that cleanup works on this computer."
 
     @MainActor @Observable final class FakeInstalls: SelfTestInstalls {
         var readiness: [ModelSpec.ID: ModelReadiness] = [:]

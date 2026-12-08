@@ -404,7 +404,7 @@ import Testing
                 cancel: { _ in },
                 cleanup: { _ in
                     CleanupModelReply(
-                        text: "So this is a quick check that cleanup works on this computer, you know.", failure: nil,
+                        text: "This is a quick check that cleanup works on this computer.", failure: nil,
                         modelMilliseconds: 50)
                 })
         }

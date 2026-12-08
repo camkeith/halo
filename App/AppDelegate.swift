@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if WindowSnapshot.runIfRequested() { return }
             // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
             if PermissionProbe.runIfRequested() { return }
+            // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
+            // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
+            if SelfTestProbe.runIfRequested() { return }
             // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
             if G0Runner.runIfRequested() { return }
         #endif

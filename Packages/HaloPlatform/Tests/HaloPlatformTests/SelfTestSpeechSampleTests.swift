@@ -98,6 +98,8 @@ struct SelfTestSpeechSampleTests {
     func systemSample() async throws {
         let samples = try await SelfTestSpeechSample.make()
         let seconds = Double(samples.count) / Double(SpeechAudioFormat.sampleRate)
+        // The duration only, for the change's Records (task 10.3); never the audio.
+        print("selfTest sample seconds=\(String(format: "%.2f", seconds))")
         #expect((2.5...7).contains(seconds))
         let rms = (samples.reduce(0) { $0 + Double($1 * $1) } / Double(samples.count)).squareRoot()
         #expect(rms > 0.01)
