@@ -4,7 +4,11 @@
 
 ### Requirement: Graph is an eligible library view with stable focus
 
-Halo SHALL ship Graph in the existing library, with Graph mode in People and Graph, using the shared navigation, mode memory and shortcut registry. Eligible Note, Meeting and Person details SHALL offer Show in graph; the inspector SHALL offer a local mini graph. Routes SHALL preserve scoped selection and Back. Scoped search-to-focus and reversible highlighting SHALL NOT widen eligibility.
+Halo SHALL ship the existing Graph section as the global route after rows 16a and 18a are integrated. Graph mode SHALL use shared navigation, mode memory and shortcuts. Eligible Note, Meeting and Person details SHALL offer Show in graph; the inspector SHALL offer a local mini graph. Routes SHALL preserve scoped selection and Back. Search-to-focus and reversible highlighting SHALL NOT widen eligibility.
+
+#### Scenario: Switch to Graph from an approved section
+- **WHEN** the owner invokes the reserved ⌥⌘5
+- **THEN** it opens Graph mode only where `LibraryViewMode.modes(for:)` offers `.graph` under O2's approved section list (recommended: Graph, People, Home and Meetings)
 
 #### Scenario: Open a meeting's local Graph
 - **WHEN** the owner chooses Show in graph for a retained recorded meeting
@@ -15,9 +19,18 @@ Halo SHALL ship Graph in the existing library, with Graph mode in People and Gra
 - **WHEN** two eligible nodes match a name and another similarly named node is outside the Lens
 - **THEN** Halo offers the eligible candidates, waits for explicit selection before focusing, and does not change source scope or replace the separate library search ranking
 
+#### Scenario: Inspect a focused item's mini graph
+- **WHEN** the owner selects an eligible item and opens its inspector mini graph
+- **THEN** it shows the same scoped depth-one neighborhood as the corresponding local Graph, and opening the full view carries the typed focus and preserves the return route
+- **AND** a scope change or source removal invalidates any stale mini graph and its actions
+
+#### Scenario: Clear a connection highlight
+- **WHEN** the owner highlights a node's eligible connections and then toggles the highlight off or presses Escape in the canvas
+- **THEN** the original presentation returns without changing the Lens, selection, stored layout or relationship data
+
 ### Requirement: Graph displays scoped relationships without asserting more than their evidence
 
-Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes. B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Only the owner node SHALL be hidden by default, with Show available; hide other hubs only by opt-in.
+Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validity and provenance. Hover SHALL expose edge type and validity with keyboard and list parity. Local depth one to three SHALL use PPR only over eligible accepted A/C/E, excluding hubs, capped at 150 nodes. B SHALL NOT drive traversal. One Event node SHALL represent each exact Calendar series. Only the owner node SHALL be hidden by default; hiding other hubs is opt-in.
 
 #### Scenario: Recurring Calendar invitations with a missing occurrence
 - **WHEN** several in-scope occurrences represent one recurring series and an eligible recorded meeting links to it
@@ -29,9 +42,18 @@ Graph SHALL display eligible A/B/C/E with typed shapes, neutral styling, validit
 - **THEN** global Graph keeps the attendee node unless explicitly hidden, hides their weak edges until hover or selection, labels old/superseded relations, and excludes weak, draft and otherwise ineligible edges from rank and traversal
 - **AND** local Graph returns at most 150 nodes and labels material limits rather than implying no further connections exist
 
+#### Scenario: Hide the owner and hubs
+- **WHEN** global Graph opens with default visibility
+- **THEN** the owner node alone is hidden by the hub filter, with a You hidden chip and Show, and a frequent attendee stays visible with weak edges culled until hover or selection
+- **AND** Hide hubs is off until chosen; Show restores the eligible owner without widening the Lens
+
+#### Scenario: Read shapes and edge details without color
+- **WHEN** an eligible action item and place appear and the owner hovers their relation or opens its keyboard equivalent
+- **THEN** the action item uses a checkbox square, the place uses a pin, both have readable type labels, and the relation shows its type, validity and status
+
 ### Requirement: Native layout provides a stable first frame and encrypted pins
 
-Halo SHALL use native Metal in a `CAMetalLayer` view with instanced edges, signed-distance shapes and a backing-scale glyph atlas. Strata SHALL be the default, using activity through the committed end for month bands. Web SHALL persist x/y and Strata x only, in the encrypted library. The display link SHALL stop at rest, when obscured or without a canvas. Canvas and dock SHALL use no gold; Connections reserves gold for provenance anchors.
+Halo SHALL render with `CAMetalLayer`, instanced edges, signed-distance shapes and a backing-scale glyph atlas. Strata SHALL default to month bands from activity through the committed end. Web SHALL persist x/y and pins in the encrypted library. Strata x persistence and pin Undo require O5 approval. The display link SHALL stop at rest, when obscured or without a canvas. Canvas and dock SHALL use no gold; Connections reserves gold for provenance anchors.
 
 #### Scenario: Open a graph with no saved layout
 - **WHEN** an authorized backfill has produced a graph with no saved positions
@@ -40,7 +62,8 @@ Halo SHALL use native Metal in a `CAMetalLayer` view with instanced edges, signe
 
 #### Scenario: Pin in Web and switch back to Strata
 - **WHEN** the owner drags and releases a visible node in Web, opens Strata, and later returns to Web
-- **THEN** Web restores the pinned x and y from the encrypted library, Strata independently derives y from the committed time, and the pin/unpin action is undoable without undoing background checkpoints
+- **THEN** Web restores the pinned x and y from the encrypted library and Strata independently derives y from the committed time
+- **AND** pin/unpin enters Undo only if O5 approves journaled pins; background checkpoints never enter Undo
 
 ### Requirement: TimeStrip applies shared Lens with distinct preview and commit
 
@@ -66,6 +89,10 @@ Graph as list SHALL provide native paged navigation, the same committed Lens, el
 #### Scenario: A VoiceOver user selects a node below the canvas cutoff
 - **WHEN** the canvas exposes its most salient 200 children and the desired node is available in Graph as list
 - **THEN** the user can find it, focus it, inspect exact Connections and return to the canvas without losing Lens or selection, and no dropped AX item is mistaken for destroyed evidence
+
+#### Scenario: Reduce Motion
+- **WHEN** Reduce Motion is on and a layout or focus change occurs
+- **THEN** layout settles offscreen with the list usable, the camera does not fly, and reversible highlight toggles without animation
 
 ### Requirement: Owner graph edits and source fences use the encrypted journal
 
