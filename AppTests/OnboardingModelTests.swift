@@ -667,7 +667,9 @@ import Testing
         let notDownloaded = LedgerRow.Phase.notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes)
         #expect(await eventually { harness.model.state.ledger.first?.phase == notDownloaded })
         #expect(await eventually { harness.installer.log.contains("remove \(ultra)") })
-        #expect(harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready)
+        // Download Models above also asked the fake to install S1-mini, and the fake counts that as a finished
+        // install, so that row may still be on its check here.
+        #expect(await eventually { harness.model.state.ledger.first { $0.id == s1 }?.phase == s1Ready })
         let before = harness.installer.installed.filter { $0 == ultra }.count
         harness.model.actions.downloadModels()
         #expect(await eventually { harness.installer.installed.filter { $0 == ultra }.count > before })
