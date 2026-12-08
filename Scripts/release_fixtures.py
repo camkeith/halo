@@ -37,6 +37,15 @@ SUITES = {
         "test_release_fixtures.BuiltLaneTests.test_ad_hoc_release_layout",
         "test_release_fixtures.BuiltLaneTests.test_unsigned_distribution_archive",
     ),
+    "offline": (
+        "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_must_match_pinned_archive",
+        "test_release_fixtures.OfflinePreflightTests.test_offline_profile_denies_network",
+        "test_release_fixtures.OfflinePreflightTests.test_missing_cache",
+        "test_release_fixtures.OfflinePreflightTests.test_corrupt_cache",
+        "test_release_fixtures.OfflinePreflightTests.test_changed_lock",
+        "test_release_fixtures.OfflinePreflightTests.test_wrong_build",
+        "test_release_fixtures.OfflinePreflightTests.test_live_modes_cannot_pass_on_offline_evidence",
+    ),
 }
 
 

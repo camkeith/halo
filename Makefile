@@ -31,7 +31,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data release-fixtures release-lane-archive
+	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -119,11 +119,15 @@ snapshots:
 	ls -1 build/snapshots
 
 test-core:
-	swift test --package-path Packages/HaloCore
+	swift test --package-path Packages/HaloCore $(if $(SWIFT_TEST_JOBS),--jobs $(SWIFT_TEST_JOBS))
 
 # Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
 release-fixtures:
 	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
+
+# Offline preflight and layout fixture; never signs, launches or promotes an app.
+release-preflight release-offline:
+	$(PYTHON) -I -B Scripts/release_preflight.py $@
 
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.

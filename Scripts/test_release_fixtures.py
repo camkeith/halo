@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import tarfile
+import tempfile
 import unittest
 from xml.etree import ElementTree
 import zipfile
@@ -257,6 +258,86 @@ class LanePolicyTests(unittest.TestCase):
         problems = self.problems("Release", fixture)
         self.assertIn("Halo: unexpected SUFeedURL", problems)
         self.assertIn("HaloLLM: compiled -HaloGateCatalog", problems)
+
+
+class OfflinePreflightTests(unittest.TestCase):
+    def setUp(self):
+        fixtures = ROOT / "build"
+        fixtures.mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(dir=fixtures)
+        self.addCleanup(directory.cleanup)
+        self.stage = Path(directory.name)
+        self.digest = hashlib.sha256(b"reviewed bytes").hexdigest()
+
+    def test_extracted_cache_must_match_pinned_archive(self):
+        from release_preflight import verify_extracted
+
+        tree = self.stage / "cache"
+        tree.mkdir()
+        path = tree / "input"
+        path.write_bytes(b"reviewed bytes")
+        archive = self.stage / "input.zip"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("cache/input", b"reviewed bytes")
+        verify_extracted(archive, "cache", self.stage)
+        path.write_bytes(b"different bytes")
+        with self.assertRaisesRegex(ValueError, "corrupt extracted input"):
+            verify_extracted(archive, "cache", self.stage)
+
+    def test_offline_profile_denies_network(self):
+        from release_preflight import OFFLINE
+
+        result = subprocess.run([*OFFLINE, "/usr/bin/python3", "-I", "-c",
+                                 'import socket; socket.socket().bind(("127.0.0.1", 0))'],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PermissionError", result.stderr)
+
+    def test_missing_cache(self):
+        from release_preflight import verified_asset
+
+        with self.assertRaisesRegex(ValueError, "missing staged input"):
+            verified_asset(self.stage / "input.zip", self.digest)
+
+    def test_corrupt_cache(self):
+        from release_preflight import verified_asset
+
+        path = self.stage / "input.zip"
+        path.write_bytes(b"reviewed bytes")
+        verified_asset(path, self.digest)
+        path.write_bytes(b"different bytes")
+        with self.assertRaisesRegex(ValueError, "corrupt staged input"):
+            verified_asset(path, self.digest)
+
+    def test_changed_lock(self):
+        from release_preflight import check_lock
+
+        lock = self.stage / "Package.resolved"
+        lock.write_bytes(b"reviewed lock bytes")
+        check_lock(lock, b"reviewed lock bytes")
+        lock.write_bytes(b"changed lock bytes")
+        with self.assertRaisesRegex(ValueError, "Package.resolved differs"):
+            check_lock(lock, b"reviewed lock bytes")
+
+    def test_wrong_build(self):
+        from release_preflight import check_build
+
+        result = subprocess.run(["make", "release-offline", "TAG=v0.1.0", "BUILD=0", "COMMIT=" + "0" * 40],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BUILD must be a positive decimal integer", result.stderr)
+        info = {"version": "0.1.0", "build": "1"}
+        check_build(info, "v0.1.0", "1", "HaloSpeech")
+        with self.assertRaisesRegex(ValueError, "HaloSpeech: wrong TAG or BUILD"):
+            check_build(info, "v0.1.0", "2", "HaloSpeech")
+
+    def test_live_modes_cannot_pass_on_offline_evidence(self):
+        for mode in ("authorized", "promotion"):
+            with self.subTest(mode=mode):
+                result = subprocess.run(["make", "release-preflight", f"MODE={mode}"], cwd=ROOT,
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"MODE={mode} requires the owner-authorized release lane", result.stderr)
 
 
 class BuiltLaneTests(unittest.TestCase):
