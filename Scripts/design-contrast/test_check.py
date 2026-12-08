@@ -1084,8 +1084,64 @@ class LiveEvidenceTests(FixtureTests):
         self.assertEqual(record["checker_status"], 2)
 
 
+class PacketBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.git("init", "--quiet")
+        (self.repo / "shared.txt").write_text("baseline\n", encoding="utf-8")
+        self.git("add", "--", "shared.txt")
+        self.base = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                             "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
+                             "-m", "baseline")
+        self.git("update-ref", "--no-deref", "HEAD", self.base)
+        self.harness = self.repo / "Scripts/design-contrast/test_check.py"
+        self.harness.parent.mkdir(parents=True)
+        for path in (Path(__file__).resolve(), CHECKER.with_name("live_evidence.py")):
+            shutil.copyfile(path, self.harness.with_name(path.name))
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                              text=True, check=True, timeout=15).stdout.strip()
+
+    def verify(self):
+        return subprocess.run(["/usr/bin/python3", "-I", "-S", str(self.harness),
+                               "--verify-boundary", "--revision", self.base],
+                              cwd=self.repo.parent, capture_output=True, text=True, timeout=30)
+
+    def test_allows_only_tool_and_change_paths(self):
+        change = self.repo / "openspec/changes/add-design-contrast-check"
+        change.mkdir(parents=True)
+        (change / "tasks.md").touch()
+        self.git("add", "--", str(change.relative_to(self.repo)))
+        result = self.verify()
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("Packet paths confined to the allowlist", result.stdout)
+
+    def test_rejects_untracked_path_with_lookalike_prefix(self):
+        lookalike = self.repo / "Scripts/design-contrast-extra"
+        lookalike.mkdir()
+        (lookalike / "untracked file.txt").touch()
+        result = self.verify()
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("status path outside allowlist: 'Scripts/design-contrast-extra/untracked file.txt'",
+                      result.stderr)
+
+    def test_rejects_committed_change_even_when_no_extra_path_in_status(self):
+        (self.repo / "shared.txt").write_text("changed\n", encoding="utf-8")
+        self.git("add", "--", "shared.txt")
+        commit = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                          "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
+                          "-p", self.base, "-m", "outside packet")
+        self.git("update-ref", "--no-deref", "HEAD", commit)
+        result = self.verify()
+        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+        self.assertIn("diff path outside allowlist: 'shared.txt'", result.stderr)
+
+
 if __name__ == "__main__":
-    if {"--capture-live", "--verify-live"} & set(sys.argv[1:]):
+    if {"--capture-live", "--verify-live", "--verify-boundary"} & set(sys.argv[1:]):
         evidence_main = runpy.run_path(str(CHECKER.with_name("live_evidence.py")))["main"]
         sys.exit(evidence_main(sys.argv[1:]))
     unittest.main()
