@@ -29,8 +29,8 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
-	dev-signing dev-signing-remove snapshots site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check
+	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
+	g0 g0-check personalization-eval-data
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -118,6 +118,18 @@ snapshots:
 test-core:
 	swift test --package-path Packages/HaloCore
 
+# Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
+# build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's
+# default -HaloGateModels root), which rewrites App/Resources/ModelCatalog.json, then the catalog lint.
+CATALOG_BUILD_SETTINGS := SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
+LLM_SERVICE := $(DERIVED)/Build/Products/Debug/Halo.app/Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
+catalog:
+	@if [ "$(CONFIG)" != Debug ]; then echo "error: the gate runner is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
+	$(MAKE) --no-print-directory build BUILD_SETTINGS='$(CATALOG_BUILD_SETTINGS)'
+	$(LLM_SERVICE) -HaloGateCatalog -HaloGateFixtures $(CURDIR)/Evals/llm-gate \
+		-HaloGateOut $(CURDIR)/App/Resources/ModelCatalog.json -HaloGateBuild 'Debug $(CATALOG_BUILD_SETTINGS)'
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json
+
 # The dictation load gate (add-dictation-cleanup D13, synthesis D21): an optimized Debug build, three spoken fixtures,
 # then G0_PAIRS ABBA pairs of idle and G0_LOAD dictations into Halo's own G0 Target window and the gate report. It
 # takes the screen for about 30 minutes, so the full run is the lead's idle-Mac run. `open` hides the exit status, so
@@ -158,6 +170,7 @@ lint:
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
 	Scripts/lint-guards.sh || status=1; \
+	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status
 
 format:
@@ -203,6 +216,13 @@ infra-check:
 
 docs-check:
 	Scripts/docs-check.sh
+
+# Opt-in, network: the term-recall harness data (add-personalization D20), about 46 MB into the shared Hugging Face
+# cache, then WAVs and cases.json in build/eval/earnings22-dev. Needs uv (brew install uv); never run by CI or make test.
+personalization-eval-data:
+	@command -v uv >/dev/null || { echo "error: uv not found; install it with brew install uv" >&2; exit 1; }
+	uv run --isolated --no-project --python 3.12 --with pyarrow==26.0.1 --with huggingface_hub==2.5.0 \
+		python -I Evals/personalization/prep.py
 
 # A local self-signed identity for Debug builds, kept in its own keychain (add-dev-signing D3).
 dev-signing:

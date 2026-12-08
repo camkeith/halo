@@ -103,10 +103,13 @@ enum ModelsPaneBuilder {
             switch spec.id {
             case ModelRegistry.parakeetV2.id: "English fallback"
             case ModelRegistry.s1MiniQ4KM.id: "Cleanup"
+            case ModelRegistry.parakeetCtc110m.id: ModelsSettingsViewState.boostingRole
             default: "Dictation"
             }
+        let name =
+            spec.id == ModelRegistry.parakeetCtc110m.id ? ModelsSettingsViewState.boostingName : spec.displayName
         return ModelsSettingsInput.Model(
-            id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
+            id: spec.id, name: name, kind: kind, role: role, bytes: spec.totalBytes,
             revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
             inUse: engine != nil && engine == routed, phase: phase, recommended: choice.recommended.contains(spec.id),
             checked: choice.contains(spec.id))
@@ -123,7 +126,9 @@ enum ModelsPaneBuilder {
             return .ready
         case .failed(let failure):
             return .failed(failure.sentence)
-        case .missing, nil:
+        case .paused(let completed, _):
+            return .partial(stagedBytes: completed)
+        case .missing, .queued, nil:
             let staged = coordinator?.stagedByteCount(id) ?? 0
             if staged > 0 { return .partial(stagedBytes: staged) }
             return .missing
@@ -184,19 +189,20 @@ enum PrivacyPaneBuilder {
 }
 
 enum AboutPaneBuilder {
-    static func state(version: String, build: String) -> AboutSettingsViewState {
+    /// The speech and cleanup models, then each installed language model (add-llm-service D4).
+    static func state(version: String, build: String, languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
         AboutSettingsViewState(
             version: version, build: build,
-            models: ModelRegistry.all.map {
+            models: (ModelRegistry.all + languageModels).map {
                 AboutSettingsViewState.Credit(
                     id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
             })
     }
 
-    static func current() -> AboutSettingsViewState {
+    static func current(languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
-        return state(version: version, build: build)
+        return state(version: version, build: build, languageModels: languageModels)
     }
 }

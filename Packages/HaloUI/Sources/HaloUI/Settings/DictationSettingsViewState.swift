@@ -45,7 +45,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
 
     /// A recorded shortcut row; raw values match HaloPlatform's `ShortcutAction`.
     public enum Shortcut: String, Sendable, Equatable, CaseIterable, Identifiable {
-        case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+        case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript, teachHalo
 
         public var id: String { rawValue }
 
@@ -55,12 +55,17 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .pauseDictation: "Pause or resume"
             case .pasteLastTranscript: "Paste last transcript"
             case .copyLastTranscript: "Copy last transcript"
+            case .teachHalo: "Teach Halo the selected word"
             }
         }
 
         /// The line under the title, nil for most rows.
         public var footnote: String? {
-            self == .pauseDictation ? "Works while a hands-free dictation runs." : nil
+            switch self {
+            case .pauseDictation: "Works while a hands-free dictation runs."
+            case .teachHalo: "Adds the word you selected in any app to your dictionary."
+            case .toggleDictation, .pasteLastTranscript, .copyLastTranscript: nil
+            }
         }
     }
 
@@ -197,6 +202,10 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showLastDictation: Bool
     /// The Cleanup section (add-dictation-cleanup D10).
     public var cleanup: CleanupRowsState
+    /// Learn from my corrections (add-personalization D16).
+    public var learn: Bool
+    /// Use names on screen (add-personalization D16).
+    public var screenNames: Bool
 
     public init(
         hotkeyReady: Bool = true,
@@ -224,7 +233,9 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         showHaloIn: HaloIn = .automatic,
         showLatency: Bool = true,
         showLastDictation: Bool = true,
-        cleanup: CleanupRowsState = CleanupRowsState()
+        cleanup: CleanupRowsState = CleanupRowsState(),
+        learn: Bool = true,
+        screenNames: Bool = true
     ) {
         self.hotkeyReady = hotkeyReady
         self.listener = listener
@@ -252,6 +263,8 @@ public struct DictationSettingsViewState: Sendable, Equatable {
         self.showLatency = showLatency
         self.showLastDictation = showLastDictation
         self.cleanup = cleanup
+        self.learn = learn
+        self.screenNames = screenNames
     }
 
     // MARK: Status
@@ -380,6 +393,19 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public var showsDownloadModels: Bool {
         languageAvailability == .notDownloaded(downloading: false)
     }
+
+    // MARK: Learning
+
+    public static let learningTitle = "Learning"
+    public static let learnTitle = "Learn from my corrections"
+    public static let learnFootnote =
+        "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you dictate into "
+        + "the same field again after fixing a word. It never watches you type."
+    public static let screenNamesTitle = "Use names on screen"
+    public static let screenNamesFootnote =
+        "When you start dictating, Halo reads the window title, the text around your cursor and, in Mail, Messages, "
+        + "Slack and Teams, the names in the conversation. It uses them to spell names in that dictation. Nothing it "
+        + "reads is kept unless it ends up in your dictated text."
 
     // MARK: Microphone
 
@@ -649,6 +675,8 @@ public struct DictationSettingsActions: Sendable {
     public var removeRulesOnlyApp: @MainActor @Sendable (String) -> Void
     public var restoreRulesOnlyDefaults: @MainActor @Sendable () -> Void
     public var downloadCleanupModel: @MainActor @Sendable () -> Void
+    public var setLearn: @MainActor @Sendable (Bool) -> Void
+    public var setScreenNames: @MainActor @Sendable (Bool) -> Void
 
     public init(
         setKey: @escaping @MainActor @Sendable (DictationSettingsViewState.Key) -> Void = { _ in },
@@ -670,7 +698,9 @@ public struct DictationSettingsActions: Sendable {
         addRulesOnlyApp: @escaping @MainActor @Sendable () -> Void = {},
         removeRulesOnlyApp: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restoreRulesOnlyDefaults: @escaping @MainActor @Sendable () -> Void = {},
-        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {}
+        downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {},
+        setLearn: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        setScreenNames: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -692,5 +722,7 @@ public struct DictationSettingsActions: Sendable {
         self.removeRulesOnlyApp = removeRulesOnlyApp
         self.restoreRulesOnlyDefaults = restoreRulesOnlyDefaults
         self.downloadCleanupModel = downloadCleanupModel
+        self.setLearn = setLearn
+        self.setScreenNames = setScreenNames
     }
 }

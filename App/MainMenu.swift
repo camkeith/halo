@@ -65,6 +65,9 @@ enum MainMenu {
                 item("Paste", #selector(NSText.paste(_:)), "v"),
                 item("Select All", #selector(NSText.selectAll(_:)), "a"),
                 .separator(),
+                chordItem(
+                    "Correct Dictation\u{2026}", #selector(AppDelegate.correctDictation(_:)),
+                    LibraryShortcuts.correctDictation),
                 chordItem("Search Library", #selector(AppDelegate.searchLibrary(_:)), LibraryShortcuts.searchLibrary),
             ])
     }

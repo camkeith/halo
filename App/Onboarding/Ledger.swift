@@ -26,6 +26,10 @@ extension LedgerRow {
             case .missing:
                 consent && checked
                     ? .queued(totalBytes: spec.totalBytes) : .notDownloaded(totalBytes: spec.totalBytes)
+            case .queued:
+                .queued(totalBytes: spec.totalBytes)
+            case .paused:
+                .notDownloaded(totalBytes: spec.totalBytes)
             case .downloading(let completed, let total):
                 .downloading(
                     completed: completed, total: total, bytesPerSecond: meter?.bytesPerSecond,
@@ -87,8 +91,8 @@ extension WaitReason {
     /// Why Try it waits for an engine, from Parakeet Ultra's ledger state (design.md D10 "Readiness").
     static func from(ultra readiness: ModelReadiness?, consent: Bool, engine: EngineReadiness) -> WaitReason {
         switch readiness ?? .missing {
-        case .missing: consent ? .downloading : .notDownloaded
-        case .downloading, .verifying: .downloading
+        case .missing, .paused: consent ? .downloading : .notDownloaded
+        case .queued, .downloading, .verifying: .downloading
         case .failed: .downloadFailed
         case .ready: engine == .failed ? .engineFailed : .loading
         }

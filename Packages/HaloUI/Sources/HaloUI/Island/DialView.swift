@@ -112,10 +112,12 @@ public struct IslandNoticeView: View {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 0) {
+                // Two lines fit the notice's height, so a learning notice is read whole, not truncated.
                 Text(title ?? kind.title)
                     .haloTextStyle(HaloTokens.Typography.label)
                     .foregroundStyle(HaloTokens.Color.ink.color)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: HaloTokens.Spacing.sm)
             Button(actionTitle, action: onAction)

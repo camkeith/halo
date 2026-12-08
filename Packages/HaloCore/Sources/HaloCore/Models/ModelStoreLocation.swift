@@ -24,6 +24,13 @@ public enum ModelStoreLocation {
         installDirectory(for: spec, root: root.appending(path: ".staging", directoryHint: .isDirectory))
     }
 
+    /// `<root>/.stamps/<org>/<name>@<revision>.json`: the model's `VerifiedStamp`, outside its install directory.
+    public static func stampFile(for spec: ModelSpec, root: URL) -> URL {
+        root.appending(path: ".stamps", directoryHint: .isDirectory)
+            .appending(path: spec.org, directoryHint: .isDirectory)
+            .appending(path: "\(spec.name)@\(spec.revision).json", directoryHint: .notDirectory)
+    }
+
     /// `<root>/.hub`: the swift-huggingface cache that holds partial downloads for resume.
     public static func hubCacheDirectory(root: URL) -> URL {
         root.appending(path: ".hub", directoryHint: .isDirectory)

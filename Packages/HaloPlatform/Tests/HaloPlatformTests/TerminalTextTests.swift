@@ -23,4 +23,11 @@ struct TerminalTextTests {
     @Test func onlyBreaksGiveNothing() {
         #expect(TerminalText.shape("\n\r\n") == "")
     }
+
+    /// Ctrl-O (operate-and-get-next) and a bracketed-paste end sequence cannot reach the shell (add-personalization).
+    @Test func controlCharactersAreRemoved() {
+        #expect(TerminalText.shape("echo hi\u{0F}") == "echo hi")
+        #expect(TerminalText.shape("a\u{1B}[201~b") == "a[201~b")
+        #expect(TerminalText.shape("a\tb\u{7F}\u{85}c") == "a bc")
+    }
 }

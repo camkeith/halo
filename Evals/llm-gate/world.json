@@ -1,0 +1,450 @@
+{
+  "gateVersion": 1,
+  "note": "Deterministic answers for the Ask probe. Today is Tuesday 2026-12-01, 09:00 local.",
+  "responses": [
+    {
+      "tool": "get_entity",
+      "when": {
+        "name": "Dana"
+      },
+      "result": {
+        "id": "per_12",
+        "name": "Dana Whitfield",
+        "email": "dana.whitfield@northwind.example",
+        "organization": "Northwind Labs",
+        "role": "Head of Design"
+      }
+    },
+    {
+      "tool": "get_entity",
+      "when": {
+        "name": "Raj"
+      },
+      "result": {
+        "id": "per_07",
+        "name": "Raj Patel",
+        "email": "raj.patel@halo.example",
+        "organization": "Halo",
+        "role": "Mechanical engineer"
+      }
+    },
+    {
+      "tool": "get_entity",
+      "when": {
+        "name": "Mei"
+      },
+      "result": {
+        "id": "per_03",
+        "name": "Mei Chen",
+        "email": "mei.chen@halo.example",
+        "organization": "Halo",
+        "role": "Hardware lead"
+      }
+    },
+    {
+      "tool": "get_entity",
+      "when": {
+        "name": "Northwind"
+      },
+      "result": {
+        "id": "org_02",
+        "name": "Northwind Labs",
+        "type": "organization",
+        "contact": "Dana Whitfield"
+      }
+    },
+    {
+      "tool": "search_meetings",
+      "when": {
+        "query": "battery"
+      },
+      "result": {
+        "results": [
+          {
+            "meeting_id": "m_1042",
+            "title": "Battery spec review",
+            "date": "2026-11-24"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_meetings",
+      "when": {
+        "query": "Northwind"
+      },
+      "result": {
+        "results": [
+          {
+            "meeting_id": "m_1051",
+            "title": "Design sync with Northwind",
+            "date": "2026-11-30"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_meetings",
+      "when": {
+        "query": "design sync"
+      },
+      "result": {
+        "results": [
+          {
+            "meeting_id": "m_1051",
+            "title": "Design sync with Northwind",
+            "date": "2026-11-30"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_meetings",
+      "when": {
+        "query": "Dana"
+      },
+      "result": {
+        "results": [
+          {
+            "meeting_id": "m_1051",
+            "title": "Design sync with Northwind",
+            "date": "2026-11-30"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_meetings",
+      "when": {
+        "query": "pricing"
+      },
+      "result": {
+        "results": [
+          {
+            "meeting_id": "m_1051",
+            "title": "Design sync with Northwind",
+            "date": "2026-11-30"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "get_meeting",
+      "when": {
+        "meeting_id": "m_1042"
+      },
+      "result": {
+        "meeting_id": "m_1042",
+        "title": "Battery spec review",
+        "date": "2026-11-24",
+        "summary": "The team compared one-cell and two-cell packs and reviewed the charger quote.",
+        "decisions": [
+          "Use the two-cell pack",
+          "Keep the 45 W charger"
+        ],
+        "action_items": [
+          "ai_301"
+        ]
+      }
+    },
+    {
+      "tool": "get_meeting",
+      "when": {
+        "meeting_id": "m_1051"
+      },
+      "result": {
+        "meeting_id": "m_1051",
+        "title": "Design sync with Northwind",
+        "date": "2026-11-30",
+        "summary": "Dana Whitfield reviewed the pricing page and said the annual plan should be shown first, with the monthly price underneath.",
+        "decisions": [
+          "Show the annual plan first on the pricing page"
+        ],
+        "action_items": []
+      }
+    },
+    {
+      "tool": "list_action_items",
+      "when": {
+        "assignee": "Mei"
+      },
+      "result": {
+        "results": [
+          {
+            "action_item_id": "ai_301",
+            "task": "Draft the battery spec",
+            "assignee": "Mei Chen",
+            "status": "open",
+            "due": "2026-12-03"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "list_action_items",
+      "when": {},
+      "result": {
+        "results": [
+          {
+            "action_item_id": "ai_301",
+            "task": "Draft the battery spec",
+            "assignee": "Mei Chen",
+            "status": "open",
+            "due": "2026-12-03"
+          },
+          {
+            "action_item_id": "ai_302",
+            "task": "Send the venue shortlist",
+            "assignee": "Raj Patel",
+            "status": "open",
+            "due": "2026-12-04"
+          },
+          {
+            "action_item_id": "ai_303",
+            "task": "Update the onboarding copy",
+            "assignee": "Priya Nair",
+            "status": "done",
+            "due": "2026-11-27"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_notes",
+      "when": {
+        "query": "offsite"
+      },
+      "result": {
+        "results": [
+          {
+            "note_id": "note_77",
+            "title": "Offsite ideas",
+            "snippet": "Lisbon or Porto in March; two days."
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_notes",
+      "when": {
+        "query": "battery"
+      },
+      "result": {
+        "results": [
+          {
+            "note_id": "note_81",
+            "title": "Battery spec notes",
+            "snippet": "Two-cell pack, 4,200 mAh."
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_notes",
+      "when": {
+        "query": "venue"
+      },
+      "result": {
+        "results": [
+          {
+            "note_id": "note_64",
+            "title": "Venue shortlist",
+            "snippet": "Harbor Hall, The Granary, Mill Street Studios."
+          }
+        ]
+      }
+    },
+    {
+      "tool": "search_memory",
+      "when": {
+        "query": "Northwind"
+      },
+      "result": {
+        "results": [
+          {
+            "source": "meeting m_1051",
+            "date": "2026-11-30",
+            "text": "Northwind Labs agreed to a three-month pilot starting in January."
+          },
+          {
+            "source": "note note_70",
+            "date": "2026-11-12",
+            "text": "Northwind Labs is the design partner for the pricing page."
+          }
+        ]
+      }
+    },
+    {
+      "tool": "calendar_list",
+      "when": {
+        "date": "2026-12-02"
+      },
+      "result": {
+        "events": [
+          {
+            "title": "Design review",
+            "start": "2026-12-02T10:00",
+            "duration_minutes": 60
+          },
+          {
+            "title": "1:1 with Mei",
+            "start": "2026-12-02T14:00",
+            "duration_minutes": 30
+          }
+        ]
+      }
+    },
+    {
+      "tool": "calendar_list",
+      "when": {
+        "date": "2026-12-01"
+      },
+      "result": {
+        "events": [
+          {
+            "title": "Standup",
+            "start": "2026-12-01T09:30",
+            "duration_minutes": 15
+          }
+        ]
+      }
+    },
+    {
+      "tool": "current_context",
+      "when": {},
+      "result": {
+        "app": "Mail",
+        "window_title": "Re: venue shortlist",
+        "selection": "Can we keep Harbor Hall on hold until Friday?"
+      }
+    },
+    {
+      "tool": "linear_search_issues",
+      "when": {
+        "query": "login"
+      },
+      "result": {
+        "results": [
+          {
+            "identifier": "HAL-212",
+            "title": "App crashes on login after password reset",
+            "state": "In Progress"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "linear_search_issues",
+      "when": {
+        "query": "crash"
+      },
+      "result": {
+        "results": [
+          {
+            "identifier": "HAL-212",
+            "title": "App crashes on login after password reset",
+            "state": "In Progress"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "weather_forecast",
+      "when": {
+        "city": "Lisbon"
+      },
+      "result": {
+        "city": "Lisbon",
+        "date": "2026-12-02",
+        "summary": "Sunny",
+        "high_c": 18,
+        "low_c": 11
+      }
+    },
+    {
+      "tool": "web_fetch",
+      "when": {
+        "url": "halo.example/changelog"
+      },
+      "result": {
+        "url": "https://halo.example/changelog",
+        "text": "Changelog. Version 2.4 (28 November 2026): faster search. Version 2.3 (2 November 2026): notes export."
+      }
+    },
+    {
+      "tool": "filesystem_read_file",
+      "when": {
+        "path": "agenda.txt"
+      },
+      "result": {
+        "path": "~/Documents/agenda.txt",
+        "text": "Agenda: 1. Budget review 2. Hiring plan 3. Offsite dates"
+      }
+    },
+    {
+      "tool": "github_create_issue",
+      "when": {
+        "repo": "halo/app"
+      },
+      "result": {
+        "ok": true,
+        "number": 482,
+        "url": "https://github.example/halo/app/issues/482"
+      }
+    }
+  ],
+  "defaults": {
+    "create_note": {
+      "ok": true,
+      "note_id": "note_90"
+    },
+    "append_to_note": {
+      "ok": true
+    },
+    "update_action_item": {
+      "ok": true
+    },
+    "calendar_create": {
+      "ok": true,
+      "event_id": "ev_550"
+    },
+    "reminders_create": {
+      "ok": true,
+      "reminder_id": "rem_31"
+    },
+    "clipboard_write": {
+      "ok": true
+    },
+    "send_email": {
+      "ok": true,
+      "message_id": "msg_9001"
+    },
+    "slack_post_message": {
+      "ok": true,
+      "ts": "1764579600.000100"
+    },
+    "github_create_issue": {
+      "ok": false,
+      "error": "repository not found"
+    },
+    "spotify_play": {
+      "ok": true,
+      "now_playing": "Deep Focus"
+    },
+    "get_entity": {
+      "error": "no person or organization with that name"
+    },
+    "get_meeting": {
+      "error": "no meeting with that id"
+    },
+    "web_fetch": {
+      "error": "the page could not be fetched"
+    },
+    "filesystem_read_file": {
+      "error": "no such file"
+    },
+    "weather_forecast": {
+      "error": "unknown city"
+    }
+  }
+}

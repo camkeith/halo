@@ -1,0 +1,86 @@
+import HaloCore
+import Testing
+
+@Suite struct LearnRulesTests {
+    private let common = CommonWords(notCommon: [
+        "shivon", "siobhan", "owen", "marid", "eoin", "mairéad", "tyswakin", "thijs", "joaquín", "joaquin", "jaxon",
+        "jackson", "aoife", "eefa", "neev", "niamh",
+    ])
+
+    private func pairs(_ inserted: String, _ edited: String, tombstones: Set<TombstonePair> = []) -> [LearnedPair] {
+        LearnRules.pairs(inserted: inserted, edited: edited, commonWords: common, tombstones: tombstones)
+    }
+
+    @Test func oneCorrection() {
+        #expect(pairs("send it to Shivon", "send it to Siobhan") == [LearnedPair(wrong: "Shivon", right: "Siobhan")])
+    }
+
+    @Test func equalLengthSubstitutionSplitsPerWord() {
+        #expect(
+            pairs("ask Owen Marid about it", "ask Eoin Mairéad about it") == [
+                LearnedPair(wrong: "Owen", right: "Eoin"), LearnedPair(wrong: "Marid", right: "Mairéad"),
+            ])
+    }
+
+    @Test func oneWordToTwoNamesIsNotLearned() {
+        #expect(pairs("ask Tyswakin about it", "ask Thijs Joaquín about it").isEmpty)
+    }
+
+    @Test func commonRightSideIsNotLearned() {
+        #expect(pairs("ping", "Sure").isEmpty)
+        #expect(pairs("we can ping them later", "we can call them later").isEmpty)
+    }
+
+    @Test func rewriteIsNotACorrection() {
+        #expect(pairs("send it to Shivon after the meeting", "Siobhan has it now, thanks").isEmpty)
+    }
+
+    @Test func atMostThreePairs() {
+        let found = pairs(
+            "ask Shivon and Owen and Jaxon and Eefa today", "ask Siobhan and Eoin and Jackson and Aoife today")
+        #expect(found.count == LearnRules.maximumPairs)
+        #expect(found.last == LearnedPair(wrong: "Jaxon", right: "Jackson"))
+    }
+
+    @Test func tombstonedPairIsDropped() {
+        let found = pairs(
+            "send it to Shivon", "send it to Siobhan",
+            tombstones: [TombstonePair(spanFold: "shivon", termFold: "siobhan")])
+        #expect(found.isEmpty)
+    }
+
+    @Test func accentFixIsKept() {
+        #expect(pairs("ask Joaquin today", "ask Joaquín today") == [LearnedPair(wrong: "Joaquin", right: "Joaquín")])
+        #expect(pairs("Joaquin", "Joaquín") == [LearnedPair(wrong: "Joaquin", right: "Joaquín")])
+    }
+
+    @Test func lowercaseCommonWrongSideIsNotLearned() {
+        #expect(pairs("we need a knee for it", "we need a Neev for it").isEmpty)
+    }
+
+    @Test func locateFindsTheRegionBetweenAnchors() {
+        let record = LearnRecord(
+            inserted: "ask Owen Marid", anchorBefore: "Hi team,\n", anchorAfter: " about the budget.")
+        let field = "Hi team,\nask Eoin Mairéad about the budget. Thanks"
+        #expect(LearnRules.locate(record: record, fieldRegion: field) == "ask Eoin Mairéad")
+        let recased = "HI TEAM,\nask Eoin Mairéad About the budget."
+        #expect(LearnRules.locate(record: record, fieldRegion: recased) == "ask Eoin Mairéad")
+    }
+
+    @Test func locatePicksTheClosestPair() {
+        let record = LearnRecord(inserted: "x", anchorBefore: "<", anchorAfter: ">")
+        #expect(LearnRules.locate(record: record, fieldRegion: "< far < near > end >") == " near ")
+    }
+
+    @Test func locateFailsWhenAnAnchorIsGone() {
+        let record = LearnRecord(inserted: "ask Owen", anchorBefore: "Hi team,", anchorAfter: " about the budget.")
+        #expect(LearnRules.locate(record: record, fieldRegion: "ask Eoin about the budget.") == nil)
+        #expect(LearnRules.locate(record: record, fieldRegion: "Hi team, ask Eoin") == nil)
+        #expect(LearnRules.locate(record: record, fieldRegion: "") == nil)
+    }
+
+    @Test func emptyAnchorsMeanTheRegionEdges() {
+        let record = LearnRecord(inserted: "ask Owen", anchorBefore: "", anchorAfter: "")
+        #expect(LearnRules.locate(record: record, fieldRegion: "ask Eoin") == "ask Eoin")
+    }
+}
