@@ -24,6 +24,19 @@ SUITES = {
         "test_release_fixtures.DistributionPinTests.test_resolved_checkout_matches_the_reviewed_revision_and_license",
         "test_release_fixtures.DistributionPinTests.test_staged_sparkle_assets_match_reviewed_hashes_and_licenses",
     ),
+    "lane-policy": (
+        "test_release_fixtures.LanePolicyTests.test_three_clean_lanes",
+        "test_release_fixtures.LanePolicyTests.test_distribution_rejects_xctest_environment_path",
+        "test_release_fixtures.LanePolicyTests.test_development_retains_xctest_environment_path",
+        "test_release_fixtures.LanePolicyTests.test_rejects_service_link_and_nested_test_bundle",
+        "test_release_fixtures.LanePolicyTests.test_requires_distribution_link_and_helpers",
+        "test_release_fixtures.LanePolicyTests.test_rejects_debug_entry_points_and_update_metadata",
+    ),
+    "lanes": (
+        "test_release_fixtures.BuiltLaneTests.test_debug",
+        "test_release_fixtures.BuiltLaneTests.test_ad_hoc_release_layout",
+        "test_release_fixtures.BuiltLaneTests.test_unsigned_distribution_archive",
+    ),
 }
 
 

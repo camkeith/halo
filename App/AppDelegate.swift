@@ -87,11 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
         }
 
-        // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            showMainWindow()
-            return
-        }
+        #if !HALO_DISTRIBUTION
+            // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+                showMainWindow()
+                return
+            }
+        #endif
         let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
         localStore = LocalStore(
             root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))

@@ -31,7 +31,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data release-fixtures
+	g0 g0-check personalization-eval-data release-fixtures release-lane-archive
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -124,6 +124,15 @@ test-core:
 # Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
 release-fixtures:
 	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
+
+# An unsigned layout fixture only. Never launch, export or promote this archive.
+# Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.
+release-lane-archive:
+	xcodebuild archive -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath build/release-lanes/DerivedData \
+		-archivePath build/release-lanes/Distribution.xcarchive -clonedSourcePackagesDirPath .spm \
+		-onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates -packageAuthorizationProvider netrc \
+		$(BUILD_SETTINGS) ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's

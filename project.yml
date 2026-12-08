@@ -116,7 +116,9 @@ targets:
     dependencies:
       - package: Sparkle
         link: true
-        embed: true
+        # Xcode embeds the linked binary framework. The explicit XcodeGen copy phase
+        # looks for a bare Sparkle product that the binary package never creates.
+        embed: false
 
   HaloSpeech:
     type: xpc-service

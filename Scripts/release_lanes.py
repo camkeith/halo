@@ -1,0 +1,138 @@
+"""Inspect build products without launching them or inspecting signing credentials.
+
+This layout check is not Distribution export or signature verification.
+"""
+
+import plistlib
+import re
+import subprocess
+
+
+SERVICE_DIR = "Contents/XPCServices"
+SPARKLE = "Contents/Frameworks/Sparkle.framework"
+SPARKLE_VERSION = f"{SPARKLE}/Versions/B"
+HALO_BUNDLES = {
+    "Halo": ("", ""),
+    "HaloSpeech": (f"{SERVICE_DIR}/HaloSpeech.xpc", ".speech"),
+    "HaloLLM": (f"{SERVICE_DIR}/HaloLLM.xpc", ".llm"),
+}
+SPARKLE_BUNDLES = {
+    SPARKLE,
+    f"{SPARKLE_VERSION}/Updater.app",
+    f"{SPARKLE_VERSION}/XPCServices/Installer.xpc",
+    f"{SPARKLE_VERSION}/XPCServices/Downloader.xpc",
+}
+SPARKLE_IMAGES = {f"{SPARKLE_VERSION}/{name}" for name in (
+    "Sparkle", "Autoupdate", "Updater.app/Contents/MacOS/Updater",
+    "XPCServices/Installer.xpc/Contents/MacOS/Installer",
+    "XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
+)}
+XCTEST = "XCTestConfigurationFilePath"
+DEBUG_ENTRY = re.compile(r"-Halo[A-Z][A-Za-z0-9]*|HaloLegacyCapture")
+UPDATE_KEYS = {
+    "SUFeedURL", "SUPublicEDKey", "SUPublicDSAKey", "SUPublicDSAKeyFile", "SUEnableAutomaticChecks",
+    "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction", "SUSignedFeedFailureExpirationInterval",
+    "SUAllowsAutomaticUpdates",
+}
+MACHO_MAGIC = {
+    bytes.fromhex(magic) for magic in (
+        "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+    )
+}
+
+
+def tool_output(tool, *args):
+    return subprocess.check_output([tool, *args], stderr=subprocess.STDOUT).decode(errors="replace")
+
+
+def inspect_lane(app):
+    metadata, nested, images = {}, set(), {}
+    for name, (location, _) in HALO_BUNDLES.items():
+        plist = app / location / "Contents/Info.plist"
+        with plist.open("rb") as source:
+            metadata[name] = plistlib.load(source)
+        if metadata[name].get("CFBundleExecutable") != name:
+            raise ValueError(f"{name}: wrong CFBundleExecutable in {plist}")
+        executable = app / location / "Contents/MacOS" / name
+        if not executable.is_file():
+            raise ValueError(f"{name}: missing executable in {location or app.name}")
+        if tool_output("/usr/bin/lipo", "-archs", executable).split() != ["arm64"]:
+            raise ValueError(f"{name}: expected an arm64-only executable")
+
+    for path in sorted(app.rglob("*")):
+        relative = path.relative_to(app).as_posix()
+        if path.is_dir():
+            nested.add(relative)
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if source.read(4) not in MACHO_MAGIC:
+                continue
+        links = tool_output("/usr/bin/otool", "-arch", "arm64", "-L", path)
+        dependencies = re.findall(r"^\s+(.+?) \(compatibility version ", links, re.MULTILINE)
+        name = relative.removeprefix("Contents/MacOS/")
+        for service in ("HaloSpeech", "HaloLLM"):
+            if relative == f"{SERVICE_DIR}/{service}.xpc/Contents/MacOS/{service}":
+                name = service
+        markers = "" if relative.startswith(f"{SPARKLE}/") else tool_output("/usr/bin/strings", "-a", path)
+        images[name] = (dependencies, markers)
+    return metadata, nested, images
+
+
+def lane_problems(lane, metadata, nested, images):
+    if lane not in {"Debug", "Release", "Distribution"}:
+        raise ValueError(f"unknown build lane: {lane}")
+    shipping = lane == "Distribution"
+    debug = lane == "Debug"
+    problems = []
+    identifier = "io.github.camkeith.halo" + (".dev" if debug else "")
+    for name, (_, suffix) in HALO_BUNDLES.items():
+        info = metadata[name]
+        for key, expected in {
+            "CFBundleIdentifier": identifier + suffix,
+            "LSMinimumSystemVersion": "26.0",
+            "CFBundleShortVersionString": metadata["Halo"].get("CFBundleShortVersionString"),
+            "CFBundleVersion": metadata["Halo"].get("CFBundleVersion"),
+        }.items():
+            if not expected or info.get(key) != expected:
+                problems.append(f"{name}: wrong {key}")
+        # No update trust or activation metadata is installed in this pre-updater slice.
+        problems.extend(f"{name}: unexpected {key}" for key in sorted(info.keys() & UPDATE_KEYS))
+        if name not in images:
+            problems.append(f"{name}: missing Mach-O image")
+    if not metadata["Halo"].get("NSMicrophoneUsageDescription"):
+        problems.append("Halo: missing NSMicrophoneUsageDescription")
+
+    expected_bundles = {location for location, _ in HALO_BUNDLES.values() if location}
+    if shipping:
+        expected_bundles |= SPARKLE_BUNDLES
+        problems.extend(f"{name}: missing image" for name in sorted(SPARKLE_IMAGES - images.keys()))
+    problems.extend(f"{name}: missing bundle" for name in sorted(expected_bundles - nested))
+    for name in sorted(nested - expected_bundles):
+        if name.endswith(".xctest") or name.endswith("/XCTest.framework"):
+            problems.append(f"{name}: unexpected test bundle")
+        elif name.endswith((".xpc", ".app", ".framework")):
+            problems.append(f"{name}: unexpected nested code bundle")
+
+    app_code = "\n".join(images.get(name, ([], ""))[1] for name in ("Halo", "Halo.debug.dylib"))
+    if not shipping and XCTEST not in app_code:
+        problems.append(f"Halo: missing {XCTEST}")
+    if debug:
+        if "-HaloSnapshotWindows" not in app_code:
+            problems.append("Halo: missing -HaloSnapshotWindows")
+        llm_dylib = f"{SERVICE_DIR}/HaloLLM.xpc/Contents/MacOS/HaloLLM.debug.dylib"
+        if all("-HaloGateCatalog" not in images.get(name, ([], ""))[1] for name in ("HaloLLM", llm_dylib)):
+            problems.append("HaloLLM: missing -HaloGateCatalog")
+    for name, (links, strings) in sorted(images.items()):
+        if shipping and name == "Halo":
+            if "@rpath/Sparkle.framework/Versions/B/Sparkle" not in links:
+                problems.append("Halo: missing Sparkle linkage")
+        elif not name.startswith(f"{SPARKLE}/") and any("Sparkle.framework/" in link for link in links):
+            problems.append(f"{name}: unexpected Sparkle linkage")
+        if any("XCTest.framework/" in link for link in links):
+            problems.append(f"{name}: unexpected XCTest linkage")
+        if shipping and XCTEST in strings:
+            problems.append(f"{name}: compiled {XCTEST}")
+        if not debug:
+            problems.extend(f"{name}: compiled {arg}" for arg in sorted(set(DEBUG_ENTRY.findall(strings))))
+    return problems

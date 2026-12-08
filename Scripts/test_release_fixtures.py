@@ -132,7 +132,9 @@ class DistributionGraphTests(unittest.TestCase):
                         embeds.append(target["name"])
         self.assertEqual(declares, ["HaloDistribution"])
         self.assertEqual(links, ["HaloDistribution"])
-        self.assertEqual(embeds, ["HaloDistribution"])
+        # Xcode embeds linked binary SwiftPM frameworks. XcodeGen's explicit copy phase
+        # instead tries to copy a nonexistent bare product named Sparkle during archive.
+        self.assertEqual(embeds, [])
 
     def test_resolve_accepts_distribution_without_changing_default(self):
         for override, scheme in [("", "Halo"), ("SCHEME=Distribution", "Distribution")]:
@@ -172,3 +174,104 @@ class FixtureGateTests(unittest.TestCase):
             "test_release_fixtures.FixtureGateTests.test_complete_passing_suite": "passed",
         }
         self.assertEqual(suite_problems("harness", results), [])
+
+
+class LanePolicyTests(unittest.TestCase):
+    def fixture(self, lane):
+        production_id = "io.github.camkeith.halo"
+        identifier = production_id + (".dev" if lane == "Debug" else "")
+        metadata = {
+            name: {
+                "CFBundleIdentifier": identifier + suffix,
+                "CFBundleShortVersionString": "0.1.0",
+                "CFBundleVersion": "1",
+                "LSMinimumSystemVersion": "26.0",
+            }
+            for name, suffix in (("Halo", ""), ("HaloSpeech", ".speech"), ("HaloLLM", ".llm"))
+        }
+        metadata["Halo"]["NSMicrophoneUsageDescription"] = "Fixture purpose string"
+        nested = {"Contents/XPCServices/HaloSpeech.xpc", "Contents/XPCServices/HaloLLM.xpc"}
+        images = {
+            "Halo": ([], ""), "HaloSpeech": ([], ""), "HaloLLM": ([], ""),
+        }
+        framework = "Contents/Frameworks/Sparkle.framework"
+        if lane == "Distribution":
+            nested.update({framework, f"{framework}/Versions/B/Updater.app",
+                           f"{framework}/Versions/B/XPCServices/Installer.xpc",
+                           f"{framework}/Versions/B/XPCServices/Downloader.xpc"})
+            images["Halo"] = (["@rpath/Sparkle.framework/Versions/B/Sparkle"], "")
+            for name in ("Sparkle", "Autoupdate", "Updater.app/Contents/MacOS/Updater",
+                         "XPCServices/Installer.xpc/Contents/MacOS/Installer",
+                         "XPCServices/Downloader.xpc/Contents/MacOS/Downloader"):
+                images[f"{framework}/Versions/B/{name}"] = ([], "")
+        elif lane == "Debug":
+            images["Halo.debug.dylib"] = ([], "XCTestConfigurationFilePath\n-HaloSnapshotWindows")
+            images["HaloLLM"] = ([], "-HaloGateCatalog")
+        else:
+            images["Halo"] = ([], "XCTestConfigurationFilePath")
+        return metadata, nested, images
+
+    def problems(self, lane, fixture):
+        from release_lanes import lane_problems
+
+        return lane_problems(lane, *fixture)
+
+    def test_three_clean_lanes(self):
+        for lane in ("Debug", "Release", "Distribution"):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.problems(lane, self.fixture(lane)), [])
+
+    def test_distribution_rejects_xctest_environment_path(self):
+        fixture = self.fixture("Distribution")
+        links, _ = fixture[2]["Halo"]
+        fixture[2]["Halo"] = (links, "XCTestConfigurationFilePath")
+        self.assertIn("Halo: compiled XCTestConfigurationFilePath", self.problems("Distribution", fixture))
+
+    def test_development_retains_xctest_environment_path(self):
+        fixture = self.fixture("Release")
+        fixture[2]["Halo"] = ([], "")
+        self.assertIn("Halo: missing XCTestConfigurationFilePath", self.problems("Release", fixture))
+
+    def test_rejects_service_link_and_nested_test_bundle(self):
+        fixture = self.fixture("Debug")
+        nested_test = "Contents/XPCServices/HaloLLM.xpc/Contents/PlugIns/HaloTests.xctest"
+        fixture[1].add(nested_test)
+        image = "Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM.debug.dylib"
+        fixture[2][image] = (["@rpath/Sparkle.framework/Versions/B/Sparkle"], "")
+        problems = self.problems("Debug", fixture)
+        self.assertIn(f"{image}: unexpected Sparkle linkage", problems)
+        self.assertIn(f"{nested_test}: unexpected test bundle", problems)
+
+    def test_requires_distribution_link_and_helpers(self):
+        fixture = self.fixture("Distribution")
+        fixture[2]["Halo"] = ([], "")
+        helper = "Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+        fixture[1].remove(helper)
+        self.assertIn("Halo: missing Sparkle linkage", self.problems("Distribution", fixture))
+        self.assertIn(f"{helper}: missing bundle", self.problems("Distribution", fixture))
+
+    def test_rejects_debug_entry_points_and_update_metadata(self):
+        fixture = self.fixture("Release")
+        fixture[0]["Halo"]["SUFeedURL"] = "https://example.invalid/appcast.xml"
+        fixture[2]["HaloLLM"] = ([], "-HaloGateCatalog")
+        problems = self.problems("Release", fixture)
+        self.assertIn("Halo: unexpected SUFeedURL", problems)
+        self.assertIn("HaloLLM: compiled -HaloGateCatalog", problems)
+
+
+class BuiltLaneTests(unittest.TestCase):
+    def check_lane(self, lane, path):
+        from release_lanes import inspect_lane, lane_problems
+
+        self.assertTrue(path.is_dir(), f"missing {lane} fixture: {path}")
+        self.assertEqual(lane_problems(lane, *inspect_lane(path)), [])
+        print(f"ok {lane}: inspected {path.relative_to(ROOT)}", flush=True)
+
+    def test_debug(self):
+        self.check_lane("Debug", ROOT / "build/DerivedData/Build/Products/Debug/Halo.app")
+
+    def test_ad_hoc_release_layout(self):
+        self.check_lane("Release", ROOT / "build/DerivedData/Build/Products/Release/Halo.app")
+
+    def test_unsigned_distribution_archive(self):
+        self.check_lane("Distribution", ROOT / "build/release-lanes/Distribution.xcarchive/Products/Applications/Halo.app")
