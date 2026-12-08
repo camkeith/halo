@@ -1,0 +1,361 @@
+import AppKit
+import HaloCore
+import HaloUI
+import QuartzCore
+
+/// One scroll-wheel event as the strip reads it: the deltas in points (natural direction, as `NSEvent` reports
+/// them), the phases, whether the device reports precise phased deltas (a trackpad), Shift, and the event's time.
+nonisolated struct DayStripScrollSample: Equatable, Sendable {
+    var dx: CGFloat
+    var dy: CGFloat
+    var phase: NSEvent.Phase = []
+    var momentumPhase: NSEvent.Phase = []
+    var precise = true
+    var shift = false
+    var time: TimeInterval = 0
+}
+
+/// The strip's gesture rules (add-calendar-views D27), apart from AppKit so they are tested directly. The axis is
+/// fixed for a gesture by its first movement (Shift makes it horizontal); a horizontal gesture follows the finger
+/// and, when the fingers lift, reports its velocity so the strip can snap; the system's momentum after a
+/// horizontal gesture is ignored. A notched wheel (no precise deltas) moves one unit per notch, horizontally with
+/// Shift or a horizontal wheel. Everything vertical goes to the scroll view, which scrolls the hours.
+nonisolated struct DayStripGesture: Sendable {
+    enum Axis: Sendable, Equatable { case undecided, horizontal, vertical }
+
+    enum Output: Sendable, Equatable {
+        /// The hours scroll; the event goes to `NSScrollView`.
+        case vertical
+        /// The strip moves by this many points (positive is later days).
+        case move(CGFloat)
+        /// The fingers lifted: snap, starting at this velocity in points per second.
+        case release(velocity: CGFloat)
+        /// One wheel notch: one unit later (+1) or earlier (-1).
+        case notch(Int)
+        /// Nothing to do (momentum after a horizontal gesture, an event with no movement).
+        case none
+    }
+
+    /// The window the release velocity is measured over.
+    static let velocityWindow: TimeInterval = 0.1
+
+    private(set) var axis = Axis.undecided
+    private var samples: [(time: TimeInterval, delta: CGFloat)] = []
+
+    mutating func handle(_ sample: DayStripScrollSample) -> Output {
+        if !sample.precise && sample.phase.isEmpty && sample.momentumPhase.isEmpty {
+            let horizontal = sample.dx != 0 ? sample.dx : sample.shift ? sample.dy : 0
+            guard horizontal != 0 else { return .vertical }
+            return .notch(horizontal > 0 ? -1 : 1)
+        }
+        if !sample.momentumPhase.isEmpty {
+            let wasHorizontal = axis == .horizontal
+            if sample.momentumPhase.contains(.ended) || sample.momentumPhase.contains(.cancelled) { axis = .undecided }
+            return wasHorizontal ? .none : .vertical
+        }
+        if sample.phase.contains(.began) || sample.phase.contains(.mayBegin) {
+            axis = .undecided
+            samples = []
+        }
+        if axis == .undecided {
+            if sample.shift && (sample.dx != 0 || sample.dy != 0) {
+                axis = .horizontal
+            } else if sample.dx != 0 || sample.dy != 0 {
+                axis = abs(sample.dx) > abs(sample.dy) ? .horizontal : .vertical
+            }
+        }
+        if sample.phase.contains(.ended) || sample.phase.contains(.cancelled) {
+            guard axis == .horizontal else {
+                axis = .undecided
+                return .vertical
+            }
+            return .release(velocity: velocity(at: sample.time))
+        }
+        switch axis {
+        case .undecided:
+            return sample.phase.contains(.mayBegin) ? .vertical : .none
+        case .vertical:
+            return .vertical
+        case .horizontal:
+            let delta = -(sample.dx != 0 ? sample.dx : sample.shift ? sample.dy : 0)
+            samples.append((sample.time, delta))
+            return delta == 0 ? .none : .move(delta)
+        }
+    }
+
+    /// Points per second over the last `velocityWindow`, from the first sample in it to the last.
+    private func velocity(at time: TimeInterval) -> CGFloat {
+        let recent = samples.filter { time - $0.time <= Self.velocityWindow }
+        guard let first = recent.first, let last = recent.last, last.time > first.time else { return 0 }
+        let distance = recent.dropFirst().reduce(0) { $0 + $1.delta }
+        return distance / CGFloat(last.time - first.time)
+    }
+}
+
+/// A critically damped spring from the finger's position and velocity to a snap target (D27): about 250 ms, and
+/// never past the target, because the starting velocity toward the target is capped at `omega` times the distance.
+nonisolated struct DayStripSpring: Sendable, Equatable {
+    static let omega: CGFloat = 30
+
+    let target: CGFloat
+    let startTime: TimeInterval
+    private let distance: CGFloat
+    private let velocity: CGFloat
+
+    init(from start: CGFloat, velocity: CGFloat, to target: CGFloat, at time: TimeInterval) {
+        self.target = target
+        startTime = time
+        distance = start - target
+        // Moving toward the target faster than omega * distance would overshoot; moving away is allowed.
+        let towards = -distance
+        if towards > 0 {
+            self.velocity = min(velocity, Self.omega * towards)
+        } else if towards < 0 {
+            self.velocity = max(velocity, Self.omega * towards)
+        } else {
+            self.velocity = 0
+        }
+    }
+
+    func value(at time: TimeInterval) -> CGFloat {
+        let t = CGFloat(max(0, time - startTime))
+        return target + (distance + (velocity + Self.omega * distance) * t) * exp(-Self.omega * t)
+    }
+
+    func isSettled(at time: TimeInterval) -> Bool {
+        abs(value(at: time) - target) < 0.25 || time - startTime > 1
+    }
+}
+
+/// The continuous day strip's scroll view (add-calendar-views D27): an `NSScrollView` that scrolls the hours
+/// vertically as usual and moves the day columns horizontally itself. The horizontal offset is in points from
+/// column 0 of the strip's `DayStripWindow`; the container positions the columns, the day header and the all-day
+/// strip from it. A trackpad's horizontal gesture follows the finger, ignores the momentum that follows and settles
+/// on the `DayStripSnap` target with `DayStripSpring`, driven by the view's display link; a notched wheel moves one
+/// unit per notch; Reduce Motion keeps the columns still and fades once to the snapped day.
+final class DayStripScrollView: NSScrollView {
+    struct Configuration: Equatable {
+        var columnWidth: CGFloat = 100
+        /// The snap unit (a day, or a week with Swipe moves by Week).
+        var unit = DayStripSnap.Unit(columns: 1, phase: 0)
+        /// How far a flick may carry from where it started, in columns (the prefetched days).
+        var maxColumns = DayStripSnap.maxDays
+        /// The visible period in columns: what `accessibilityScroll` and Previous or Next Period move.
+        var periodColumns = 7
+        var reduceMotion = false
+    }
+
+    var configuration = Configuration()
+    /// The strip's horizontal offset in points.
+    private(set) var offset: CGFloat = 0
+    /// Where the current gesture started.
+    private(set) var gestureOrigin: CGFloat = 0
+    /// The target of the settle in flight.
+    private(set) var settleTarget: CGFloat?
+    /// The velocity the last release measured, in points per second.
+    private(set) var releaseVelocity: CGFloat = 0
+    /// Reduce Motion fades run so far (tests count them).
+    private(set) var fadeCount = 0
+    /// True from the first horizontal movement until the strip settles.
+    private(set) var isMoving = false
+
+    /// The offset changed (every frame while moving).
+    var onOffset: ((CGFloat) -> Void)?
+    /// The strip started (true) or stopped (false) moving sideways: popovers close, hover pauses.
+    var onMoving: ((Bool) -> Void)?
+    /// A content fade under Reduce Motion: the container fades the columns once.
+    var onFade: (() -> Void)?
+    /// The clock the spring runs on; tests step it by hand.
+    var clock: () -> TimeInterval = { CACurrentMediaTime() }
+
+    private var gesture = DayStripGesture()
+    private var spring: DayStripSpring?
+    private var link: CADisplayLink?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        usesPredominantAxisScrolling = true
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        horizontalScrollElasticity = .none
+        drawsBackground = false
+        installAccessibilityActions()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    // MARK: Input
+
+    override func scrollWheel(with event: NSEvent) {
+        let sample = DayStripScrollSample(
+            dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, phase: event.phase,
+            momentumPhase: event.momentumPhase, precise: event.hasPreciseScrollingDeltas,
+            shift: event.modifierFlags.contains(.shift), time: event.timestamp)
+        if handle(sample) == .vertical { super.scrollWheel(with: event) }
+    }
+
+    /// Applies one sample; returns what the gesture made of it (vertical events are the caller's to forward).
+    @discardableResult func handle(_ sample: DayStripScrollSample) -> DayStripGesture.Output {
+        let output = gesture.handle(sample)
+        switch output {
+        case .vertical, .none:
+            break
+        case .move(let delta):
+            // A new gesture, or fingers landing on a settle in flight, takes the strip from where it is.
+            if sample.phase.contains(.began) || !isMoving || spring != nil { beginMoving() }
+            if configuration.reduceMotion {
+                // The columns stay still; the target is computed from the distance the finger asked for.
+                pendingReduceMotion += delta
+            } else {
+                setOffset(offset + delta)
+            }
+        case .release(let velocity):
+            releaseVelocity = velocity
+            let current = configuration.reduceMotion ? gestureOrigin + pendingReduceMotion : offset
+            let target = snapTarget(from: current, velocity: velocity)
+            pendingReduceMotion = 0
+            settle(to: target, velocity: velocity)
+        case .notch(let units):
+            if !isMoving { beginMoving() }
+            let base = settleTarget ?? snapped(offset)
+            settle(to: base + CGFloat(units * configuration.unit.columns) * configuration.columnWidth, velocity: 0)
+        }
+        return output
+    }
+
+    private var pendingReduceMotion: CGFloat = 0
+
+    // MARK: Moves
+
+    /// Moves the strip by whole columns, animated along it (Today, Command-Left and Right, Option-Command-Left and
+    /// Right, VoiceOver). Reduce Motion fades instead.
+    func move(byColumns columns: Int) {
+        guard columns != 0 else { return }
+        if !isMoving { beginMoving() }
+        let base = settleTarget ?? snapped(offset)
+        settle(to: base + CGFloat(columns) * configuration.columnWidth, velocity: 0)
+    }
+
+    /// Puts the strip at `newOffset` at once, with no motion (a rebase, a jump beyond the prefetch, a layout change).
+    func jump(to newOffset: CGFloat) {
+        stopSpring()
+        setOffset(newOffset)
+        if isMoving {
+            isMoving = false
+            onMoving?(false)
+        }
+    }
+
+    /// VoiceOver's page scroll left or right (macOS's AXScrollLeftByPage and AXScrollRightByPage actions): one
+    /// period, so VoiceOver users never need the two-finger gesture (D23).
+    @discardableResult func accessibilityScroll(towardLaterDays later: Bool) -> Bool {
+        move(byColumns: (later ? 1 : -1) * configuration.periodColumns)
+        return true
+    }
+
+    /// VoiceOver reaches the same moves as custom actions on the strip (macOS has no `accessibilityScroll(_:)`;
+    /// that is UIKit's).
+    func installAccessibilityActions() {
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Previous Period") { [weak self] in
+                self?.accessibilityScroll(towardLaterDays: false) ?? false
+            },
+            NSAccessibilityCustomAction(name: "Next Period") { [weak self] in
+                self?.accessibilityScroll(towardLaterDays: true) ?? false
+            },
+        ])
+    }
+
+    // MARK: Spring
+
+    /// Steps the settle in flight to `time`; the display link calls it each frame, tests call it directly.
+    func advanceSpring(to time: TimeInterval) {
+        guard let spring else { return }
+        let interval = HaloLog.signposter.beginInterval("calendarStrip", id: HaloLog.signposter.makeSignpostID())
+        defer { HaloLog.signposter.endInterval("calendarStrip", interval) }
+        if spring.isSettled(at: time) {
+            setOffset(spring.target)
+            finishSettle()
+        } else {
+            setOffset(spring.value(at: time))
+        }
+    }
+
+    /// Runs the settle in flight to its end at once (tests, and a layout change mid-settle).
+    func finishSpring() {
+        guard let spring else { return }
+        advanceSpring(to: spring.startTime + 2)
+    }
+
+    private func settle(to target: CGFloat, velocity: CGFloat) {
+        settleTarget = target
+        if configuration.reduceMotion {
+            stopSpring()
+            setOffset(target)
+            fadeCount += 1
+            onFade?()
+            finishSettle()
+            return
+        }
+        spring = DayStripSpring(from: offset, velocity: velocity, to: target, at: clock())
+        startLink()
+    }
+
+    private func finishSettle() {
+        stopSpring()
+        settleTarget = nil
+        gestureOrigin = offset
+        if isMoving {
+            isMoving = false
+            onMoving?(false)
+        }
+    }
+
+    private func beginMoving() {
+        stopSpring()
+        settleTarget = nil
+        gestureOrigin = offset
+        pendingReduceMotion = 0
+        guard !isMoving else { return }
+        isMoving = true
+        onMoving?(true)
+    }
+
+    private func stopSpring() {
+        spring = nil
+        link?.invalidate()
+        link = nil
+    }
+
+    private func startLink() {
+        guard link == nil, window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        advanceSpring(to: link.targetTimestamp)
+    }
+
+    // MARK: Geometry
+
+    private func setOffset(_ newOffset: CGFloat) {
+        guard newOffset != offset else { return }
+        offset = newOffset
+        onOffset?(newOffset)
+    }
+
+    private func snapped(_ value: CGFloat) -> CGFloat {
+        let unit = CGFloat(configuration.unit.columns) * configuration.columnWidth
+        let phase = CGFloat(configuration.unit.phase) * configuration.columnWidth
+        return phase + ((value - phase) / unit).rounded() * unit
+    }
+
+    private func snapTarget(from current: CGFloat, velocity: CGFloat) -> CGFloat {
+        DayStripSnap.target(
+            origin: gestureOrigin, offset: current, velocity: velocity, columnWidth: configuration.columnWidth,
+            unit: configuration.unit, maxColumns: configuration.maxColumns,
+            reduceMotion: configuration.reduceMotion)
+    }
+}

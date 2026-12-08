@@ -19,6 +19,11 @@ public enum DayStripSnap {
         public var columns: Int
         public var phase: Int
 
+        public init(columns: Int, phase: Int) {
+            self.columns = columns
+            self.phase = phase
+        }
+
         public static let day = Unit(columns: 1, phase: 0)
     }
 
