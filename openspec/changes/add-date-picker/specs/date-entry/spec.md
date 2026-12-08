@@ -16,7 +16,7 @@ Every place in Halo where a user enters a date, a time or a date range SHALL use
 
 ### Requirement: Field shows the value in words
 
-`DateField` SHALL show its value as English words in the locale's order: "Today", "Tomorrow" or "Yesterday", otherwise a short date such as "Tue, Dec 9" with the year when it is not the current year, then in `.dateAndTime` mode the time in the Mac's hour cycle. The field, the popover's preview and Apply's accessibility label SHALL use one wording; the preview MAY only add the date after a relative word.
+`DateField` SHALL show its value as English words in the locale's order: "Today", "Tomorrow" or "Yesterday", otherwise a short date such as "Wed, Dec 9" with the year when it is not the current year, then in `.dateAndTime` mode the time in the Mac's hour cycle. The field, the popover's preview and Apply's accessibility label SHALL use one wording; the preview MAY only add the date after a relative word.
 
 #### Scenario: Today with a time on a US Mac
 - **WHEN** a `.dateAndTime` field holds today at 14:30 on an en_US Mac
@@ -28,7 +28,7 @@ Every place in Halo where a user enters a date, a time or a date range SHALL use
 
 #### Scenario: Another year
 - **WHEN** a `.date` field holds December 4, 2025 and now is in 2026
-- **THEN** it reads "Fri, Dec 4, 2025"
+- **THEN** it reads "Thu, Dec 4, 2025"
 
 #### Scenario: Same wording in the preview
 - **WHEN** the pending value is Friday, December 11, 2026 at 3:00 PM
@@ -55,7 +55,7 @@ A field and the popover's time row SHALL show the value's time zone short name o
 The field SHALL follow DESIGN.md Inputs (`surface` fill, `border` stroke, 6 pt radius, a minimum height of 28 that grows when the text wraps, the `calendar` symbol in ink-2, the graphite focus ring). It SHALL never cut its text; it wraps when its container is narrower than the words, and a caller MAY give a minimum width so a row does not shift when the value changes.
 
 #### Scenario: Narrow container
-- **WHEN** the field's container is narrower than "Fri, Dec 4, 2025, 11:30 AM PST"
+- **WHEN** the field's container is narrower than "Thu, Dec 4, 2025, 11:30 AM PST"
 - **THEN** the words wrap to a second line, the field grows to two lines, and no character is cut or replaced by an ellipsis
 
 ### Requirement: Empty, disabled and invalid fields

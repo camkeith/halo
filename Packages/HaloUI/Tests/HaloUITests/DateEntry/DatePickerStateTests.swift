@@ -1,0 +1,391 @@
+import Foundation
+import HaloCore
+import Testing
+
+@testable import HaloUI
+
+@Suite struct DatePickerStateTests {
+    private let us = PickerFixture.calendar()
+    private let now = PickerFixture.now
+    private typealias F = PickerFixture
+
+    private func picker(_ mode: DatePickerState.Mode, _ value: Date?, optional: Bool = false, now: Date? = nil)
+        -> DatePickerState
+    {
+        DatePickerState(mode: mode, value: value, isOptional: optional, now: now ?? self.now, calendar: us)
+    }
+
+    // MARK: Days
+
+    @Test func selectingADayKeepsTheTime() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        #expect(state.select(day: F.date(2026, 12, 11)) == .stay)
+        #expect(state.applyValue == .date(F.date(2026, 12, 11, 14, 30)))
+        #expect(state.dayChosen)
+    }
+
+    @Test func timeKeptAcrossADaylightSavingChange() {
+        let start = F.date(2027, 3, 13, 9)
+        var clicked = picker(.dateAndTime, start, now: start)
+        clicked.select(day: F.date(2027, 3, 14))
+        #expect(clicked.applyValue == .date(F.utc("2027-03-14T13:00:00Z")))
+        var typed = picker(.dateAndTime, start, now: start)
+        typed.type("in 1 day", at: start)
+        #expect(typed.applyValue == .date(F.utc("2027-03-14T13:00:00Z")))
+    }
+
+    @Test func dateModeAppliesOnADaySpaceOrChip() {
+        var click = picker(.date, F.date(2026, 12, 7))
+        #expect(click.select(day: F.date(2026, 12, 11)) == .apply)
+        #expect(click.applyValue == .date(F.date(2026, 12, 11)))
+        var space = picker(.date, F.date(2026, 12, 7))
+        space.move(.right)
+        #expect(space.select(day: space.focusedDay) == .apply)
+        #expect(space.applyValue == .date(F.date(2026, 12, 8)))
+        var chip = picker(.date, F.date(2026, 12, 7))
+        #expect(chip.chooseChip(.day(.tomorrow)) == .apply)
+        #expect(chip.applyValue == .date(F.date(2026, 12, 8)))
+    }
+
+    @Test func dateAndTimeStaysOnADaySpaceOrChipAndAChipKeepsTheTime() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        #expect(state.select(day: F.date(2026, 12, 9)) == .stay)
+        #expect(state.select(day: state.focusedDay) == .stay)
+        #expect(state.chooseChip(.day(.tomorrow)) == .stay)
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 14, 30)))
+        #expect(state.isSelected(.day(.tomorrow)))
+        #expect(!state.isSelected(.day(.today)))
+        state.chooseChip(.day(.nextMonday))
+        #expect(state.applyValue == .date(F.date(2026, 12, 14, 14, 30)))
+        state.chooseChip(.day(.inAWeek))
+        #expect(state.applyValue == .date(F.date(2026, 12, 14, 14, 30)))
+        #expect(state.chips == DatePreset.allCases.map(DatePickerState.Chip.day))
+    }
+
+    @Test func rangeModeAppliesAChipAndStaysOnAClick() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        #expect(state.select(day: F.date(2026, 12, 2)) == .stay)
+        #expect(state.chooseChip(.range(.thisMonth)) == .apply)
+        #expect(state.applyValue == .range(F.days((2026, 12, 1), (2026, 12, 31))))
+        #expect(state.chips.count == 5)
+    }
+
+    // MARK: Keys (D7)
+
+    @Test func arrowsCrossMonthAndYearEnds() {
+        var state = picker(.date, F.date(2026, 12, 31))
+        state.move(.right)
+        #expect(state.focusedDay == F.date(2027, 1, 1))
+        #expect(state.displayedMonth.interval.start == F.date(2027, 1, 1))
+        state.move(.left)
+        #expect(state.focusedDay == F.date(2026, 12, 31))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+        state.move(.down)
+        #expect(state.focusedDay == F.date(2027, 1, 7))
+        state.move(.up)
+        state.move(.up)
+        #expect(state.focusedDay == F.date(2026, 12, 24))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+    }
+
+    @Test func pagingClampsTheDay() {
+        var state = picker(.date, F.date(2027, 1, 31))
+        state.page(by: 1)
+        #expect(state.focusedDay == F.date(2027, 2, 28))
+        #expect(state.displayedMonth.interval.start == F.date(2027, 2, 1))
+        state.page(by: -1)
+        #expect(state.focusedDay == F.date(2027, 1, 28))
+        state.page(by: -12)
+        #expect(state.displayedMonth.interval.start == F.date(2026, 1, 1))
+        #expect(state.applyValue == .date(F.date(2027, 1, 31)))
+    }
+
+    @Test func todayKeyAndSpace() {
+        var state = picker(.dateAndTime, F.date(2027, 3, 10, 9))
+        #expect(state.goToToday() == .stay)
+        #expect(state.focusedDay == F.date(2026, 12, 7))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 9)))
+        state.move(.right)
+        state.select(day: state.focusedDay)
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 9)))
+    }
+
+    // MARK: Typed line (D10)
+
+    @Test func typedPreviewAndReturn() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("next fri 3pm", at: now)
+        #expect(state.preview == .resolved("Fri, Dec 11, 3:00 PM"))
+        #expect(state.gridModel.position(of: F.date(2026, 12, 11)) == .selected)
+        #expect(state.initialValue == F.date(2026, 12, 7, 14, 30))
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 11, 15)))
+    }
+
+    @Test func emptyLineReturnAppliesTheGrid() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("tomorrow", at: now)
+        state.type("", at: F.at(1))
+        #expect(state.preview == .none)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
+        #expect(state.pressReturn() == .apply)
+    }
+
+    @Test func pendingTextDoesNotFlicker() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("fri", at: now)
+        #expect(state.preview == .resolved("Fri, Dec 11"))
+        let edits = ["fri b", "fri bl", "fri blu", "fri blue", "fri blue "]
+        for (index, text) in edits.enumerated() {
+            let time = F.at(0.1 * Double(index + 1))
+            state.type(text, at: time)
+            state.settle(at: time)
+            #expect(state.preview == .pending(lastResolved: "Fri, Dec 11"))
+            #expect(state.isApplyEnabled)
+            #expect(state.applyValue == nil)
+        }
+        state.settle(at: F.at(0.5 + 0.4))
+        #expect(state.preview == .pending(lastResolved: "Fri, Dec 11"))
+        state.settle(at: F.at(0.5 + 0.5))
+        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        #expect(!state.isApplyEnabled)
+        #expect(state.applyValue == nil)
+    }
+
+    @Test func pendingWithNoEarlierPreview() {
+        var state = picker(.date, nil, optional: true)
+        state.type("blue moon", at: now)
+        #expect(state.preview == .pending(lastResolved: nil))
+        state.settle(at: F.at(0.5))
+        #expect(state.preview == .unreadable("Halo can't read that as a date. Try “tomorrow 3pm” or “Dec 9”."))
+        state.type("blue moon", at: F.at(1))
+        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        state.type("tomorrow", at: F.at(2))
+        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
+        #expect(state.isApplyEnabled)
+    }
+
+    @Test func returnWithUnreadableTextSettlesAtOnce() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("blue moon", at: now)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        #expect(!state.isApplyEnabled)
+    }
+
+    @Test func aTypedTimeKeepsTheDay() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 11, 14, 30))
+        state.type("3pm", at: now)
+        #expect(state.preview == .resolved("Fri, Dec 11, 3:00 PM"))
+        #expect(state.applyValue == .date(F.date(2026, 12, 11, 15)))
+    }
+
+    @Test func aBareHourOnAnEmptyFieldRollsToTomorrow() {
+        var state = picker(.dateAndTime, nil, optional: true)
+        state.type("6", at: now)
+        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8, 6:00 PM"))
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 18)))
+    }
+
+    @Test func aBareHourAfterChoosingADayKeepsIt() {
+        var state = picker(.dateAndTime, nil, optional: true)
+        state.select(day: F.date(2026, 12, 11))
+        state.type("6", at: now)
+        #expect(state.preview == .resolved("Fri, Dec 11, 6:00 PM"))
+    }
+
+    @Test func aTypedDayKeepsTheTime() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("tomorrow", at: now)
+        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 14, 30)))
+        #expect(state.timeText == "2:30 PM")
+    }
+
+    // MARK: Time (D9)
+
+    @Test func timeSteppingSnaps() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 32))
+        state.stepTime(by: 5)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 35)))
+        #expect(state.timeText == "2:35 PM")
+        state.stepTime(by: -5)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
+        var odd = picker(.dateAndTime, F.date(2026, 12, 7, 14, 32))
+        odd.stepTime(by: -5)
+        #expect(odd.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
+        state.stepTime(by: 60)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 15, 30)))
+        state.stepTime(by: -60)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
+        var late = picker(.dateAndTime, F.date(2026, 12, 7, 23, 55))
+        late.stepTime(by: 5)
+        #expect(late.applyValue == .date(F.date(2026, 12, 7, 0, 0)))
+    }
+
+    @Test func typedTimeIsExact() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "3:07pm"
+        state.commitTimeText()
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 15, 7)))
+        #expect(state.timeText == "3:07 PM")
+        #expect(state.timeError == nil)
+    }
+
+    @Test func unreadableTimeTurnsApplyOff() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "25:99"
+        state.commitTimeText()
+        #expect(state.timeError == "Type a time like 2:30 PM.")
+        #expect(!state.isApplyEnabled)
+        #expect(state.applyValue == nil)
+        #expect(state.pressReturn() == .stay)
+        state.timeText = "noon"
+        state.commitTimeText()
+        #expect(state.timeError == nil)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 12)))
+        var gb = DatePickerState(
+            mode: .dateAndTime, value: F.date(2026, 12, 7, 14, 30), now: now,
+            calendar: F.calendar(locale: "en_GB"))
+        gb.timeText = "25:99"
+        gb.commitTimeText()
+        #expect(gb.timeError == "Type a time like 14:30.")
+    }
+
+    @Test func returnCommitsAnEditedTime() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "4pm"
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 16)))
+    }
+
+    @Test func aNewOptionalValueStartsFromNowRoundedDown() {
+        let state = picker(.dateAndTime, nil, optional: true)
+        #expect(state.applyValue == .date(DateDefaults.roundedDown(now, calendar: us)))
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 18, 40)))
+        #expect(state.timeText == "6:40 PM")
+        #expect(state.gridModel.position(of: F.date(2026, 12, 7)) == .selected)
+        #expect(!state.showsRemoveDate)
+    }
+
+    @Test func removeDate() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 11, 14, 30), optional: true)
+        #expect(state.showsRemoveDate)
+        #expect(state.removeDate() == .apply)
+        #expect(state.applyValue == .date(nil))
+        var required = picker(.dateAndTime, F.date(2026, 12, 11, 14, 30))
+        #expect(!required.showsRemoveDate)
+        #expect(required.removeDate() == .stay)
+    }
+
+    // MARK: Range (D10)
+
+    @Test func rangeOpensOnTheLastSevenDays() {
+        let state = DatePickerState(range: nil, now: now, calendar: us)
+        #expect(state.applyValue == .range(F.days((2026, 12, 1), (2026, 12, 7))))
+        #expect(state.isSelected(.range(.last7Days)))
+        #expect(state.rangeLine == "Dec 1 to 7 · 7 days")
+    }
+
+    @Test func rangeClicksAreOrdered() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.select(day: F.date(2026, 12, 9))
+        #expect(state.applyValue == .range(F.days((2026, 12, 9), (2026, 12, 9))))
+        state.select(day: F.date(2026, 12, 1))
+        #expect(state.applyValue == .range(F.days((2026, 12, 1), (2026, 12, 9))))
+        state.select(day: F.date(2026, 12, 4))
+        #expect(state.applyValue == .range(F.days((2026, 12, 4), (2026, 12, 4))))
+        state.select(day: F.date(2026, 12, 6), extending: true)
+        #expect(state.applyValue == .range(F.days((2026, 12, 4), (2026, 12, 6))))
+        state.select(day: F.date(2026, 12, 2), extending: true)
+        #expect(state.applyValue == .range(F.days((2026, 12, 2), (2026, 12, 4))))
+    }
+
+    @Test func rangeDrag() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.beginDrag(at: F.date(2026, 12, 2))
+        state.drag(to: F.date(2026, 12, 4))
+        state.drag(to: F.date(2026, 12, 5))
+        state.endDrag()
+        #expect(state.rangeLine == "Dec 2 to 5 · 4 days")
+        #expect(state.applyValue == .range(DateInterval(start: F.date(2026, 12, 2), end: F.date(2026, 12, 6))))
+        #expect(state.gridModel.position(of: F.date(2026, 12, 2)) == .start)
+        #expect(state.gridModel.position(of: F.date(2026, 12, 3)) == .inRange)
+        #expect(state.gridModel.position(of: F.date(2026, 12, 5)) == .end)
+        #expect(state.pressReturn() == .apply)
+    }
+
+    @Test func shiftArrowsExtendFromTheAnchor() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.select(day: F.date(2026, 12, 3))
+        state.extend(.right)
+        state.extend(.right)
+        #expect(state.applyValue == .range(F.days((2026, 12, 3), (2026, 12, 5))))
+        state.extend(.up)
+        #expect(state.applyValue == .range(F.days((2026, 11, 28), (2026, 12, 3))))
+    }
+
+    @Test func pagingKeepsTheAnchorAcrossMonths() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.page(by: -1)
+        state.select(day: F.date(2026, 11, 28))
+        state.page(by: 1)
+        #expect(state.anchor == F.date(2026, 11, 28))
+        state.select(day: F.date(2026, 12, 3), extending: true)
+        #expect(state.applyValue == .range(F.days((2026, 11, 28), (2026, 12, 3))))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+        // November 29 and 30 lead December's Sunday-first grid and carry the band.
+        #expect(state.gridModel.isInBand(F.date(2026, 11, 29)))
+        #expect(state.gridModel.isInBand(F.date(2026, 11, 30)))
+    }
+
+    @Test func typedRangeLooksBackForTheLens() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.type("March", at: now)
+        #expect(state.applyValue == .range(F.days((2026, 3, 1), (2026, 3, 31))))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 3, 1))
+        state.type("blue moon", at: F.at(1))
+        state.settle(at: F.at(2))
+        #expect(state.preview == .unreadable(DatePickerState.unreadableRange))
+        #expect(!state.isApplyEnabled)
+    }
+
+    // MARK: Live updates and the grid model (D6)
+
+    @Test func refreshMovesTodayAndKeepsTheValueAndMonth() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 8, 14, 30))
+        state.page(by: 1)
+        #expect(state.isSelected(.day(.tomorrow)))
+        let midnight = F.date(2026, 12, 8, 0, 1)
+        state.refresh(now: midnight, calendar: us)
+        #expect(state.today == F.date(2026, 12, 8))
+        #expect(state.gridModel.isToday(F.date(2026, 12, 8)))
+        #expect(state.isSelected(.day(.today)))
+        #expect(!state.isSelected(.day(.tomorrow)))
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 14, 30)))
+        #expect(state.displayedMonth.interval.start == F.date(2027, 1, 1))
+    }
+
+    @Test func marksIntervalFollowsTheShownGrid() {
+        var state = picker(.date, F.date(2026, 12, 7))
+        #expect(state.marksInterval == DateInterval(start: F.date(2026, 11, 29), end: F.date(2027, 1, 10)))
+        state.page(by: -1)
+        #expect(state.marksInterval == DateInterval(start: F.date(2026, 11, 1), end: F.date(2026, 12, 13)))
+        state.setMarks([F.date(2026, 11, 3, 15), F.date(2026, 11, 20)])
+        #expect(state.gridModel.marks == [F.date(2026, 11, 3), F.date(2026, 11, 20)])
+        #expect(state.gridModel.isMarked(F.date(2026, 11, 3)))
+    }
+
+    @Test func flagsReachTheGridModel() {
+        var state = picker(.date, F.date(2026, 12, 7))
+        #expect(!state.gridModel.increaseContrast)
+        state.increaseContrast = true
+        state.reduceMotion = true
+        state.hoveredDay = F.date(2026, 12, 9)
+        #expect(state.gridModel.increaseContrast)
+        #expect(state.gridModel.reduceMotion)
+        #expect(state.gridModel.todayRingWidth == 2)
+        #expect(state.gridModel.isHovered(F.date(2026, 12, 9)))
+    }
+}

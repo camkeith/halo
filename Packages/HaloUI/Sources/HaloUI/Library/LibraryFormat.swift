@@ -50,7 +50,7 @@ public enum LibraryFormat {
     }
 
     /// True when the locale writes the month before the day ("December 4").
-    private static func monthFirst(_ calendar: Calendar) -> Bool {
+    static func monthFirst(_ calendar: Calendar) -> Bool {
         let format = pattern("dMMMM", calendar: calendar)
         guard let month = format.firstIndex(of: "M"), let day = format.firstIndex(of: "d") else { return false }
         return month < day
