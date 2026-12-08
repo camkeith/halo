@@ -587,25 +587,4 @@ import Testing
         let stamp = harness.makeStore().records[Self.apple]?.stamp
         #expect(stamp == ModelSelfTestStamp(osBuild: "25B78", appBuild: "", revision: ""))
     }
-
-    // MARK: The quiet gate adapter (D7)
-
-    @Test("signals gate holds until a second after the last settle") func signalsGateHoldOver() async {
-        let clock = TestClock()
-        let adapter = SignalsQuietGate(signals: AsyncStream { $0.finish() }, clock: clock)
-        let first = UUID()
-        let second = UUID()
-        adapter.receive(.keyDown(sessionID: first, uptimeNanoseconds: 1))
-        adapter.receive(.keyDown(sessionID: second, uptimeNanoseconds: 2))
-        adapter.receive(.settled(sessionID: first, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
-        #expect(adapter.gate.isHeld())
-        adapter.receive(.settled(sessionID: second, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
-        #expect(await eventually { clock.sleepers == 1 })
-        #expect(adapter.isHeld)
-        clock.advance(by: .milliseconds(999))
-        await settle()
-        #expect(adapter.isHeld)
-        clock.advance(by: .milliseconds(1))
-        #expect(await eventually { !adapter.isHeld })
-    }
 }

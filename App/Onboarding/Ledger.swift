@@ -26,6 +26,10 @@ extension LedgerRow {
             case .missing:
                 consent && checked
                     ? .queued(totalBytes: spec.totalBytes) : .notDownloaded(totalBytes: spec.totalBytes)
+            case .queued:
+                .queued(totalBytes: spec.totalBytes)
+            case .paused:
+                .notDownloaded(totalBytes: spec.totalBytes)
             case .downloading(let completed, let total):
                 .downloading(
                     completed: completed, total: total, bytesPerSecond: meter?.bytesPerSecond,
@@ -149,8 +153,8 @@ extension WaitReason {
     /// model's ledger state and its check.
     static func from(readiness: ModelReadiness?, consent: Bool, engine: String, check: ModelCheckPhase?) -> WaitReason {
         switch readiness ?? .missing {
-        case .missing: consent ? .downloading : .notDownloaded
-        case .downloading, .verifying: .downloading
+        case .missing, .paused: consent ? .downloading : .notDownloaded
+        case .queued, .downloading, .verifying: .downloading
         case .failed: .downloadFailed
         case .ready: from(engine: engine, check: check)
         }

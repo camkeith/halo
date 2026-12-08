@@ -48,12 +48,20 @@ public struct ModelStore: Sendable {
         return capacity
     }
 
+    /// The volume's space for important use at the store root, or nil when it cannot be read.
+    public func availableBytes() -> Int64? {
+        try? availableCapacity(root)
+    }
+
     /// Installs `spec` and returns its verified install directory.
     ///
     /// Throws `ModelStoreFailure` or `CancellationError`. Verified staged files are kept and never requested again;
     /// cancellation leaves staging in place for the next call. `onProgress` receives `(completed, spec.totalBytes)`.
+    /// Hashing waits between 4 MiB reads while `shouldPause` returns true (add-llm-service D11). A verified install
+    /// gets a fresh stamp (D11).
     @concurrent public func install(
-        _ spec: ModelSpec, onProgress: @escaping @Sendable (Int64, Int64) -> Void
+        _ spec: ModelSpec, shouldPause: @escaping @Sendable () -> Bool = { false },
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
         let manager = FileManager.default
         let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
@@ -61,7 +69,7 @@ public struct ModelStore: Sendable {
 
         // 1. Already installed and verified. A corrupt install that could not be moved to staging would make the
         //    rename in step 5 fail after a full download, so fail now.
-        switch checkInstalled(spec) {
+        switch checkInstalled(spec, shouldPause: shouldPause) {
         case .verified(let directory): return directory
         case .corrupt where manager.fileExists(atPath: installDirectory.path):
             throw ModelStoreFailure.fileSystem(description: "the corrupt install could not be moved to staging")
@@ -70,8 +78,10 @@ public struct ModelStore: Sendable {
 
         // 2. Space for the files not yet verified in staging, plus the margin, before any request.
         let verifiedStaged = Set(
-            spec.files.filter { (try? ModelVerifier.verifyFile($0, at: Self.url(of: $0, in: staging))) != nil }
-                .map(\.path))
+            spec.files.filter {
+                (try? ModelVerifier.verifyFile($0, at: Self.url(of: $0, in: staging), shouldPause: shouldPause)) != nil
+            }
+            .map(\.path))
         let needed = spec.files.filter { !verifiedStaged.contains($0.path) }.reduce(0) { $0 + $1.size }
         let required = needed + Self.spaceMargin
         let available = try fileSystem { try availableCapacity(root) }
@@ -103,7 +113,7 @@ public struct ModelStore: Sendable {
             }
             try await download(file, of: spec, to: destination, completedBefore: completed, onProgress: onProgress)
             do {
-                try ModelVerifier.verifyFile(file, at: destination)
+                try ModelVerifier.verifyFile(file, at: destination, shouldPause: shouldPause)
             } catch {
                 try? manager.removeItem(at: destination)
                 try? source.discardPartialData(repo: spec.repo)
@@ -132,10 +142,11 @@ public struct ModelStore: Sendable {
                 at: installDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
             try manager.moveItem(at: staging, to: installDirectory)
         } catch {
-            guard (try? ModelVerifier.verify(spec, in: installDirectory)) != nil else {
+            guard (try? ModelVerifier.verify(spec, in: installDirectory, shouldPause: shouldPause)) != nil else {
                 throw ModelStoreFailure.fileSystem(description: String(describing: error))
             }
         }
+        writeStamp(spec)
 
         // 6. Drop the Hub cache for this repository, then each bookkeeping folder that is now empty (`rmdir`
         //    removes only an empty folder, so another model's install in progress keeps its files).
@@ -152,20 +163,34 @@ public struct ModelStore: Sendable {
         return installDirectory
     }
 
-    /// Verifies the install directory of `spec` without creating anything. A corrupt install is moved back to its
-    /// staging path (replacing older staging), so the next `install` downloads only the files that fail.
-    @concurrent public func verifyInstalled(_ spec: ModelSpec) async -> InstalledState {
-        checkInstalled(spec)
+    /// Verifies the install directory of `spec` without creating anything but its stamp. A corrupt install is moved
+    /// back to its staging path (replacing older staging), so the next `install` downloads only the files that fail.
+    /// Hashing waits while `shouldPause` returns true; a verified install gets a fresh stamp (add-llm-service D11).
+    @concurrent public func verifyInstalled(
+        _ spec: ModelSpec, shouldPause: @escaping @Sendable () -> Bool = { false }
+    ) async -> InstalledState {
+        checkInstalled(spec, shouldPause: shouldPause)
     }
 
-    /// Deletes the install directory and the staging directory of `spec`, and drops that repository's Hub cache.
-    /// Other models are left in place. An install directory is removed, never edited.
+    /// `.verified` when the install directory of `spec` still matches the stamp of its last full verification, so
+    /// no hashing is needed; nil when there is no stamp or it does not match (add-llm-service D11). Only `stat` runs.
+    public func checkStamp(_ spec: ModelSpec) -> InstalledState? {
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        guard let stamp = VerifiedStamp.read(from: ModelStoreLocation.stampFile(for: spec, root: root)),
+            stamp.matches(spec: spec, directory: directory)
+        else { return nil }
+        return .verified(directory)
+    }
+
+    /// Deletes the install directory, the staging directory and the stamp of `spec`, and drops that repository's Hub
+    /// cache. Other models are left in place. An install directory is removed, never edited.
     @concurrent public func remove(_ spec: ModelSpec) async throws {
         let manager = FileManager.default
         let rootPath = root.standardizedFileURL.path
         let directories = [
             ModelStoreLocation.installDirectory(for: spec, root: root),
             ModelStoreLocation.stagingDirectory(for: spec, root: root),
+            ModelStoreLocation.stampFile(for: spec, root: root),
         ]
         try fileSystem {
             for directory in directories {
@@ -196,12 +221,13 @@ public struct ModelStore: Sendable {
         return total
     }
 
-    private func checkInstalled(_ spec: ModelSpec) -> InstalledState {
+    private func checkInstalled(_ spec: ModelSpec, shouldPause: () -> Bool) -> InstalledState {
         let manager = FileManager.default
         let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
         guard manager.fileExists(atPath: installDirectory.path) else { return .notInstalled }
         do {
-            try ModelVerifier.verify(spec, in: installDirectory)
+            try ModelVerifier.verify(spec, in: installDirectory, shouldPause: shouldPause)
+            writeStamp(spec)
             return .verified(installDirectory)
         } catch {
             let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
@@ -213,6 +239,17 @@ public struct ModelStore: Sendable {
                 HaloLog.models.error("could not move the corrupt install of \(spec.id, privacy: .public) to staging")
             }
             return .corrupt(error)
+        }
+    }
+
+    /// Records the stamp of a fully verified install. A stamp that cannot be written only costs a full hash later.
+    private func writeStamp(_ spec: ModelSpec) {
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        do {
+            try VerifiedStamp.capture(spec: spec, directory: directory)
+                .write(to: ModelStoreLocation.stampFile(for: spec, root: root))
+        } catch {
+            HaloLog.models.error("could not write the stamp of \(spec.id, privacy: .public)")
         }
     }
 
@@ -238,8 +275,22 @@ public struct ModelStore: Sendable {
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             if let failure = error as? ModelStoreFailure { throw failure }
+            // The disk filled up during the download (add-llm-service D12): the rest of this file still needs room.
+            if Self.isOutOfSpace(error as NSError) {
+                let remaining = file.size - min(max(progress.completedUnitCount, 0), file.size)
+                throw ModelStoreFailure.insufficientSpace(
+                    requiredBytes: remaining, availableBytes: (try? availableCapacity(root)) ?? 0)
+            }
             throw ModelStoreFailure.download(description: String(describing: error))
         }
+    }
+
+    /// `ENOSPC` or Cocoa's out-of-space write error, here or in an underlying error.
+    private static func isOutOfSpace(_ error: NSError) -> Bool {
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+        return isOutOfSpace(underlying)
     }
 
     private func fileSystem<T>(_ body: () throws -> T) throws(ModelStoreFailure) -> T {

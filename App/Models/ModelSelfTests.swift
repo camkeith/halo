@@ -344,7 +344,7 @@ struct SelfTestService: Sendable {
                 forget(id, deleteRecord: true)
             case .failed?:
                 forget(id, deleteRecord: false)
-            case .downloading?, .verifying?:
+            case .downloading?, .verifying?, .queued?, .paused?:
                 break
             }
         }

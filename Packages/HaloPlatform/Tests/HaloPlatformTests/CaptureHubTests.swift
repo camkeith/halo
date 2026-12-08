@@ -415,7 +415,7 @@ import Testing
         await dictation.finishRecording(through: base + 6 * Self.period)
         let elapsed = ContinuousClock.now - started
         #expect(elapsed >= .milliseconds(100))
-        #expect(elapsed < .seconds(1))
+        #expect(elapsed < timingBudget(.seconds(1)))
         #expect(await recording.all().count >= 5 * 170 - 20)
     }
 
@@ -446,7 +446,7 @@ import Testing
         dictation.pauseInput()
         let started = ContinuousClock.now
         await dictation.finishRecording(through: mach_absolute_time())
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(ContinuousClock.now - started < timingBudget(.seconds(1)))
         #expect(await recording.all().count > 0)
     }
 

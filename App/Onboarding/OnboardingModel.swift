@@ -199,11 +199,12 @@ import Observation
         return conditions.status?.canServe(dictation.settings.language) == true ? nil : conditions.wait
     }
 
-    /// The plate's ledger, one row per model the registry can download, with its check (add-model-self-test D8).
+    /// The plate's ledger, one row per model first run offers (not the word boosting model, add-personalization D6),
+    /// with its check (add-model-self-test D8).
     private var ledger: [LedgerRow] {
         _ = selectionTick
         let pin = dictation.settings.speechPin
-        return ModelRegistry.all.map { spec in
+        return DownloadChoice.firstRunModels.map { spec in
             LedgerRow.make(
                 spec: spec, readiness: installer.readiness[spec.id], consent: consented(spec.id),
                 meter: meters[spec.id], check: selfTests.checks[spec.id],
@@ -394,7 +395,7 @@ import Observation
     private func readinessChanged() {
         let readiness = installer.readiness
         let now = instant()
-        for spec in ModelRegistry.all {
+        for spec in DownloadChoice.firstRunModels {
             if case .downloading(let completed, _) = readiness[spec.id] {
                 meters[spec.id, default: DownloadMeter()].record(completedBytes: completed, at: now)
             } else if meters[spec.id] != nil {

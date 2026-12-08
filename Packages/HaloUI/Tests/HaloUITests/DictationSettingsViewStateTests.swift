@@ -145,6 +145,7 @@ import Testing
         #expect(
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
+                "Teach Halo the selected word",
             ])
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")
@@ -298,6 +299,37 @@ import Testing
                 #expect(!text.localizedCaseInsensitiveContains("lorem"))
             }
         }
+    }
+}
+
+/// The Dictation pane's Learning section and the Teach Halo shortcut row (add-personalization D13, D16).
+@Suite struct DictationLearningTests {
+    private typealias S = DictationSettingsViewState
+
+    @Test func learningSwitchesAndTheirFootnotes() {
+        let state = S()
+        #expect(state.learn)
+        #expect(state.screenNames)
+        #expect(!S(learn: false, screenNames: false).learn)
+        #expect(S.learningTitle == "Learning")
+        #expect(S.learnTitle == "Learn from my corrections")
+        #expect(
+            S.learnFootnote
+                == "Halo learns when you correct a dictation in Dictations, when you use Teach Halo, and when you "
+                + "dictate into the same field again after fixing a word. It never watches you type.")
+        #expect(S.screenNamesTitle == "Use names on screen")
+        #expect(
+            S.screenNamesFootnote
+                == "When you start dictating, Halo reads the window title, the text around your cursor and, in "
+                + "Mail, Messages, Slack and Teams, the names in the conversation. It uses them to spell names in "
+                + "that dictation. Nothing it reads is kept unless it ends up in your dictated text.")
+    }
+
+    @Test func teachHaloIsTheLastRecordableShortcut() {
+        #expect(S.Shortcut.allCases.last == .teachHalo)
+        #expect(S.Shortcut.teachHalo.title == "Teach Halo the selected word")
+        #expect(S.Shortcut.teachHalo.rawValue == "teachHalo")
+        #expect(S.Shortcut.teachHalo.footnote == "Adds the word you selected in any app to your dictionary.")
     }
 }
 

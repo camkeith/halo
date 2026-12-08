@@ -1,0 +1,316 @@
+import Foundation
+
+// The language model service's typed contract (add-llm-service D3). Every value crosses XPC as JSON `Data`, like
+// the speech contract. No file path crosses: a model is named by its `ModelSpec`, and the service computes the
+// install directory itself. No prompt or output text is ever logged on either side (D19).
+
+extension ModelRole: Codable {
+    /// `rewrite` and `agent` are interactive and preempt background work; `notes`, `embeddings` and `cleanup` are
+    /// background (D3).
+    public var isInteractive: Bool {
+        switch self {
+        case .rewrite, .agent: true
+        case .notes, .embeddings, .cleanup: false
+        }
+    }
+}
+
+/// One chat message.
+public struct LLMMessage: Codable, Hashable, Sendable {
+    public enum Role: String, Codable, Hashable, Sendable {
+        case system, user, assistant
+    }
+
+    public var role: Role
+    public var content: String
+
+    public init(role: Role, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+/// A generation request. It has no schema field: constrained decoding is not in mlx-swift-lm 3.31.4, so a caller
+/// that needs JSON validates the text after generation (D3). Thinking is always off for Qwen renders.
+public struct LLMRequest: Codable, Hashable, Sendable {
+    public var id: UUID
+    public var role: ModelRole
+    public var messages: [LLMMessage]
+    public var maxTokens: Int
+    public var temperature: Double
+
+    public init(id: UUID = UUID(), role: ModelRole, messages: [LLMMessage], maxTokens: Int, temperature: Double = 0) {
+        self.id = id
+        self.role = role
+        self.messages = messages
+        self.maxTokens = maxTokens
+        self.temperature = temperature
+    }
+}
+
+/// Why a generation ended.
+public enum LLMFinish: String, Codable, Hashable, Sendable {
+    case stop, length, cancelled
+}
+
+/// Figures about one generation. No text and no text length; `modelID` is the only string.
+public struct LLMStats: Codable, Hashable, Sendable {
+    public var modelID: String
+    public var promptTokens: Int
+    public var generatedTokens: Int
+    /// 0 when the model was already resident.
+    public var loadMilliseconds: Int
+    public var timeToFirstTokenMilliseconds: Int
+    public var prefillTokensPerSecond: Double
+    public var decodeTokensPerSecond: Double
+    public var peakBytes: Int64
+    public var preemptions: Int
+    public var guardWaits: Int
+
+    public init(
+        modelID: String, promptTokens: Int = 0, generatedTokens: Int = 0, loadMilliseconds: Int = 0,
+        timeToFirstTokenMilliseconds: Int = 0, prefillTokensPerSecond: Double = 0, decodeTokensPerSecond: Double = 0,
+        peakBytes: Int64 = 0, preemptions: Int = 0, guardWaits: Int = 0
+    ) {
+        self.modelID = modelID
+        self.promptTokens = promptTokens
+        self.generatedTokens = generatedTokens
+        self.loadMilliseconds = loadMilliseconds
+        self.timeToFirstTokenMilliseconds = timeToFirstTokenMilliseconds
+        self.prefillTokensPerSecond = prefillTokensPerSecond
+        self.decodeTokensPerSecond = decodeTokensPerSecond
+        self.peakBytes = peakBytes
+        self.preemptions = preemptions
+        self.guardWaits = guardWaits
+    }
+}
+
+/// The reply to `generate`.
+public struct LLMResult: Codable, Hashable, Sendable {
+    public var text: String
+    public var finish: LLMFinish
+    public var stats: LLMStats
+
+    public init(text: String, finish: LLMFinish, stats: LLMStats) {
+        self.text = text
+        self.finish = finish
+        self.stats = stats
+    }
+
+    /// The result of a call that ended before the service replied (D3).
+    public static func cancelled(modelID: String = "") -> LLMResult {
+        LLMResult(text: "", finish: .cancelled, stats: LLMStats(modelID: modelID))
+    }
+}
+
+/// The resident main model, or a second model beside it or borrowing its slot (D6).
+public enum ModelSlot: String, Codable, Hashable, Sendable {
+    case main, second
+}
+
+/// Who asked for a load: owner loads use 4 threads at userInitiated, background loads 2 at utility (D7).
+public enum LoadInitiator: String, Codable, Hashable, Sendable {
+    case owner, background
+}
+
+/// The `activate` request (D6).
+public struct ActivateRequest: Codable, Hashable, Sendable {
+    public var spec: ModelSpec
+    public var slot: ModelSlot
+    public var initiator: LoadInitiator
+    /// False records the selection without a load when nothing is resident.
+    public var loadNow: Bool
+
+    public init(spec: ModelSpec, slot: ModelSlot = .main, initiator: LoadInitiator = .owner, loadNow: Bool = false) {
+        self.spec = spec
+        self.slot = slot
+        self.initiator = initiator
+        self.loadNow = loadNow
+    }
+}
+
+/// The `activate` reply (D6).
+public enum SwitchOutcome: Codable, Hashable, Sendable {
+    case ready(loadMilliseconds: Int, beside: Bool)
+    /// Recorded, not loaded: it loads on the first request.
+    case selected
+    case queued(neededBytes: Int64, freeBytes: Int64)
+    case refused(LLMServiceError)
+}
+
+/// One model the service holds.
+public struct LLMResidency: Codable, Hashable, Sendable {
+    public enum State: Codable, Hashable, Sendable {
+        case loading(fraction: Double)
+        case resident(bytes: Int64)
+    }
+
+    public var modelID: String
+    public var slot: ModelSlot
+    public var state: State
+
+    public init(modelID: String, slot: ModelSlot, state: State) {
+        self.modelID = modelID
+        self.slot = slot
+        self.state = state
+    }
+}
+
+/// Memory pressure levels: `status` reports `normal` or `warning`; `simulatePressure` takes `warning` or
+/// `critical` (D10).
+public enum LLMPressure: String, Codable, Hashable, Sendable {
+    case normal, warning, critical
+}
+
+/// Why the service's previous process ended, kept in the service's defaults (D10).
+public enum LLMLastExit: String, Codable, Hashable, Sendable {
+    case none, memoryPressure, crash
+}
+
+/// The `status` reply (D3).
+public struct LLMServiceStatus: Codable, Hashable, Sendable {
+    public var engine: EngineVersion
+    /// `hw.memsize`.
+    public var memoryBytes: UInt64
+    /// Metal's `recommendedMaxWorkingSetSize`.
+    public var workingSetBytes: UInt64
+    /// Free plus inactive pages from `host_statistics64`.
+    public var freeBytes: Int64
+    public var residency: [LLMResidency]
+    public var guardHeld: Bool
+    public var pressure: LLMPressure
+    public var lastExit: LLMLastExit
+
+    public init(
+        engine: EngineVersion = .current, memoryBytes: UInt64, workingSetBytes: UInt64, freeBytes: Int64,
+        residency: [LLMResidency] = [], guardHeld: Bool = false, pressure: LLMPressure = .normal,
+        lastExit: LLMLastExit = .none
+    ) {
+        self.engine = engine
+        self.memoryBytes = memoryBytes
+        self.workingSetBytes = workingSetBytes
+        self.freeBytes = freeBytes
+        self.residency = residency
+        self.guardHeld = guardHeld
+        self.pressure = pressure
+        self.lastExit = lastExit
+    }
+}
+
+/// Failures the service reports. Reasons are short codes or repository-relative paths, never user text.
+public enum LLMServiceError: Error, Codable, Hashable, Sendable {
+    case unsupportedRole
+    case unsupportedArchitecture(String)
+    case malformedSpec
+    case quickCheckFailed(String)
+    case integrity(String)
+    case notEnoughMemory(neededBytes: Int64, freeBytes: Int64)
+    case loadFailed(String)
+    case cancelled
+    /// The model's sanitize step computes a tensor, so it needs an MLX conversion (D7 step 4).
+    case needsConversion
+}
+
+/// The quick check's verdict (D13). `stages` maps a stage name (`B`, `B0`, `C`) to its milliseconds.
+public struct QuickCheckResult: Codable, Hashable, Sendable {
+    public var passed: Bool
+    public var failure: String?
+    public var stages: [String: Int]
+
+    public init(passed: Bool, failure: String? = nil, stages: [String: Int] = [:]) {
+        self.passed = passed
+        self.failure = failure
+        self.stages = stages
+    }
+}
+
+/// One speed check, kept per model, engine and power class (D14).
+public struct SpeedMeasurement: Codable, Hashable, Sendable {
+    public var modelID: String
+    public var engine: EngineVersion
+    /// `machdep.cpu.brand_string`, for example "Apple M4 Max".
+    public var chip: String
+    public var memoryGB: Int
+    public var onCharger: Bool
+    public var lowPower: Bool
+    public var loadSeconds: Double
+    public var loadBytesPerSecond: Double
+    public var prefillTokPerSec: Double
+    public var decodeTokPerSec: Double
+    public var spreadPercent: Double
+    public var peakBytes: Int64
+    public var date: Date
+
+    public init(
+        modelID: String, engine: EngineVersion = .current, chip: String, memoryGB: Int, onCharger: Bool,
+        lowPower: Bool, loadSeconds: Double, loadBytesPerSecond: Double, prefillTokPerSec: Double,
+        decodeTokPerSec: Double, spreadPercent: Double, peakBytes: Int64, date: Date
+    ) {
+        self.modelID = modelID
+        self.engine = engine
+        self.chip = chip
+        self.memoryGB = memoryGB
+        self.onCharger = onCharger
+        self.lowPower = lowPower
+        self.loadSeconds = loadSeconds
+        self.loadBytesPerSecond = loadBytesPerSecond
+        self.prefillTokPerSec = prefillTokPerSec
+        self.decodeTokPerSec = decodeTokPerSec
+        self.spreadPercent = spreadPercent
+        self.peakBytes = peakBytes
+        self.date = date
+    }
+}
+
+/// A reply that carries a value or the service's error, so an `LLMServiceError` reaches the caller as is.
+public enum LLMReply<Value: Codable & Sendable>: Codable, Sendable {
+    case value(Value)
+    case failure(LLMServiceError)
+}
+
+/// The acknowledgement of a call with nothing to return (`unload`), so the caller can wait for it.
+public struct LLMAck: Codable, Hashable, Sendable {
+    public init() {}
+}
+
+/// JSON encoding for the values that cross XPC.
+public protocol LLMJSONMessage: Codable {}
+
+extension LLMJSONMessage {
+    public func jsonData() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    public init(jsonData: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: jsonData)
+    }
+}
+
+extension LLMRequest: LLMJSONMessage {}
+extension ActivateRequest: LLMJSONMessage {}
+extension ModelSpec: LLMJSONMessage {}
+extension LLMReply: LLMJSONMessage {}
+
+/// The language model service's interface (D3). It inherits `ping`, so the launch diagnostic still works. Every
+/// `Data` is JSON; every reply is an `LLMReply` of the named type.
+@objc(HaloLLMServiceXPC) public protocol HaloLLMServiceXPC: HaloServiceXPC {
+    /// Replies `LLMReply<LLMServiceStatus>`.
+    func status(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// `request` is an `ActivateRequest`; replies `LLMReply<SwitchOutcome>`.
+    func activate(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// `request` is an `LLMRequest`; replies `LLMReply<LLMResult>`.
+    func generate(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way. `requestID` is an `LLMRequest.id` UUID string.
+    func cancel(requestID: String)
+    /// One way, ordered by `sequence`; a repeated `held` with the same sequence is the heartbeat (D9).
+    func setDictationGuard(held: Bool, sequence: UInt64)
+    /// `spec` is a `ModelSpec`; replies `LLMReply<QuickCheckResult>`.
+    func quickCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// `spec` is a `ModelSpec`; replies `LLMReply<SpeedMeasurement>`.
+    func speedCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void)
+    /// Replies `LLMReply<LLMAck>` after every model is unloaded.
+    func unload(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// One way. `level` is an `LLMPressure` raw value. Debug only: a Release service logs a code and does nothing
+    /// (D18).
+    func simulatePressure(level: String)
+}

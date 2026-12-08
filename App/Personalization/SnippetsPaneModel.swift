@@ -1,0 +1,183 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloUI
+import Observation
+
+/// The Settings › Snippets pane over the library (add-personalization D14 to D16): maps snippets into
+/// `SnippetsSettingsViewState`, gives the edit sheet `SnippetFold.key` (the store's own key, so the sheet's duplicate
+/// check and the unique index agree) and a `SnippetExpander` preview, writes each edit as one change set and
+/// registers it with the window's undo manager.
+@MainActor @Observable final class SnippetsPaneModel {
+    struct Environment {
+        var store: @MainActor () -> PersonalizationStore?
+        /// The import file the user chose, or nil.
+        var chooseFile: @MainActor () async -> URL?
+        var now: @MainActor () -> Date = { Date() }
+    }
+
+    /// What the preview writes for `{clipboard}`: the sheet never reads the clipboard.
+    nonisolated static let clipboardPreview = "(your clipboard)"
+
+    @ObservationIgnored private let environment: Environment
+    @ObservationIgnored var undoManager: UndoManager?
+
+    private(set) var snippets: [SnippetRecord] = []
+    var search = ""
+    private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
+    private(set) var importRefusal: String?
+    private(set) var failure: String?
+    @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
+
+    init(environment: Environment) {
+        self.environment = environment
+    }
+
+    var state: SnippetsSettingsViewState {
+        SnippetsSettingsViewState(
+            rows: snippets.map {
+                SnippetsSettingsViewState.Row(
+                    id: $0.id, trigger: $0.trigger, expansion: $0.expansion, uses: $0.useCount,
+                    searchKeys: [$0.key, SnippetFold.key($0.expansion)])
+            },
+            search: search, searchKey: SnippetFold.key(search), pendingImport: pendingImport?.summary,
+            importRefusal: importRefusal, failure: failure, locked: environment.store() == nil)
+    }
+
+    var actions: SnippetsSettingsActions {
+        SnippetsSettingsActions(
+            setSearch: { [weak self] in self?.search = $0 },
+            editor: { [weak self] id in
+                self?.editor(id) ?? SnippetEditorState(triggerKey: SnippetFold.key, preview: { $0 })
+            },
+            save: { [weak self] editor in await self?.save(editor) ?? false },
+            remove: { [weak self] ids in Task { await self?.remove(ids) } },
+            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
+            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
+            cancelImport: { [weak self] in self?.cancelImport() },
+            dismissFailure: { [weak self] in self?.failure = nil })
+    }
+
+    /// The sheet for a new snippet, or for the snippet `id`.
+    func editor(_ id: String?) -> SnippetEditorState {
+        let snippet = id.flatMap { id in snippets.first { $0.id == id } }
+        let date = environment.now()
+        return SnippetEditorState(
+            id: snippet?.id, trigger: snippet?.trigger ?? "", expansion: snippet?.expansion ?? "",
+            takenKeys: Set(snippets.filter { $0.id != snippet?.id }.map(\.key)), triggerKey: SnippetFold.key,
+            preview: { Self.preview($0, date: date) })
+    }
+
+    /// The expansion as it would be typed at `date`, with `{clipboard}` named rather than read.
+    nonisolated static func preview(_ expansion: String, date: Date, locale: Locale = .current) -> String {
+        SnippetExpander.render(
+            expansion, variables: SnippetVariables(date: date, clipboard: clipboardPreview, locale: locale)
+        ).text
+    }
+
+    func reload() async {
+        guard let store = environment.store() else {
+            snippets = []
+            return
+        }
+        if let rows = try? await store.snippetRows() { snippets = rows }
+    }
+
+    // MARK: Writing
+
+    func save(_ editor: SnippetEditorState) async -> Bool {
+        let trigger = editor.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = editor.id {
+            return await write("edited-snippet") {
+                try await $0.editSnippet(id: id, trigger: trigger, expansion: editor.expansion)
+            }
+        }
+        return await write("added-snippet") { try await $0.addSnippet(trigger: trigger, expansion: editor.expansion) }
+    }
+
+    func remove(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        await write("removed-snippet") { try await $0.removeSnippets(ids: ids) }
+    }
+
+    func chooseImport() async {
+        guard let url = await environment.chooseFile() else { return }
+        importFile(at: url)
+    }
+
+    func importFile(at url: URL) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= VocabularyImport.maximumBytes else {
+            importRefusal = ImportResult.Refusal.tooLarge.message(for: .snippets)
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .snippets)
+            return
+        }
+        importData(data)
+    }
+
+    func importData(_ data: Data) {
+        let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
+        if let refusal = result.refusal {
+            importRefusal = refusal.message(for: .snippets)
+            return
+        }
+        pendingImport = (DictionaryPaneModel.summary(result, kind: .snippets), result.rows)
+    }
+
+    func confirmImport() async {
+        guard let pending = pendingImport else { return }
+        pendingImport = nil
+        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+        let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
+        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+    }
+
+    func cancelImport() {
+        pendingImport = nil
+        importRefusal = nil
+    }
+
+    func undo(_ changeSetID: String) {
+        undoWork = Task {
+            if let store = environment.store() {
+                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+            } else {
+                failure = Self.lockedFailure
+            }
+            await reload()
+        }
+    }
+
+    @discardableResult private func write(
+        _ messageKey: String, _ body: @escaping @Sendable (LocalStore) async throws -> String?
+    ) async -> Bool {
+        guard let store = environment.store() else {
+            failure = Self.lockedFailure
+            return false
+        }
+        do {
+            if let id = try await store.edit(body) {
+                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in self?.undo(id) }
+            }
+            await reload()
+            return true
+        } catch StoreError.duplicate {
+            failure = SnippetEditorState.duplicateMessage
+            return false
+        } catch StoreError.invalidText {
+            failure = Self.invalidFailure
+            return false
+        } catch {
+            failure = Self.writeFailure
+            return false
+        }
+    }
+
+    static let lockedFailure = "Your library isn't open, so Halo can't change your snippets right now."
+    static let invalidFailure = "A snippet needs a trigger of up to 60 characters and up to 4,000 characters of text."
+    static let writeFailure = "Halo couldn't save that change. Your snippets are as they were."
+    static let undoFailure = "Halo couldn't undo that change. Your snippets are as they were."
+}

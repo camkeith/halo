@@ -1,0 +1,318 @@
+import Foundation
+import HaloCore
+import HaloModels
+import Observation
+import Synchronization
+import Testing
+
+@testable import Halo
+
+/// What the fake service received, in order. `setGuard` never opens a connection; every other call would.
+private enum ServiceCall: Equatable, Sendable {
+    case guardState(Bool)
+    case status
+    case activate(String)
+    case quickCheck(String)
+    case speedCheck(String)
+}
+
+/// The language model service from fixed answers.
+private final class FakeLanguageModelService: LanguageModelService {
+    struct State {
+        var calls: [ServiceCall] = []
+        var live = false
+        var quickCheck = QuickCheckResult(passed: true, stages: ["B": 1, "B0": 1, "C": 1])
+        var outcome: SwitchOutcome = .selected
+    }
+
+    let state = Mutex(State())
+
+    var calls: [ServiceCall] { state.withLock { $0.calls } }
+    /// Calls that would open a connection to the service.
+    var connectingCalls: [ServiceCall] {
+        calls.filter { if case .guardState = $0 { false } else { true } }
+    }
+
+    private func record(_ call: ServiceCall) { state.withLock { $0.calls.append(call) } }
+
+    var hasLiveConnection: Bool { state.withLock { $0.live } }
+
+    func status() async throws -> LLMServiceStatus {
+        record(.status)
+        return LLMServiceStatus(memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 0, freeBytes: 0)
+    }
+
+    func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome {
+        record(.activate(activation.spec.id))
+        return state.withLock { $0.outcome }
+    }
+
+    func quickCheck(_ spec: ModelSpec) async throws -> QuickCheckResult {
+        record(.quickCheck(spec.id))
+        return state.withLock { $0.quickCheck }
+    }
+
+    func speedCheck(_ spec: ModelSpec) async throws -> SpeedMeasurement {
+        record(.speedCheck(spec.id))
+        return SpeedMeasurement(
+            modelID: spec.id, chip: "Apple M4 Max", memoryGB: 48, onCharger: true, lowPower: false, loadSeconds: 2,
+            loadBytesPerSecond: 1_500_000_000, prefillTokPerSec: 900, decodeTokPerSec: 100, spreadPercent: 2,
+            peakBytes: 4_000_000_000, date: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    func setGuard(held: Bool) async { record(.guardState(held)) }
+}
+
+/// The store's readiness and the guard stream, driven by the test.
+@MainActor @Observable private final class FakeInstalls: LanguageModelInstalls {
+    var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+    var isGuardHeld = false
+    @ObservationIgnored private(set) var registered: [ModelSpec.ID] = []
+    @ObservationIgnored let guardStream: AsyncStream<Bool>
+    @ObservationIgnored let guardContinuation: AsyncStream<Bool>.Continuation
+
+    init() {
+        (guardStream, guardContinuation) = AsyncStream<Bool>.makeStream()
+    }
+
+    func register(_ specs: [ModelSpec]) {
+        for spec in specs where readiness[spec.id] == nil {
+            readiness[spec.id] = .missing
+            registered.append(spec.id)
+        }
+    }
+
+    func guardChanges() -> AsyncStream<Bool> { guardStream }
+
+    func install(_ id: ModelSpec.ID) {
+        readiness[id] = .ready(URL(fileURLWithPath: "/tmp/\(id)"))
+    }
+}
+
+/// `LanguageModelCoordinator` with a fake service, a fake guard stream and fake probes (add-llm-service task 7.1).
+@Suite @MainActor struct LanguageModelCoordinatorTests {
+    static let model4B = ModelRegistry.qwen35_4B.id
+    static let model9B = ModelRegistry.qwen35_9B.id
+
+    fileprivate let service = FakeLanguageModelService()
+    fileprivate let installs = FakeInstalls()
+    let clock = TestClock()
+    let pressure = AsyncStream<LLMPressure>.makeStream()
+    let defaults: UserDefaults
+
+    init() {
+        let suite = "LanguageModelCoordinatorTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func probes(memory: UInt64 = 16 * HardwareModelTiers.gibibyte, free: Int64 = 8_000_000_000) -> LanguageModelProbes {
+        let stream = pressure.stream
+        return LanguageModelProbes(
+            memoryBytes: memory, workingSetBytes: { 12_884_901_888 }, freeBytes: { free }, lowPowerMode: { false },
+            thermalSerious: { false }, pressure: { stream })
+    }
+
+    func makeCoordinator(memory: UInt64 = 16 * HardwareModelTiers.gibibyte) -> LanguageModelCoordinator {
+        let clock = clock
+        return LanguageModelCoordinator(
+            client: service, installs: installs, probes: probes(memory: memory), defaults: defaults,
+            sleep: { try await clock.sleep(for: $0) })
+    }
+
+    /// Lets queued main-actor tasks run without moving the test clock.
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+
+    @Test func registersTheLanguageModels() {
+        _ = makeCoordinator()
+        #expect(installs.registered == ModelRegistry.languageModels.map(\.id))
+    }
+
+    @Test func guardHeldThenReleasedIsForwarded() async {
+        let coordinator = makeCoordinator()
+        coordinator.start()
+        installs.guardContinuation.yield(true)
+        #expect(await eventually { service.calls == [.guardState(true)] })
+        installs.guardContinuation.yield(false)
+        #expect(await eventually { service.calls == [.guardState(true), .guardState(false)] })
+    }
+
+    @Test func keyDownWithNoLiveConnectionMakesNoServiceCall() async {
+        let coordinator = makeCoordinator()
+        coordinator.start()
+        installs.guardContinuation.yield(true)
+        #expect(await eventually { service.calls == [.guardState(true)] })
+        await settle()
+        #expect(service.connectingCalls.isEmpty)
+    }
+
+    @Test func settingsWithNoLiveConnectionPollsNothing() async {
+        let coordinator = makeCoordinator()
+        coordinator.setModelsPaneVisible(true)
+        for _ in 0..<3 {
+            #expect(await eventually { clock.sleepers == 1 })
+            clock.advance(by: LanguageModelCoordinator.statusPollInterval)
+        }
+        await settle()
+        #expect(service.calls.isEmpty)
+        // With a live connection the same pane asks for the status.
+        service.state.withLock { $0.live = true }
+        clock.advance(by: LanguageModelCoordinator.statusPollInterval)
+        #expect(await eventually { service.calls.contains(.status) })
+        coordinator.setModelsPaneVisible(false)
+    }
+
+    @Test func anInstallRunsTheQuickCheckThenTheSpeedCheck() async {
+        let coordinator = makeCoordinator()
+        coordinator.start()
+        installs.install(Self.model4B)
+        #expect(await eventually { service.calls == [.quickCheck(Self.model4B), .speedCheck(Self.model4B)] })
+        #expect(await eventually { coordinator.runningCheck == nil })
+        #expect(coordinator.quickChecks[Self.model4B]?.passed == true)
+        #expect(coordinator.speeds[Self.model4B]?.decodeTokPerSec == 100)
+        #expect(coordinator.loadRate(.background) == 1_500_000_000)
+    }
+
+    @Test func theFirstPassingInstallBecomesTheMainModel() async {
+        let coordinator = makeCoordinator()
+        coordinator.start()
+        #expect(coordinator.selectedModelID == nil)
+        installs.install(Self.model4B)
+        #expect(await eventually { coordinator.selectedModelID == Self.model4B })
+        #expect(coordinator.mainModelID == Self.model4B)
+        #expect(defaults.string(forKey: LanguageModelCoordinator.mainModelKey) == Self.model4B)
+        // Selecting it launched nothing beyond the two checks.
+        #expect(await eventually { service.connectingCalls.count == 2 })
+    }
+
+    @Test func anUnrunQuickCheckRunsBeforeActivate() async {
+        installs.install(Self.model9B)
+        let coordinator = makeCoordinator()
+        let result = await coordinator.useAsMainModel(Self.model9B)
+        #expect(result == .switched)
+        #expect(service.calls == [.quickCheck(Self.model9B), .activate(Self.model9B)])
+        #expect(coordinator.selectedModelID == Self.model9B)
+    }
+
+    @Test func aFailedQuickCheckNeverActivates() async {
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        defaults.set(Self.model4B, forKey: LanguageModelCoordinator.mainModelKey)
+        service.state.withLock { $0.quickCheck = QuickCheckResult(passed: false, failure: "it leaked <think>") }
+        let coordinator = makeCoordinator()
+        let result = await coordinator.useAsMainModel(Self.model9B)
+        #expect(result == .quickCheckFailed("it leaked <think>"))
+        #expect(service.calls == [.quickCheck(Self.model9B)])
+        #expect(coordinator.selectedModelID == Self.model4B)
+        // A second attempt reads the recorded failure and asks the service nothing.
+        #expect(await coordinator.useAsMainModel(Self.model9B) == .quickCheckFailed("it leaked <think>"))
+        #expect(service.calls == [.quickCheck(Self.model9B)])
+    }
+
+    @Test func aRefusedSwitchKeepsThePreviousSelection() async {
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        defaults.set(Self.model4B, forKey: LanguageModelCoordinator.mainModelKey)
+        service.state.withLock { $0.outcome = .refused(.integrity("model.safetensors")) }
+        let coordinator = makeCoordinator()
+        let result = await coordinator.useAsMainModel(Self.model9B)
+        #expect(result == .refused(.integrity("model.safetensors")))
+        #expect(coordinator.selectedModelID == Self.model4B)
+        #expect(coordinator.refusals[Self.model9B] == .integrity("model.safetensors"))
+        #expect(defaults.string(forKey: LanguageModelCoordinator.mainModelKey) == Self.model4B)
+    }
+
+    @Test func aQueuedSwitchWaitsForMemoryAndKeepsTheSelection() async {
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        defaults.set(Self.model4B, forKey: LanguageModelCoordinator.mainModelKey)
+        service.state.withLock { $0.outcome = .queued(neededBytes: 10_200_000_000, freeBytes: 6_100_000_000) }
+        let coordinator = makeCoordinator()
+        let result = await coordinator.useAsMainModel(Self.model9B)
+        #expect(result == .queued(neededBytes: 10_200_000_000, freeBytes: 6_100_000_000))
+        #expect(coordinator.queuedSwitch?.modelID == Self.model9B)
+        #expect(coordinator.selectedModelID == Self.model4B)
+        coordinator.cancelQueuedSwitch()
+        #expect(coordinator.queuedSwitch == nil)
+    }
+
+    @Test func aQueuedSwitchRetriesOnceTheServiceWouldAdmitIt() async {
+        installs.install(Self.model4B)
+        installs.install(Self.model9B)
+        defaults.set(Self.model4B, forKey: LanguageModelCoordinator.mainModelKey)
+        // The service counts the resident model the switch unloads: 4.5 GB free after it, 6 GB needed, and the
+        // 1 GiB margin on a 16 GB Mac, so it admits once 2.57 GB more is free here.
+        service.state.withLock { $0.outcome = .queued(neededBytes: 6_000_000_000, freeBytes: 4_500_000_000) }
+        let free = Mutex<Int64>(1_500_000_000)
+        var probes = probes()
+        probes.freeBytes = { free.withLock { $0 } }
+        let clock = clock
+        let coordinator = LanguageModelCoordinator(
+            client: service, installs: installs, probes: probes, defaults: defaults,
+            sleep: { try await clock.sleep(for: $0) })
+        let activations = { self.service.calls.filter { $0 == .activate(Self.model9B) }.count }
+        _ = await coordinator.useAsMainModel(Self.model9B)
+        #expect(activations() == 1)
+
+        free.withLock { $0 = 4_000_000_000 }
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: LanguageModelCoordinator.queuedSwitchPoll)
+        await settle()
+        #expect(activations() == 1)
+
+        // Raw free memory (4.6 GB) is still below the 6 GB the model needs, but the service would admit it.
+        service.state.withLock { $0.outcome = .ready(loadMilliseconds: 900, beside: false) }
+        free.withLock { $0 = 4_600_000_000 }
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: LanguageModelCoordinator.queuedSwitchPoll)
+        #expect(await eventually { coordinator.selectedModelID == Self.model9B })
+        #expect(activations() == 2)
+        #expect(coordinator.queuedSwitch == nil)
+    }
+
+    @Test func pressureDelaysADueCheckUntilTenSecondsOfNormal() async {
+        let coordinator = makeCoordinator()
+        coordinator.start()
+        pressure.continuation.yield(.warning)
+        #expect(await eventually { coordinator.pressureHeld })
+        installs.install(Self.model4B)
+        pressure.continuation.yield(.normal)
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(9))
+        await settle()
+        #expect(service.connectingCalls.isEmpty)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { service.calls.first == .quickCheck(Self.model4B) })
+        #expect(!coordinator.pressureHeld)
+    }
+
+    @Test func persistedRecordsComeBack() async {
+        installs.install(Self.model4B)
+        let first = makeCoordinator()
+        first.start()
+        #expect(await eventually { service.calls.count == 2 && first.runningCheck == nil })
+        let second = makeCoordinator()
+        #expect(second.quickChecks[Self.model4B]?.passed == true)
+        #expect(second.speeds[Self.model4B] != nil)
+        #expect(second.selectedModelID == Self.model4B)
+    }
+
+    @Test func theBudgetNeverAsksTheService() {
+        let coordinator = makeCoordinator(memory: 48 * HardwareModelTiers.gibibyte)
+        #expect(
+            coordinator.budgetBytes
+                == LLMBudget.bytes(
+                    memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 12_884_901_888))
+        #expect(coordinator.tierDefaultID == ModelRegistry.qwen36_35BA3B.id)
+        #expect(service.calls.isEmpty)
+    }
+
+    @Test func anUnlistedChipUsesItsBaseChip() {
+        #expect(LanguageModelCoordinator.chipProfile("Apple M4 Max") == .m4Max)
+        #expect(LanguageModelCoordinator.chipProfile("Apple M4 Pro") == .m4)
+        #expect(LanguageModelCoordinator.chipProfile("Apple M9") == .m1)
+    }
+}

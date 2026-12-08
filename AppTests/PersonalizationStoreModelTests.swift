@@ -1,0 +1,169 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloPlatform
+import Testing
+
+@testable import Halo
+
+/// What the store's hooks received, on the main actor.
+@MainActor final class PersonalizationHookRecord {
+    var published: [PersonalizationStore.Published] = []
+    var boosting: [Bool] = []
+    var learned: [(term: String, alias: String?, id: String)] = []
+}
+
+/// Fake spell checker answers for the snapshot: nothing is common.
+@MainActor func rareWords() -> SpellCheckerCommonWords {
+    SpellCheckerCommonWords(lookup: SpellLookup(languages: { ["en"] }, isCorrect: { _, _ in false }))
+}
+
+/// `PersonalizationStore` over a temporary library (add-personalization task 7.2): what it publishes, when it asks
+/// the speech service for the boosting model, how pairs seen in the same field are promoted, and the counts it logs.
+@Suite(.serialized) @MainActor struct PersonalizationStoreModelTests {
+    private func makeStore(_ library: TemporaryStore, record: PersonalizationHookRecord) -> PersonalizationStore {
+        PersonalizationStore(
+            backend: library.store,
+            hooks: PersonalizationStore.Hooks(
+                publish: { record.published.append($0) },
+                prepareBoosting: { enabled in await MainActor.run { record.boosting.append(enabled) } },
+                learned: { term, alias, id in record.learned.append((term, alias, id)) },
+                log: { _ in }))
+    }
+
+    @Test func addingAWordPublishesAGlossaryContainingIt() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.rebuild()
+        #expect(record.published.last?.glossary.isEmpty == true)
+
+        let id = try await store.edit { try await $0.addWord(term: "Siobhan", aliases: ["Shivon"]) }
+        #expect(id != nil)
+        let glossary = try #require(record.published.last?.glossary)
+        #expect(glossary.entries.map(\.canonical) == ["Siobhan"])
+        #expect(glossary.entries.first?.aliases.map(\.text) == ["Shivon"])
+
+        // The main-actor snapshot keeps it, with the term words' common-word answers (D5).
+        let snapshot = PersonalizationSnapshot(commonWords: rareWords(), language: { .en })
+        snapshot.publish(try #require(record.published.last))
+        #expect(snapshot.glossary.glossary.entries.map(\.canonical) == ["Siobhan"])
+        #expect(!snapshot.glossary.termWords.isCommon("siobhan"))
+    }
+
+    @Test func deletingTheLastWordUnloadsBoosting() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.rebuild()
+        #expect(record.boosting == [false])
+
+        let entry = try await library.store.addWord(term: "pgvector")
+        _ = entry
+        await store.rebuild()
+        #expect(record.boosting == [false, true])
+        // A second word changes nothing for the service.
+        _ = try await store.edit { try await $0.addWord(term: "Siobhan") }
+        #expect(record.boosting == [false, true])
+
+        let ids = try await library.store.dictionaryEntries().map(\.id)
+        _ = try await store.edit { try await $0.removeWords(ids: ids) }
+        #expect(record.boosting == [false, true, false])
+    }
+
+    @Test func modelBecomingReadyAsksForBoostingOnce() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "pgvector")
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.boostingModel(ready: false)
+        await store.rebuild()
+        #expect(record.boosting == [true])
+
+        await store.boostingModel(ready: true)
+        await store.boostingModel(ready: true)
+        #expect(record.boosting == [true, true])
+
+        // Without a boostable term, the model becoming ready asks for nothing.
+        let empty = try await TemporaryStore()
+        defer { empty.remove() }
+        let quiet = PersonalizationHookRecord()
+        let other = makeStore(empty, record: quiet)
+        await other.rebuild()
+        await other.boostingModel(ready: true)
+        #expect(quiet.boosting == [false])
+    }
+
+    @Test func aCandidateSeenTwiceIsLearnedWithOneNotice() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.rebuild()
+        let pairs = [LearnedPair(wrong: "Owen", right: "Eoin"), LearnedPair(wrong: "Marid", right: "Mairéad")]
+
+        await store.learnedInField(pairs)
+        #expect(record.learned.isEmpty)
+        #expect(try await library.store.dictionaryEntries().isEmpty)
+        #expect(try await library.store.learnCandidates().count == 2)
+
+        await store.learnedInField(pairs)
+        #expect(record.learned.count == 1)
+        #expect(record.learned.first?.term == "Eoin Mairéad")
+        #expect(record.learned.first?.alias == "Owen Marid")
+        let entries = try await library.store.dictionaryEntries()
+        #expect(Set(entries.map(\.term)) == ["Eoin", "Mairéad"])
+        #expect(entries.allSatisfy { $0.source == .learned })
+        let aliases = try await library.store.aliases()
+        #expect(Set(aliases.map(\.text)) == ["Owen", "Marid"])
+        #expect(aliases.allSatisfy { $0.learnedVia == .field })
+        #expect(record.published.last?.glossary.entries.count == 2)
+
+        // The notice's Undo reverses the change set and publishes again.
+        let id = try #require(record.learned.first?.id)
+        #expect(await store.undo(id))
+        #expect(try await library.store.dictionaryEntries().isEmpty)
+        #expect(record.published.last?.glossary.isEmpty == true)
+    }
+
+    @Test func rebuildCountsMatchTheStore() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "Siobhan", aliases: ["Shivon", "Shevaun"])
+        _ = try await library.store.addWord(term: "pgvector", aliases: ["PG vector"])
+        _ = try await library.store.addWord(term: "tRPC")
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.rebuild()
+        let counts = try #require(await store.lastRebuild)
+        #expect(counts.entries == (try await library.store.dictionaryEntries().count))
+        #expect(counts.aliases == (try await library.store.aliases().count))
+        #expect(counts.entries == 3)
+        #expect(counts.aliases == 3)
+    }
+
+    @Test func settledDictationsCountTheirUses() async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "Siobhan")
+        _ = try await library.store.addSnippet(trigger: "my address", expansion: "1 Main Street")
+        let record = PersonalizationHookRecord()
+        let store = makeStore(library, record: record)
+        await store.rebuild()
+        await store.recordUses([
+            LoggedReplacement(
+                original: "Shivon", replacement: "Siobhan", kind: .fuzzy, source: .dictionary, occurrence: 0),
+            LoggedReplacement(
+                original: "Oluwasean", replacement: "Oluwaseun", kind: .fuzzy, source: .screen, occurrence: 0),
+            LoggedReplacement(
+                original: "my address", replacement: "1 Main Street", kind: .snippet, source: .snippet, occurrence: 0),
+        ])
+        let entry = try #require(try await library.store.dictionaryEntries().first)
+        #expect(entry.hitCount == 1)
+        #expect(entry.lastUsedAt != nil)
+        #expect(try await library.store.snippets().first?.useCount == 1)
+    }
+}

@@ -4,8 +4,9 @@ import XPC
 import os
 
 /// The speech service's state (add-speech-service D3, D4, D6): which Parakeet models are loaded, which Apple languages
-/// are installed, and the one ANE scheduler, plus the cleanup model host (add-dictation-cleanup D7). Nothing loads in
-/// `init`; loading starts on the first speech request.
+/// are installed, the one ANE scheduler, the cleanup model host (add-dictation-cleanup D7) and word boosting
+/// (add-personalization D6). Nothing loads in `init`; loading starts on the first speech request, and the boosting
+/// model on `prepareBoosting`.
 public actor SpeechEngine {
     private static let parakeetEngines: [SpeechEngineID] = [.ultra, .parakeetV2]
 
@@ -18,6 +19,9 @@ public actor SpeechEngine {
     private let root: URL
     private let specs: [SpeechEngineID: ModelSpec]
     private let keepAlive: @Sendable () -> Void
+    private let boostDeadline: BoostDeadline
+    /// The word-boosting model; the responder calls it directly for `prepareBoosting` and `setVocabulary`.
+    public nonisolated let boosting: WordBoosting
     private var keptAlive = false
     /// The s1-mini host; the responder asks it for cleanup.
     public let cleanup: CleanupEngine
@@ -28,7 +32,7 @@ public actor SpeechEngine {
     private var loads: Task<Void, Never>?
 
     /// `keepAlive` runs once, after the first model is ready; live, it holds an XPC transaction so launchd does not
-    /// idle-exit the service (D3 step 6).
+    /// idle-exit the service (D3 step 6). `boostDeadline` defaults to a 30 ms sleep (add-personalization D6).
     public init(
         loader: @escaping ParakeetLoader = ParakeetBackend.liveLoader,
         apple: any SpeechRecognizerBackend = AppleSpeechBackend(),
@@ -38,10 +42,15 @@ public actor SpeechEngine {
             .ultra: HaloCore.ModelRegistry.parakeetUltra, .parakeetV2: HaloCore.ModelRegistry.parakeetV2,
         ],
         keepAlive: @escaping @Sendable () -> Void = { xpc_transaction_begin() },
-        cleanup: CleanupEngine = CleanupEngine()
+        cleanup: CleanupEngine = CleanupEngine(),
+        boostBackend: any BoostBackend = CtcBoostBackend(),
+        boostSpec: ModelSpec = HaloCore.ModelRegistry.parakeetCtc110m,
+        boostDeadline: BoostDeadline? = nil
     ) {
         self.cleanup = cleanup
         self.scheduler = AneScheduler(clock: clock)
+        self.boosting = WordBoosting(backend: boostBackend, spec: boostSpec, root: root)
+        self.boostDeadline = boostDeadline ?? DictationSession.liveBoostDeadline
         self.loader = loader
         self.apple = apple
         self.root = root
@@ -50,16 +59,18 @@ public actor SpeechEngine {
     }
 
     var status: SpeechServiceStatus {
-        SpeechServiceStatus(
-            engines: states, appleLanguages: DictationLanguage.allCases.filter { appleLanguages.contains($0) },
-            cleanup: cleanupState)
+        get async {
+            SpeechServiceStatus(
+                engines: states, appleLanguages: DictationLanguage.allCases.filter { appleLanguages.contains($0) },
+                cleanup: cleanupState, boosting: await boosting.state)
+        }
     }
 
     /// Refreshes the Apple languages and returns the status without starting or restarting any load, so a failed
     /// load stays visible to a model self-test's wait (add-model-self-test D2 step 2).
     public func currentStatus() async -> SpeechServiceStatus {
         appleLanguages = await apple.installedLanguages()
-        return status
+        return await status
     }
 
     /// Refreshes the Apple languages, starts loading every model that is not installed or failed (without waiting
@@ -67,7 +78,7 @@ public actor SpeechEngine {
     public func prepare() async -> SpeechServiceStatus {
         appleLanguages = await apple.installedLanguages()
         startLoads()
-        return status
+        return await status
     }
 
     /// Starts the load sequence once per process; the responder calls it from `prewarm` and `beginSession`.
@@ -80,10 +91,12 @@ public actor SpeechEngine {
     /// no re-warm, so the final does not queue behind one (D7). Always-on sessions share Ultra through
     /// `AneScheduler.alwaysOnLive` so a dictation final preempts them (D32); history sessions use
     /// `AneScheduler.historyPass` (add-dictation-history D9), and so do self-test sessions, which re-warm at
-    /// `.utility` (add-model-self-test D5).
+    /// `.utility` (add-model-self-test D5). A Parakeet session takes its boost session from `boost`
+    /// (add-personalization D6); Apple sessions are never boosted.
     public func beginSession(
         language: DictationLanguage, kind: SpeechSessionKind = .dictation,
-        finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil
+        finishing: @escaping @Sendable () -> Bool = { false }, preferred: SpeechEngineID? = nil,
+        boost: PendingBoost? = nil
     ) async -> Result<(SpeechEngineID, any TranscriptionSession), SpeechServiceError> {
         var engine = route(language, preferred: preferred)
         if engine == nil || engine == .appleSpeech {
@@ -105,6 +118,7 @@ public actor SpeechEngine {
             let rewarmPriority: TaskPriority = kind == .dictation ? .userInitiated : .utility
             let session = DictationSession(
                 runner: runner, scheduler: scheduler, engine: engine, language: language, jobKind: jobKind,
+                boost: boost, boostDeadline: boostDeadline,
                 rewarm: {
                     guard !finishing() else { return }
                     await scheduler.submitBackground(engine: engine, priority: rewarmPriority, job: job)

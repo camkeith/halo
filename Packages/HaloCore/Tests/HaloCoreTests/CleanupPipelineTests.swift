@@ -122,4 +122,55 @@ import Testing
         let outcome = await run("Sounds good.", route: .none, reason: .off, control: control, model: model)
         #expect(outcome.text == "Sounds good.")
     }
+
+    // MARK: Glossary (add-personalization D7)
+
+    private static let glossary = Glossary(entries: [
+        GlossaryEntry(canonical: "pgvector"), GlossaryEntry(canonical: "Siobhan"),
+    ])
+
+    private func run(_ transcript: String, glossary: Glossary, route: CleanupRoute = .model, model: FakeModel) async
+        -> CleanupOutcome
+    {
+        await CleanupPipeline.run(
+            transcript: transcript, language: .en, route: route, reason: .none, control: Self.standard,
+            terminal: false, glossary: glossary, generate: model.generate)
+    }
+
+    @Test func snapTwoRestoresATermTheModelRespaced() async {
+        let model = FakeModel(
+            CleanupModelReply(text: "We index it with PG vector.", failure: nil, modelMilliseconds: 80))
+        let outcome = await run("we index it with pgvector", glossary: Self.glossary, model: model)
+        #expect(outcome.route == .model)
+        #expect(outcome.trip == nil)
+        #expect(outcome.text == "We index it with pgvector.")
+    }
+
+    @Test func aDroppedTermTripsTheGlossaryLock() async {
+        let model = FakeModel(CleanupModelReply(text: "Send the build to Mark.", failure: nil, modelMilliseconds: 80))
+        let outcome = await run(
+            "send the build to Siobhan no wait send the build to Mark", glossary: Self.glossary, model: model)
+        #expect(outcome.route == .rules)
+        #expect(outcome.reason == .guardTripped)
+        #expect(outcome.trip == .glossaryLock)
+        #expect(outcome.text.contains("Siobhan"))
+        // Without a glossary the same output passes the guard.
+        let plain = await run(
+            "send the build to Siobhan no wait send the build to Mark", glossary: .empty, model: model)
+        #expect(plain.route == .model)
+    }
+
+    @Test func theRuleRouteNeverSnaps() async {
+        let model = FakeModel(CleanupModelReply(text: "unused", failure: nil, modelMilliseconds: 1))
+        let outcome = await run("we use PG vector", glossary: Self.glossary, route: .rules, model: model)
+        #expect(outcome.text.contains("PG vector"))
+        #expect(model.requests.isEmpty)
+    }
+
+    /// The glossary never reaches the model: its request carries only the text, the control line and the deadline.
+    @Test func theModelRequestCarriesNoGlossary() async {
+        let model = FakeModel(CleanupModelReply(text: "We use pgvector.", failure: nil, modelMilliseconds: 80))
+        _ = await run("we use pgvector", glossary: Self.glossary, model: model)
+        #expect(model.requests.map(\.text) == ["we use pgvector"])
+    }
 }

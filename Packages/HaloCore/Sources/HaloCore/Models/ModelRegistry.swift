@@ -166,9 +166,177 @@ public enum ModelRegistry {
             "Parakeet TDT 0.6B v2 by NVIDIA (nvidia/parakeet-tdt-0.6b-v2), Core ML conversion by FluidInference. CC BY 4.0."
     )
 
+    /// `mlx-community/Qwen3.5-4B-MLX-4bit`, MLX 4-bit: only the files the text path reads
+    /// (add-llm-service D4). In `languageModels`, not in `all` or `onboarding`.
+    // swift-format-ignore: AlwaysUseLowerCamelCase
+    public static let qwen35_4B = ModelSpec(
+        id: HardwareModelTiers.qwen4B,
+        repo: "mlx-community/Qwen3.5-4B-MLX-4bit",
+        revision: "32f3e8ecf65426fc3306969496342d504bfa13f3",
+        files: [
+            ModelFile(
+                path: "chat_template.jinja", size: 7_756,
+                sha256: "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"),
+            ModelFile(
+                path: "config.json", size: 3_366,
+                sha256: "f3efc81b2ea8d96a45301037d3ccccbcccdef44a961845c87f286aaddbc6eaaa"),
+            ModelFile(
+                path: "model.safetensors", size: 3_034_300_695,
+                sha256: "5fb9acd0246866381cf8c5c354c6db1019f6498eec4ccb4f5edcc71ffeacb2db"),
+            ModelFile(
+                path: "model.safetensors.index.json", size: 101_944,
+                sha256: "52e534c41f7b97708329c85f762e5882bf48bd5955a422c6ae74eba321e6048a"),
+            ModelFile(
+                path: "tokenizer.json", size: 19_989_343,
+                sha256: "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 1_139,
+                sha256: "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen3.5-4B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// `mlx-community/Qwen3.5-9B-4bit`, MLX 4-bit: only the files the text path reads
+    /// (add-llm-service D4). In `languageModels`, not in `all` or `onboarding`.
+    // swift-format-ignore: AlwaysUseLowerCamelCase
+    public static let qwen35_9B = ModelSpec(
+        id: HardwareModelTiers.qwen9B,
+        repo: "mlx-community/Qwen3.5-9B-4bit",
+        revision: "8b2b98c00a6b4d291155e4890773ca8f769aee53",
+        files: [
+            ModelFile(
+                path: "chat_template.jinja", size: 7_756,
+                sha256: "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"),
+            ModelFile(
+                path: "config.json", size: 3_331,
+                sha256: "a96942cb6a8a1d3f1d17514d81a1925d04362a6a3233b389d13012211baaa9f8"),
+            ModelFile(
+                path: "model-00001-of-00002.safetensors", size: 5_349_771_222,
+                sha256: "a68b87558c6ef43f74c2bd63ce7e9092ceddc3101f3def0030774bae5f42aadd"),
+            ModelFile(
+                path: "model-00002-of-00002.safetensors", size: 600_449_850,
+                sha256: "b0a770bf8469c7f3f18756a0e0283f1c1174344a83e059a4e483f6af4907352d"),
+            ModelFile(
+                path: "model.safetensors.index.json", size: 123_592,
+                sha256: "dd023913fb87cfdae27fb11dcf695117c925833796ccac3c64117d6652d8ff1e"),
+            ModelFile(
+                path: "tokenizer.json", size: 19_989_343,
+                sha256: "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 1_139,
+                sha256: "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen3.5-9B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// `mlx-community/Qwen3.6-35B-A3B-4bit`, MLX 4-bit: only the files the text path reads
+    /// (add-llm-service D4). In `languageModels`, not in `all` or `onboarding`.
+    // swift-format-ignore: AlwaysUseLowerCamelCase
+    public static let qwen36_35BA3B = ModelSpec(
+        id: HardwareModelTiers.qwen35B,
+        repo: "mlx-community/Qwen3.6-35B-A3B-4bit",
+        revision: "38740b847e4cb78f352aba30aa41c76e08e6eb46",
+        files: [
+            ModelFile(
+                path: "chat_template.jinja", size: 7_764,
+                sha256: "e84f32a23fdda27689f868aa4a1a5621f41133e51a48d7f3efcbea2839574259"),
+            ModelFile(
+                path: "config.json", size: 23_591,
+                sha256: "a822a9e48b0aafbe3144ec37d4fb067e178ed96615ce6e4420b3149893cc5767"),
+            ModelFile(
+                path: "generation_config.json", size: 202,
+                sha256: "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"),
+            ModelFile(
+                path: "model-00001-of-00004.safetensors", size: 5_288_196_018,
+                sha256: "09f3e6ecb0b7af6e6a38bc8169a134c821b0924c2679b2bb8f4426ad38d032b8"),
+            ModelFile(
+                path: "model-00002-of-00004.safetensors", size: 5_368_472_749,
+                sha256: "31dcdb1c49eebdb1505bd14e3cb33f9cf900bd2546b638f2464694ae763a033f"),
+            ModelFile(
+                path: "model-00003-of-00004.safetensors", size: 5_368_324_139,
+                sha256: "3e66de06a1f03dade16a612a368cfce4a4c9caa4efd7d28185454384082cec03"),
+            ModelFile(
+                path: "model-00004-of-00004.safetensors", size: 4_377_211_365,
+                sha256: "a5d0cf03519c26f8b506df6b0ba60526e5c08c8cea22d0c21ce92950e58a5422"),
+            ModelFile(
+                path: "model.safetensors.index.json", size: 215_755,
+                sha256: "0b28df60e33753a14e816d3b31577ae2c93884c58430a4a6de6ae9ea483842ea"),
+            ModelFile(
+                path: "tokenizer.json", size: 19_989_343,
+                sha256: "87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4"),
+            ModelFile(
+                path: "tokenizer_config.json", size: 1_139,
+                sha256: "e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182"),
+        ],
+        license: "Apache-2.0",
+        attribution:
+            "Qwen3.6-35B-A3B by the Qwen team, Alibaba Cloud, Apache-2.0. MLX 4-bit conversion by mlx-community."
+    )
+
+    /// The tier-default language models (add-llm-service D4, synthesis D10), smallest first. Installed through the
+    /// Language models rows, never by onboarding.
+    public static let languageModels = [qwen35_4B, qwen35_9B, qwen36_35BA3B]
+
+    /// Parakeet CTC 110M, Core ML: the keyword spotter for word boosting (add-personalization D6). Only the files
+    /// `CtcModels.loadDirect(from:)` and the boosting tokenizer read; `CtcHead` is never downloaded. In `all` and
+    /// `personalization`, never in `onboarding`.
+    public static let parakeetCtc110m = ModelSpec(
+        id: "parakeet-ctc-110m-coreml",
+        repo: "FluidInference/parakeet-ctc-110m-coreml",
+        revision: "accdafd8cf8a2ff1cabe3c11e54416b405d409aa",
+        files: [
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "8906c823e9bb3bf6b16d9f0308f98cd70573526333ad85dd767dc3f9ae6b25fa"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/coremldata.bin", size: 505,
+                sha256: "a88b002b58193b4c31211754cdfdf220a85f9651dc61caf336ab84400cbc191a"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/metadata.json", size: 3_456,
+                sha256: "4f288bfe5cbe867ef1e592cdae33578b2fe59ada69182fc12209879558f985c2"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/model.mil", size: 1_060_924,
+                sha256: "2f84ef93a69115e55f3b5d8ce695b3c937de1833d4d229620634fae967cd587e"),
+            ModelFile(
+                path: "AudioEncoder.mlmodelc/weights/weight.bin", size: 100_778_304,
+                sha256: "af0734b4a5d7465ad9e8bb170f0c53c5e6b91ebb75a9bdf88d3f59ae4ad6aebd"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/analytics/coremldata.bin", size: 243,
+                sha256: "22f2a8cba1de25c984050566b534a1d8caf22a82f9fe6c1c6f3149a0dd7e8ae3"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/coremldata.bin", size: 330,
+                sha256: "3a32ec67c76aa0aa2faef518413c311493e89aeb7fa11289fa4b8653ab8a160c"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/metadata.json", size: 1_962,
+                sha256: "5e11d21a65c02bcfc37db43e941978e5d60d59e0efeadfda08e41f33b4f835d3"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/model.mil", size: 12_584,
+                sha256: "0a7cb5693b39667295218bac5c7c09053f6bcd4b32699a83d06ac35d14ac6b79"),
+            ModelFile(
+                path: "MelSpectrogram.mlmodelc/weights/weight.bin", size: 567_712,
+                sha256: "0a89c055bfde9022029d3cc59a23e949385e063974460d8eaec3a7614c3eaaa8"),
+            ModelFile(
+                path: "tokenizer.json", size: 360_106,
+                sha256: "9f7c517c0bf644b1b690ab037bab4d4c53aecd38e047e7154d011013ab9160db"),
+            ModelFile(
+                path: "vocab.json", size: 16_086,
+                sha256: "319d386eead79aadc80df9c3ecc8340d1a727efb7c02a8847eb940380dd61e1f"),
+        ],
+        license: "CC-BY-4.0",
+        attribution:
+            "Parakeet CTC 110M by NVIDIA (nvidia/parakeet-tdt_ctc-110m), Core ML conversion by FluidInference. CC BY 4.0."
+    )
+
     /// The models onboarding installs, in order.
     public static let onboarding = [parakeetUltra, s1MiniQ4KM]
 
+    /// The models the Dictionary pane downloads for word boosting; never part of onboarding.
+    public static let personalization = [parakeetCtc110m]
+
     /// Every registry model.
-    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2]
+    public static let all = [parakeetUltra, s1MiniQ4KM, parakeetV2, parakeetCtc110m]
 }
