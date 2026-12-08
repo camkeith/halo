@@ -1145,6 +1145,7 @@ struct DictationControllerTests {
         let rig = DictationRig(history: history.sink)
         rig.controller.startListening()
         let first = await dictateFirstNote(rig)
+        let log = SignalLog(rig.controller.signals())
         // 17 chunks of 100 ms: an audio length no other test uses.
         rig.microphone.chunks = 17
         let reads = rig.ax.targetReads
@@ -1166,6 +1167,10 @@ struct DictationControllerTests {
         }
         #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_700) })
         #expect(!lines.contains { $0.contains("audioMs=1700 ") && $0.contains("outcome=cancelled") })
+        // The Esc settled the session as cancelled first; the refusal replaces it.
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
         #expect(history.discarded == [history.began.last])
         #expect(history.texts.map(\.id) == [first])
         #expect(rig.controller.lastTranscript?.text == "first note")
@@ -1224,6 +1229,7 @@ struct DictationControllerTests {
         rig.controller.startListening()
         let first = await dictateFirstNote(rig)
         let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
         rig.speech.setText("secret words", forSession: 2)
         // 19 chunks of 100 ms: an audio length no other test uses.
         rig.microphone.chunks = 19
@@ -1237,6 +1243,9 @@ struct DictationControllerTests {
             $0.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) }
         }
         #expect(lines.contains { Self.isRefusalDoneLine($0, audioMs: 1_900) })
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(await rig.waitFor { $0 == Self.refusedState })
         #expect(history.discarded == [history.began.last])
         #expect(history.texts.map(\.id) == [first])
         #expect(rig.cleanup.requests.count == requests)
@@ -1245,6 +1254,58 @@ struct DictationControllerTests {
         #expect(rig.controller.lastTranscript?.cancelled == false)
         #expect(rig.controller.lastTranscript?.sessionID == first)
         #expect(rig.world.snapshot.value.value == "Hi first note")
+    }
+
+    /// The journal of a dictation released into a password field is discarded at key release, while the words are
+    /// still being transcribed, so a quit or crash meanwhile leaves nothing for recovery (D7).
+    @Test func aPasswordFieldAtReleaseIsDiscardedBeforeTranscriptionEnds() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.holdFinish()
+        rig.controller.startListening()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 1") == 1 })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.discarded == history.began)
+        #expect(rig.controller.lastOutcome == nil)
+        rig.speech.releaseFinish()
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(history.discarded.count == 1)
+        #expect(history.texts.isEmpty)
+        #expect(rig.cleanup.requests.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
+    }
+
+    /// The focus moves to an ordinary field in Mail during the model request, so push-to-talk cleans again for Mail;
+    /// a password field in Mail during that second request refuses the words.
+    @Test func aPasswordFieldDuringTheSecondCleanupIsRefused() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await eventually { rig.cleanup.calls == 1 })
+        rig.frontmost = DictationRig.mail
+        #expect(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return rig.cleanup.calls == 2
+            })
+        rig.ax.setFocus(focus(.native, token: 8, window: 200, secure: true), pid: DictationRig.mail.pid)
+        #expect(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return rig.controller.lastOutcome != nil
+            })
+        #expect(rig.cleanup.requests.count == 2)
+        #expect(rig.controller.lastOutcome == .failed(.notInserted(.secureField, appName: "Mail")))
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(history.texts.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(rig.world.snapshot.value.value == "Hi ")
     }
 
     /// The key-down read answers a password field only after release, and the speech service has no engine: the

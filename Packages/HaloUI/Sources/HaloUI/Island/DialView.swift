@@ -115,7 +115,7 @@ public struct IslandNoticeView: View {
     /// The measured need, or the whole notice body when the title is longer than the one measured.
     private var width: CGFloat {
         guard let title, title.count > kind.title.count else { return kind.need }
-        return BodyWidth.noticeFloor
+        return BodyWidth.noticeBody(kind: kind)
     }
 }
 

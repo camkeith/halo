@@ -179,7 +179,7 @@ Interim before a Team ID exists (owner decision, see section 11): development bu
 6. Verify by AX read-back up to 150 ms (tail match for terminals). Strike states: verified, unverified (Monaco in Chromium, Word, Google Docs), failed.
 7. Restore the clipboard only if `changeCount` is unchanged and read-back succeeded or 1 s has passed; skip snapshot and restore when pasteboard privacy enforcement is detected.
 8. Typing fallback only if paste is impossible; never in terminals; never with an IME composition active.
-9. Recovery: text in History and on the clipboard, paste-last available, except a dictation refused at a password field (item 2), which is not kept in History, on the clipboard or for Paste Last, including a hands-free session that ends in a password field (fix-secure-field-history).
+9. Recovery: text in History and on the clipboard, paste-last available, except a dictation refused at a password field (item 2), which is not kept in History, on the clipboard or for Paste Last, including a hands-free session that ends in a password field (fix-secure-field-history); a password field Halo cannot read (typing not allowed for that app) is copied and kept like any other dictation it could not type.
 
 Sources: [gap-text-insertion-app-conformance §8], [gap-macos-27-3-permission-model §12.2, §12.7]. **H** on 26.1; 27.3 unmeasured.
 

@@ -17,6 +17,10 @@ Halo SHALL discard, through the library's existing discard path, every dictation
 - **WHEN** the user holds Fn in an ordinary text field, says "my secret phrase", clicks into a password field and releases Fn
 - **THEN** nothing is typed, the settled outcome is `failed(notInserted(.secureField))` with the app's name, history receives `discarded` and never `transcribed` for that session, and the library holds no row, no audio frame and no staging file for it
 
+#### Scenario: Discarded at key release
+- **WHEN** the user releases Fn while a password field has focus and the words are still being transcribed
+- **THEN** history receives `discarded` for that session before the transcription ends, so a quit or crash during the transcription leaves nothing for recovery
+
 #### Scenario: Hands-free session that ends in a password field
 - **WHEN** a hands-free dictation started in an ordinary field ends while a password field has focus
 - **THEN** it is refused as `notInserted(.secureField)`, not held as `focusChanged`, and it is discarded like the push-to-talk case
@@ -25,9 +29,13 @@ Halo SHALL discard, through the library's existing discard path, every dictation
 - **WHEN** the cleanup model was asked and the insertion target read again after it is a password field, whether another element took focus or the same field turned secure in place
 - **THEN** the session is refused and discarded, and history never receives its text
 
+#### Scenario: A password field during the second cleanup
+- **WHEN** a push-to-talk dictation's focus moved to an ordinary field of another app during the model request, so its words are cleaned again with a second model request, and a password field has focus after that request
+- **THEN** the session is refused as `notInserted(.secureField)` and discarded, nothing is typed, history never receives its text and the last transcript is unchanged
+
 #### Scenario: Esc before the release read
 - **WHEN** a dictation was inserted with the words "first note", the next dictation starts in an ordinary field, the focus moves to a password field, the user releases Fn and presses Esc while the words are still being transcribed
-- **THEN** the release target is still read, the session is refused as `notInserted(.secureField)` and discarded, no cleanup request is sent, and the last transcript is still "first note" and is not marked cancelled
+- **THEN** the release target is still read, the session is refused as `notInserted(.secureField)` and discarded, no cleanup request is sent, the last outcome, the published settle and the notice say `notInserted(.secureField)` after the cancelled settle the Esc published, and the last transcript is still "first note" and is not marked cancelled
 
 #### Scenario: Transcription fails for a password field
 - **WHEN** a dictation starts in a password field, the key-down field read returns only after release (or after Esc), and transcription then fails
@@ -65,7 +73,7 @@ When the insertion target at release is a password field, Halo SHALL NOT read it
 
 #### Scenario: A late Esc during the refusal
 - **WHEN** a dictation was inserted with the words "first note", the next dictation is refused at a password field at release, and the user presses Esc while the release field read is in flight
-- **THEN** the outcome stays `notInserted(.secureField)`, the dictation is discarded once, and the last transcript is still "first note" and is not marked cancelled
+- **THEN** the outcome stays `notInserted(.secureField)` (the last outcome, the settle published after the Esc's cancelled settle, and the notice), the dictation is discarded once, and the last transcript is still "first note" and is not marked cancelled
 
 ### Requirement: Crash recovery never resurrects a refused dictation
 Launch recovery SHALL NOT recover a dictation whose discard committed before the crash.
@@ -109,11 +117,15 @@ The floating bar, the status item notice and the notch island SHALL say "Not typ
 - **THEN** its notice reads "Not typed into a password field, and not kept."
 
 ### Requirement: The Privacy Policy states the rule
-The Privacy Policy SHALL say that words dictated toward a password field are not typed and not kept, SHALL state that a dictation cut off by an unexpected quit before Halo finishes it may be recovered like any other cut-off dictation, and the app's bundled copy SHALL match `docs/legal/privacy.md` byte for byte.
+The Privacy Policy SHALL say that words dictated toward a password field Halo can see are not typed and not kept, SHALL say that Halo can see a password field only in an app it may type into and otherwise copies and keeps the dictation like any other it could not type, SHALL state that a dictation cut off by an unexpected quit before Halo finishes it may be recovered like any other cut-off dictation, and the app's bundled copy SHALL match `docs/legal/privacy.md` byte for byte.
 
 #### Scenario: Policy text
 - **WHEN** a reader opens the Privacy Policy in Halo or on the website
-- **THEN** the Context read paragraph says that Halo deletes a dictation dictated toward a password field and its audio, and does not keep it as the last transcript, and that a dictation cut off by an unexpected quit before Halo finishes it may be recovered and can be deleted in Dictations
+- **THEN** the Context read paragraph says that Halo deletes a dictation dictated toward a password field it can see and its audio, and does not keep it as the last transcript, that without typing allowed for that app Halo cannot tell a password field apart and copies and keeps the dictation, and that a dictation cut off by an unexpected quit before Halo finishes it may be recovered and can be deleted in Dictations
+
+#### Scenario: A field Halo cannot read
+- **WHEN** typing is not allowed for the app (not granted, or Chosen apps only and the app is not chosen), so Halo cannot read the focused field
+- **THEN** Halo cannot detect a password field there, the dictation is copied and kept like any other it could not type, and the Privacy Policy, README.md and the synthesis say so instead of promising more
 
 ### Requirement: Earlier requirements yield to a password field
 Where an earlier change's requirement keeps or hands on the words of a dictation that was not typed (add-dictation's focus-change rule, add-dictation-history's held outcome and its hand-off of text before insertion, add-dictation-cleanup's focus change during cleanup), Halo SHALL NOT apply it to a dictation whose insertion target is a password field; this change's requirements apply instead.

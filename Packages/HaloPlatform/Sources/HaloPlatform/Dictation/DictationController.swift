@@ -318,6 +318,9 @@ public struct InputEnvironment: Sendable, Equatable {
         /// Its target was a password field: nothing is kept, and a late Esc does not relabel it
         /// (fix-secure-field-history D1).
         var refusedSecure = false
+        /// The password field check at key release: the secure target it found, after discarding the journal at once
+        /// (fix-secure-field-history D7).
+        var releaseCheck: Task<InsertionTarget?, Never>?
         /// Where the session is in its history hand-off (add-dictation-history D3).
         var journal = JournalPhase.none
         /// Samples handed to `history.audio` while recording.
@@ -1032,6 +1035,17 @@ public struct InputEnvironment: Sendable, Equatable {
         session.endToInsert = signposter.beginInterval("endOfSpeechToInserted", id: signposter.makeSignpostID())
         stopCapture(session, tail: true)
         session.delivering = true
+        // A password field at key release (or a key-down read that found one late) discards the journal now, not
+        // after this transcription and any earlier delivery, so a quit or crash meanwhile leaves nothing to recover
+        // (fix-secure-field-history D7).
+        session.releaseCheck = Task { [weak self] in
+            let start = await session.targetRead?.value
+            guard let self else { return nil }
+            let released = await releaseTarget(start: start)
+            guard let secure = [released, start].compactMap({ $0 }).first(where: \.isSecure) else { return nil }
+            historyEnded(session, keepingAudio: false)
+            return secure
+        }
         let completion = transcribe(session)
         serviceTail = Task { _ = await completion.value }
         let previous = insertionTail
@@ -1079,10 +1093,8 @@ public struct InputEnvironment: Sendable, Equatable {
         switch result {
         case .failure(let failure):
             // A password field at either read keeps no audio to transcribe later (fix-secure-field-history D1).
-            let start = await session.targetRead?.value
-            let released = await releaseTarget(start: start)
-            if start?.isSecure == true || released?.isSecure == true {
-                outcome = refuseSecure(session, released ?? start)
+            if let secure = await session.releaseCheck?.value {
+                outcome = refuseSecure(session, secure)
             } else {
                 historyEnded(session, keepingAudio: true)
                 outcome = .failed(failure)
@@ -1099,13 +1111,15 @@ public struct InputEnvironment: Sendable, Equatable {
                 // for the password field check even when Esc or a hold means nothing is inserted, and becomes the
                 // insertion target only when neither was set before the read (fix-secure-field-history D1).
                 let inserting = !session.cancelled && holding == nil
+                let secureAtRelease = await session.releaseCheck?.value
                 let released = await releaseTarget(start: start)
                 var now = inserting ? released : nil
-                // A password field at either read refuses the words before anything sees them, and wins over the
-                // hands-free focus rule and a late Esc. The key-down read counts too: it can return after release,
-                // when the machine no longer cancels for it (fix-secure-field-history D1, D2).
-                if start?.isSecure == true || released?.isSecure == true {
-                    outcome = refuseSecure(session, released ?? start)
+                // A password field at key release, at this read or at key-down refuses the words before anything
+                // sees them, and wins over the hands-free focus rule and a late Esc. The key-down read counts too: it
+                // can return after release, when the machine no longer cancels for it (fix-secure-field-history D1,
+                // D2, D7).
+                if let secure = secureAtRelease ?? [released, start].compactMap({ $0 }).first(where: \.isSecure) {
+                    outcome = refuseSecure(session, secure)
                 } else {
                     // Personalization waits for the session's one context read, so names on screen apply and the
                     // caret context comes from the same read (add-personalization D1, D21).
@@ -1133,6 +1147,14 @@ public struct InputEnvironment: Sendable, Equatable {
                             if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
                                 personalized = await personalize(
                                     session, transcript, bundleID: fresh.app.bundleID, context: nil)
+                                // A second model request is as long as the first, so a password field after it
+                                // refuses the words too (D1).
+                                if let cleaned = session.cleaned, Self.askedTheModel(cleaned) {
+                                    let app = frontmost() ?? fresh.app
+                                    let last = await InsertionTarget.capture(
+                                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                                    if last.isSecure { refusal = refuseSecure(session, last) }
+                                }
                             }
                         }
                     }
@@ -1187,7 +1209,12 @@ public struct InputEnvironment: Sendable, Equatable {
         } else {
             insertedWords = false
         }
-        // A refusal at a password field wins over a late Esc: the previous transcript stays as it was (D1, D4).
+        // A refusal at a password field wins over a late Esc: the previous transcript stays as it was (D1, D4). The
+        // Esc already settled the session as cancelled in the machine, which ignores the settle below, so the
+        // refusal is published here and replaces the cancelled outcome and notice.
+        if session.cancelled, session.refusedSecure {
+            settledSignal(session.number, outcome: outcome)
+        }
         if session.cancelled, !insertedWords, !session.refusedSecure {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(

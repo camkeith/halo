@@ -22,7 +22,7 @@ So the one case where the user was most likely speaking a secret is the case Hal
 - **A backstop at the history boundary.** `DictationHistory` discards any session whose settled outcome is `notInserted(.secureField)` instead of storing it as `held`. No row with that outcome can be written by any caller of the sink.
 - **Plain notice everywhere.** The floating bar, the status item notice and the notch island say "Not typed into a password field, and not kept." The island gets its own `secureField` notice (OK only, no Paste) and a high-priority VoiceOver announcement with the same words; the live island body widens past its 320 pt floor when a notice needs it, so the sentence is never clipped. Onboarding's Any app step says "That's a password field, so Halo didn't type your words there or keep them."
 - **Tests** for the key-down path through a real store, the release path (no row, no audio frames, no staging file, no `LastTranscript`, Paste Last and Copy Last do nothing for it, no cleanup request), the hands-free path, the post-model re-read, crash recovery around a secure-field discard, and logs that never contain the words.
-- **Privacy Policy** (`docs/legal/privacy.md` and its app copy): a sentence saying that words dictated toward a password field are not typed and not kept, with the honest bound that a dictation cut off by a crash before Halo finishes it may be recovered like any other.
+- **Privacy Policy** (`docs/legal/privacy.md` and its app copy): sentences saying that words dictated toward a password field Halo can see are not typed and not kept, that Halo can see one only in an app it may type into, with the honest bound that a dictation cut off by a crash before Halo finishes it may be recovered like any other.
 - **Synthesis:** a section 10 row (22a) and a clause on section 2.8 item 9, which this change overrides for password fields.
 - **Docs:** README.md, CLAUDE.md, `Packages/HaloPlatform/CLAUDE.md`, `Packages/HaloData/CLAUDE.md`, `Packages/HaloUI/CLAUDE.md`.
 
@@ -33,6 +33,7 @@ So the one case where the user was most likely speaking a secret is the case Hal
 - **The island's wording for the other `notInserted` reasons** ("copied instead" for a focus change is also inaccurate). Recorded for `improve-notch-island`.
 - **Learning.** No learning, dictionary or style memory exists on `develop`. `add-personalization` (in flight) learns only from landed insertions; design D10 records the seam it must keep.
 - A per-app exclusion list (banking apps, synthesis 4.7) and a custom web password field detector.
+- **Password fields Halo cannot read.** With typing not granted, or Chosen apps only and an app that is not chosen, Halo reads no focused element, so it cannot detect a password field there; such a dictation is copied and kept like any other it could not type. The Privacy Policy, README.md and the synthesis promise the refusal only where Halo can see the field and say so (design R6).
 
 ## Impact
 

@@ -189,7 +189,8 @@ public struct DictationMachine: Sendable {
             if let active, active.session.mode != .pushToTalk { return finish(holding: nil) }
             return active == nil ? start(.toggle, chord: false, at: time) : []
         case .secureFieldDetected(let id):
-            guard let active, active.session.id == id, !active.session.isPaused else { return [] }
+            // A paused session ends too, so it journals nothing more (fix-secure-field-history).
+            guard let active, active.session.id == id else { return [] }
             return drop(.cancel(id), outcome: .failed(.notInserted(.secureField, appName: nil)))
         case .captureLost:
             return active == nil ? [] : finish(holding: nil)
