@@ -29,11 +29,15 @@ Home and Meetings SHALL no longer offer a Calendar view mode; ⌥⌘3 SHALL stay
 - **THEN** Home opens in Timeline, the notice "Calendar has its own place in the sidebar." shows once with Show Calendar, and it never shows again
 
 ### Requirement: Four views with Apple Calendar's layout
-The section SHALL offer Day (one wide column with a 280 pt day ledger pane listing that day's Halo items and, when an event is selected, its details through the event popover's content view), Week (7 days, or 5 per Settings), Month (6 by 7 cells) and Year (12 mini months, 4 by 3, or 3 by 4 under 900 pt). Week SHALL be the default.
+The section SHALL offer Day (one wide column with a 280 pt day ledger pane listing that day's Halo items and, when an event or Halo item is selected, its details through the popover's content view, in place of a popover: opening an object in Day view moves focus into the ledger and never shows the same content in a popover), Week (7 days, or 5 per Settings), Month (6 by 7 cells) and Year (12 mini months, 4 by 3, or 3 by 4 under 900 pt). Week SHALL be the default.
 
 #### Scenario: Day ledger with nothing selected
 - **WHEN** Day view shows a day with two meetings and no event is selected
 - **THEN** the ledger pane lists the day's agenda and the two meetings with their kind symbols, and never shows "Nothing selected"
+
+#### Scenario: Day ledger with a selection
+- **WHEN** Day view shows a day and the user double-clicks an event
+- **THEN** the ledger shows the event's details with the popover's rows and actions, keyboard focus moves into the ledger, and no popover opens
 
 #### Scenario: Month cell overflow
 - **WHEN** a Month cell holds more events than fit
@@ -44,7 +48,7 @@ The section SHALL offer Day (one wide column with a 280 pt day ledger pane listi
 - **THEN** each day is shaded in one of four neutral steps by its event count, never in a calendar color or gold, today has the graphite tab, a click on a day opens Day and a double-click on a month opens Month
 
 ### Requirement: Calendar header
-A pinned header SHALL show, in order, the previous chevron, Today and the next chevron as one fixed-width group; the period title in Archivo 20 pt (wdth 112) as a button that opens Go to Date; on the trailing edge the "N calendars hidden" button when any calendar or Halo kind is hidden, the time zone menu when Time zone support is on, and the Day, Week, Month, Year segmented control at small size with text segments whose tooltips name both chords.
+A pinned header SHALL show, in order: the previous chevron, Today and the next chevron as one fixed-width group; the period title in Archivo 20 pt (wdth 112) as a button that opens Go to Date; and on the trailing edge the hidden button when anything is hidden (named as in calendar-popovers), the time zone menu when Time zone support is on, and the Day, Week, Month, Year segmented control at small size with text segments whose tooltips name both chords.
 
 #### Scenario: Buttons do not move
 - **WHEN** the user steps from September to December in Month
@@ -55,11 +59,15 @@ A pinned header SHALL show, in order, the previous chevron, Today and the next c
 - **THEN** the header shows "2 calendars hidden", and with none hidden the button is absent
 
 ### Requirement: Header follows the period
-The toolbar subtitle SHALL count the events the period shows. In Day and Week the title SHALL name the days whose columns are at least half visible, and Today SHALL be disabled while the strip rests on today's period and enabled otherwise, both updating as the strip moves.
+The toolbar subtitle SHALL count the events the period shows. In Day and Week the title SHALL name the days whose columns are at least half visible, updating as the strip moves. Today SHALL always be enabled: away from today's period it goes there, and on today's period it scrolls the hours back to about an hour before now.
 
 #### Scenario: Title follows the strip
 - **WHEN** the user swipes the Week strip two days forward from December 7 to 13
-- **THEN** the title reads "December 9 to 15, 2026" once those columns are at least half visible, and Today becomes enabled
+- **THEN** the title reads "December 9 to 15, 2026" once those columns are at least half visible
+
+#### Scenario: Today on today's period
+- **WHEN** Week of today shows, scrolled to 6:00 AM at 2:18 PM, and the user clicks Today
+- **THEN** the hours scroll so about 1:18 PM is at the top, and the period does not change
 
 #### Scenario: Subtitle count
 - **WHEN** the visible week holds 14 events
@@ -102,11 +110,15 @@ Below the Calendars group the sidebar SHALL show a Halo group with one row per H
 - **THEN** the Halo group holds one row, Dictations, with its symbol and one 2 pt ink-3 tick, and unchecking it removes every tick from the grid
 
 ### Requirement: Sidebar mini month
-The sidebar SHALL pin a mini month at its bottom, built from the shared month grid (or the interim system picker before add-date-picker merges), with the footer "Add Account in Calendar".
+The sidebar SHALL pin a mini month at its bottom with the footer "Add Account in Calendar". With add-date-picker merged it SHALL be the shared month grid with the visible period as a `selection` band, today's graphite tab and event dots; before then, a graphical system date picker in range mode whose selected range follows the visible period, with no dots and no Halo-drawn grid. A click on a day SHALL go to it in the current view (Year stays in Year with that day focused).
 
 #### Scenario: Mini month
-- **WHEN** Week of December 7 is visible
+- **WHEN** add-date-picker has merged and Week of December 7 is visible
 - **THEN** the mini month shows December with that week as a `selection` band, today with the graphite tab and a 3 pt ink-3 dot under days with events, and a click on December 21 shows the week of December 21
+
+#### Scenario: Interim mini month
+- **WHEN** add-date-picker has not merged and the user swipes the Week strip from December 7 to December 14
+- **THEN** the system picker's selected range moves to December 14 to 20, and a click on December 21 shows the week of December 21
 
 ### Requirement: Hour grid geometry
 Day and Week SHALL draw a 56 pt gutter with hour labels in Martian Mono 11 ink-3 in the Mac's hour cycle, hour rules and half-hour rules, an all-day strip of up to three rows with "+N more" that opens it (remembered), overlap clusters side by side under the minimum readable width rule, a minimum block height of 22 pt, `sunken` ground outside Halo's day start and end, and today's column on `surface` inside working hours.
@@ -214,15 +226,15 @@ Dictations SHALL draw as 2 pt ink-3 ticks in a 6 pt trailing lane per day, 4 pt 
 - **THEN** one 4 pt tick is drawn with no number beside it, and its tooltip reads "4 dictations, 2:02 to 2:14 PM"
 
 ### Requirement: Search in Calendar
-Edit › Find (⌘F) SHALL focus the toolbar search while the Calendar section shows. A query SHALL replace the grid with a list grouped by day of matching events (one year back to one year ahead, filtered in memory) and Halo items with kind symbols; Return SHALL go to the selected item's day and select it; Esc or clearing the field SHALL restore the grid at the same period and scroll.
+⌘F SHALL focus the toolbar search while Calendar shows, handled by the calendar view as library lists handle it, and this change SHALL NOT add an Edit › Find item. A query SHALL replace the grid with a list grouped by day of matching events (one year back to one year ahead, filtered in memory) and Halo items with kind symbols; Return SHALL go to the selected item's day and select it; Esc or clearing the field SHALL restore the grid at the same period and scroll.
 
 #### Scenario: Find an appointment
 - **WHEN** the user presses ⌘F, types "dentist" and presses Return on the first result
 - **THEN** the grid shows that event's week with the event selected
 
-#### Scenario: Find in a note still works
-- **WHEN** a note editor is focused in another section and the user presses ⌘F
-- **THEN** Find in Note runs, not the calendar search
+#### Scenario: Command-F outside Calendar unchanged
+- **WHEN** a dictation's detail is shown in Dictations and the user presses ⌘F
+- **THEN** it behaves as it did before this change, and the calendar search is not involved
 
 ### Requirement: Calendar shortcuts
 `LibraryShortcuts` SHALL bind, with owner `add-calendar-views`: ⌃⌘1 to ⌃⌘4 (Day, Week, Month, Year in the View menu while Calendar shows), D W M Y and T in the grid, ⇧⌘T Go to Date, ⌘← and ⌘→ Previous and Next Period and ⌥⌘← and ⌥⌘→ Previous and Next Day (all four disabled while a text view is first responder), ⌘+ and ⌘− Zoom In and Out, ⌘I Get Info and ⌘R Refresh Calendars.
@@ -304,7 +316,7 @@ The snap unit SHALL be one day by default and the week from the first weekday wh
 - **THEN** the strip settles on the nearest Sunday
 
 ### Requirement: Navigation along the strip
-Today, ⌘← and ⌘→ (a week in Week, a day in Day) and ⌥⌘← and ⌥⌘→ (a day) SHALL move the strip with the same spring, and a move of more than 14 days SHALL crossfade instead of sliding. Arrow keys that move the selection or slot cursor past the visible edge SHALL move the strip one day. As days pass under the strip, the header title, the mini month's band, Today's state and the toolbar count SHALL update once per column crossed. The now line SHALL stay in today's column.
+Today, ⌘← and ⌘→ (a week in Week, a day in Day) and ⌥⌘← and ⌥⌘→ (a day) SHALL move the strip with the same spring, and a move of more than 14 days SHALL crossfade instead of sliding. Arrow keys that move the selection or slot cursor past the visible edge SHALL move the strip one day. As days pass under the strip, the header title, the mini month's band and the toolbar count SHALL update once per column crossed. The now line SHALL stay in today's column.
 
 #### Scenario: Next day
 - **WHEN** Week shows December 7 to 13 and the user presses ⌥⌘→
@@ -359,6 +371,71 @@ No event column in Day or Week SHALL be narrower than 60 pt. When a cluster need
 #### Scenario: Five overlapping events in a narrow day
 - **WHEN** five events overlap from 2:00 to 4:00 PM in a 150 pt wide day
 - **THEN** one event column and a "+4 more" block are drawn, each at least 60 pt wide, and clicking "+4 more" opens a popover listing all five events
+
+### Requirement: Click selects, double-click opens
+A single click on an event block, an all-day or multi-day bar segment, a Month pill or a meeting or recording block SHALL select it and open nothing; a double-click, Return, Space or ⌘I SHALL open its popover (in Day view, its Day ledger detail). A single click on a dictation tick SHALL select it and open its popover, and one on a "+N more" block or label SHALL open the overflow popover.
+
+#### Scenario: Single click on an event
+- **WHEN** the user clicks an event block once in Week
+- **THEN** the block is selected with the graphite outline and no popover opens
+
+#### Scenario: Double-click a Month pill
+- **WHEN** the user double-clicks a pill in Month
+- **THEN** that event's popover opens with its arrow on the pill
+
+#### Scenario: Tick and "+N more"
+- **WHEN** the user clicks a dictation tick once, then clicks a "+2 more" block once
+- **THEN** the dictation popover opens on the first click, and the cluster overflow popover replaces it on the second
+
+### Requirement: Empty grid and right-click
+A click on empty grid SHALL place the slot cursor, clear the selection and close any popover. A right-click or Control-click on an object SHALL select it and show its context menu.
+
+#### Scenario: Empty grid
+- **WHEN** an event popover is open and the user clicks an empty slot at 4:00 PM
+- **THEN** the popover closes, nothing is selected, and the slot cursor sits at 4:00 PM
+
+#### Scenario: Right-click another block
+- **WHEN** block A's popover is open and the user right-clicks block B
+- **THEN** the popover closes, B is selected, and B's context menu shows
+
+### Requirement: Event menu and context menus
+While the Calendar section is selected the menu bar SHALL have an Event menu between View and Window, absent while another section is selected. Its items and each object's context menu SHALL come from one builder. An action the router hides SHALL be absent from both; an Event menu item MAY be disabled only for state, and a context menu SHALL omit an item its object cannot use.
+
+#### Scenario: Default router menus
+- **WHEN** the user right-clicks an upcoming event with a Zoom link on a build without meeting capture
+- **THEN** the context menu lists Get Info, Join Call, Copy Link and Open in Calendar, and the Event menu lists the same items with no Record or Open Meeting item
+
+#### Scenario: Event menu leaves with the section
+- **WHEN** the user selects Dictations
+- **THEN** the menu bar has no Event menu
+
+### Requirement: Event menu items
+The builder SHALL offer, for an event, Get Info (⌘I), Join Call, Copy Link, Open in Calendar and Record When It Starts; for a meeting or recording, Get Info, Open Meeting or Open Recording and Show Linked Event; for a dictation tick, Get Info, Open in Dictations and Copy; and for empty grid, in the context menu only, Go to Today and Go to Date….
+
+#### Scenario: Dictation tick menu
+- **WHEN** the user right-clicks a dictation tick
+- **THEN** the context menu lists Get Info, Open in Dictations and Copy in that order
+
+### Requirement: View-chord tips
+When ⌘1, ⌘2, ⌘3 or ⌘4 is pressed while the Calendar section is selected, the chord SHALL keep selecting its section, and a notice SHALL say once "To change the calendar view, use ⌃⌘1 to ⌃⌘4, or D, W, M and Y.", with Back to Calendar when the chord left Calendar. While ⌘T is unbound in the build, ⌘T in Calendar SHALL say once "Today is T in Calendar." and do nothing else. Neither tip SHALL show twice or during dictation.
+
+#### Scenario: Apple's Month chord
+- **WHEN** an Apple Calendar user presses ⌘3 in Calendar for the first time
+- **THEN** the third section shows with the notice and Back to Calendar, and a later ⌘3 shows no notice
+
+### Requirement: Week numbers
+With Show week numbers on, Day and Week SHALL show "Week <n>" in Martian Mono 11 ink-3 in the cell above the gutter for the first visible column's week, and Month SHALL show each row's week number in a 24 pt leading column in the same style, by the calendar's own week rule; Year SHALL show none.
+
+#### Scenario: Week numbers in Week
+- **WHEN** Show week numbers is on and Week of December 7, 2026 shows with a Sunday first weekday in en_US
+- **THEN** the cell above the gutter reads "Week 50"
+
+### Requirement: Palette commands in Calendar
+While the Calendar section is selected, the command palette SHALL offer Previous Period, Next Period, Today, Day, Week, Month, Year and Go to Date with their chords as hints, and SHALL NOT offer them in other sections.
+
+#### Scenario: Palette in Calendar
+- **WHEN** Calendar shows and the user presses ⌘K and types "next"
+- **THEN** Next Period is listed with "⌘→" as its hint
 
 ### Requirement: Calendar section snapshots
 Every view state and every banner of this change SHALL be registered in `App/WindowSnapshot.swift` with fixtures in `App/Calendar/CalendarFixtures.swift` (fixed now, en_US, Los Angeles, fixture Halo item sources and the fixture router), rendered by `make snapshots` in light and dark, and reviewed whole-window for truncation, glyphs over text, gold misuse and red. The entries for Home's retired Calendar mode SHALL be removed.

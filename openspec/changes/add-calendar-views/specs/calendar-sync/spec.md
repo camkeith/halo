@@ -7,11 +7,22 @@ Defines how Halo reads the Mac's calendar and keeps the Calendar section current
 ## ADDED Requirements
 
 ### Requirement: One store owns EventKit
-The app SHALL have one `EKEventStore` for the calendar, owned by the `CalendarStore` actor, and every calendar EventKit call SHALL run inside it. No `EKEvent` or `EKCalendar` SHALL leave the actor; callers receive `Sendable` values (`CalendarOccurrence`, `CalendarInfo`, `CalendarEventDetail`).
+The calendar SHALL have one `EKEventStore`, owned by the `CalendarStore` actor, and every calendar EventKit call SHALL run inside it, except that add-meeting-capture's `EventKitCalendar` MAY keep its own store until add-calendar-links converts it. No `EKEvent` or `EKCalendar` SHALL leave the actor; callers receive `Sendable` values (`CalendarOccurrence`, `CalendarInfo`, `CalendarEventDetail`).
 
 #### Scenario: One store for every reader
 - **WHEN** the Calendar section, the Day ledger and the meeting contract test all read events in one test run
 - **THEN** exactly one `EKEventStore` was created and every value they received is a `Sendable` Halo type
+
+### Requirement: Calendar store executor and resets
+The `CalendarStore` actor SHALL run on a serial utility-QoS dispatch queue as its executor, so EventKit's blocking reads never run on the cooperative pool, and SHALL re-read its `EKCalendar` objects after each change message. Whenever full access changes, by any path, it SHALL call `reset()` and refetch.
+
+#### Scenario: Reads off the cooperative pool
+- **WHEN** the fake backend records the queue of each read during a Week fetch
+- **THEN** every read ran on the `halo.calendar` queue at utility QoS
+
+#### Scenario: Access granted elsewhere
+- **WHEN** access was not determined and meeting capture's store is granted full access
+- **THEN** `CalendarStore` calls `reset()` and the week's events appear without a relaunch
 
 ### Requirement: EventKit import confinement
 Only `App/Calendar/EventKitBackend.swift` SHALL import EventKit, enforced by a lint guard that also covers HaloCore and HaloUI. Until `add-calendar-links` converts it, the guard SHALL also allow `App/Meetings/CalendarLink.swift` when that file exists, with the reason in the guard.
@@ -21,14 +32,21 @@ Only `App/Calendar/EventKitBackend.swift` SHALL import EventKit, enforced by a l
 - **THEN** `make lint` fails naming that file
 
 ### Requirement: The API meeting capture becomes a client of
-`CalendarService` SHALL offer the access state, a full-access request and `occurrences(overlapping:)`, run off the main thread at utility QoS, returning for each occurrence its external identifier, occurrence key, start, end, all-day flag and call link host (found in its URL, location or notes without keeping the notes text), so `add-meeting-capture`'s `CalendarLink` can find the event in progress at a meeting's start through this store alone.
+`CalendarService` SHALL offer the access state, a full-access request and `occurrences(overlapping:)`, run off the main thread at utility QoS, returning for each occurrence its title, external identifier, occurrence key, occurrence date (the start for a non-repeating event), start, end, all-day flag, and call link host and URL, so `add-meeting-capture`'s `CalendarLink` can find the event in progress at a meeting's start through this store alone once its two synchronous call sites become async.
 
 #### Scenario: Event in progress at a meeting's start
 - **WHEN** the contract test asks for occurrences overlapping the 10 minutes around 3:01 PM while a 3:00 PM event with a zoom.us link is in progress
-- **THEN** it receives that occurrence with its series key, occurrence key, end and call link host "zoom.us", and no fetch ran on the main thread
+- **THEN** it receives that occurrence with its title, series key, occurrence key, occurrence date, end, call link host "zoom.us" and call link URL, and no fetch ran on the main thread
+
+### Requirement: Call link detection
+The call link host and URL SHALL be found in an event's URL, location or notes by the same lowercased substring rule as `CalendarLink.hasMeetingLink`, without keeping the notes text.
+
+#### Scenario: Link without a scheme
+- **WHEN** an event's location reads "zoom.us/j/123"
+- **THEN** its call link host is "zoom.us", as `CalendarLink.hasMeetingLink` would find it
 
 ### Requirement: Occurrence identity
-Each occurrence SHALL be keyed by its `calendarItemIdentifier` plus `occurrenceDate` when its event repeats or is detached, and by `calendarItemIdentifier` alone otherwise, so a key never depends on a non-repeating event's start date.
+Each occurrence SHALL be keyed by its `calendarItemIdentifier` plus `occurrenceDate` when its event repeats or is detached, and by `calendarItemIdentifier` alone otherwise, so a key never depends on a non-repeating event's start date. For a floating or all-day occurrence the date part SHALL be its wall-clock date components, so keys survive a time zone change.
 
 #### Scenario: Non-repeating event moved elsewhere
 - **WHEN** a non-repeating event is moved from 2:00 PM to 4:00 PM on the phone
@@ -37,6 +55,17 @@ Each occurrence SHALL be keyed by its `calendarItemIdentifier` plus `occurrenceD
 #### Scenario: Detached occurrence
 - **WHEN** one occurrence of a weekly series was moved to Wednesday
 - **THEN** it keeps the key of its original Tuesday `occurrenceDate`
+
+#### Scenario: Time zone change
+- **WHEN** the Mac's time zone changes while Week shows a weekly all-day event
+- **THEN** the store refetches, every all-day block keeps its key and its day, and nothing fades out and in
+
+### Requirement: A moved series is not deleted
+When an open popover's occurrence no longer resolves but `refresh()` on the last object succeeds, the result SHALL be moved, from the refreshed object's start, and SHALL NOT be declared deleted.
+
+#### Scenario: Whole series moved
+- **WHEN** a weekly series is moved from 2:00 PM to 3:00 PM in Calendar.app while one occurrence's popover is open
+- **THEN** the popover re-anchors to that occurrence at 3:00 PM and never says the event was deleted
 
 ### Requirement: Fetch ranges
 In Day and Week the store SHALL keep the visible days plus 14 days on each side loaded, fetching ahead whenever the visible window has moved 7 days from the last fetch's center; in Month and Year it SHALL fetch the visible period plus one period before and after. No fetch SHALL span more than four years. Hidden calendars SHALL be excluded from the predicate, and no fetch SHALL run when every calendar is hidden.
@@ -54,14 +83,29 @@ In Day and Week the store SHALL keep the visible days plus 14 days on each side 
 - **THEN** no EventKit fetch runs and Halo items still draw
 
 ### Requirement: Fetch generations
-Fetches SHALL run at utility QoS off the main thread and carry a generation number; a result older than the newest started fetch SHALL be dropped.
+Fetches SHALL run at utility QoS off the main thread and carry a generation number and the interval they cover. An older result SHALL be dropped only when a newer applied fetch covers its whole interval, and otherwise merged for the days it covers; removal SHALL be computed per fetched interval.
 
 #### Scenario: Stale result
-- **WHEN** fetch 4 starts, then fetch 5 starts and finishes before fetch 4
+- **WHEN** fetch 4 for December 1 to 31 starts, then fetch 5 for the same interval starts and finishes before fetch 4
 - **THEN** fetch 4's result is ignored
 
+#### Scenario: Flick during a slow fetch
+- **WHEN** the user flicks the strip 14 days twice in a row with a fake backend that takes 200 ms per fetch
+- **THEN** every column that becomes visible shows its events, and no result is discarded for days no newer fetch covered
+
 ### Requirement: Change observer while visible
-While a calendar surface (the Calendar section or the Day ledger) is on screen, Halo SHALL observe the event store's change notification and SHALL remove the observer when none is visible. Notifications SHALL be coalesced by a 120 ms trailing timer capped at 500 ms from the first; a notification during a fetch SHALL schedule exactly one more fetch after it.
+A calendar surface SHALL count as visible when the Calendar section is selected and the main window's occlusion state includes visible; becoming visible again SHALL count as appearing. While one is visible, Halo SHALL observe the event store's typed change message, registered on the main actor without a specific store object, and SHALL remove the observer when none is visible.
+
+#### Scenario: Hidden section
+- **WHEN** the user switches from Calendar to Dictations
+- **THEN** the observer is removed and no fetch runs for later changes until a calendar surface shows again
+
+#### Scenario: Window covered
+- **WHEN** another app's window fully covers Halo's window while Calendar is selected, and later uncovers it
+- **THEN** the observer is removed while covered, and on uncovering the store refetches and diffs
+
+### Requirement: Coalesced refetches
+Change notifications SHALL be coalesced by a 120 ms trailing timer capped at 500 ms from the first; a notification during a fetch SHALL schedule exactly one more fetch after it. The store SHALL also refetch on system time zone, clock and day changes.
 
 #### Scenario: Burst
 - **WHEN** five change notifications arrive within 100 ms
@@ -71,16 +115,16 @@ While a calendar surface (the Calendar section or the Day ledger) is on screen, 
 - **WHEN** notifications keep arriving every 100 ms for two seconds
 - **THEN** a fetch starts no later than 500 ms after the first notification
 
-#### Scenario: Hidden section
-- **WHEN** the user switches from Calendar to Dictations
-- **THEN** the observer is removed and no fetch runs for later changes until a calendar surface shows again
+#### Scenario: Day change
+- **WHEN** the clock passes midnight while Week shows
+- **THEN** the store refetches once and today's column moves to the new day
 
 ### Requirement: Refresh sources without polling
-Halo SHALL call `refreshSourcesIfNecessary()` when a calendar surface appears, when the window becomes key, on wake and on ⌘R, and SHALL never poll the calendar.
+Halo SHALL call `refreshSourcesIfNecessary()` on app activation, when a calendar surface appears, on wake and on ⌘R, at most once per 60 s except for ⌘R, never when the window merely becomes key, and SHALL never poll the calendar.
 
-#### Scenario: Window becomes key
-- **WHEN** the window becomes key with Calendar showing and then idles for an hour
-- **THEN** `refreshSourcesIfNecessary()` was called once, and no timer called it or fetched during the hour
+#### Scenario: Popover closes
+- **WHEN** Calendar shows and the user opens and closes five event popovers in a minute, then idles for an hour
+- **THEN** `refreshSourcesIfNecessary()` was not called by any popover close, and no timer called it or fetched during the hour
 
 ### Requirement: Refetch on appear
 Whenever a calendar surface appears, Halo SHALL draw its cached occurrences at once and refetch, diffing the result over them, so changes made while no surface was visible appear without any user action.
@@ -137,11 +181,32 @@ A failed fetch SHALL show "Couldn't read your calendar." with Try Again under th
 - **THEN** the error banner shows, Try Again fetches again, and the previously drawn blocks are not cleared
 
 ### Requirement: Event data stays in memory
-Event data SHALL live only in memory for the fetched range and SHALL be dropped 5 minutes after the last calendar surface hides. Halo SHALL read the user's own participant status and whether the organizer is someone else for fetched events, and invitee names only while an event popover is open. This change SHALL write nothing from an event to the library.
+Event data SHALL live only in memory for the fetched range and SHALL be dropped 5 minutes after the last calendar surface hides. Halo SHALL read the user's own participant status and whether the organizer is someone else for fetched events, and invitee names only while an event's details are shown (a popover or the Day ledger). This change SHALL write nothing from an event to the library.
 
 #### Scenario: Cache dropped
 - **WHEN** no calendar surface has been visible for 5 minutes
 - **THEN** the model holds no occurrences
+
+### Requirement: Bulk reads stay light
+The bulk read SHALL load attendees only for events that have them and notes only for events that have them, and SHALL never load alarms in bulk.
+
+#### Scenario: Light Week fetch
+- **WHEN** Week fetches 40 events, 3 with attendees and none with notes
+- **THEN** the fake backend was asked for attendees 3 times, for notes 0 times and for alarms 0 times
+
+### Requirement: EventKit mapping is pure
+`EventKitBackend` SHALL only copy EventKit fields into plain values, and one pure mapper without an EventKit import SHALL derive the occurrence key, detached date, all-day span, own status, organizer flag, read-only reason, call link and colors.
+
+#### Scenario: Mapping tests
+- **WHEN** `CalendarMappingTests` feeds copied fields for a detached occurrence of an invitation organized by someone else
+- **THEN** the mapper returns its original occurrence date in the key, the invitation flag, the user's own status and the read-only reason "Invitation: change it in Calendar"
+
+### Requirement: Hidden calendars survive a re-sync
+Hidden calendars SHALL be stored by calendar identifier with the source identifier and calendar title as a fallback match.
+
+#### Scenario: Identifier changed by a full sync
+- **WHEN** a hidden calendar comes back from an account re-sync with a new identifier and the same source and title
+- **THEN** it stays hidden
 
 ### Requirement: Calendar logs carry codes and counts
 Every calendar log line SHALL be built by `CalendarLogLine` with codes and counts only, never a title, location, note, URL, attendee, calendar or account name, or a length.
@@ -165,8 +230,9 @@ The app SHALL have exactly one `NSCalendarsFullAccessUsageDescription`. Without 
 - **THEN** its `Info.plist` has one `NSCalendarsFullAccessUsageDescription` reading "Halo shows your events in its Calendar, next to your dictations. Your calendar stays on this Mac."
 
 ### Requirement: Read-version legal text
-The Privacy Policy and Terms in `docs/legal/` and their app copies SHALL describe the reads of design.md D22 (while the Calendar is open, changes noticed only while it is open, details in memory and never saved, own reply status, invitee names only in an opened event) in one calendar paragraph that also lists meeting capture's moments when that text is present, and SHALL say nothing that implies Halo writes events.
+The Privacy Policy and Terms in `docs/legal/` and their app copies SHALL describe the reads of design.md D22 (while the Calendar is open, changes noticed only while it is open, details in memory and never saved, own reply status, invitee names only while an event is shown) in one calendar paragraph that also lists meeting capture's moments when present, and SHALL say nothing that implies Halo writes events. The sentence saying Calendar is not in this build SHALL no longer name Calendar.
 
 #### Scenario: Legal copies
 - **WHEN** `make lint` runs
-- **THEN** guard 12 passes with the amended `docs/legal/privacy.md` and `terms.md` byte-identical to `App/Resources/Legal/`
+- **THEN** guard 12 passes with the amended `docs/legal/privacy.md` and `terms.md` byte-identical to `App/Resources/Legal/`, and no sentence says Calendar is not in this build
+
