@@ -303,7 +303,9 @@ class ParityTests(FixtureTests):
     def assert_no_drift(self, result):
         self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
         self.assertIn("checks-pending", result.stderr)
-        self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+        # This small parity fixture deliberately does not declare the D3 inventory.
+        parity_rules = ("missing-base-slot:", "missing-counterpart:", "slot-mismatch:", "invalid-")
+        self.assertFalse(any(line.startswith(parity_rules) for line in result.stderr.splitlines()), result.stderr)
         self.assertIn("Slot parity: checked=16 matched=16 failed=0 incomplete=0", result.stdout)
 
     def assert_finding(self, result, *parts):
@@ -366,6 +368,207 @@ class ParityTests(FixtureTests):
         design = DESIGN + '\nisland-hull: "#000000"\nisland-hull-dark: "#000000"\n'
         self.assert_finding(self.run_fixture(design=design, tokens=tokens), "missing-counterpart:",
                             "DESIGN.md:colors.island-hull", "tokens.json:color.island-hull.light")
+
+
+def coverage_fixture():
+    """Synthetic slots with the declared non-bar coverage contract."""
+    tokens = fixture_tokens()
+    groups = tokens["contrastTests"]
+    declarations = {
+        "text_4.5": ("ink ink-2 ink-3 gold-ink success warning error info", "ground surface sunken selection"),
+        "text_on_gold_wash_4.5": ("ink ink-2", "gold-wash"),
+        "text_on_sidebar_selection_4.5": ("ink ink-2", "sidebar-selection"),
+        "text_on_control_pressed_4.5": ("ink ink-2 error", "control-pressed"),
+        "text_on_strata_band_b_4.5": ("ink ink-2 ink-3", "strata-band-b"),
+        "text_on_graphite_4.5": ("on-graphite", "graphite graphite-hover graphite-pressed"),
+        "nontext_3": ("border mark-light mark-shadow graphite", "ground surface sunken"),
+        "strata_nontext_3": ("border ink-3", "strata-band-b"),
+        "nontext_3.0": ("ink-3", "sunken"),  # Idle-mark glyph in the opaque well.
+        "error_badge_glyph_3": ("on-error", "error"),
+        "graphite_pressed_3": ("graphite-pressed", "ground surface"),
+        "text_on_island_hull_4.5": ("ink ink-2 ink-3 gold-ink warning error info", "island-hull"),
+        "nontext_on_island_hull_3": ("mark-light mark-shadow border graphite", "island-hull"),
+        "dial_hover_ink_on_sidebar_selection_4.5": ("ink", "sidebar-selection"),
+    }
+    for name, (fg, bg) in declarations.items():
+        groups[name] = {"fg": fg.split(), "bg": bg.split()}
+        for foreground in fg.split():
+            tokens["color"].setdefault(foreground, {"light": "#000000", "dark": "#ffffff"})
+        for background in bg.split():
+            tokens["color"].setdefault(background, {"light": "#ffffff", "dark": "#000000"})
+    for fill, group in (
+        ("gold-wash", "text_on_gold_wash_4.5"), ("sidebar-selection", "text_on_sidebar_selection_4.5"),
+        ("control-pressed", "text_on_control_pressed_4.5"), ("strata-band-b", "text_on_strata_band_b_4.5"),
+    ):
+        tokens["color"][fill]["allowedText"] = groups[group]["fg"].copy()
+    components = {
+        "floating-bar": {"backgroundColor": "bar-tint"},
+        "floating-bar-mark-idle": {"textColor": "ink-3"},
+        "strata-band-a": {"backgroundColor": "strata-band-a"},
+        "strata-band-b": {"backgroundColor": "strata-band-b"},
+        "button-primary": {"backgroundColor": "graphite", "textColor": "on-graphite"},
+        "button-primary-hover": {"backgroundColor": "graphite-hover"},
+        "button-primary-pressed": {"backgroundColor": "graphite-pressed"},
+        "button-secondary": {"backgroundColor": "surface", "textColor": "ink"},
+        "button-secondary-hover": {"backgroundColor": "sunken"},
+        "hallmark": {"backgroundColor": "sunken", "textColor": "gold-ink"},
+    }
+    lines = ["---", "colors:"]
+    for name, slots in [*tokens["color"].items(), ("strata-band-a", tokens["color"]["ground"])]:
+        lines.extend((f'  {name}: "{slots["light"]}"', f'  {name}-dark: "{slots["dark"]}"'))
+    lines.append("components:")
+    for name, fields in components.items():
+        lines.append(f"  {name}:")
+        lines.extend(f'    {field}: "{{colors.{color}}}"' for field, color in fields.items())
+        if name == "floating-bar":
+            lines.append("    tintOpacity: 0.92")
+    return "\n".join([*lines, "---", ""]), tokens
+
+
+class CoverageTests(FixtureTests):
+    """Decision-independent D3 cases; composer and bar text are not accepted here."""
+
+    def assert_findings(self, result, *findings):
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("Coverage: ", result.stdout)
+        lines = [line for line in result.stderr.splitlines() if not line.startswith("checks-pending:")]
+        self.assertTrue(lines or not findings, result.stderr)
+        for fragments in findings:
+            self.assertTrue(any(all(part in line for part in fragments) for line in lines),
+                            f"no finding with {fragments!r} in:\n{result.stderr}")
+        if not findings:
+            self.assertEqual(lines, [], result.stderr)
+
+    def test_complete_independent_fixture_has_no_coverage_findings(self):
+        design, tokens = coverage_fixture()
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens))
+
+    def test_removed_pair(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_4.5"]["fg"].remove("info")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "info on selection", "ordinary", "lightHC", "4.5:1"))
+
+    def test_renamed_text_floor(self):
+        design, tokens = coverage_fixture()
+        groups = tokens["contrastTests"]
+        groups["text_3"] = groups.pop("text_4.5")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "ink on ground", "text", "ordinary", "darkHC", "4.5:1"))
+
+    def test_band_b_outline_does_not_cover_label(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_on_strata_band_b_4.5"]["fg"].remove("ink-3")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "ink-3 on strata-band-b", "text", "ordinary", "4.5:1"))
+
+    def test_fixed_dark_dial_does_not_cover_sidebar_label(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_on_sidebar_selection_4.5"]["fg"].remove("ink")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "ink on sidebar-selection", "ordinary", "light", "4.5:1"))
+
+    def test_raising_a_floor_preserves_coverage(self):
+        design, tokens = coverage_fixture()
+        groups = tokens["contrastTests"]
+        groups["text_5"] = groups.pop("text_4.5")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens))
+
+    def test_gold_wash_policy_is_not_editable_by_widening_both_declarations(self):
+        design, tokens = coverage_fixture()
+        tokens["color"]["gold-wash"]["allowedText"].append("gold-ink")
+        tokens["contrastTests"]["text_on_gold_wash_4.5"]["fg"].append("gold-ink")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "color.gold-wash.allowedText", "gold-ink"),
+                             ("restricted-fill:", "text_on_gold_wash_4.5", "gold-ink on gold-wash", "4.5:1"))
+
+    def test_graphite_label_cannot_be_declared_on_ground(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_on_graphite_4.5"]["bg"].append("ground")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "on-graphite on ground", "ordinary", "4.5:1"))
+
+    def test_rule_is_not_a_text_fill(self):
+        design, tokens = coverage_fixture()
+        tokens["color"]["rule"] = tokens["color"]["ground"].copy()
+        design = design.replace("colors:\n", 'colors:\n  rule: "#eeeeee"\n  rule-dark: "#101010"\n')
+        tokens["contrastTests"]["text_4.5"]["bg"].append("rule")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "ink on rule", "ordinary", "4.5:1"))
+
+    def test_new_shared_color_without_classification(self):
+        design, tokens = coverage_fixture()
+        tokens["color"]["new-paint"] = {"light": "#112233", "dark": "#445566"}
+        design = design.replace("colors:\n", 'colors:\n  new-paint: "#112233"\n  new-paint-dark: "#445566"\n')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("unclassified-color:", "color.new-paint"))
+
+    def test_unclassified_new_fill_uses_existing_palette_color(self):
+        design, tokens = coverage_fixture()
+        design = design.replace("components:\n", 'components:\n  new-panel:\n    backgroundColor: "{colors.surface}"\n')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("unclassified-use:", "components.new-panel.backgroundColor", "surface"))
+
+    def test_previously_unknown_field_is_not_filtered_out(self):
+        design, tokens = coverage_fixture()
+        design = design.replace("  hallmark:\n", '  hallmark:\n    customAccent: "{colors.ink}"\n')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("unclassified-use:", "components.hallmark.customAccent", "ink"))
+
+    def test_literal_equal_to_token_is_not_an_alias(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('"{colors.strata-band-a}"', '"#EEEEEE"')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("unclassified-use:", "components.strata-band-a.backgroundColor", "#eeeeee"))
+
+    def test_idle_glyph_exception_does_not_apply_to_semantic_text(self):
+        design, tokens = coverage_fixture()
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens))
+        design = design.replace("  hallmark:\n", '  hallmark:\n    tertiaryTextColor: "{colors.on-error}"\n')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "components.hallmark.tertiaryTextColor", "on-error on sunken", "4.5:1"),
+                             ("unclassified-use:", "components.hallmark.tertiaryTextColor"))
+
+    def test_band_a_uses_ground_not_an_equal_hex_fill(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_4.5"]["bg"].remove("ground")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "components.strata-band-a.backgroundColor", "ink-3 on ground", "4.5:1"))
+
+    def test_inherited_button_text_uses_each_state_fill(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_on_graphite_4.5"]["bg"].remove("graphite-hover")
+        tokens["contrastTests"]["text_on_graphite_4.5"]["bg"].remove("graphite-pressed")
+        tokens["contrastTests"]["text_4.5"]["bg"].remove("sunken")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "components.button-primary-hover.textColor", "on-graphite on graphite-hover"),
+                             ("missing-coverage:", "components.button-primary-pressed.textColor", "on-graphite on graphite-pressed"),
+                             ("missing-coverage:", "components.button-secondary-hover.textColor", "ink on sunken"))
+
+    def test_known_text_fill_without_foreground_is_unresolved(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('    textColor: "{colors.gold-ink}"\n', '')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("unresolved-text-fill:", "components.hallmark.backgroundColor", "sunken"))
+
+    def test_text_declaration_does_not_cover_idle_glyph(self):
+        design, tokens = coverage_fixture()
+        del tokens["contrastTests"]["nontext_3.0"]
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "components.floating-bar-mark-idle.textColor",
+                              "ink-3 on sunken", "nontext", "3:1"))
+
+    def test_graphite_fill_rejects_another_component_foreground(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('    textColor: "{colors.on-graphite}"', '    textColor: "{colors.ink}"')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "components.button-primary.textColor", "ink on graphite", "4.5:1"))
+
+    def test_restricted_fill_policy_applies_to_actual_component(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('backgroundColor: "{colors.graphite-hover}"', 'backgroundColor: "{colors.surface}"')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "components.button-primary-hover.textColor", "on-graphite on surface", "4.5:1"))
 
 
 if __name__ == "__main__":
