@@ -342,12 +342,13 @@ class ParityTests(FixtureTests):
         result = self.run_fixture(tokens=tokens)
         self.assert_finding(result, "missing-base-slot:", "tokens.json:color.ink.dark",
                             "DESIGN.md:colors.ink-dark", "#eeeeee", "absent")
-        messages = [line for line in result.stderr.splitlines() if line.startswith("measurement-incomplete:")]
+        messages = [line for line in result.stderr.splitlines()
+                    if line.startswith("measurement-incomplete:") and ":contrastTests." in line]
         self.assertEqual(len(messages), 8, messages)
         self.assert_finding(result, "measurement-incomplete:", "text_4.5", "ink on ground", "darkHC", "4.5:1")
         self.assert_finding(result, "measurement-incomplete:", "dial_hover_ink_on_sidebar_selection_4.5",
                             "ink on ground", "lightHC", "effective darkHC")
-        self.assertIn("Declared pair measurements: expected=20 measured=0 passed=0 failed=0 incomplete=8 pending=12",
+        self.assertIn("Declared pair measurements: expected=20 measured=12 passed=12 failed=0 incomplete=8 pending=0",
                       result.stdout)
         self.assertNotIn("invalid-reference", result.stderr)
 
@@ -370,7 +371,7 @@ class ParityTests(FixtureTests):
                             "DESIGN.md:colors.island-hull", "tokens.json:color.island-hull.light")
 
 
-def coverage_fixture():
+def coverage_fixture(color_overrides=None):
     """Synthetic slots with the declared non-bar coverage contract."""
     tokens = fixture_tokens()
     groups = tokens["contrastTests"]
@@ -396,6 +397,9 @@ def coverage_fixture():
             tokens["color"].setdefault(foreground, {"light": "#000000", "dark": "#ffffff"})
         for background in bg.split():
             tokens["color"].setdefault(background, {"light": "#ffffff", "dark": "#000000"})
+    groups["dial_hover_step_sidebar_vs_sunken"] = {
+        "pair": ["sidebar-selection", "sunken"], "minStep": 1.25,
+    }
     for fill, group in (
         ("gold-wash", "text_on_gold_wash_4.5"), ("sidebar-selection", "text_on_sidebar_selection_4.5"),
         ("control-pressed", "text_on_control_pressed_4.5"), ("strata-band-b", "text_on_strata_band_b_4.5"),
@@ -413,9 +417,14 @@ def coverage_fixture():
         "button-secondary-hover": {"backgroundColor": "sunken"},
         "hallmark": {"backgroundColor": "sunken", "textColor": "gold-ink"},
     }
+    for name, slots in (color_overrides or {}).items():
+        tokens["color"].setdefault(name, {}).update(slots)
     lines = ["---", "colors:"]
     for name, slots in [*tokens["color"].items(), ("strata-band-a", tokens["color"]["ground"])]:
         lines.extend((f'  {name}: "{slots["light"]}"', f'  {name}-dark: "{slots["dark"]}"'))
+        for slot, suffix in (("lightHC", "-hc"), ("darkHC", "-hc-dark")):
+            if slot in slots:
+                lines.append(f'  {name}{suffix}: "{slots[slot]}"')
     lines.append("components:")
     for name, fields in components.items():
         lines.append(f"  {name}:")
@@ -431,7 +440,9 @@ class CoverageTests(FixtureTests):
     def assert_findings(self, result, *findings):
         self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
         self.assertIn("Coverage: ", result.stdout)
-        lines = [line for line in result.stderr.splitlines() if not line.startswith("checks-pending:")]
+        # Measure coverage independently of arithmetic on these synthetic swatches.
+        rules = ("missing-coverage:", "restricted-fill:", "unclassified-", "unresolved-text-fill:")
+        lines = [line for line in result.stderr.splitlines() if line.startswith(rules)]
         self.assertTrue(lines or not findings, result.stderr)
         for fragments in findings:
             self.assertTrue(any(all(part in line for part in fragments) for line in lines),
@@ -569,6 +580,147 @@ class CoverageTests(FixtureTests):
         design = design.replace('backgroundColor: "{colors.graphite-hover}"', 'backgroundColor: "{colors.surface}"')
         self.assert_findings(self.run_fixture(design=design, tokens=tokens),
                              ("restricted-fill:", "components.button-primary-hover.textColor", "on-graphite on surface", "4.5:1"))
+
+
+def contrast_fixture(overrides=None):
+    colors = {
+        "ink": {"light": "#000000", "dark": "#ffffff"},
+        "ground": {"light": "#ffffff", "dark": "#000000"},
+        "rule": {"light": "#eeeeee", "dark": "#222222"},
+        "gold-ink": {"light": "#815923", "dark": "#cfb077"},
+        "warning": {"light": "#af3400", "dark": "#f7803f"},
+        "graphite": {"light": "#000000", "dark": "#777777"},
+        "graphite-hover": {"light": "#000000", "dark": "#777777"},
+        "graphite-pressed": {"light": "#1d2321", "dark": "#777777"},
+        "on-graphite": {"light": "#ffffff", "dark": "#000000"},
+        "on-error": {"light": "#ffffff", "dark": "#000000"},
+    }
+    for name, slots in (overrides or {}).items():
+        colors.setdefault(name, {}).update(slots)
+    return coverage_fixture(colors)
+
+
+class ContrastTests(FixtureTests):
+    def result(self, overrides=None, edit=None):
+        design, tokens = contrast_fixture(overrides)
+        if edit:
+            edit(tokens["contrastTests"])
+        return self.run_fixture(design=design, tokens=tokens)
+
+    def assert_finding(self, result, *parts, status=1):
+        self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
+        self.assertTrue(any(all(part in line for part in parts) for line in result.stderr.splitlines()),
+                        f"no finding with {parts!r} in:\n{result.stderr}")
+        self.assertNotIn("slot-mismatch:", result.stderr)
+
+    def assert_no_hard_findings(self, result):
+        # Pending fixed-dark context and owner gates still prevent global acceptance.
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([line for line in result.stderr.splitlines() if not line.startswith("checks-pending:")], [])
+        self.assertRegex(result.stdout, r"Declared pair measurements: expected=\d+ measured=[1-9]\d* passed=[1-9]\d* failed=0")
+        self.assertRegex(result.stdout, r"Color limits: expected=\d+ measured=[1-9]\d* passed=[1-9]\d* failed=0")
+
+    def test_matched_fixture_at_gold_bounds_and_below_chroma_cap(self):
+        self.assert_no_hard_findings(self.result({"graphite-pressed": {"light": "#1d2321"}}))
+
+    def test_black_on_white_and_equal_color_pass_inclusive_floors(self):
+        def add_groups(groups):
+            groups["text_21"] = {"fg": ["ink"], "bg": ["ground"]}
+            groups["nontext_1"] = {"fg": ["ground"], "bg": ["ground"]}
+        self.assert_no_hard_findings(self.result(edit=add_groups))
+
+    def test_srgb_reference_ratios(self):
+        ratio = runpy.run_path(str(CHECKER))["contrast_ratio"]
+        self.assertEqual(ratio("#000000", "#ffffff"), 21)
+        self.assertEqual(ratio("#923456", "#923456"), 1)
+        self.assertAlmostEqual(ratio("#00000a", "#000000"), 1.004382929642445, places=12)
+
+    def test_equal_color_measures_one_to_one(self):
+        def add_group(groups):
+            groups["nontext_3.00"] = {"fg": ["ground"], "bg": ["ground"]}
+        result = self.result(edit=add_group)
+        self.assert_finding(result, "contrast-ratio:", "nontext_3.00", "ground on ground", "light",
+                            "ratio 1.00:1", "floor 3:1")
+
+    def test_rounded_up_ratio_remains_a_failure(self):
+        def add_group(groups):
+            groups["nontext_4.69"] = {"fg": ["ink"], "bg": ["rule"]}
+        result = self.result({"rule": {"light": "#777777"}}, add_group)
+        self.assert_finding(result, "contrast-ratio:", "nontext_4.69", "ink on rule", "light", "floor 4.69:1")
+        self.assertRegex(result.stderr, r"ratio 4\.689\d*:1")
+        self.assertNotIn("ratio 4.69:1", result.stderr)
+
+    def test_only_dark_hc_fails_with_matched_sources(self):
+        result = self.result({"ink": {"darkHC": "#000000"}})
+        self.assert_finding(result, "contrast-ratio:", "text_4.5", "ink on ground", "darkHC", "floor 4.5:1")
+        findings = [line for line in result.stderr.splitlines() if line.startswith("contrast-ratio:")]
+        self.assertTrue(all("darkHC" in line for line in findings), findings)
+
+    def test_neutral_above_chroma_cap_fails_even_when_contrast_passes(self):
+        result = self.result({"graphite-pressed": {"lightHC": "#1d2320"}})
+        self.assert_finding(result, "neutral-chroma:", "color.graphite-pressed.lightHC", "0.0104", "cap 0.010")
+        self.assertNotIn("contrast-ratio:", result.stderr)
+
+    def test_gold_bound_checked_in_both_theme_families(self):
+        for slot, color, bound, direction in (
+            ("lightHC", "#825923", "#815923", "no lighter"),
+            ("dark", "#ceb077", "#cfb077", "no darker"),
+        ):
+            with self.subTest(slot=slot):
+                result = self.result({"gold-ink": {slot: color}})
+                self.assert_finding(result, "gold-luminance:", f"color.gold-ink.{slot}", color, bound, direction)
+
+    def test_warning_separation_is_cie76_and_base_only_for_hard_floor(self):
+        result = self.result({"warning": {"dark": "#cfb077"}})
+        self.assert_finding(result, "warning-separation:", "warning on gold-ink", "dark", "0.00", "floor 40")
+        result = self.result({"warning": {"darkHC": "#cfb077"}})
+        self.assert_no_hard_findings(result)
+        self.assertRegex(result.stdout, r"Advisory: .*warning.*gold-ink.*darkHC.*0\.00")
+
+    def test_cie76_d65_reference(self):
+        distance = runpy.run_path(str(CHECKER)).get("delta_e76")
+        self.assertTrue(callable(distance), "expected CIE76 math")
+        if distance is None:
+            return
+        self.assertAlmostEqual(distance("#ff0000", "#0000ff"), 176.314, places=3)
+
+    def test_declaration_only_drift(self):
+        dial = "dial_hover_step_sidebar_vs_sunken"
+        for key, value, path, expected, observed in (
+            ("goldTextBounds", {"light": "#825923 or darker", "dark": "#cfb077 or lighter"},
+             "goldTextBounds.light", "#815923", "#825923"),
+            ("neutralChromaMax", 0.011, "neutralChromaMax", "0.01", "0.011"),
+            ("warningVsGoldInkMinDE76", 39, "warningVsGoldInkMinDE76", "40", "39"),
+            ("appearances", ["light", "dark", "lightHC"], "appearances", "darkHC", "missing"),
+            (dial, {"pair": ["sidebar-selection", "sunken"], "minStep": 1}, f"{dial}.minStep", "1.25", "1"),
+        ):
+            with self.subTest(key=key):
+                result = self.result(edit=lambda groups: groups.update({key: value}))
+                self.assert_finding(result, "declaration-drift:", f"contrastTests.{path}", expected, observed)
+                self.assertNotIn("contrast-ratio:", result.stderr)
+
+    def test_reordering_appearances_does_not_change_membership(self):
+        self.assert_no_hard_findings(self.result(edit=lambda groups: groups["appearances"].reverse()))
+
+    def test_missing_dial_step_declaration_is_not_a_pass(self):
+        dial = "dial_hover_step_sidebar_vs_sunken"
+        result = self.result(edit=lambda groups: groups.pop(dial))
+        self.assert_finding(result, "declaration-drift:", f"contrastTests.{dial}.minStep", "1.25", "missing")
+
+    def test_missing_required_pair_is_still_a_coverage_failure(self):
+        result = self.result(edit=lambda groups: groups["text_4.5"]["fg"].remove("success"))
+        self.assert_finding(result, "missing-coverage:", "success on ground", "ordinary", "darkHC", "4.5:1")
+
+    def test_invalid_numeric_type_or_range_exits_two(self):
+        dial = "dial_hover_step_sidebar_vs_sunken"
+        for field, values in (("neutralChromaMax", (True, 1.01)), ("warningVsGoldInkMinDE76", ("40", -1)),
+                              (f"{dial}.minStep", (True, 0.99, 21.01))):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    def edit(groups):
+                        target = groups[dial] if field.startswith(dial) else groups
+                        target[field.split(".")[-1]] = value
+                    self.assert_finding(self.result(edit=edit), "invalid-number:", f"contrastTests.{field}", status=2)
 
 
 if __name__ == "__main__":

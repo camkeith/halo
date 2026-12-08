@@ -788,26 +788,200 @@ def audit_coverage(design, tokens):
     return audit
 
 
-def declared_pair_availability(tokens, tokens_path):
-    """Account for missing inputs to decoded pair groups without measuring contrast."""
-    findings = []
-    expected = 0
+# D3 floors and swatches are contract constants, not values read from the declarations.
+GOLD_BOUNDS = {"light": "#815923", "dark": "#cfb077"}
+NEUTRAL_CAP = 0.010
+WARNING_MIN_DE76 = 40
+DIAL_MIN_STEP = 1.25
+NEUTRALS = (*GENERAL_FILLS, "rule", "border", "ink", "ink-2", "ink-3", "sidebar-selection",
+            "control-pressed", *GRAPHITE_FILLS, "on-graphite", "bar-tint", "strata-band-b", "island-hull")
+# Strata band A uses ground (D3's coverage alias), with no second JSON swatch.
+
+
+def audit_declarations(tokens, tokens_path):
+    declarations = tokens.declarations
+
+    def compare(key, expected, observed):
+        if expected != observed:
+            return Diagnostic("declaration-drift", f"{tokens_path}:contrastTests.{key}",
+                              f"expected {expected}; observed {observed}", 1)
+        return None
+
+    checks = []
+    if "goldTextBounds" in declarations:
+        checks.extend((f"goldTextBounds.{slot}", expected, declarations["goldTextBounds"][slot])
+                      for slot, expected in GOLD_BOUNDS.items())
+    for name, expected in (("neutralChromaMax", NEUTRAL_CAP), ("warningVsGoldInkMinDE76", WARNING_MIN_DE76)):
+        if name in declarations:
+            checks.append((name, expected, declarations[name]))
+    if "appearances" in declarations:
+        for slot in SLOTS:
+            if slot not in declarations["appearances"]:
+                checks.append(("appearances", slot, "missing"))
+    if DIAL_STEP in declarations:
+        checks.append((f"{DIAL_STEP}.minStep", DIAL_MIN_STEP, declarations[DIAL_STEP][1]))
+    elif not any(issue.key.startswith(f"contrastTests.{DIAL_STEP}") and issue.status == 2
+                 for issue in tokens.diagnostics):
+        checks.append((f"{DIAL_STEP}.minStep", DIAL_MIN_STEP, "missing"))
+    return [issue for key, expected, observed in checks if (issue := compare(key, expected, observed)) is not None]
+
+
+def linear_srgb(color):
+    def linearize(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return tuple(linearize(int(color[i:i + 2], 16) / 255) for i in (1, 3, 5))
+
+
+def luminance(color):
+    r, g, b = linear_srgb(color)
+    return math.fsum((0.2126 * r, 0.7152 * g, 0.0722 * b))
+
+
+def contrast_ratio(foreground, background):
+    dark, light = sorted((luminance(foreground), luminance(background)))
+    return (light + 0.05) / (dark + 0.05)
+
+
+def oklch_chroma(color):
+    # Same linear sRGB -> OKLab transform as Design/Brand/source/lint_colors.py.
+    r, g, b = linear_srgb(color)
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    return math.hypot(1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def cielab(color):
+    r, g, b = linear_srgb(color)
+    # sRGB to XYZ under D65, normalized by the D65 reference white.
+    x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047
+    y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+    z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883
+    delta = 6 / 29
+
+    def f(t):
+        return t ** (1 / 3) if t > delta ** 3 else t / (3 * delta ** 2) + 4 / 29
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+
+
+def delta_e76(first, second):
+    return math.dist(cielab(first), cielab(second))
+
+
+def threshold_value(value, threshold, places=2):
+    """Do not print a rounded value on the wrong side of a threshold."""
+    text = f"{value:.{places}f}"
+    rounded = float(text)
+    if (value < threshold <= rounded) or (rounded <= threshold < value):
+        return repr(value)
+    return text
+
+
+@dataclass
+class Measurements:
+    passed: int = 0
+    failed: int = 0
+    incomplete: int = 0
+    pending: int = 0
+    findings: list = field(default_factory=list)
+    advisory: list = field(default_factory=list)
+
+    def record(self, passed, rule, key, message):
+        if passed:
+            self.passed += 1
+        else:
+            self.failed += 1
+            self.findings.append(Diagnostic(rule, key, message, 1))
+
+    def missing(self, key, context, *inputs):
+        self.incomplete += 1
+        self.findings.append(Diagnostic("measurement-incomplete", key,
+                                       f"{context}: missing {', '.join(dict.fromkeys(inputs))}", 1))
+
+    def report(self, label):
+        measured = self.passed + self.failed
+        expected = measured + self.incomplete + self.pending
+        print(f"{label}: expected={expected} measured={measured} passed={self.passed} failed={self.failed} "
+              f"incomplete={self.incomplete} pending={self.pending} advisory={len(self.advisory)}")
+        for message in sorted(self.advisory):
+            print(f"Advisory: {message}")
+
+
+def measure_declared_pairs(tokens, tokens_path):
+    audit = Measurements()
     for name, group in tokens.groups.items():
+        key = f"{tokens_path}:contrastTests.{name}"
         for foreground, background in group.pairs():
             for appearance in SLOTS:
-                expected += 1
                 effective = appearance
                 if group.appearance_policy == "fixed-dark":
                     effective = "darkHC" if appearance in HC_BASE else "dark"
-                missing = [f"color.{token}.{effective}" for token in (foreground, background)
-                           if tokens.effective_color(token, effective) is None]
+                slots = [tokens.effective_color(token, effective) for token in (foreground, background)]
+                missing = [f"color.{token}.{effective}" for token, color in zip((foreground, background), slots)
+                           if color is None]
+                context = f"{foreground} on {background}, {appearance}"
+                if effective != appearance:
+                    context += f" (effective {effective})"
+                floor = str(group.floor).removesuffix(".0")
+                context += f", floor {floor}:1"
                 if missing:
-                    findings.append(Diagnostic(
-                        "measurement-incomplete", f"{tokens_path}:contrastTests.{name}",
-                        f"{foreground} on {background}, {appearance} (effective {effective}), "
-                        f"{group.floor:g}:1: missing {', '.join(dict.fromkeys(missing))}", 1,
-                    ))
-    return findings, expected
+                    audit.missing(key, context, *missing)
+                elif group.appearance_policy == "fixed-dark":
+                    audit.pending += 1  # D4 context checks are implemented separately.
+                else:
+                    ratio = contrast_ratio(*slots)
+                    audit.record(ratio >= group.floor, "contrast-ratio", key,
+                                 f"{context}; ratio {threshold_value(ratio, group.floor)}:1")
+    return audit
+
+
+def measure_color_limits(tokens, tokens_path):
+    audit = Measurements()
+    for appearance in SLOTS:
+        for token in NEUTRALS:
+            key = f"{tokens_path}:color.{token}.{appearance}"
+            color = tokens.effective_color(token, appearance)
+            if color is None:
+                audit.missing(key, "neutral chroma (cap 0.010)", "swatch")
+                continue
+            chroma = oklch_chroma(color)
+            audit.record(chroma <= NEUTRAL_CAP, "neutral-chroma", key,
+                         f"{color}: chroma {threshold_value(chroma, NEUTRAL_CAP, 4)}; cap 0.010")
+
+        gold = tokens.effective_color("gold-ink", appearance)
+        base = HC_BASE.get(appearance, appearance)
+        bound = GOLD_BOUNDS[base]
+        key = f"{tokens_path}:color.gold-ink.{appearance}"
+        direction = "no lighter" if base == "light" else "no darker"
+        if gold is None:
+            audit.missing(key, f"gold luminance ({direction} than {bound})", "swatch")
+        else:
+            observed, limit = luminance(gold), luminance(bound)
+            passes = observed <= limit if base == "light" else observed >= limit
+            audit.record(passes, "gold-luminance", key,
+                         f"{gold} luminance {threshold_value(observed, limit, 6)}; expected {direction} "
+                         f"than {bound} (luminance {limit:.6f})")
+
+        warning = tokens.effective_color("warning", appearance)
+        key = f"{tokens_path}:color.warning.{appearance}"
+        context = f"warning on gold-ink, {appearance}, CIE76"
+        if appearance in HC_BASE:
+            if warning is None or gold is None:
+                audit.advisory.append(f"{context}: incomplete (missing swatch); no hard floor")
+            else:
+                audit.advisory.append(f"{context}: distance {delta_e76(warning, gold):.2f}; no hard floor")
+        elif warning is None or gold is None:
+            missing = [name for name, color in (("warning", warning), ("gold-ink", gold)) if color is None]
+            audit.missing(key, f"{context}, floor 40", *missing)
+        else:
+            distance = delta_e76(warning, gold)
+            audit.record(distance >= WARNING_MIN_DE76, "warning-separation", key,
+                         f"{context}: distance {threshold_value(distance, WARNING_MIN_DE76)}; floor 40")
+    return audit
 
 
 def main(argv=None):
@@ -840,15 +1014,16 @@ def main(argv=None):
                   f"missing={len(missing)} findings={len(audit.findings)}")
             for pending in sorted(audit.pending):
                 print(f"Coverage pending: {pending}")
-            findings, expected = declared_pair_availability(tokens, args.tokens)
-            diagnostics.extend(findings)
-            print(f"Declared pair measurements: expected={expected} measured=0 passed=0 failed=0 "
-                  f"incomplete={len(findings)} pending={expected - len(findings)}")
+            for label, measurements in (("Declared pair measurements", measure_declared_pairs(tokens, args.tokens)),
+                                        ("Color limits", measure_color_limits(tokens, args.tokens))):
+                diagnostics.extend(measurements.findings)
+                measurements.report(label)
+        diagnostics.extend(audit_declarations(tokens, args.tokens))
     status = max((issue.status for issue in diagnostics), default=0)
     if status != 2:
         # A structurally valid input is not yet a contrast pass.
         diagnostics.append(Diagnostic("checks-pending", "contrast",
-                                      "O2 mappings, composer and O3 bar coverage, and measurements not run", 1))
+                                      "O2 mappings, composer and O3 bar coverage, and D4 context checks pending", 1))
         print(f"Inputs read: {len(design.component_colors)} component color fields, "
               f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
               f"{int(tokens.bar_device is not None)} bar device declarations.")
