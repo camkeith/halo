@@ -31,9 +31,10 @@ struct LegacyCadenceCaptureTests {
         let recording = Recording(capture.beginRecording())
         input.deliver(cycles: 10, samples: 480)
         let begin = mach_absolute_time()
+        let started = ContinuousClock.now
         await capture.finishRecording(through: begin)
         let samples = await recording.all()
-        let elapsed = milliseconds(from: begin, to: mach_absolute_time())
+        let elapsed = (try #require(recording.endedAt) - started) / .milliseconds(1)
         #expect(elapsed >= 100)
         #expect(elapsed < timingBudget(.seconds(1)) / .milliseconds(1))
         // 4,800 frames at 48 kHz are 1,600 samples at 16 kHz: a whole chunk once the converter is flushed.
