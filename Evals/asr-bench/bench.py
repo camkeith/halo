@@ -13,7 +13,8 @@ shim/regex.py stands in for the `regex` package it imports but never calls on th
 
 A run directory is written by AsrBenchTests (`make bench`), one set per call:
   <set>.jsonl   one line per clip: id, raw, cleaned, route, reason, trip, cleanupMs, seconds,
-                asrMs, finalMs, mode ("batch", "slidingWindow" or "split2")
+                modelAttempted (initial route was model, before fallback), asrMs, finalMs,
+                mode ("batch", "slidingWindow" or "split2")
   meta.json     {"chip", "model", "memoryBytes", "macOS", "macOSBuild",
                  "sets": {<set>: {"limit", "engine", "engineId", "model": {"repo", "revision"},
                                   "fluidAudio", "cleanupModel": {"repo", "revision"}, "variant", "cleanup",
@@ -320,6 +321,16 @@ def leaderboard_row(path: Optional[Path], engine: str) -> Tuple[Optional[dict], 
 
 # Score -----------------------------------------------------------------------------------------------------------------
 
+def model_attempted(record: dict) -> bool:
+    if "modelAttempted" in record:
+        return record["modelAttempted"] is True
+    # Legacy runs only recorded the final route. Both routing and model generation can emit tooLong,
+    # so old tooLong rows cannot establish that a model was tried.
+    return record.get("route") == "model" or (
+        record.get("route") == "rules" and record.get("reason") in
+        ("guardTripped", "deadline", "modelFailed", "modelNotReady"))
+
+
 def score_run(run_dir: Path, data_dir: Path, leaderboard: Optional[Path], pins_path: Path = PINS) -> dict:
     meta, records = load_run(run_dir)
     pins = read_json(pins_path)
@@ -353,6 +364,8 @@ def score_run(run_dir: Path, data_dir: Path, leaderboard: Optional[Path], pins_p
             if r.get("reason"):
                 reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
         model_ms = [r["cleanupMs"] for r in set_records if r.get("route") == "model" and r.get("cleanupMs") is not None]
+        over_deadline = sum(1 for r in set_records if model_attempted(r) and r.get("cleanupMs") is not None
+                            and r["cleanupMs"] > PRODUCT_DEADLINE_MS)
         words = sum(u["words"] for u in scored)
         route_diff, worse = route_attribution(scorer, set_id, scored, data_dir, words)
         column = pins.get(set_id, {}).get("name", set_id)
@@ -363,7 +376,7 @@ def score_run(run_dir: Path, data_dir: Path, leaderboard: Optional[Path], pins_p
             "seconds": seconds, "hours": seconds / 3600, "words": words, "raw": raw, "cleaned": cleaned,
             "rtfx": rtfx, "finalMs": final, "routes": routes, "reasons": reasons,
             "cleanupMs": {"n": len(model_ms), "p50": percentile(model_ms, 50), "p95": percentile(model_ms, 95),
-                          "overProductDeadline": sum(1 for x in model_ms if x > PRODUCT_DEADLINE_MS)},
+                          "overProductDeadline": over_deadline},
             "routeDifference": route_diff, "worse": worse,
             "leaderboard": published,
             "difference": (raw["wer"] - published) if published is not None and raw["wer"] is not None else None,
@@ -475,8 +488,8 @@ def format_report(report: dict) -> str:
         lines.append("  finalMs (batch clips): " + "; ".join(
             f"{label} n={b['n']} p50={fmt(b['p50'], 0)} p95={fmt(b['p95'], 0)}" for label, b in s["finalMs"].items()))
         c = s["cleanupMs"]
-        lines.append(f"  cleanup model route: n={c['n']} p50={fmt(c['p50'], 0)} ms p95={fmt(c['p95'], 0)} ms, "
-                     f"{c['overProductDeadline']} over {PRODUCT_DEADLINE_MS} ms (deadline lifted to "
+        lines.append(f"  cleanup model route: n={c['n']} p50={fmt(c['p50'], 0)} ms p95={fmt(c['p95'], 0)} ms; "
+                     f"{c['overProductDeadline']} model attempts over {PRODUCT_DEADLINE_MS} ms (deadline lifted to "
                      f"{BENCH_DEADLINE_MS} ms)")
         lines.append("  reasons: " + (", ".join(f"{k} {v}" for k, v in sorted(s["reasons"].items())) or "-"))
         lines.append("  cleaned minus raw, points by route: " + ", ".join(
@@ -882,8 +895,13 @@ def selftest_run(check) -> None:
     check("route split earnings-22", close(e22["routeDifference"]["rules"], -100 / 18), str(e22["routeDifference"]))
     check("20-point list", ami["worse"] == ["a2"] and vox["worse"] == [] and monsoon["worse"] == [],
           f"{ami['worse']} {vox['worse']}")
-    check("cleanup timing", ami["cleanupMs"]["overProductDeadline"] == 1 and ami["cleanupMs"]["p50"] == 120
-          and vox["cleanupMs"]["n"] == 2, str(ami["cleanupMs"]))
+    check("cleanup timing excludes rules-only clips and exactly 250 ms",
+          ami["cleanupMs"]["overProductDeadline"] == 1 and monsoon["cleanupMs"]["overProductDeadline"] == 0)
+    check("cleanup timing counts guarded and legacy deadline fallbacks",
+          vox["cleanupMs"]["overProductDeadline"] == 1 and e22["cleanupMs"]["overProductDeadline"] == 1,
+          f"{vox['cleanupMs']} {e22['cleanupMs']}")
+    check("cleanup percentiles still describe accepted model output",
+          ami["cleanupMs"]["p50"] == 120 and vox["cleanupMs"]["n"] == 2 and vox["cleanupMs"]["p95"] == 100)
     check("finalMs buckets", vox["finalMs"]["up to 3 s"]["n"] == 1 and monsoon["finalMs"]["3 to 6.5 s"]["p95"] == 60
           and ami["finalMs"]["6.5 to 15 s"]["n"] == 2, str(vox["finalMs"]))
     check("leaderboard row", close(ami["leaderboard"], 1.0) and close(ami["difference"], -1.0), str(ami["leaderboard"]))
@@ -979,7 +997,7 @@ def selftest_publish(check) -> None:
             check("published schema", results["schema"] == 1 and len(results["sets"]) == 4
                   and results["mac"]["chip"] == "Test Chip" and results["measured"] == "2026-12-07"
                   and results["short"]["clips"] == 5 and results["scorer"]["unicode"] == unicodedata.unidata_version
-                  and results["cleanup"]["overProductDeadline"] == 1, json.dumps(results)[:400])
+                  and results["cleanup"]["overProductDeadline"] == 3, str(results["cleanup"]))
             check("published file has no text", forbidden_content(results) is None
                   and not re.search(r'"(raw|cleaned|text)"', out.read_text()))
         out.write_text(sentinel)

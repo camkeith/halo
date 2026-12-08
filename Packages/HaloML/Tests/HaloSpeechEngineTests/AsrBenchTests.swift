@@ -238,6 +238,7 @@ struct AsrBenchTests {
             "cleaned": cleaned, "route": outcome.route.rawValue,
             "reason": outcome.reason == .none ? NSNull() : outcome.reason.rawValue,
             "trip": outcome.trip.map { $0.rawValue as Any } ?? NSNull(), "cleanupMs": milliseconds(elapsed),
+            "modelAttempted": route == .model,
         ]
     }
 
@@ -245,7 +246,7 @@ struct AsrBenchTests {
     static func uncleaned(_ raw: String) -> [String: Any] {
         [
             "cleaned": raw.trimmingCharacters(in: .whitespacesAndNewlines), "route": NSNull(), "reason": NSNull(),
-            "trip": NSNull(), "cleanupMs": NSNull(),
+            "trip": NSNull(), "cleanupMs": NSNull(), "modelAttempted": false,
         ]
     }
 
@@ -351,6 +352,28 @@ struct AsrBenchTests {
         let line = command("/usr/bin/pmset", ["-g", "batt"])
         let parts = line.split(separator: "'")
         return parts.count >= 2 ? String(parts[1]) : line
+    }
+}
+
+struct AsrBenchCleanupTests {
+    @Test func marksModelAttemptOnDeadlineFallback() async throws {
+        let store = try FakeStore()
+        defer { store.remove() }
+        try store.installCleanup()
+        let cleanup = CleanupEngine(spec: store.cleanupSpec, loader: { _, _ in DeadlineRunner() })
+        try #require(await cleanup.load(root: store.root) == .ready)
+        let engine = SpeechEngine(root: store.root, specs: [:], keepAlive: {}, cleanup: cleanup)
+
+        let record = await AsrBenchTests.clean("Send it Thursday.", engine: engine)
+        #expect(record["route"] as? String == "rules")
+        #expect(record["reason"] as? String == "deadline")
+        #expect(record["modelAttempted"] as? Bool == true)
+    }
+
+    private struct DeadlineRunner: CleanupRunner {
+        func generate(_ request: CleanupModelRequest, arrival: ContinuousClock.Instant) async -> CleanupModelReply {
+            CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil)
+        }
     }
 }
 

@@ -77,8 +77,8 @@ const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) =
           </table>
         </div>
         <p>The figure after cleanup can be higher, because the references keep repeated words and self-corrections that cleanup removes, and the benchmark lifts the cleanup model's deadline to <span data-measured="/cleanup/deadlineMs">{show('/cleanup/deadlineMs')}</span> ms. {results.cleanup.overProductDeadline === null
-          ? 'This run was made under load, so it does not count how many model answers took longer than the 250 ms a dictation allows.'
-          : <><span class="fig" data-measured="/cleanup/overProductDeadline">{show('/cleanup/overProductDeadline')}</span> model answers took longer than the 250 ms a dictation allows; in a dictation the rules would have answered them.</>}</p>
+          ? 'This run was made under load, so it does not report how many model attempts took longer than the 250 ms a dictation allows.'
+          : <><span class="fig" data-measured="/cleanup/overProductDeadline">{show('/cleanup/overProductDeadline')}</span> model attempts, including attempts that fell back to rules, took longer than the 250 ms a dictation allows.</>}</p>
 
         <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-short">
           <table class="bench-table bench-wide">
