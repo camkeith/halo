@@ -532,6 +532,74 @@ class BuiltLaneTests(unittest.TestCase):
         self.check_lane("Distribution", ROOT / "build/release-lanes/Distribution.xcarchive/Products/Applications/Halo.app")
 
 
+class ExportTests(unittest.TestCase):
+    TEAM = "ABCDE12345"
+
+    def check_export(self, *, mutation=None, bad_layout=None):
+        from release_export import check_export
+        from release_lanes import SERVICE_DIR, SPARKLE_VERSION
+
+        app = Path("/fixture/Halo.app")
+        layout = LanePolicyTests().fixture("Distribution")
+        helper = f"{SPARKLE_VERSION}/XPCServices/Installer.xpc"
+        if bad_layout == "missing helper":
+            layout[1].remove(helper)
+        speech = f"{SERVICE_DIR}/HaloSpeech.xpc"
+        calls = []
+
+        def tool(executable, *args):
+            calls.append((executable, *args))
+            path = args[-1].relative_to(app).as_posix()
+            if executable == "/usr/bin/lipo":
+                if bad_layout == "architecture" and path.endswith("/Autoupdate"):
+                    return "x86_64"
+                return "arm64" if not path.startswith(SPARKLE_VERSION) else "x86_64 arm64"
+            self.assertEqual(executable, "/usr/bin/codesign")
+            if "--verify" in args:
+                if mutation == "wrong team" and path == speech and "-R" in args:
+                    raise subprocess.CalledProcessError(1, [executable, *args])
+                return ""
+            if "--entitlements" in args:
+                if mutation == "wrong entitlements" and path == helper and args[args.index("--arch") + 1] == "x86_64":
+                    return plistlib.dumps({"keychain-access-groups": ["fixture"]}).decode()
+                if mutation == "cpu jit" and path == ".":
+                    return plistlib.dumps({"com.apple.security.cs.allow-jit": True}).decode()
+                return plistlib.dumps({"com.apple.security.device.audio-input": True} if path == "." else {}).decode()
+            self.assertIn("--display", args)
+            if mutation == "ad hoc" and path == ".":
+                return "Signature=adhoc\nCodeDirectory v=20500 flags=0x10002(adhoc,runtime)\nTeamIdentifier=not set"
+            return (f"TeamIdentifier={self.TEAM}\nCodeDirectory v=20500 flags=0x10000(runtime)\n"
+                    "Timestamp=Dec 8, 2026 at 10:00:00 AM\n")
+
+        check_export(app, self.TEAM, inspect=lambda _: layout, tool=tool)
+        return calls
+
+    def test_export_identity_and_layout_pass(self):
+        calls = self.check_export()
+        requirements = [(call[-1].name, call[call.index("-R") + 1]) for call in calls if "-R" in call]
+        self.assertEqual(len(requirements), 8)
+        for _, requirement in requirements:
+            self.assertIn('anchor apple generic', requirement)
+            self.assertIn('certificate leaf[subject.OU] = "ABCDE12345"', requirement)
+        self.assertIn(("HaloSpeech.xpc", 'identifier "io.github.camkeith.halo.speech"'),
+                      [(name, requirement.split(" and ")[0]) for name, requirement in requirements])
+
+    def test_rejects_ad_hoc_and_wrong_team(self):
+        for mutation in ("ad hoc", "wrong team"):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "Developer ID"):
+                self.check_export(mutation=mutation)
+
+    def test_rejects_forbidden_entitlements_on_every_slice(self):
+        for mutation in ("wrong entitlements", "cpu jit"):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "forbidden entitlement"):
+                self.check_export(mutation=mutation)
+
+    def test_rejects_missing_helper_and_wrong_architecture(self):
+        for mutation, diagnostic in (("missing helper", "missing bundle"), ("architecture", "expected arm64")):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, diagnostic):
+                self.check_export(bad_layout=mutation)
+
+
 class ReleaseInputTests(unittest.TestCase):
     def setUp(self):
         fixtures = ROOT / "build"

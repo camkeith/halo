@@ -1,0 +1,117 @@
+"""Read-only Distribution export identity checks. Not a release authorization."""
+
+import argparse
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+
+# Isolated Python does not put the script directory on sys.path.
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from release_lanes import HALO_BUNDLES, SPARKLE, SPARKLE_IMAGES, SPARKLE_VERSION, inspect_lane, lane_problems
+
+
+IDENTIFIER = "io.github.camkeith.halo"
+SPARKLE_CODE = {
+    SPARKLE: "org.sparkle-project.Sparkle",
+    f"{SPARKLE_VERSION}/Autoupdate": None,  # Standalone executable, no bundle ID.
+    f"{SPARKLE_VERSION}/Updater.app": "org.sparkle-project.Sparkle.Updater",
+    f"{SPARKLE_VERSION}/XPCServices/Installer.xpc": "org.sparkle-project.InstallerLauncher",
+    f"{SPARKLE_VERSION}/XPCServices/Downloader.xpc": "org.sparkle-project.DownloaderService",
+}
+FORBIDDEN = {
+    "get-task-allow", "com.apple.security.get-task-allow",
+    "com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory",
+    "com.apple.security.cs.disable-library-validation", "com.apple.security.cs.disable-executable-page-protection",
+    "com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.automation.apple-events",
+}
+AUDIO_INPUT = "com.apple.security.device.audio-input"
+
+
+def tool_output(tool, *args):
+    # Entitlements are XML on stdout. Only signature display uses stderr.
+    result = subprocess.run([tool, *args], check=True, capture_output=True, text=True)
+    return result.stderr if tool == "/usr/bin/codesign" and "--display" in args and "--entitlements" not in args else result.stdout
+
+
+def developer_id_requirement(team, identifier):
+    exact_id = f'identifier "{identifier}" and ' if identifier else ""
+    return (f"{exact_id}anchor apple generic and "
+            "certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+            "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and "
+            f'certificate leaf[subject.OU] = "{team}"')
+
+
+def check_signature(tool, path, name, architectures, team, identifier, *, is_app, is_sparkle):
+    codesign = "/usr/bin/codesign"
+    try:
+        tool(codesign, "--verify", "--strict", "--all-architectures", "-R",
+             developer_id_requirement(team, identifier), path)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"{name}: Developer ID signature or requirement check failed") from error
+    for arch in architectures:
+        display = tool(codesign, "--display", "--verbose=4", "--arch", arch, path)
+        if f"TeamIdentifier={team}" not in display.splitlines() or "Signature=adhoc" in display.splitlines():
+            raise ValueError(f"{name} ({arch}): expected Developer ID signature from the configured team")
+        if not re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*\bruntime\b", display, re.MULTILINE):
+            raise ValueError(f"{name} ({arch}): missing Hardened Runtime")
+        if not re.search(r"^Timestamp=\S", display, re.MULTILINE):
+            raise ValueError(f"{name} ({arch}): missing secure timestamp")
+        xml = tool(codesign, "--display", "--xml", "--arch", arch, "--entitlements", "-", path)
+        entitlements = plistlib.loads(xml.encode()) if xml.strip() else {}
+        if not isinstance(entitlements, dict):
+            raise ValueError(f"{name} ({arch}): invalid entitlements")
+        denied = FORBIDDEN & entitlements.keys()
+        if not is_app:
+            denied |= {"keychain-access-groups"} & entitlements.keys()
+        if is_sparkle:
+            denied |= {"com.apple.security.application-groups"} & entitlements.keys()
+        if denied:
+            raise ValueError(f"{name} ({arch}): forbidden entitlement: {', '.join(sorted(denied))}")
+        if is_app and entitlements.get(AUDIO_INPUT) is not True:
+            raise ValueError(f"{name} ({arch}): missing audio-input entitlement")
+
+
+def check_export(app, team, *, inspect=inspect_lane, tool=tool_output):
+    """Check known layout and signing invariants, not the pending OD6 profile matrix."""
+    if not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
+    layout = inspect(app)
+    problems = lane_problems("Distribution", *layout)
+    if problems:
+        raise ValueError("Distribution layout: " + "; ".join(problems))
+    unexpected = layout[2].keys() - HALO_BUNDLES.keys() - SPARKLE_IMAGES
+    if unexpected:
+        raise ValueError("Distribution layout: unexpected code images: " + ", ".join(sorted(unexpected)))
+
+    for name, (location, suffix) in HALO_BUNDLES.items():
+        check_signature(tool, app / location, name, ("arm64",), team, IDENTIFIER + suffix,
+                        is_app=not location, is_sparkle=False)
+    for path in sorted(SPARKLE_IMAGES):
+        architectures = tool("/usr/bin/lipo", "-archs", app / path).split()
+        if set(architectures) not in ({"arm64"}, {"arm64", "x86_64"}):
+            raise ValueError(f"{path}: expected arm64, optionally with x86_64")
+        bundle = path.split("/Contents/MacOS/", 1)[0]
+        if path == f"{SPARKLE_VERSION}/Sparkle":
+            bundle = SPARKLE
+        check_signature(tool, app / bundle, bundle, architectures, team, SPARKLE_CODE[bundle],
+                        is_app=False, is_sparkle=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", required=True, type=Path)
+    parser.add_argument("--team", required=True)
+    args = parser.parse_args()
+    try:
+        check_export(args.app, args.team)
+    except (ValueError, OSError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"release-export-check: {error}\n")
+    print("ok release-export-check: layout and signing invariants only; profiles and release approval unverified")
+
+
+if __name__ == "__main__":
+    main()

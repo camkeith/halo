@@ -58,6 +58,12 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_wrong_build",
         "test_release_fixtures.OfflinePreflightTests.test_live_modes_cannot_pass_on_offline_evidence",
     ),
+    "export": (
+        "test_release_fixtures.ExportTests.test_export_identity_and_layout_pass",
+        "test_release_fixtures.ExportTests.test_rejects_ad_hoc_and_wrong_team",
+        "test_release_fixtures.ExportTests.test_rejects_forbidden_entitlements_on_every_slice",
+        "test_release_fixtures.ExportTests.test_rejects_missing_helper_and_wrong_architecture",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",
