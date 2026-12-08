@@ -16,7 +16,7 @@ A run directory is written by AsrBenchTests (`make bench`), one set per call:
                 asrMs, finalMs, mode ("batch", "slidingWindow" or "split2")
   meta.json     {"chip", "model", "memoryBytes", "macOS", "macOSBuild",
                  "sets": {<set>: {"limit", "engine", "engineId", "model": {"repo", "revision"},
-                                  "fluidAudio", "cleanupModel": {"repo", "revision"}, "variant",
+                                  "fluidAudio", "cleanupModel": {"repo", "revision"}, "variant", "cleanup",
                                   "commit", "start", "end", "loadStart": [1, 5, 15 min],
                                   "loadEnd": [...], "power"}}}
 The prepared data (`make bench-data`) is build/bench/data/<set>/cases.jsonl (id, audio, text,
@@ -600,6 +600,9 @@ def publish_refusal(meta: dict, records: Dict[str, List[dict]], data_dir: Path, 
         other = [f"{s} {info.get(key)}" for s, info in sets.items() if info.get(key) != wanted]
         if other:
             return f"only the default {key} ({wanted}) is published; {', '.join(other)}"
+    raw_only = [s for s, info in sets.items() if info.get("cleanup", True) is not True]
+    if raw_only:
+        return f"a run without cleanup cannot be published ({', '.join(raw_only)})"
     for key in ("commit", "engine", "variant", "limit"):
         values = {json.dumps(info.get(key)) for info in sets.values()}
         if len(values) > 1:
@@ -948,6 +951,7 @@ def selftest_publish(check) -> None:
         refused("engine", lambda m: [s.update(engine="parakeetV2") for s in m["sets"].values()], "default engine")
         refused("variant", lambda m: [s.update(variant="split2") for s in m["sets"].values()], "default variant")
         refused("commits", lambda m: m["sets"]["ami-cleaned"].update(commit="1" * 40), "differ in commit")
+        refused("no-cleanup", lambda m: m["sets"]["ami-cleaned"].update(cleanup=False), "without cleanup")
         refused("mac", lambda m: m.pop("chip"), "lacks the Mac fields chip")
 
         run = copy_run(tmp, "short-set")

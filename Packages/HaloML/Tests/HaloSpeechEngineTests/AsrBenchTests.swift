@@ -89,7 +89,12 @@ struct AsrBenchTests {
             for (index, clip) in cases.enumerated() {
                 let samples = try Self.samples(setDirectory.appending(path: clip.audio))
                 var record = try await Self.transcribe(samples, engine: engine, engineID: engineID, plan: plan)
-                record.merge(await Self.clean(record["raw"] as? String ?? "", engine: engine)) { $1 }
+                if plan.cleanup {
+                    record.merge(await Self.clean(record["raw"] as? String ?? "", engine: engine)) { $1 }
+                } else {
+                    // `BENCH_CLEANUP=0`: ASR only, for the D10 experiments, which compare raw WER.
+                    record.merge(Self.uncleaned(record["raw"] as? String ?? "")) { $1 }
+                }
                 record["id"] = clip.id
                 record["seconds"] = Self.decimal(Double(samples.count) / Double(SpeechAudioFormat.sampleRate), 3)
                 var line = try JSONSerialization.data(
@@ -107,7 +112,8 @@ struct AsrBenchTests {
                         "repo": HaloCore.ModelRegistry.s1MiniQ4KM.repo,
                         "revision": HaloCore.ModelRegistry.s1MiniQ4KM.revision,
                     ],
-                    "fluidAudio": Self.fluidAudioVersion, "variant": plan.variant, "commit": plan.commit,
+                    "fluidAudio": Self.fluidAudioVersion, "variant": plan.variant, "cleanup": plan.cleanup,
+                    "commit": plan.commit,
                     "start": Self.timestamp(start), "end": Self.timestamp(Date()), "loadStart": loadStart,
                     "loadEnd": Self.loadAverage(), "power": Self.powerSource(),
                 ])
@@ -232,6 +238,14 @@ struct AsrBenchTests {
             "cleaned": cleaned, "route": outcome.route.rawValue,
             "reason": outcome.reason == .none ? NSNull() : outcome.reason.rawValue,
             "trip": outcome.trip.map { $0.rawValue as Any } ?? NSNull(), "cleanupMs": milliseconds(elapsed),
+        ]
+    }
+
+    /// A clip of a run without cleanup: the raw words stand as the cleaned text, with no route.
+    static func uncleaned(_ raw: String) -> [String: Any] {
+        [
+            "cleaned": raw.trimmingCharacters(in: .whitespacesAndNewlines), "route": NSNull(), "reason": NSNull(),
+            "trip": NSNull(), "cleanupMs": NSNull(),
         ]
     }
 

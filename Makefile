@@ -174,14 +174,16 @@ BENCH_SETS ?= ami-cleaned earnings22-chunked monsoon-en-in voxpopuli-cleaned
 BENCH_ENGINE ?= ultra
 BENCH_VARIANT ?= default
 BENCH_LIMIT ?=
+# BENCH_CLEANUP=0 skips cleanup (the D10 experiments compare raw WER); bench-publish refuses such a run.
+BENCH_CLEANUP ?= 1
 BENCH_RUN := $(or $(BENCH_RUN),$(shell date -u +%Y%m%dT%H%M%SZ))
 bench:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@mkdir -p build/bench
 	$(PYTHON) -I -c 'import json, sys; a = sys.argv; json.dump({"sets": a[1].split(), "engine": a[2], "variant": a[3], \
-		"limit": int(a[4]) if a[4] else None, "run": a[5], "commit": a[6], "cleanup": True}, \
+		"limit": int(a[4]) if a[4] else None, "run": a[5], "commit": a[6], "cleanup": a[7] != "0"}, \
 		open("build/bench/plan.json", "w"))' "$(BENCH_SETS)" "$(BENCH_ENGINE)" "$(BENCH_VARIANT)" "$(BENCH_LIMIT)" \
-		"$(BENCH_RUN)" "$$(git rev-parse HEAD)"
+		"$(BENCH_RUN)" "$$(git rev-parse HEAD)" "$(BENCH_CLEANUP)"
 	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
 	echo "signing: $${identity:-ad hoc}"; \
 	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
