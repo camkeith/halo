@@ -15,15 +15,19 @@ The checker SHALL run offline using the system Python standard library. It SHALL
 - **THEN** the checker exits `0` and reports the checks performed and any advisory or device-only cases separately
 
 #### Scenario: Broken input
-- **WHEN** an input is unreadable, a consumed map is malformed or contains duplicate keys, an appearance slot is misspelled, an opacity is not a finite number in `[0, 1]`, or a pair references an unknown token
+- **WHEN** an input is unreadable, initial front matter is missing, a consumed map is malformed or contains duplicate keys, an appearance slot is misspelled, an opacity is not a finite number in `[0, 1]`, an ordinary pair references an unknown token, or the bar device group has a malformed background descriptor
 - **THEN** the checker exits `2`, identifies the input or key, and reports independently evaluable parity findings too if present, rather than claiming that zero pairs passed
+
+#### Scenario: Committed bar device descriptor
+- **WHEN** `bar_labels_4.5_device.bg` contains only `bar-tint composited over white, black, #7d7f80 photo, video`
+- **THEN** the named bar-device decoder passes that context to the bar model instead of resolving the descriptor as a color token, independently of the bar acceptance policy
 
 ### Requirement: Source parity for shared color values
 
-The checker SHALL report mapped color and tint parity between the initial `DESIGN.md` front matter and JSON, including the named mirrors and references. It SHALL identify unmapped families separately, require light and dark counterparts, apply same-theme fallback only for absent High Contrast slots and report missing or unequal values without relying on prose.
+The checker SHALL report parity between the initial `DESIGN.md` front matter and JSON within the scope approved by dated owner decision O2. It SHALL identify unmapped families separately, require light and dark counterparts, apply same-theme fallback only for absent High Contrast slots and report missing or unequal values without relying on prose. If O2 changes the proposed mapping set below, this requirement, fixtures and exclusions SHALL be updated together before scope freeze.
 
 #### Scenario: Explicit aliases and tint opacity
-- **WHEN** the checker compares the source documents
+- **WHEN** the checker compares the source documents under the proposed O2 mapping set, if approved
 - **THEN** it includes the band A alias, graph band and matte mirrors, named button-state fill/text references, illustration ramp, icon grounds and floating-bar tint opacity through their explicit mappings
 - **AND WHEN** a mapped mirror alone drifts while the canonical colors remain unchanged
 - **THEN** the checker reports the mismatch and exits `1`
@@ -72,11 +76,13 @@ The checker SHALL key required coverage independently of editable groups by role
 
 ### Requirement: Classify color uses
 
-The checker SHALL require classification of new shared colors and new or changed component color uses, including split and inherited states, as text, meaningful non-text, decorative, illustration or device-only. Unclassified uses and unresolved text fills SHALL be coverage findings.
+The checker SHALL enumerate component fields containing color references or literals before consulting the reviewed inventory, including fields with unknown names. It SHALL require classification of new shared colors and new or changed component color uses, including split and inherited states, as text, meaningful non-text, decorative, illustration or device-only. Unclassified uses and unresolved text fills SHALL be coverage findings.
 
 #### Scenario: Split and new component color uses
 - **WHEN** a new shared color is present in both sources but used as an unclassified fill, or a text-bearing composer fill is changed without coverage
 - **THEN** exit is `1` and the report identifies the unclassified token or component use
+- **AND WHEN** a previously unknown component field uses an existing palette color and has no reviewed classification
+- **THEN** exit is `1` and the report identifies the component field path
 - **AND WHEN** the split floating-bar label is changed to a color outside the approved label policy
 - **THEN** exit is `1` and the report identifies that actual label and bar fill even if the required opaque pairs still pass
 
