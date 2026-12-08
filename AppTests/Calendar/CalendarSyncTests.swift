@@ -109,6 +109,48 @@ import Testing
 
     // MARK: Observer and visibility
 
+    @Test func aMountedCalendarInAnUnshownMainWindowDoesNotObserveOrTick() async {
+        _ = NSApplication.shared
+        let defaults = UserDefaults(suiteName: "CalendarSyncTests.\(UUID())")!
+        let minuteClock = LocalMinuteClock(
+            date: { FakeCalendar.date(8, 9) }, center: center, workspaceCenter: workspace)
+        let section = CalendarSection(
+            model: CalendarModel(service: service, period: CalendarPeriod(view: .week, interval: week)),
+            settingsStore: CalendarSettingsStore(defaults: defaults), clock: minuteClock,
+            router: CalendarFixtureRouter(), datePicker: SystemCalendarDatePickerProvider())
+        let controller = MainWindowController(
+            model: LibraryWindowModel(store: nil, defaults: defaults), calendar: section)
+        controller.window.setFrameAutosaveName("")
+        #expect(!controller.window.occlusionState.contains(.visible))
+
+        // This is the same lifecycle entry used by the Calendar root's onAppear.
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+        #expect(!minuteClock.hasScheduledTimer)
+        await settle()
+        #expect(backend.observers.count == 0)
+        #expect(fetches == 0)
+
+        // Simulate an uncovered window without ordering a window front in the test runner.
+        section.setWindowVisible(true)
+        #expect(minuteClock.hasScheduledTimer)
+        #expect(await eventually { backend.observers.count == 1 && service.cache.covers(week) })
+        let beforeCover = fetches
+
+        // The controller reads the actual (not visible) state of its window on the occlusion callback.
+        controller.windowDidChangeOcclusionState(
+            Notification(name: NSWindow.didChangeOcclusionStateNotification, object: controller.window))
+        #expect(!minuteClock.hasScheduledTimer)
+        #expect(backend.observers.count == 0)
+        backend.postChange()
+        await settle()
+        #expect(fetches == beforeCover)
+
+        section.setWindowVisible(true)
+        #expect(minuteClock.hasScheduledTimer)
+        #expect(await eventually { backend.observers.count == 1 && fetches == beforeCover + 1 })
+    }
+
     @Test func theObserverRunsOnlyWhileVisible() async {
         await appear()
         #expect(await eventually { backend.observers.count == 1 })

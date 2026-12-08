@@ -26,7 +26,8 @@ import SwiftUI
     @ObservationIgnored private let settingsStore: CalendarSettingsStore
     @ObservationIgnored private let baseCalendar: Calendar
     @ObservationIgnored private var tickTask: Task<Void, Never>?
-    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var sectionShown = false
+    @ObservationIgnored private var windowVisible = false
 
     init(
         model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
@@ -58,13 +59,22 @@ import SwiftUI
     /// The display calendar: the Mac's, with Settings › Calendar's first weekday.
     var calendar: Calendar { settings.calendar(base: baseCalendar) }
 
-    /// The section shows in a visible window, or no longer does: the service observes and fetches, and the clock
-    /// ticks, only while it does (D29, review E11).
+    /// The section root appeared or disappeared, independently of the window's occlusion (review E11).
     func setVisible(_ shown: Bool) {
-        guard shown != visible else { return }
-        visible = shown
-        model.service.updateVisibility(sectionShown: shown, windowVisible: shown)
-        (clock as? LocalMinuteClock)?.setSurfaceVisible(shown)
+        guard shown != sectionShown else { return }
+        sectionShown = shown
+        updateSurfaceVisibility()
+    }
+
+    func setWindowVisible(_ visible: Bool) {
+        guard visible != windowVisible else { return }
+        windowVisible = visible
+        updateSurfaceVisibility()
+    }
+
+    private func updateSurfaceVisibility() {
+        model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
+        (clock as? LocalMinuteClock)?.setSurfaceVisible(sectionShown && windowVisible)
     }
 
     func update(_ change: (inout CalendarSettings) -> Void) {

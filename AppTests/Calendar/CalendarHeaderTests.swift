@@ -156,6 +156,7 @@ import Testing
         ])
         let section = harness.section
         section.show(.month, containing: FakeCalendar.date(1, month: 3))
+        section.setWindowVisible(true)
         section.setVisible(true)
         defer { section.setVisible(false) }
 

@@ -15,11 +15,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
+    private let calendar: CalendarSection?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(model: LibraryWindowModel, dictations: DictationsModel? = nil, calendar: CalendarSection? = nil) {
         self.model = model
         self.dictations = dictations
+        self.calendar = calendar
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         let window = Self.makeHosting(
             MainWindowHost(
@@ -31,6 +33,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.window = window
         super.init()
         window.delegate = self
+        calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
         // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
         dictations?.undoManager = window.undoManager
@@ -118,8 +121,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return model.validate(menuItem, editingText: editing)
     }
 
-    /// Playback stops when the window closes (add-dictation-history D8).
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        calendar?.setWindowVisible(window.occlusionState.contains(.visible))
+    }
+
+    /// Playback and Calendar observation stop when the window closes.
     func windowWillClose(_ notification: Notification) {
+        calendar?.setWindowVisible(false)
         dictations?.stopPlayback()
     }
 
