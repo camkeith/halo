@@ -124,8 +124,9 @@ import Testing
     }
 
     /// The production runner drives a tiny random `qwen3` model on MLX's CPU device to the same greedy tokens as
-    /// mlx-swift-lm's `TokenIterator`.
-    @Test func mlxRunnerMatchesTheLibraryIterator() async throws {
+    /// mlx-swift-lm's `TokenIterator`. Skipped where MLX cannot build a CPU kernel (`MLXCPUCompile`).
+    @Test(.enabled(if: MLXCPUCompile.available, "MLX cannot compile a CPU kernel on this machine"))
+    func mlxRunnerMatchesTheLibraryIterator() async throws {
         let config = Data(
             HaloLoaderTests.config.replacingOccurrences(
                 of: #", "quantization": {"group_size": 64, "bits": 4}"#, with: ""
@@ -149,4 +150,23 @@ import Testing
             }
         }
     }
+}
+
+/// Whether MLX's CPU backend can build a fused kernel here. It compiles each fused kernel by running the host C++
+/// compiler (`g++` through `xcrun`), which fails on a hosted CI runner whose default Xcode differs from
+/// `DEVELOPER_DIR` (PR #39). The probe fuses the same sigmoid and multiply that `silu` uses in the model.
+enum MLXCPUCompile {
+    static let available: Bool = {
+        do {
+            return try withError {
+                Device.withDefaultDevice(.cpu) {
+                    let silu = compile(shapeless: true) { x in x * sigmoid(x) }
+                    eval(silu(MLXArray([1, 2, 3, 4] as [Float])))
+                    return true
+                }
+            }
+        } catch {
+            return false
+        }
+    }()
 }
