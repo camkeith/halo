@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandLiveLink?
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
+    /// The dial's controls and menus (improve-notch-island D12, D13).
+    private var notchTools: NotchTools?
+    /// The notch shelf's recent dictations (improve-notch-island D15).
+    private var recentDictations: RecentDictationsCache?
     private var wakeObserver: NSObjectProtocol?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
     private var speechStatus: SpeechServiceStatus?
@@ -229,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
+                lastAIEditChanged: { [weak self] in self?.notchTools?.noteAIEdit($0, undone: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
                 openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
                 isCapturing: {
@@ -263,7 +268,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard historyChanges == nil, let history, let retry else { return }
         historyChanges = Task { [weak self] in
             await history.attach(store)
-            for await change in await history.changes() {
+            let changes = await history.changes()
+            await self?.recentDictations?.attach(store)
+            for await change in changes {
+                await self?.recentDictations?.apply(change)
                 switch change {
                 case .changed, .removed, .reloaded: await self?.libraryModel.reload()
                 case .transcribing: break
@@ -618,20 +626,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = wiring.controller
         let settings = wiring.settings
         statusItemController?.menu.chord = Self.chordName(settings.key)
-        statusItemController?.attach(
-            StatusItemController.Actions(
-                start: { controller.startFromMenu() }, stop: { controller.stop() },
-                togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
-                copyLast: { controller.copyLast() },
-                pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
-                copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
-                recordMeeting: {},
-                chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
-                hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
-                insertNow: { controller.stop() },
-                cancelDictation: { controller.cancelFromMenu() }),
-            shortcuts: DictationShortcuts.live.lookup)
+        let actions = StatusItemController.Actions(
+            start: { controller.startFromMenu() }, stop: { controller.stop() },
+            togglePause: { controller.togglePause() }, pasteLast: { controller.pasteLast() },
+            copyLast: { controller.copyLast() },
+            pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
+            copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
+            recordMeeting: {},
+            chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
+            hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
+            insertNow: { controller.stop() },
+            cancelDictation: { controller.cancelFromMenu() })
+        statusItemController?.attach(actions, shortcuts: DictationShortcuts.live.lookup)
         let keeps: @MainActor () -> Bool = { [weak self] in self?.history?.isKeeping ?? false }
+        let tools = makeNotchTools(wiring, actions: actions, keeps: keeps)
+        notchTools = tools
         let notices = makeNotices(wiring)
         self.notices = notices
         let bar = FloatingBarController(dictation: controller, notices: notices)
@@ -644,8 +653,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 controller: controller, settings: settings, bar: bar, status: status,
                 speech: { [weak self] in self?.speechStatus }, keepsDictations: keeps,
                 shortcuts: DictationShortcuts.live.lookup,
-                perform: { [weak self] action in self?.performDialAction(action) }, notices: notices))
+                perform: { action in tools.perform(action) }, notices: notices,
+                openRow: { [weak self] id in self?.openDictations(selecting: id) },
+                copyRow: { [weak self] id in Task { await self?.dictations?.copy(id: id) } },
+                download: { [weak self] in self?.downloadFigure() }))
         self.island = island
+        tools.host = island.host
+        let recent = RecentDictationsCache(lastSession: { controller.lastTranscript?.sessionID })
+        recent.onRows = { [weak island] rows in island?.host.setShelf(rows) }
+        recent.onLastDeleted = { [weak island] session in island?.host.lastDictationDeleted(session) }
+        recentDictations = recent
         bar.start()
         island.start()
         observeDictation()
@@ -657,34 +674,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A dial control (improve-notch-island D12, D21): the status menu's actions, never activating Halo.
-    private func performDialAction(_ action: DialAction) {
-        guard let dictation else { return }
-        let controller = dictation.controller
-        switch action {
-        case .startDictation: controller.startFromMenu()
-        case .insertNow: controller.stop()
-        case .togglePause: controller.togglePause()
-        case .cancelDictation, .cancelKeepingWords: controller.cancelFromMenu()
-        case .pasteLast: controller.pasteLast()
-        case .copyLast: controller.copyLast()
-        case .pasteLastAsSpoken: controller.pasteLast(asSpoken: true)
-        case .copyLastAsSpoken: controller.copyLast(asSpoken: true)
-        case .openDictations: openDictations(selecting: controller.lastTranscript?.sessionID.map(DictationHistory.key))
-        case .chooseMicrophone:
-            showMicrophoneMenu()
-        case .showMore, .toggleAIEdit:
-            // Until More's own menu (task 10.3) the full status menu carries these rows.
-            statusItemController?.popUpMenu(at: NSEvent.mouseLocation)
-        case .toggleRecent, .closeNotice, .notice, .showPendingNotice:
-            break
-        }
+    /// The dial's controls and menus over the status item's actions (improve-notch-island D12, D13).
+    private func makeNotchTools(
+        _ wiring: DictationWiring, actions: StatusItemController.Actions, keeps: @escaping @MainActor () -> Bool
+    ) -> NotchTools {
+        let controller = wiring.controller
+        let tools = NotchTools(
+            NotchTools.Dependencies(
+                actions: actions, settings: wiring.settings, cleanup: wiring.cleanupSettings,
+                lastTranscript: { controller.lastTranscript }, historyOn: keeps,
+                capturing: { IslandHost.capturing(controller.state) }, hideState: { controller.hideState },
+                setHideState: { controller.setHideState($0) },
+                toggleAIEdit: { [weak self] id in await self?.dictations?.toggleAIEdit(id: id) },
+                openDictations: { [weak self] id in self?.openDictations(selecting: id) },
+                openHalo: { [weak self] in self?.showMainWindow() },
+                openSettings: { [weak self] in self?.showSettings(nil) },
+                devices: { InputDevice.all() },
+                statusItemHidden: { StatusItemPlacement.current.hidden },
+                statusMenu: { [weak self] in self?.statusItemController?.menu.menu }))
+        return tools
     }
 
-    /// The microphone menu (D12) at the pointer.
+    /// The microphone menu (D12) at the pointer, for B2's Choose a microphone.
     private func showMicrophoneMenu() {
         guard let dictation else { return }
-        MicrophoneMenu(settings: dictation.settings, devices: InputDevice.all()).popUp(at: NSEvent.mouseLocation)
+        MicrophoneMenu(
+            settings: dictation.settings, devices: InputDevice.all(),
+            capturing: IslandHost.capturing(dictation.controller.state)
+        ).popUp(at: NSEvent.mouseLocation)
+    }
+
+    /// The model download running now, as the dial's status figure reads it (D12).
+    private func downloadFigure() -> StatusFigure? {
+        for spec in ModelRegistry.all {
+            guard case .downloading(let done, let total)? = resourceCoordinator?.readiness[spec.id], total > 0 else {
+                continue
+            }
+            return .download(modelName: spec.displayName, percent: Int(done * 100 / total))
+        }
+        return nil
     }
 
     /// `NoticeCenter` with every notice action's effect (improve-notch-island D16, task 9.2). Only Open Models, Open

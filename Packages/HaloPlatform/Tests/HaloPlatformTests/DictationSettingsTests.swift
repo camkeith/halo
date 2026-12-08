@@ -35,6 +35,7 @@ struct DictationSettingsTests {
         #expect(settings.showHaloIn == "automatic")
         #expect(settings.showLatency)
         #expect(settings.showLastDictation)
+        #expect(!settings.showRecentDictations)
     }
 
     @Test func speechPinRoundTripsAndResetClearsDictation() {
@@ -55,10 +56,13 @@ struct DictationSettingsTests {
         settings.showHaloIn = "notch"
         settings.showLatency = false
         settings.showLastDictation = false
+        settings.showRecentDictations = true
+        #expect(DictationSettings(defaults: suite.defaults, globe: { .doNothing }).showRecentDictations)
         again.resetDictation()
         #expect(again.showHaloIn == "automatic")
         #expect(again.showLatency)
         #expect(again.showLastDictation)
+        #expect(!again.showRecentDictations)
     }
 
     @Test(arguments: [GlobeKeyAction.changeInputSource, .emojiAndSymbols, .startDictation, .systemDefault])

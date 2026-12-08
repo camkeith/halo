@@ -1,0 +1,240 @@
+import AppKit
+import HaloCore
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// The dial's controls, More and Microphone (improve-notch-island D12, tasks 10.1, 10.3 and 10.4), over recording
+/// actions, suite-named settings and a renderer over fakes. Nothing here pops a menu up or activates Halo.
+@MainActor @Suite struct NotchInteractionTests {
+    private static func transcript(raw: String = "um send it", text: String = "Send it.") -> LastTranscript {
+        LastTranscript(text: text, rawText: raw, language: .en, time: Date(), cancelled: false, sessionID: UUID())
+    }
+
+    // MARK: Controls (task 10.1)
+
+    @Test func everyControlRunsTheStatusItemsAction() {
+        let rig = NotchToolsRig()
+        rig.last = Self.transcript()
+        let actions: [DialAction] = [
+            .startDictation, .insertNow, .togglePause, .cancelDictation, .cancelKeepingWords, .pasteLast, .copyLast,
+            .pasteLastAsSpoken, .copyLastAsSpoken,
+        ]
+        for action in actions { rig.tools.perform(action) }
+        #expect(
+            rig.calls == [
+                "start", "insertNow", "togglePause", "cancelDictation", "cancelDictation", "pasteLast", "copyLast",
+                "pasteLastAsSpoken", "copyLastAsSpoken",
+            ])
+        rig.tools.perform(.openDictations)
+        #expect(rig.calls.last == "openDictations \(DictationHistory.key(rig.last!.sessionID!))")
+    }
+
+    @Test func copyShowsTheCheckmarkForOneSecond() async throws {
+        let rig = NotchToolsRig()
+        rig.last = Self.transcript()
+        rig.sync()
+        let copy = try #require(rig.openDial()?.slots[2])
+        #expect(copy.symbol == "doc.on.doc")
+        // The renderer shows the checkmark and hands the action to the tools, as the live link wires it.
+        rig.rig.host.perform(copy.action)
+        #expect(rig.dial?.slots[2]?.symbol == "checkmark")
+        #expect(rig.dial?.slots[2]?.label == "Copied")
+        try await Task.sleep(for: .milliseconds(1_200))
+        #expect(rig.dial?.slots[2]?.symbol == "doc.on.doc")
+    }
+
+    // MARK: The status figure (task 10.6)
+
+    @Test func theStatusFigureShowsAnUnseenNoticeAndAClickSwapsItIn() throws {
+        let rig = NotchToolsRig()
+        rig.rig.host.post(NoticeCatalog.d1(app: "Figma"))
+        // Retracted unseen (a dictation key that did not start one): the figure keeps it for 120 s.
+        rig.rig.notices.hotkeyDown()
+        rig.rig.update { _ in }
+        let dial = try #require(rig.openDial())
+        #expect(dial.statusFigure == .notice(NoticeCatalog.d1(app: "Figma")))
+        rig.rig.host.perform(.showPendingNotice)
+        guard case .notice(let notice)? = rig.rig.canvas.commits.last?.content.body else {
+            Issue.record("the figure's notice did not swap in")
+            return
+        }
+        #expect(notice.row == .d1)
+    }
+
+    @Test func theDownloadFigureIsReadOnceASecondOnlyWhileOpen() async throws {
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        let rig = NotchToolsRig(
+            rig: NotchRig(download: {
+                reads.count += 1
+                return .download(modelName: "Parakeet Ultra", percent: 40 + reads.count)
+            }))
+        #expect(reads.count == 0)
+        let dial = try #require(rig.openDial())
+        #expect(dial.statusFigure == .download(modelName: "Parakeet Ultra", percent: 41))
+        #expect(reads.count == 1)
+        try await Task.sleep(for: .milliseconds(1_300))
+        #expect(reads.count == 2)
+        #expect(rig.dial?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 42))
+        // Closed: the reading stops.
+        rig.rig.host.pointer(.leftDown, NotchPointer(location: rig.rig.global(x: 400, y: 400), buttons: 1))
+        rig.rig.pointer.location = rig.rig.global(x: 400, y: 400)
+        try await Task.sleep(for: .milliseconds(1_300))
+        let settled = reads.count
+        try await Task.sleep(for: .milliseconds(1_300))
+        #expect(reads.count == settled)
+    }
+
+    // MARK: More (task 10.3)
+
+    @Test func choosingALanguageWritesTheDictationLanguage() {
+        let rig = NotchToolsRig()
+        let menu = rig.tools.moreMenu()
+        #expect(menu.item(withTitle: "Language")?.submenu?.item(withTitle: "English")?.state == .on)
+        rig.choose("German", in: menu, path: ["Language"])
+        #expect(rig.settings.language == .de)
+        #expect(rig.defaults.string(forKey: DictationSettings.Key.language) == "de")
+        #expect(rig.tools.moreMenu().item(withTitle: "Language")?.submenu?.item(withTitle: "German")?.state == .on)
+    }
+
+    @Test func cleanUpDictationTogglesTheCleanupSetting() {
+        let rig = NotchToolsRig()
+        #expect(rig.tools.moreMenu().item(withTitle: NotchTools.cleanUpTitle)?.state == .on)
+        rig.choose(NotchTools.cleanUpTitle, in: rig.tools.moreMenu())
+        #expect(rig.cleanup.enabled == false)
+        #expect(rig.defaults.object(forKey: CleanupSettings.Key.enabled) as? Bool == false)
+        #expect(rig.tools.moreMenu().item(withTitle: NotchTools.cleanUpTitle)?.state == .off)
+    }
+
+    @Test func listeningModeAndShowHaloInWriteTheirSettings() {
+        let rig = NotchToolsRig()
+        rig.choose("Tap to start, tap again to stop", in: rig.tools.moreMenu(), path: ["Listening Mode"])
+        #expect(rig.settings.keyBehavior == .tap)
+        #expect(rig.defaults.string(forKey: DictationSettings.Key.keyBehavior) == "tap")
+        rig.choose("Floating bar", in: rig.tools.moreMenu(), path: ["Show Halo In"])
+        #expect(rig.settings.showHaloIn == "floatingBar")
+        #expect(rig.defaults.string(forKey: DictationSettings.Key.showHaloIn) == "floatingBar")
+        rig.choose(NotchTools.showLastTitle, in: rig.tools.moreMenu())
+        #expect(rig.settings.showLastDictation == false)
+        rig.choose(NotchTools.showRecentTitle, in: rig.tools.moreMenu())
+        #expect(rig.settings.showRecentDictations)
+        #expect(rig.defaults.object(forKey: DictationSettings.Key.showRecentDictations) as? Bool == true)
+    }
+
+    @Test func hideWhilePresentingAndHideHaloSetTheHideState() {
+        let rig = NotchToolsRig()
+        rig.choose(NotchTools.presentingTitle, in: rig.tools.moreMenu())
+        #expect(rig.hide == .hiddenWhilePresenting)
+        #expect(rig.tools.moreMenu().item(withTitle: NotchTools.presentingTitle)?.state == .on)
+        rig.choose(NotchTools.presentingTitle, in: rig.tools.moreMenu())
+        #expect(rig.hide == .shown)
+        rig.choose("For 1 Hour", in: rig.tools.moreMenu(), path: ["Hide Halo"])
+        #expect(rig.hide == .hiddenForOneHour)
+        rig.choose("Until Halo Relaunches", in: rig.tools.moreMenu(), path: ["Hide Halo"])
+        #expect(rig.hide == .hiddenUntilNextLaunch)
+    }
+
+    @Test func undoAIEditAppearsOnlyWithHistoryOnAndChangedWords() {
+        let rig = NotchToolsRig()
+        rig.last = Self.transcript()
+        rig.sync()
+        #expect(rig.tools.moreMenu().item(withTitle: "Undo AI Edit") != nil)
+        #expect(rig.tools.moreMenu().item(withTitle: "Paste Last Transcript as Spoken") != nil)
+        rig.historyOn = false
+        rig.sync()
+        #expect(rig.tools.moreMenu().item(withTitle: "Undo AI Edit") == nil)
+        // Paste as Spoken reads memory only, so it stays with history off.
+        #expect(rig.tools.moreMenu().item(withTitle: "Paste Last Transcript as Spoken") != nil)
+        rig.historyOn = true
+        rig.last = Self.transcript(raw: "Send it.", text: "Send it.")
+        rig.sync()
+        #expect(rig.tools.moreMenu().item(withTitle: "Undo AI Edit") == nil)
+        #expect(rig.tools.moreMenu().item(withTitle: "Paste Last Transcript as Spoken") == nil)
+        // A password field's words offer nothing.
+        rig.last = Self.transcript()
+        rig.sync()
+        rig.rig.update { $0.lastOutcome = .failed(.notInserted(.secureField, appName: "Safari")) }
+        #expect(rig.tools.moreMenu().item(withTitle: "Undo AI Edit") == nil)
+        #expect(rig.tools.moreMenu().item(withTitle: "Paste Last Transcript as Spoken") == nil)
+    }
+
+    @Test func showRecentIsDisabledWithHistoryOff() {
+        let rig = NotchToolsRig()
+        rig.historyOn = false
+        let item = rig.tools.moreMenu().item(withTitle: NotchTools.showRecentTitle)
+        #expect(item?.isEnabled == false)
+        #expect(item?.toolTip == "Turn on Keep dictations in Privacy")
+    }
+
+    @Test func aControlClickIsASecondaryClick() {
+        #expect(NotchHitTester.Event.Kind(.leftMouseDown, control: true) == .rightDown)
+        #expect(NotchHitTester.Event.Kind(.leftMouseDown) == .leftDown)
+        #expect(NotchHitTester.Event.Kind(.rightMouseDown) == .rightDown)
+    }
+
+    @Test func moreCarriesTheStatusMenuOnlyWhileTheStatusItemIsHidden() {
+        let rig = NotchToolsRig()
+        let status = NSMenu()
+        status.addItem(NSMenuItem(title: "Open Halo", action: nil, keyEquivalent: ""))
+        status.addItem(NSMenuItem(title: "Diagnostics…", action: nil, keyEquivalent: ""))
+        status.addItem(NSMenuItem(title: "Quit Halo", action: nil, keyEquivalent: "q"))
+        rig.statusMenu = status
+        #expect(rig.tools.moreMenu().item(withTitle: "Quit Halo") == nil)
+        rig.statusItemHidden = true
+        let menu = rig.tools.moreMenu()
+        #expect(menu.item(withTitle: "Quit Halo") != nil)
+        #expect(menu.item(withTitle: "Diagnostics…") != nil)
+        #expect(menu.items.filter { $0.title == "Open Halo" }.count == 1)
+    }
+
+    @Test func moreAndMicrophonePopUpUnderTheirSlots() throws {
+        let rig = NotchToolsRig()
+        _ = try #require(rig.openDial())
+        rig.tools.perform(.showMore)
+        rig.tools.perform(.chooseMicrophone)
+        #expect(rig.popUps.map { $0.menu.title } == ["More", "Microphone"])
+        let more = try #require(rig.rig.host.anchor(of: .more))
+        let microphone = try #require(rig.rig.host.anchor(of: .microphone))
+        #expect(rig.popUps[0].at == more)
+        #expect(rig.popUps[1].at == microphone)
+        // Both sit under the controls row, inside the dial's column, and More is right of Microphone.
+        #expect(more.y < rig.rig.metrics.top - rig.rig.metrics.t)
+        #expect(more.x > microphone.x)
+        #expect(abs(more.x - rig.rig.metrics.cx) < NotchLayout.contentWidth / 2)
+    }
+
+    // MARK: Microphone (task 10.4)
+
+    @Test func pickingADeviceWritesThePickersValue() {
+        let rig = NotchToolsRig()
+        rig.devices = [
+            InputDevice(name: "MacBook Pro Microphone", uid: "builtin-1", transport: .builtIn),
+            InputDevice(name: "USB Microphone", uid: "usb-1", transport: .wired),
+        ]
+        let menu = rig.tools.microphoneMenuForDial()
+        #expect(menu.item(withTitle: "Automatic")?.state == .on)
+        rig.choose("USB Microphone", in: menu)
+        #expect(rig.settings.microphone == .device(uid: "usb-1"))
+        #expect(rig.settings.microphoneName == "USB Microphone")
+        #expect(rig.defaults.string(forKey: DictationSettings.Key.microphone) == "usb-1")
+        rig.choose("Automatic", in: rig.tools.microphoneMenuForDial())
+        #expect(rig.settings.microphone == .automatic)
+    }
+
+    @Test func theCapturingLayoutDisablesMicrophoneWithItsReason() {
+        let rig = NotchToolsRig()
+        rig.devices = [InputDevice(name: "USB Microphone", uid: "usb-1", transport: .wired)]
+        rig.rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.rig.update { $0.state = .listening(.pushToTalk, sessionID: UUID()) }
+        let slot = DialCatalog.slots(for: rig.rig.host.dialInputs(now: 0))[5]
+        #expect(slot?.id == .microphone)
+        #expect(slot?.enabled == false)
+        #expect(slot?.label == "Change the microphone after this dictation")
+        let menu = rig.tools.microphoneMenuForDial()
+        #expect(menu.items.first?.title == "Change the microphone after this dictation")
+        #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.isEnabled })
+    }
+}

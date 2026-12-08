@@ -35,6 +35,9 @@ extension LocalStore: DictationsStore {}
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
+        /// The last transcript's AI edit was undone (true) or redone, so the notch's More menu offers the other
+        /// (improve-notch-island D13).
+        var lastAIEditChanged: @MainActor (UUID, Bool) -> Void = { _, _ in }
         var openPrivacySettings: @MainActor () -> Void = {}
         var openDiagnostics: @MainActor () -> Void = {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
@@ -446,22 +449,25 @@ extension LocalStore: DictationsStore {}
     }
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.
-    func toggleAIEdit(id: String) async {
+    /// Returns whether the AI edit is now undone, or nil when nothing changed.
+    @discardableResult func toggleAIEdit(id: String) async -> Bool? {
         guard let store, let found = try? await store.dictation(id: id), found.cleanedText != found.rawText else {
-            return
+            return nil
         }
         let undone = !found.aiEditUndone
         do {
             try await store.setAIEditUndone(id: id, undone)
         } catch {
             HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return nil
         }
         if let session = UUID(uuidString: id), environment.lastTranscriptID() == session {
             environment.replaceLastTranscript(session, undone ? found.rawText : found.cleanedText)
+            environment.lastAIEditChanged(session, undone)
         }
         await history?.post(.changed(id: id))
         await refresh(id: id)
+        return undone
     }
 
     /// Swaps the current and previous transcripts, and registers the same swap as its undo.

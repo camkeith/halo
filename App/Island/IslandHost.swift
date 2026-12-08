@@ -121,6 +121,12 @@ struct NotchEnvironment: Equatable {
         var secondaryClick: @MainActor (CGPoint) -> Void = { _ in }
         /// The periodic menu bar gaps read runs only while a compact wing or Aware shows (D6).
         var gapsPeriodic: @MainActor (Bool) -> Void = { _ in }
+        /// A shelf row's body was clicked: that dictation opens in Dictations (D15).
+        var openRow: @MainActor (String) -> Void = { _ in }
+        /// A shelf row's Copy (D15).
+        var copyRow: @MainActor (String) -> Void = { _ in }
+        /// The model download running now, for the status figure (D12); read at most once a second while open.
+        var download: @MainActor () -> StatusFigure? = { nil }
     }
 
     /// The pointer reached the sensor: the live link refreshes the full-screen fact for click-only (never on the
@@ -157,6 +163,20 @@ struct NotchEnvironment: Equatable {
     /// C1 is the last frame before Halo hides: the queue learns `hidden` once it has shown and left.
     private var c1Showing = false
     private var c1Seen = false
+    /// Copy was chosen at this time (date clock): the slot shows the checkmark for 1 s (D12).
+    private var copiedAt: TimeInterval?
+    private var copyTask: Task<Void, Never>?
+    /// Undo or Redo AI Edit ran: the meta row confirms it until `until` (date clock, D13).
+    private var aiEditConfirmation: (undone: Bool, until: TimeInterval)?
+    private var aiEditTask: Task<Void, Never>?
+    /// The shelf's rows from `RecentDictationsCache`, newest first (D15); read from memory only.
+    private(set) var shelfRows: [NotchShelfRow] = []
+    private var hoveredRow: String?
+    /// The last dictation the user deleted: its words leave the dial at once (D14).
+    private var deletedSession: UUID?
+    /// The status figure's download reading, sampled once a second while a dial is open (D12, D23).
+    private var downloadFigure: StatusFigure?
+    private var downloadTask: Task<Void, Never>?
 
     init(_ deps: Dependencies) {
         self.deps = deps
@@ -451,6 +471,7 @@ struct NotchEnvironment: Equatable {
             yBelowNotch: metrics.top - pointer.location.y - metrics.h)
         hover.pointerMoved(sample)
         hovered = control(at: pointer.location)
+        hoveredRow = row(at: pointer.location)
         if let visible = queue.visible, visible.form == .expanded {
             deps.notices.setHovering(hover.armed && hitTester?.contains(pointer.location) == true)
         }
@@ -534,6 +555,19 @@ struct NotchEnvironment: Equatable {
         return nil
     }
 
+    /// The shelf row under the pointer, from the panel's tracking (D15).
+    private func row(at point: CGPoint) -> String? {
+        guard let content = committedContent, let metrics = snapshot.metrics, case .dial(let dial) = content.body,
+            !dial.shelf.isEmpty, let local = hitTester?.local(point)
+        else { return nil }
+        let column = content.column
+        let x = local.x + content.panelSize.width / 2 - column.x
+        let y = local.y - metrics.t - NotchLayout.hubBase
+        guard x >= 0, x <= column.width, y >= 0 else { return nil }
+        let index = Int(y / HaloTokens.Island.shelfRow)
+        return dial.shelf.indices.contains(index) ? dial.shelf[index].id : nil
+    }
+
     private func hoverChanged(from before: HoverGate.Phase, at now: TimeInterval) {
         let after = hover.phase
         if after == .open, before != .open, let visible = queue.visible, visible.form == .compact {
@@ -541,7 +575,8 @@ struct NotchEnvironment: Equatable {
             deps.notices.expand()
             hover.dismiss(at: now)
         }
-        if after != before || committedContent?.hoveredControl != hovered {
+        if after != before || committedContent?.hoveredControl != hovered || committedContent?.hoveredRow != hoveredRow
+        {
             render(cause: .pointer)
         }
     }
@@ -606,12 +641,71 @@ struct NotchEnvironment: Equatable {
             deps.signposter.endInterval("notchHubOpen", signpost)
             return
         case .showPendingNotice:
-            deps.notices.expand()
+            deps.notices.showStatusFigure()
         default:
             deps.perform(action)
             if case .startDictation = action { hover.dismiss(at: now) }
+            if case .copyLast = action { confirmCopy() }
         }
         render(cause: .pointer)
+    }
+
+    /// Copy cross-fades to a checkmark for 1 s (D12).
+    private func confirmCopy() {
+        copiedAt = deps.date().timeIntervalSinceReferenceDate
+        copyTask?.cancel()
+        copyTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled else { return }
+            self.copiedAt = nil
+            self.render()
+        }
+    }
+
+    /// Undo or Redo AI Edit ran (D13): the dial's meta row says what Paste and Copy now use, for 4 s.
+    func confirmAIEdit(undone: Bool) {
+        aiEditConfirmation = (undone, deps.date().timeIntervalSinceReferenceDate + Self.aiEditConfirmationLife)
+        aiEditTask?.cancel()
+        aiEditTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.aiEditConfirmationLife))
+            guard let self, !Task.isCancelled else { return }
+            self.aiEditConfirmation = nil
+            self.render()
+        }
+        render()
+    }
+
+    static let aiEditConfirmationLife: TimeInterval = 4
+
+    /// The meta row's confirmation while it lasts, else nil.
+    var aiEditMeta: NotchContentState.Meta? {
+        guard let confirmation = aiEditConfirmation,
+            deps.date().timeIntervalSinceReferenceDate < confirmation.until
+        else { return nil }
+        return .aiEdit(undone: confirmation.undone)
+    }
+
+    /// The recent dictations cache refreshed (D15). Drawn only when the hub shows; nothing is read here.
+    func setShelf(_ rows: [NotchShelfRow]) {
+        guard rows != shelfRows else { return }
+        shelfRows = rows
+        render()
+    }
+
+    /// The user deleted the last dictation (D14): its words and Paste, Copy and Paste as Spoken leave the dial.
+    func lastDictationDeleted(_ session: UUID) {
+        deletedSession = session
+        render()
+    }
+
+    /// The global point under a dial slot's left edge, where its menu pops up (D12); nil when no dial shows.
+    func anchor(of id: DialControlID) -> CGPoint? {
+        guard let content = committedContent, let metrics = snapshot.metrics, case .dial(let dial) = content.body,
+            let index = dial.slots.firstIndex(where: { $0?.id == id })
+        else { return nil }
+        let x = content.column.x + DialCatalog.slotFrame(index).x - content.panelSize.width / 2
+        let y = metrics.t + NotchContentState.rowTop + 28 + 4
+        return CGPoint(x: metrics.cx + x, y: metrics.top - y)
     }
 
     // MARK: Rendering
@@ -670,7 +764,8 @@ struct NotchEnvironment: Equatable {
     private func makeCanvas(_ metrics: NotchMetrics) -> NotchCanvas {
         let actions = NotchContentActions(
             perform: { [weak self] action in MainActor.assumeIsolated { self?.perform(action) } },
-            openRow: { _ in }, copyRow: { _ in })
+            openRow: { [weak self] id in MainActor.assumeIsolated { self?.deps.openRow(id) } },
+            copyRow: { [weak self] id in MainActor.assumeIsolated { self?.deps.copyRow(id) } })
         let canvas = deps.makeCanvas(metrics, actions)
         self.canvas = canvas
         let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
@@ -814,7 +909,8 @@ struct NotchEnvironment: Equatable {
         guard env.notchShowsCapture else { return .rest }
         switch hover.phase {
         case .hub:
-            return .hub(rows: NotchLayout.shelfRows(metrics: metrics))
+            let available = shelfRows.filter { $0.id != lastDictationID }.count
+            return .hub(rows: max(1, min(NotchLayout.shelfRows(metrics: metrics), available)))
         case .open:
             if wingsOut { return .capturingDial }
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
@@ -827,7 +923,8 @@ struct NotchEnvironment: Equatable {
 
     private func contentState(shape: NotchShapeState, metrics: NotchMetrics, now: TimeInterval) -> NotchContentState {
         var state = NotchContentState(
-            metrics: metrics, shape: shape, hoveredControl: hovered, increaseContrast: snapshot.increaseContrast)
+            metrics: metrics, shape: shape, hoveredControl: hovered, hoveredRow: hoveredRow,
+            increaseContrast: snapshot.increaseContrast)
         if let shown = notchNotice {
             let notice = shown.notice
             state.leading = .still(badge: notice.role)
@@ -891,12 +988,53 @@ struct NotchEnvironment: Equatable {
     private func dial(shape: NotchShapeState) -> NotchContentState.Dial {
         let date = deps.date().timeIntervalSinceReferenceDate
         let inputs = dialInputs(now: date)
-        let figure = StatusFigure.pick(
-            pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil)
+        armDownloadFigure()
+        let figure =
+            StatusFigure.pick(
+                pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil) ?? downloadFigure
         let text = shape == .dial(withText: true) ? dialText(now: date) : nil
+        var shelf: [NotchShelf.Item] = []
+        if case .hub(let rows) = shape {
+            shelf = NotchShelf.items(
+                rows: shelfRows, lastDictationID: lastDictationID, limit: rows,
+                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: nil)
+        }
+        let meta: NotchContentState.Meta =
+            if case .rest = inputs.layout, let aiEditMeta { aiEditMeta } else { .text(metaRow(inputs)) }
         return NotchContentState.Dial(
-            slots: DialCatalog.slots(for: inputs), meta: .text(metaRow(inputs)), text: text,
-            hallmark: text == nil ? nil : snapshot.hallmark, statusFigure: figure)
+            slots: DialCatalog.slots(for: inputs), meta: meta, text: text,
+            hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure)
+    }
+
+    /// The last dictation's id in Dictations, which the shelf leaves out (D15).
+    private var lastDictationID: String? {
+        snapshot.lastTranscript?.sessionID.map { $0.uuidString.lowercased() }
+    }
+
+    /// The download reading is sampled now and then once a second, only while a dial or the hub is open (D12, D23).
+    private func armDownloadFigure() {
+        guard downloadTask == nil else { return }
+        downloadFigure = deps.download()
+        guard downloadFigure != nil else { return }
+        downloadTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                guard self.hover.phase == .open || self.hover.phase == .hub else {
+                    self.downloadFigure = nil
+                    self.downloadTask = nil
+                    return
+                }
+                let next = self.deps.download()
+                guard next != self.downloadFigure else { continue }
+                self.downloadFigure = next
+                self.render()
+                if next == nil {
+                    self.downloadTask = nil
+                    return
+                }
+            }
+        }
     }
 
     /// The capture layouts' meta row; at rest the catalog's (D14).
@@ -944,9 +1082,16 @@ struct NotchEnvironment: Equatable {
         }
         return DialInputs(
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
-            showRecent: snapshot.settings.showRecentDictations, hubOpen: hover.phase == .hub, speech: snapshot.speech,
-            holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp, microphone: snapshot.microphone,
+            showRecent: snapshot.settings.showRecentDictations,
+            shelfRowCount: shelfRows.filter { $0.id != lastDictationID }.count, hubOpen: hover.phase == .hub,
+            speech: snapshot.speech, holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
+            microphone: snapshot.microphone, copyConfirmed: copiedAt.map { now - $0 < 1 } ?? false,
             chords: snapshot.chords, now: now)
+    }
+
+    /// The last dictation as the dial reads it now (D14), for More's rows.
+    var lastDictationInput: LastDictationInput? {
+        lastDictation(now: deps.date().timeIntervalSinceReferenceDate)
     }
 
     /// The last dictation as the dial may use it (D14): the in-memory outcome decides; a password-field dictation is
@@ -962,6 +1107,10 @@ struct NotchEnvironment: Equatable {
         let date = snapshot.lastOutcomeDate ?? transcript.time
         let status: LastDictationInput.Status
         var destination: String?
+        if let deletedSession, transcript.sessionID == deletedSession {
+            return LastDictationInput(
+                status: .deleted, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
+        }
         switch snapshot.lastOutcome {
         case .failed(.notInserted(.secureField, _))?:
             status = .passwordField

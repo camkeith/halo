@@ -44,6 +44,39 @@ import Testing
         #expect(queue.visible == nil)
     }
 
+    /// D12: a click on the open dial's status figure shows its notice expanded in place; an unseen P1 then counts
+    /// as seen, and an unresolved P2 shows although the dial is open.
+    @Test func theStatusFigureClickShowsItsNoticeInPlace() {
+        var queue = restingQueue()
+        queue.post(C.d1(app: "Figma"), at: 10)
+        queue.hotkeyDown(at: 11)
+        queue.update(
+            with(queue) {
+                $0.dictationActive = false
+                $0.dialOpen = true
+            }, at: 20)
+        #expect(queue.statusFigure(at: 20)?.row == .d1)
+        queue.showStatusFigure(at: 20)
+        #expect(queue.visible?.notice.row == .d1)
+        #expect(queue.visible?.form == .expanded)
+        queue.close(at: 21)
+        #expect(queue.statusFigure(at: 21) == nil)
+
+        var p2 = restingQueue()
+        p2.post(C.h3(), at: 10)
+        p2.hotkeyDown(at: 11)
+        p2.update(
+            with(p2) {
+                $0.dictationActive = false
+                $0.dialOpen = true
+            }, at: 20)
+        p2.tick(at: 25)
+        #expect(p2.visible == nil)
+        p2.showStatusFigure(at: 25)
+        #expect(p2.visible?.notice.row == .h3)
+        #expect(p2.visible?.form == .expanded)
+    }
+
     @Test func theHotkeyRequeuesAP2ThatStillHolds() {
         var queue = restingQueue()
         queue.post(C.h3(), at: 10)

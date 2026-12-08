@@ -39,7 +39,8 @@ struct NotchPointer: Equatable {
                 install: { handler in
                     let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged]
                     let forward: (NSEvent) -> Void = { event in
-                        guard let kind = Event.Kind(event.type) else { return }
+                        guard let kind = Event.Kind(event.type, control: event.modifierFlags.contains(.control))
+                        else { return }
                         MainActor.assumeIsolated { handler(Event(kind: kind, pointer: .live())) }
                     }
                     var tokens: [Any] = []
@@ -151,10 +152,11 @@ struct NotchPointer: Equatable {
 }
 
 extension NotchHitTester.Event.Kind {
-    init?(_ type: NSEvent.EventType) {
+    /// A Control-click is a secondary click (D12).
+    init?(_ type: NSEvent.EventType, control: Bool = false) {
         switch type {
         case .mouseMoved: self = .moved
-        case .leftMouseDown: self = .leftDown
+        case .leftMouseDown: self = control ? .rightDown : .leftDown
         case .rightMouseDown: self = .rightDown
         case .leftMouseDragged: self = .dragged
         default: return nil

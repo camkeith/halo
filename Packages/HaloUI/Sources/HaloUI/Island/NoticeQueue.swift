@@ -245,6 +245,21 @@ public struct NoticeQueue: Sendable {
         visible?.interacted = true
     }
 
+    /// A click on the open dial's status figure (D12): its notice shows expanded in place, the unresolved P2 or
+    /// else the unseen P1, which then counts as seen. The dial being open does not hold it back: the user asked.
+    public mutating func showStatusFigure(at time: TimeInterval) {
+        guard visible == nil, let notice = statusFigure(at: time) else { return }
+        let dialOpen = conditions.dialOpen
+        conditions.dialOpen = false
+        let disposition = gate(notice)
+        conditions.dialOpen = dialOpen
+        guard disposition == .draw else { return }
+        if unseen?.notice.key == notice.key { unseen = nil }
+        pending.removeAll { $0.notice.key == notice.key }
+        show(Entry(notice: notice, surface: conditions.surface, returnShow: false), form: .expanded, at: time)
+        visible?.interacted = true
+    }
+
     /// The user closed the notice or took its action.
     public mutating func close(at time: TimeInterval) {
         guard var shown = visible else { return }

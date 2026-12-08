@@ -141,8 +141,9 @@ final class NotchHostingView: NSHostingView<NotchContentView> {
         return super.hitTest(point)
     }
 
+    /// A Control-click is the monitors' secondary click (the status menu at the notch, D12), never a control's.
     override func mouseDown(with event: NSEvent) {
-        guard acceptsClicks else { return }
+        guard acceptsClicks, !event.modifierFlags.contains(.control) else { return }
         super.mouseDown(with: event)
     }
 }

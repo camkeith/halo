@@ -20,6 +20,11 @@ import HaloUI
         var perform: @MainActor (DialAction) -> Void
         /// The notices' owner (D16): dictation outcomes go to it from the settled signal.
         var notices: NoticeCenter
+        /// A shelf row's body and its Copy (D15).
+        var openRow: @MainActor (String) -> Void = { _ in }
+        var copyRow: @MainActor (String) -> Void = { _ in }
+        /// The model download running now, for the status figure (D12).
+        var download: @MainActor () -> StatusFigure? = { nil }
     }
 
     let host: IslandHost
@@ -67,6 +72,9 @@ import HaloUI
                     })
             }, bar: sources.bar, status: status, notices: sources.notices)
         deps.perform = sources.perform
+        deps.openRow = sources.openRow
+        deps.copyRow = sources.copyRow
+        deps.download = sources.download
         deps.secondaryClick = { point in status?.popUpMenu(at: point) }
         deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
         let host = IslandHost(deps)
@@ -152,7 +160,8 @@ import HaloUI
         applyGate.edit(
             IslandSettings(
                 showHaloIn: HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic,
-                showLatency: settings.showLatency, showLastDictation: settings.showLastDictation))
+                showLatency: settings.showLatency, showLastDictation: settings.showLastDictation,
+                showRecentDictations: settings.showRecentDictations))
         if !capturing {
             applyGate.stateBoundary()
             // The surface is chosen at state boundaries only (D3).

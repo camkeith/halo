@@ -1,6 +1,7 @@
 import AppKit
 import HaloPlatform
 import HaloUI
+import Testing
 
 @testable import Halo
 
@@ -96,7 +97,8 @@ import HaloUI
     init(
         flush: @escaping @MainActor () -> Void = {}, gaps: MenuBarGaps? = nil,
         effects: NoticeCenter.Effects = NoticeCenter.Effects(), tipChord: String? = nil,
-        defaults: UserDefaults = NotchRig.scratchDefaults()
+        defaults: UserDefaults = NotchRig.scratchDefaults(),
+        download: @escaping @MainActor () -> StatusFigure? = { nil }
     ) {
         let canvas = canvas
         let log = AnnouncementLog()
@@ -116,6 +118,7 @@ import HaloUI
         deps.monitors = pointer.monitors
         deps.flush = flush
         deps.popUpMenuOnScreen = { false }
+        deps.download = download
         if let gaps { deps.gapsPeriodic = { gaps.setPeriodic($0) } }
         host = IslandHost(deps)
         var snapshot = IslandHost.Snapshot()
@@ -148,5 +151,109 @@ import HaloUI
     /// Lets queued main-actor work (the re-tests' tasks, AppKit's run loop) run once.
     static func turn() async {
         try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+/// `NotchTools` over recording actions, suite-named settings and a renderer over fakes (tasks 10.1 to 10.4).
+@MainActor final class NotchToolsRig {
+    let rig: NotchRig
+    let defaults = NotchRig.scratchDefaults()
+    let settings: DictationSettings
+    let cleanup: CleanupSettings
+    /// The status item's actions, in order.
+    var calls: [String] = []
+    /// What a fake inserter pasted.
+    var inserted: [String] = []
+    var last: LastTranscript?
+    var historyOn = true
+    var hide: CaptureHideState = .shown
+    var devices: [InputDevice] = []
+    var statusItemHidden = false
+    var statusMenu: NSMenu?
+    var toggle: @MainActor (String) async -> Bool? = { _ in nil }
+    /// Every menu popped up, with its anchor.
+    var popUps: [(menu: NSMenu, at: CGPoint)] = []
+    private(set) var tools: NotchTools!
+
+    init(rig: NotchRig = NotchRig()) {
+        self.rig = rig
+        settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        cleanup = CleanupSettings(defaults: defaults)
+        let actions = StatusItemController.Actions(
+            start: { [unowned self] in self.calls.append("start") },
+            stop: { [unowned self] in self.calls.append("stop") },
+            togglePause: { [unowned self] in self.calls.append("togglePause") },
+            pasteLast: { [unowned self] in
+                self.calls.append("pasteLast")
+                if let last = self.last { self.inserted.append(last.text) }
+            },
+            copyLast: { [unowned self] in self.calls.append("copyLast") },
+            pasteLastAsSpoken: { [unowned self] in
+                self.calls.append("pasteLastAsSpoken")
+                if let last = self.last { self.inserted.append(last.rawText) }
+            },
+            copyLastAsSpoken: { [unowned self] in self.calls.append("copyLastAsSpoken") },
+            insertNow: { [unowned self] in self.calls.append("insertNow") },
+            cancelDictation: { [unowned self] in self.calls.append("cancelDictation") })
+        var deps = NotchTools.Dependencies(
+            actions: actions, settings: settings, cleanup: cleanup, lastTranscript: { [unowned self] in self.last })
+        deps.historyOn = { [unowned self] in self.historyOn }
+        deps.capturing = { [unowned self] in IslandHost.capturing(self.rig.host.snapshot.state) }
+        deps.hideState = { [unowned self] in self.hide }
+        deps.setHideState = { [unowned self] in self.hide = $0 }
+        deps.toggleAIEdit = { [unowned self] id in await self.toggle(id) }
+        deps.openDictations = { [unowned self] id in self.calls.append("openDictations \(id ?? "-")") }
+        deps.openHalo = { [unowned self] in self.calls.append("openHalo") }
+        deps.openSettings = { [unowned self] in self.calls.append("openSettings") }
+        deps.devices = { [unowned self] in self.devices }
+        deps.statusItemHidden = { [unowned self] in self.statusItemHidden }
+        deps.statusMenu = { [unowned self] in self.statusMenu }
+        deps.languages = SettingsInputs.languages(locale: Locale(identifier: "en_US"))
+        deps.popUp = { [unowned self] menu, point in self.popUps.append((menu, point)) }
+        deps.pointer = { .zero }
+        tools = NotchTools(deps)
+        tools.host = self.rig.host
+    }
+
+    /// Hands the last transcript and history to the renderer, as the live link does on every change.
+    func sync() {
+        let last = last
+        let historyOn = historyOn
+        rig.update {
+            $0.lastTranscript = last
+            $0.historyOn = historyOn
+        }
+    }
+
+    /// Opens the dial with a click on the housing, where the pointer then rests, and returns its body.
+    func openDial() -> NotchContentState.Dial? {
+        let housing = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.pointer.location = housing
+        rig.host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+        return dial
+    }
+
+    /// The dial body last committed.
+    var dial: NotchContentState.Dial? {
+        guard case .dial(let dial)? = rig.canvas.commits.last?.content.body else { return nil }
+        return dial
+    }
+
+    /// Chooses the row titled `title` in `menu`, or in the submenu `path` leads to.
+    func choose(_ title: String, in menu: NSMenu, path: [String] = []) {
+        var current = menu
+        for step in path {
+            guard let next = current.item(withTitle: step)?.submenu else {
+                Issue.record("no submenu \(step)")
+                return
+            }
+            current = next
+        }
+        let index = current.indexOfItem(withTitle: title)
+        guard index >= 0 else {
+            Issue.record("no row \(title)")
+            return
+        }
+        current.performActionForItem(at: index)
     }
 }

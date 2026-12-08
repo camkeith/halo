@@ -187,6 +187,12 @@ import QuartzCore
         sync()
     }
 
+    /// The status figure was clicked: its notice shows in place (D12).
+    func showStatusFigure() {
+        queue.showStatusFigure(at: deps.clock())
+        sync()
+    }
+
     func close() {
         queue.close(at: deps.clock())
         sync()
