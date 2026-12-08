@@ -110,10 +110,10 @@ Conventions for every task:
 
 ## 14. Final checks
 
-- [ ] 14.1 `cd $R && make lint 2>&1 | tail -3`. Verify: no failure; every guard prints `ok`.
-- [ ] 14.2 `cd $R && make build 2>&1 | tail -1`. Verify: `** BUILD SUCCEEDED **`.
-- [ ] 14.3 `cd $R && make smoke 2>&1 | tail -3`. Verify: every check passes; no audio file in the bundle (`find $APP \( -name '*.wav' -o -name '*.aiff' -o -name '*.caf' -o -name '*.m4a' \)` prints nothing).
-- [ ] 14.4 `cd $R && make test; PASSED`. Verify: both summary lines print; record the test count against task 1.1 under Records.
-- [ ] 14.5 `cd $R && make test-core 2>&1 | tail -2 && make docs-check 2>&1 | tail -2`. Verify: both pass.
-- [ ] 14.6 `cd $R && openspec validate add-model-self-test --strict`. Verify: `Change 'add-model-self-test' is valid`.
-- [ ] 14.7 Tick every task above except the deferred 10.5 and 10.6, commit the last section with explicit paths, and list in the final report any task that was adapted (task 1.2) with its reason and the deferred tasks under human_todo.
+- [x] 14.1 `cd $R && make lint 2>&1 | tail -3`. Verify: no failure; every guard prints `ok`.
+- [x] 14.2 `cd $R && make build 2>&1 | tail -1`. Verify: `** BUILD SUCCEEDED **`.
+- [x] 14.3 `cd $R && make smoke 2>&1 | tail -3`. Verify: every check passes; no audio file in the bundle (`find $APP \( -name '*.wav' -o -name '*.aiff' -o -name '*.caf' -o -name '*.m4a' \)` prints nothing).
+- [x] 14.4 `cd $R && make test; PASSED`. Verify: both summary lines print; record the test count against task 1.1 under Records.
+- [x] 14.5 `cd $R && make test-core 2>&1 | tail -2 && make docs-check 2>&1 | tail -2`. Verify: both pass.
+- [x] 14.6 `cd $R && openspec validate add-model-self-test --strict`. Verify: `Change 'add-model-self-test' is valid`.
+- [x] 14.7 Tick every task above except the deferred 10.5 and 10.6, commit the last section with explicit paths, and list in the final report any task that was adapted (task 1.2) with its reason and the deferred tasks under human_todo.
