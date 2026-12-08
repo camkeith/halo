@@ -148,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
+    #if DEBUG
+        private var graphRendererSpikeWindow: NSWindow?
+        private var isGraphRendererSpike = false
+    #endif
 
     init(
         networkDefaults: UserDefaults = .standard, localStore: LocalStore? = nil, notices: NoticeCenter? = nil
@@ -180,6 +184,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
             }
             #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains(GraphRendererSpikeFixture.flag) {
+                    isGraphRendererSpike = true
+                    guard let count = GraphRendererSpikeFixture.requestedCount(ProcessInfo.processInfo.arguments) else {
+                        HaloLog.ui.error("graph renderer spike requires a valid node count")
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    do {
+                        let canvas = try GraphRendererSpikeView(scene: GraphRendererSpikeScene(count: count))
+                        let window = GraphRendererSpikeFixture.makeWindow(canvas: canvas)
+                        graphRendererSpikeWindow = window
+                        NSApp.activate()
+                        window.makeKeyAndOrderFront(nil)
+                    } catch {
+                        HaloLog.ui.error("graph renderer spike setup failed")
+                        NSApp.terminate(nil)
+                    }
+                    return
+                }
                 // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
                 if WindowSnapshot.runIfRequested() { return }
                 if NotchFixtures.runIfRequested() { return }
@@ -1464,10 +1487,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+        #if DEBUG
+            if isGraphRendererSpike { return true }
+        #endif
+        return false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        #if DEBUG
+            if isGraphRendererSpike {
+                graphRendererSpikeWindow?.makeKeyAndOrderFront(nil)
+                return true
+            }
+        #endif
         if let onboardingWindowController {
             onboardingWindowController.show()
         } else {
