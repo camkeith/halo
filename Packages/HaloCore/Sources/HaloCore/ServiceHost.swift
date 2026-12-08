@@ -53,9 +53,18 @@ public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sen
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         connection.exportedInterface = makeInterface()
         connection.exportedObject = responder
+        if let observer = responder as? any ServiceConnectionObserver {
+            connection.invalidationHandler = { observer.connectionEnded() }
+        }
         connection.activate()
         return true
     }
+}
+
+/// A responder that needs to know when a client's connection ends (the language model service releases the
+/// dictation guard then, add-llm-service D9).
+public protocol ServiceConnectionObserver: Sendable {
+    func connectionEnded()
 }
 
 /// Answers a ping with the service's kind, version, build and process id.

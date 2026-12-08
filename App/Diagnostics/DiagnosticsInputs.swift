@@ -204,6 +204,12 @@ struct DiagnosticsInputs: Equatable {
                 words: "Downloading · \(LedgerRow.megabytes(completed)) / \(LedgerRow.megabytes(total))")
         case .verifying:
             return Row(id: id, name: spec.displayName, status: .pending, words: "Verifying SHA-256")
+        case .queued:
+            return Row(id: id, name: spec.displayName, status: .pending, words: "Queued")
+        case .paused(let completed, let total):
+            return Row(
+                id: id, name: spec.displayName, status: .pending,
+                words: "Paused · \(LedgerRow.megabytes(completed)) / \(LedgerRow.megabytes(total))")
         case .missing:
             return Row(
                 id: id, name: spec.displayName, status: .pending, words: "Not downloaded",
@@ -313,7 +319,9 @@ struct DiagnosticsInputs: Equatable {
     private static func modelCode(_ readiness: ModelReadiness, _ spec: ModelSpec) -> String {
         switch readiness {
         case .missing: "missing"
+        case .queued(let position): "queued \(position)"
         case .downloading(let completed, let total): "downloading \(completed)/\(total)"
+        case .paused(let completed, let total): "paused \(completed)/\(total)"
         case .verifying: "verifying"
         case .ready: "ready \(spec.revision.prefix(8))"
         // The failure's kind only: a file system description can name a path.
