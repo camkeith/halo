@@ -62,7 +62,14 @@ def inspect_lane(app):
     for path in sorted(app.rglob("*")):
         relative = path.relative_to(app).as_posix()
         if path.is_dir():
-            nested.add(relative)
+            # Sparkle's public Updater.app path aliases the versioned bundle, not a second helper.
+            updater_alias = (
+                relative == f"{SPARKLE}/Updater.app"
+                and path.is_symlink()
+                and path.resolve() == (app.resolve() / SPARKLE_VERSION / "Updater.app")
+            )
+            if not updater_alias:
+                nested.add(relative)
         if path.is_symlink() or not path.is_file():
             continue
         with path.open("rb") as source:
