@@ -166,7 +166,8 @@ Conventions for every task:
   Verified on the plain Debug app from 10.2: no embedded test bundles; all 17 smoke checks passed (exit 0).
 - [x] 10.4 Verify: `make test` exits 0 with `AsrBenchTests` skipped and `SplitPointTests` passing.
   Verified: three full hosted runs through the GUI lock and shared build slot with `BUILD_SETTINGS='-jobs 6'` returned `** TEST SUCCEEDED **` (exit 0). Each result bundle showed `AsrBenchTests` skipped and all three `SplitPointTests` passing.
-- [ ] 10.5 Verify: `make docs-check`, `make bench-check`, `make g0-check`, `make site-check` and `make infra-check` exit 0.
+- [x] 10.5 Verify: `make docs-check`, `make bench-check`, `make g0-check`, `make site-check` and `make infra-check` exit 0.
+  Verified: all five commands exited 0. The site check used the canonical results file, and Terraform initialized without a backend and validated the configuration.
 - [ ] 10.6 Verify: `openspec validate add-asr-benchmarks --strict` prints that it is valid.
 - [ ] 10.7 Verify:
   - `git diff --name-only develop... -- . ':!Evals/asr-bench/vendor' | xargs rg -l $'\u2014'` prints nothing (no em dash in any changed file; the vendored upstream files are exempt because they must stay byte-identical);
