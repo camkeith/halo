@@ -242,9 +242,9 @@ extension LocalStore {
     // MARK: Trash
 
     /// Moves the meeting to Trash through the journal, hiding it from search and lists. Its audio stays, encrypted
-    /// and playable, so Restore puts back everything; it is crypto-shredded only by Empty Trash, Delete Now, the
-    /// 30-day Trash purge or, after Restore, its audio window (the sweep skips Trash). A meeting still journaling
-    /// audio is refused.
+    /// and playable, so Restore puts back everything its audio window still allows; it is crypto-shredded by Empty
+    /// Trash, Delete Now, the 30-day Trash purge or its audio window, which keeps running in Trash (retention expiry
+    /// erases in place and never waits for the purge). A meeting still journaling audio is refused.
     public func trashMeeting(id: String, at time: Date) async throws {
         let stamp = StoreTime.string(from: time)
         try await exclusive {
@@ -254,7 +254,8 @@ extension LocalStore {
         }
     }
 
-    /// Returns a trashed meeting with its title, transcript and audio, and returns the change set id.
+    /// Returns a trashed meeting with its title, transcript and whatever audio its window left, and returns the
+    /// change set id.
     @discardableResult
     public func restoreMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
@@ -315,9 +316,9 @@ extension LocalStore {
         }
     }
 
-    /// How many finished meetings outside Trash have audio of `track` (every track when nil) recorded at or before
-    /// `date`: the meetings a shorter window erases now (D17; the sweep skips Trash). Nil `date` counts every such
-    /// meeting with that audio (Until transcribed).
+    /// How many finished meetings, in Trash or not, have audio of `track` (every track when nil) recorded at or
+    /// before `date`: the meetings a shorter window erases now (D17; the sweep covers Trash). Nil `date` counts every
+    /// such meeting with that audio (Until transcribed).
     public func meetingAudioCount(track: MeetingTrack? = nil, createdBefore date: Date?) async throws -> Int {
         let stamp = date.map { StoreTime.string(from: $0) }
         let only = track?.rawValue
@@ -328,7 +329,7 @@ extension LocalStore {
                     sql: """
                         SELECT COUNT(DISTINCT m.id) FROM meeting m
                         JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
-                        WHERE m.state = 'done' AND m.trashed_at IS NULL AND (? IS NULL OR r.created_at <= ?)
+                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?)
                           AND (? IS NULL OR r.track = ?)
                         """,
                     arguments: [stamp, stamp, only, only]) ?? 0

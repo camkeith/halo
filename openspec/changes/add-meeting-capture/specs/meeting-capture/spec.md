@@ -200,7 +200,7 @@ Each track's audio SHALL expire after its own window (owner decision 2026-12-07)
 - **THEN** its audio is kept
 
 ### Requirement: Trash first, with the audio kept until purge
-Deleting a meeting SHALL move it to Trash through the change journal (`trashed_at` set, hidden from search and lists) and SHALL keep every recording of that meeting encrypted and playable. Restoring SHALL return the meeting, its transcript and its audio. A meeting's audio SHALL be crypto-shredded only by Empty Trash, Delete now, the 30-day Trash purge, or its audio window; the audio window sweep SHALL skip a meeting in Trash.
+Deleting a meeting SHALL move it to Trash through the change journal (`trashed_at` set, hidden from search and lists) and SHALL keep every recording of that meeting encrypted and playable. Restoring SHALL return the meeting, its transcript and the audio its window still keeps. A meeting's audio SHALL be crypto-shredded only by Empty Trash, Delete now, the 30-day Trash purge, or its audio window, which SHALL also apply in Trash.
 
 #### Scenario: Delete then restore
 - **WHEN** the owner deletes a meeting and restores it
@@ -208,7 +208,7 @@ Deleting a meeting SHALL move it to Trash through the change journal (`trashed_a
 
 #### Scenario: Audio window while in Trash
 - **WHEN** a meeting's audio window passes while the meeting is in Trash
-- **THEN** its audio stays, and after Restore the next sweep erases it
+- **THEN** the next sweep crypto-shreds that audio while the meeting stays in Trash, and Restore returns the title and transcript without it
 
 #### Scenario: Purge from Trash
 - **WHEN** the owner chooses Delete now or Empty Trash for a trashed meeting

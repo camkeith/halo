@@ -259,13 +259,14 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
             Self.send(TranscriptionOutcome.failed(.sessionNotFound), to: reply)
             return
         }
-        engine.sessionClosed(finished.kind)
         if finished.invalid {
+            engine.sessionClosed(finished.kind)
             finished.cancel()
             Self.send(TranscriptionOutcome.failed(.invalidAudio), to: reply)
             return
         }
         if finished.samples == 0 {
+            engine.sessionClosed(finished.kind)
             // No model runs: an Apple session's finish() would finalize in Apple's process (D2).
             finished.cancel()
             Task(priority: .userInitiated) {
@@ -283,7 +284,11 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
         finished.finishing.withLock { $0 = true }
         finished.audio.finish()
+        let engine = engine
         Task(priority: .userInitiated) {
+            // The session keeps the P3 class blocked until its final pass is done, so a repass block that waited
+            // while it was open cannot take the ANE before the final is queued (add-meeting-capture D8).
+            defer { engine.sessionClosed(finished.kind) }
             let signposter = HaloLog.signposter
             let interval = signposter.beginInterval("finalPass", id: signposter.makeSignpostID())
             defer { signposter.endInterval("finalPass", interval) }

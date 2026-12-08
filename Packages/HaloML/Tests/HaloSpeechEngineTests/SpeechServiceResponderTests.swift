@@ -325,6 +325,32 @@ import Testing
         #expect(runner.calls.withLock { $0.wordJobs } == [.meetingRepass])
     }
 
+    /// D8, finals before P3: a repass block that waited while a dictation was open must not take the ANE between the
+    /// dictation's finish and its final pass, so the final runs first (the user stops a meeting and dictates at once).
+    @Test func aDictationFinishRunsItsFinalBeforeAWaitingRepassBlock() async throws {
+        defer { tearDown() }
+        try await ultraReady()
+        let before = runner.calls.withLock { $0.jobOrder.count }
+        let passes: @Sendable (FakeRunner.Calls) -> [AneJobKind?] = { calls in
+            calls.jobOrder.dropFirst(before).filter { $0 == .dictationFinal || $0 == .meetingRepass }
+        }
+        let dictation = UUID()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: dictation, language: .en, kind: .dictation))
+        let chunk = [Float](repeating: 0.5, count: 1_600)
+        await client.appendAudio(sessionID: dictation, samples: chunk)
+        let repass = try await beginMeeting(.meetingRepass, .others)
+        await client.appendAudio(sessionID: repass, samples: [Float](repeating: 0.5, count: 16_000))
+        let client = client
+        let repassDone = Task { try await client.finishMeetingSession(sessionID: repass, kind: .meetingRepass) }
+        // The repass block is queued behind the open dictation (P3 blocked).
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(runner.calls.withLock { passes($0) }.isEmpty)
+        #expect(try await client.finishSession(sessionID: dictation).text == Self.fakeText(chunk))
+        _ = try await repassDone.value
+        #expect(runner.calls.withLock { passes($0) } == [.dictationFinal, .meetingRepass])
+        #expect(engine.blockingSessions == 0)
+    }
+
     @Test func meetingCallsOnAnUnknownSessionAreNotFound() async throws {
         defer { tearDown() }
         await #expect(throws: SpeechServiceError.sessionNotFound) {

@@ -62,27 +62,37 @@ import Testing
         }
     }
 
-    /// Trash first (D6): the audio sweep skips a meeting in Trash, so a window that passes while it waits there
-    /// erases nothing and the shortening count leaves it out; after Restore the next sweep applies the window.
-    @Test func audioRetentionSkipsTrash() async throws {
+    /// Trash first (D6): the audio window keeps running in Trash. Retention expiry is not a user delete, so it
+    /// crypto-shreds a trashed meeting's expired audio in place (never waiting for the 30-day purge), the shortening
+    /// count includes it, and Restore returns the title and transcript without that audio.
+    @Test func audioRetentionAppliesInTrash() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
         let start = try meetingDate("2026-03-01T09:00:00Z")
         let id = try await finishedMeeting(store, at: start, title: "Vendor call")
-        try await store.trashMeeting(id: id, at: start.addingTimeInterval(86_400))
+        let record = try #require(try await store.meeting(id: id))
+        var blobs: [Data] = []
+        for recording in record.recordings {
+            blobs.append(try #require(try await wrappedKey(store, recordingID: recording.id)))
+        }
+        try await store.trashMeeting(id: id, at: start.addingTimeInterval(6 * 86_400))
         let later = start.addingTimeInterval(8 * 86_400)
-        try await store.applyMeetingRetention(audioSeconds: 7 * 86_400, untilTranscribed: false, at: later)
-        #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 2)
-        #expect(try await store.meetingAudioCount(createdBefore: later) == 0)
-
-        try await store.restoreMeeting(id: id, at: later)
         #expect(try await store.meetingAudioCount(createdBefore: later) == 1)
-        try await store.runRetention(at: later)
+        try await store.applyMeetingRetention(audioSeconds: 7 * 86_400, untilTranscribed: false, at: later)
         #expect(try await store.recordingCount(subject: .meeting, subjectID: id) == 0)
         #expect(regularFiles(under: fixture.root.appending(path: "Audio")).isEmpty)
-        #expect(try await store.meeting(id: id)?.title == "Vendor call")
+        let pages = try await decryptedPages(store)
+        #expect(blobs.allSatisfy { !contains($0, in: pages) })
+        #expect(try await store.meetingAudioCount(createdBefore: later) == 0)
+        #expect(try await store.trashRows().map(\.id) == [id])
+
+        try await store.restoreMeeting(id: id, at: later)
+        let restored = try #require(try await store.meeting(id: id))
+        #expect(restored.trashedAt == nil)
+        #expect(restored.title == "Vendor call")
+        #expect(!restored.hasAudio)
     }
 
     /// Delete Now on a trashed meeting crypto-shreds its audio: wrapped keys gone from every decrypted page, the WAL

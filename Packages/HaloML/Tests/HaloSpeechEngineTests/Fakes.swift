@@ -72,6 +72,8 @@ final class FakeRunner: ParakeetRunner {
         var wordInputs: [[Float]] = []
         /// The scheduler slot each `transcribeWords` call ran inside (nil outside every slot).
         var wordJobs: [AneJobKind?] = []
+        /// The scheduler slot of every `transcribe` and `transcribeWords` call, in the order they started.
+        var jobOrder: [AneJobKind?] = []
     }
 
     let calls = Mutex(Calls())
@@ -103,6 +105,7 @@ final class FakeRunner: ParakeetRunner {
         let call = calls.withLock {
             $0.wordInputs.append(samples)
             $0.wordJobs.append(job)
+            $0.jobOrder.append(job)
             $0.batchLanguages.append(language)
             return $0.wordInputs.count - 1
         }
@@ -112,7 +115,9 @@ final class FakeRunner: ParakeetRunner {
 
     func transcribe(_ samples: [Float], language: DictationLanguage) async throws -> ParakeetPass {
         let priority = Task.currentPriority
+        let job = AneScheduler.currentJob
         calls.withLock {
+            $0.jobOrder.append(job)
             $0.batchInputs.append(samples)
             $0.batchLanguages.append(language)
             $0.transcribePriorities.append(priority)

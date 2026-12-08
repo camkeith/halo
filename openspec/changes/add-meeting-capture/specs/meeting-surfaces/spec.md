@@ -209,7 +209,7 @@ Privacy SHALL show Keep my meeting audio (default 30 days), Keep call audio (def
 
 #### Scenario: What the policy says
 - **WHEN** the policy is read
-- **THEN** it says your side's audio is kept 30 days and the call's 7 days by default, that a deleted meeting keeps its audio, encrypted and playable, in Trash and Restore puts it all back, that the audio windows skip Trash, that Delete Now and Empty Trash erase a trashed meeting's title, transcript, search entries and audio at once, and that Settings › Meetings only checks Calendar access
+- **THEN** it says your side's audio is kept 30 days and the call's 7 days by default, that a deleted meeting keeps its audio, encrypted and playable, in Trash and Restore puts it all back, that the audio windows still apply in Trash, that Delete Now and Empty Trash erase a trashed meeting's title, transcript, search entries and audio at once, and that Settings › Meetings only checks Calendar access
 
 #### Scenario: Copies match
 - **WHEN** `make lint` and `make smoke` run

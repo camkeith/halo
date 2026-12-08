@@ -110,7 +110,8 @@ import Testing
     }
 
     /// Trash first (add-meeting-capture D6): the confirmation says the meeting keeps its audio in Trash and that
-    /// Restore puts it back, and no note says the audio was erased by the delete.
+    /// Restore puts it back, the Settings footer says the audio windows still apply in Trash, and no note says the
+    /// audio was erased by the delete.
     @Test func deleteConfirmationSaysTheAudioStaysInTrash() {
         #expect(MeetingViewState.deleteQuestion == "Delete this meeting?")
         #expect(
@@ -118,7 +119,7 @@ import Testing
                 == "It stays in Trash for 30 days with its audio and transcript, and Restore puts it back.")
         #expect(
             PrivacySettingsViewState.meetingsFooter
-                == "Encrypted on this Mac. Transcripts stay. A deleted meeting keeps its audio in Trash for 30 days.")
+                == "Encrypted on this Mac. Transcripts stay. These windows apply to deleted meetings in Trash too.")
         let restored = MeetingViewState.make(input())
         #expect(!restored.notes.contains { $0.text.localizedCaseInsensitiveContains("erased") })
     }

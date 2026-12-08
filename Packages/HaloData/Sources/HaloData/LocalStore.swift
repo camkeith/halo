@@ -92,7 +92,8 @@ public struct LibraryRow: Equatable, Sendable {
 }
 
 /// One note or meeting in Trash. Halo erases it 30 days after `trashedAt`, the retention rule `runRetention`
-/// applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it (add-meeting-capture D6).
+/// applies; a meeting's audio stays until then, encrypted, and is crypto-shredded with it unless its audio window
+/// erases it first (add-meeting-capture D6).
 public struct TrashRow: Equatable, Sendable {
     public let id: String
     public let title: String
@@ -1168,7 +1169,7 @@ public actor LocalStore {
             let meetingAudio = """
                 FROM recording
                 WHERE subject_kind = 'meeting' AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done' AND trashed_at IS NULL)
+                  AND subject_id IN (SELECT id FROM meeting WHERE state = 'done')
                 """
             paths += try String.fetchAll(db, sql: "SELECT relative_path \(meetingAudio)", arguments: [stamp])
             try db.execute(sql: "DELETE \(meetingAudio)", arguments: [stamp])
