@@ -1,0 +1,305 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+
+/// The header's words (add-calendar-views D3): the period title, the toolbar subtitle, the hidden button's label and
+/// the week number. Pure, so tests read them without drawing.
+nonisolated enum CalendarHeaderText {
+    /// The title for `days` (Day and Week: the days at least half visible) or the period (Month, Year).
+    static func title(view: CalendarViewKind, days: [Date], period: DateInterval, calendar: Calendar) -> String {
+        let locale = calendar.locale ?? .current
+        func format(_ date: Date, _ style: Date.FormatStyle) -> String {
+            var style = style
+            style.calendar = calendar
+            style.timeZone = calendar.timeZone
+            style.locale = locale
+            return date.formatted(style)
+        }
+        switch view {
+        case .day:
+            let day = days.first ?? period.start
+            return format(day, .dateTime.weekday(.wide).month(.wide).day().year())
+        case .week:
+            let first = days.first ?? period.start
+            let last = days.last ?? first
+            let sameYear = calendar.isDate(first, equalTo: last, toGranularity: .year)
+            if calendar.isDate(first, equalTo: last, toGranularity: .month) {
+                return "\(format(first, .dateTime.month(.wide).day())) to \(format(last, .dateTime.day())), "
+                    + format(last, .dateTime.year())
+            }
+            let start =
+                sameYear
+                ? format(first, .dateTime.month(.wide).day()) : format(first, .dateTime.month(.wide).day().year())
+            return "\(start) to \(format(last, .dateTime.month(.wide).day().year()))"
+        case .month:
+            return format(period.start, .dateTime.month(.wide).year())
+        case .year:
+            return format(period.start, .dateTime.year())
+        }
+    }
+
+    /// "14 events this week", "1 event this day", "No events this month".
+    static func subtitle(count: Int, view: CalendarViewKind) -> String {
+        let span =
+            switch view {
+            case .day: "this day"
+            case .week: "this week"
+            case .month: "this month"
+            case .year: "this year"
+            }
+        switch count {
+        case 0: return "No events \(span)"
+        case 1: return "1 event \(span)"
+        default: return "\(count.formatted()) events \(span)"
+        }
+    }
+
+    /// The hidden button's label, or nil when nothing is hidden (review I9): "2 calendars hidden", "Dictations
+    /// hidden", "2 calendars and Dictations hidden".
+    static func hidden(calendars: Int, kinds: [CalendarHaloKind]) -> String? {
+        var parts: [String] = []
+        if calendars == 1 { parts.append("1 calendar") }
+        if calendars > 1 { parts.append("\(calendars) calendars") }
+        let names = kinds.sorted { $0.rawValue < $1.rawValue }.map(\.pluralTitle)
+        parts += names
+        guard !parts.isEmpty else { return nil }
+        let joined: String
+        if parts.count == 1 {
+            joined = parts[0]
+        } else {
+            joined = parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
+        }
+        return "\(joined) hidden"
+    }
+
+    /// "Week 50": the week of `day` by the calendar's own week rule (review N3).
+    static func week(of day: Date, calendar: Calendar) -> String {
+        "Week \(calendar.component(.weekOfYear, from: day))"
+    }
+
+    /// The columns at least half visible from `offset`, `count` of them.
+    static func visibleColumns(offset: CGFloat, columnWidth: CGFloat, count: Int) -> ClosedRange<Int> {
+        let first = Int((offset / max(1, columnWidth)).rounded(.toNearestOrAwayFromZero))
+        return first...(first + max(1, count) - 1)
+    }
+}
+
+extension CalendarHaloKind {
+    /// The kind's name as the sidebar's Halo group and the hidden button say it.
+    nonisolated var pluralTitle: String {
+        switch self {
+        case .meeting: "Meetings"
+        case .recording: "Recordings"
+        case .dictation: "Dictations"
+        }
+    }
+}
+
+/// The items of the header in visual order (improve-timeline D12's order, D3): the period group, the title, then
+/// trailing the hidden button, the time zone menu and the view segments. The view draws from this list, so the
+/// VoiceOver order is the visual order.
+nonisolated enum CalendarHeaderItem: Hashable, Sendable {
+    case previous, today, next, title, hidden, timeZone, views
+
+    static func items(hiddenShown: Bool, timeZoneShown: Bool) -> [CalendarHeaderItem] {
+        var items: [CalendarHeaderItem] = [.previous, .today, .next, .title]
+        if hiddenShown { items.append(.hidden) }
+        if timeZoneShown { items.append(.timeZone) }
+        items.append(.views)
+        return items
+    }
+}
+
+extension CalendarViewKind {
+    /// The segment's title and its tooltip naming both chords (D3, D20).
+    var segmentTitle: String {
+        switch self {
+        case .day: "Day"
+        case .week: "Week"
+        case .month: "Month"
+        case .year: "Year"
+        }
+    }
+
+    var chordHelp: String {
+        switch self {
+        case .day: "Day, \u{2303}\u{2318}1 or D"
+        case .week: "Week, \u{2303}\u{2318}2 or W"
+        case .month: "Month, \u{2303}\u{2318}3 or M"
+        case .year: "Year, \u{2303}\u{2318}4 or Y"
+        }
+    }
+}
+
+/// The Calendar header (D3): previous, Today and next as a fixed-width group; the period title in Archivo with a
+/// small chevron, opening Go to Date; trailing, the hidden button when anything is hidden, the time zone menu when
+/// Time zone support is on, and the Day, Week, Month, Year segments.
+struct CalendarSectionHeader: View {
+    @Bindable var section: CalendarSection
+    @State private var titleAnchor = CalendarAnchor()
+
+    var body: some View {
+        let items = CalendarHeaderItem.items(
+            hiddenShown: section.hiddenLabel != nil, timeZoneShown: section.settings.timeZoneSupport)
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                ForEach(items, id: \.self) { item in
+                    view(for: item)
+                    if item == .title { Spacer(minLength: HaloTokens.Spacing.sm) }
+                }
+            }
+            if let line = section.nowNext {
+                CalendarNowNextLine(line: line) { section.jump(to: $0) }
+            }
+        }
+        .padding(.horizontal, HaloTokens.Spacing.lg)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .background(HaloTokens.Color.ground.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Calendar")
+    }
+
+    @ViewBuilder private func view(for item: CalendarHeaderItem) -> some View {
+        switch item {
+        case .previous:
+            Button {
+                section.perform(.previousPeriod)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .buttonStyle(.borderless)
+            .help("Previous \(section.model.period.view.segmentTitle)")
+            .accessibilityLabel("Previous \(section.model.period.view.segmentTitle)")
+        case .today:
+            Button("Today") { section.today() }
+                .controlSize(.small)
+                .help("Go to today")
+        case .next:
+            Button {
+                section.perform(.nextPeriod)
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .buttonStyle(.borderless)
+            .help("Next \(section.model.period.view.segmentTitle)")
+            .accessibilityLabel("Next \(section.model.period.view.segmentTitle)")
+        case .title:
+            Button {
+                section.toggleGoToDate(below: titleAnchor.view)
+            } label: {
+                HStack(spacing: HaloTokens.Spacing.xs) {
+                    Text(section.title)
+                        .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
+                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .fixedSize()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(HaloTokens.Color.ink3.color)
+                }
+            }
+            .buttonStyle(.plain)
+            .background(CalendarAnchorView(anchor: titleAnchor))
+            .help("Go to Date")
+            .accessibilityLabel(section.title)
+            .accessibilityHint("Go to Date")
+        case .hidden:
+            if let label = section.hiddenLabel {
+                Button(label) { section.showHiddenList() }
+                    .controlSize(.small)
+                    .help("Choose which calendars show")
+                    .popover(isPresented: $section.isHiddenListShown, arrowEdge: .bottom) {
+                        ScrollView {
+                            CalendarListView(section: section).padding(HaloTokens.Spacing.md)
+                        }
+                        .frame(width: 260)
+                        .frame(maxHeight: 420)
+                    }
+            }
+        case .timeZone:
+            Menu(
+                section.displayZone.localizedName(for: .shortGeneric, locale: .current)
+                    ?? section.displayZone.identifier
+            ) {
+                ForEach(section.timeZoneChoices, id: \.identifier) { zone in
+                    Button(zone.localizedName(for: .generic, locale: .current) ?? zone.identifier) {
+                        section.setDisplayZone(zone)
+                    }
+                }
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .help("Time zone")
+        case .views:
+            Picker("View", selection: Binding(get: { section.model.period.view }, set: { section.showView($0) })) {
+                ForEach(CalendarViewKind.allCases, id: \.self) { kind in
+                    Text(kind.segmentTitle).tag(kind).help(kind.chordHelp)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+        }
+    }
+}
+
+/// Holds the AppKit view a SwiftUI control draws in, so an `NSPopover` can anchor to it (Go to Date, D17).
+@MainActor final class CalendarAnchor {
+    weak var view: NSView?
+}
+
+struct CalendarAnchorView: NSViewRepresentable {
+    let anchor: CalendarAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
+    }
+}
+
+/// The header's second line (U5): callout ink-2, wrapping at word boundaries, each event name a link-styled button
+/// that goes to it.
+struct CalendarNowNextLine: View {
+    let line: NowNext<OccurrenceKey>
+    let jump: (OccurrenceKey) -> Void
+
+    var body: some View {
+        var text = AttributedString()
+        var keys: [OccurrenceKey] = []
+        for part in line.parts {
+            switch part {
+            case .text(let words):
+                text += AttributedString(words)
+            case .event(let key, let title):
+                var name = AttributedString(title)
+                name.link = URL(string: "halo-calendar-event:\(keys.count)")
+                name.foregroundColor = HaloTokens.Color.ink.color
+                keys.append(key)
+                text += name
+            }
+        }
+        return Text(text)
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .tint(HaloTokens.Color.ink.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    guard url.scheme == "halo-calendar-event", let index = Int(url.absoluteString.dropFirst(20)),
+                        keys.indices.contains(index)
+                    else { return .discarded }
+                    jump(keys[index])
+                    return .handled
+                }
+            )
+            .help(line.text)
+            .accessibilityLabel(line.text)
+    }
+}

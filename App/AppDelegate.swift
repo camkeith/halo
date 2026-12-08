@@ -847,6 +847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: libraryModel),
             datePicker: SystemCalendarDatePickerProvider(), calendar: .autoupdatingCurrent)
         libraryModel.host.calendarCommand = { [weak section] command in section?.perform(command) }
+        section.onSubtitle = { [weak self] subtitle in self?.libraryModel.state.ownerSubtitles[.calendar] = subtitle }
         calendarSection = section
         return section
     }

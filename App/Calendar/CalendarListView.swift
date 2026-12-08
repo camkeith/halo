@@ -1,0 +1,210 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+
+/// What showing or hiding calendars does (D3, CD rows 17 to 19): one calendar, all of them (⌘-click), or only one
+/// (⌥⌘-click). Halo kinds toggle in Settings › Calendar's set. Pure over the section, so tests call it directly.
+@MainActor enum CalendarVisibility {
+    enum Click: Equatable { case plain, all, only }
+
+    static func click(_ calendar: CalendarInfo, _ click: Click, in section: CalendarSection) {
+        let calendars = section.model.service.calendars
+        var hidden = section.model.hiddenCalendars
+        let isHidden = hidden.contains { $0.matches(calendar) }
+        switch click {
+        case .plain:
+            if isHidden {
+                hidden = hidden.filter { !$0.matches(calendar) }
+            } else {
+                hidden.insert(HiddenCalendar(calendar))
+            }
+        case .all:
+            // ⌘-click: every calendar takes the state this one is turning to.
+            hidden = isHidden ? [] : Set(calendars.map(HiddenCalendar.init))
+        case .only:
+            hidden = Set(calendars.filter { $0.id != calendar.id }.map(HiddenCalendar.init))
+        }
+        section.model.setHiddenCalendars(hidden)
+    }
+
+    static func toggle(_ kind: CalendarHaloKind, in section: CalendarSection) {
+        section.update { settings in
+            if settings.haloKinds.contains(kind) {
+                settings.haloKinds.remove(kind)
+            } else {
+                settings.haloKinds.insert(kind)
+            }
+        }
+    }
+
+    static func click(for event: NSEvent?) -> Click {
+        let flags = event?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+        if flags.contains([.command, .option]) { return .only }
+        if flags.contains(.command) { return .all }
+        return .plain
+    }
+}
+
+/// The Calendars group (account headers, a checkbox, the calendar's swatch and name per row) and the Halo group (one
+/// row per kind with a source, its kind symbol, never a swatch; Dictations with the lane's tick as its legend). The
+/// sidebar and the header's hidden popover show the same rows.
+struct CalendarListView: View {
+    @Bindable var section: CalendarSection
+    var showsCalendars = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            if showsCalendars {
+                ForEach(accounts, id: \.id) { account in
+                    Text(account.title)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(HaloTokens.Color.ink3.color)
+                        .padding(.top, HaloTokens.Spacing.xs)
+                    ForEach(account.calendars) { calendar in
+                        calendarRow(calendar)
+                    }
+                }
+            }
+            let kinds = section.sourcedKinds.sorted { $0.rawValue < $1.rawValue }
+            if !kinds.isEmpty {
+                Text("Halo")
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .padding(.top, HaloTokens.Spacing.xs)
+                ForEach(kinds, id: \.self) { kind in
+                    kindRow(kind)
+                }
+            }
+        }
+    }
+
+    private struct Account: Identifiable {
+        var id: String
+        var title: String
+        var calendars: [CalendarInfo]
+    }
+
+    private var accounts: [Account] {
+        var order: [String] = []
+        var groups: [String: Account] = [:]
+        for calendar in section.model.service.calendars {
+            if groups[calendar.sourceID] == nil {
+                order.append(calendar.sourceID)
+                groups[calendar.sourceID] = Account(id: calendar.sourceID, title: calendar.accountTitle, calendars: [])
+            }
+            groups[calendar.sourceID]?.calendars.append(calendar)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    private func calendarRow(_ calendar: CalendarInfo) -> some View {
+        let shown = !section.model.hiddenCalendars.contains { $0.matches(calendar) }
+        let swatch = CalendarBlockContent.swatch(calendar.color)
+        return CalendarListRow(
+            isOn: shown, label: calendar.title,
+            toggle: {
+                CalendarVisibility.click(calendar, CalendarVisibility.click(for: NSApp.currentEvent), in: section)
+            }
+        ) {
+            CalendarSwatchDot(swatch: swatch)
+        }
+        .help(shown ? "Hide \(calendar.title)" : "Show \(calendar.title)")
+    }
+
+    private func kindRow(_ kind: CalendarHaloKind) -> some View {
+        CalendarListRow(
+            isOn: section.settings.haloKinds.contains(kind), label: kind.pluralTitle,
+            toggle: { CalendarVisibility.toggle(kind, in: section) },
+            trailing: {
+                if kind == .dictation {
+                    // The legend for the grid's dictation lane: the same 2 pt ink-3 tick (D28).
+                    Capsule().fill(HaloTokens.Color.ink3.color).frame(width: 2, height: 12)
+                        .accessibilityHidden(true)
+                }
+            },
+            leading: {
+                Image(systemName: kind.symbol)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .frame(width: 12)
+            }
+        )
+    }
+}
+
+extension CalendarHaloKind {
+    /// The kind's symbol, as its section draws it.
+    var symbol: String {
+        switch self {
+        case .meeting: LibrarySection.meetings.systemImage
+        case .recording: "waveform"
+        case .dictation: LibrarySection.dictations.systemImage
+        }
+    }
+}
+
+/// One checkbox row: the checkbox, a leading mark, the label wrapping as needed, an optional trailing mark, and the
+/// hover fill step. Space toggles it when focused.
+struct CalendarListRow<Leading: View, Trailing: View>: View {
+    let isOn: Bool
+    let label: String
+    let toggle: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
+    @ViewBuilder var leading: () -> Leading
+
+    @State private var hovered = false
+
+    init(
+        isOn: Bool, label: String, toggle: @escaping () -> Void,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+        @ViewBuilder leading: @escaping () -> Leading
+    ) {
+        self.isOn = isOn
+        self.label = label
+        self.toggle = toggle
+        self.trailing = trailing
+        self.leading = leading
+    }
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .foregroundStyle((isOn ? HaloTokens.Color.graphite : HaloTokens.Color.ink3).color)
+                leading()
+                Text(label)
+                    .haloTextStyle(HaloTokens.Typography.body)
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                trailing()
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 3)
+            .padding(.horizontal, HaloTokens.Spacing.xs)
+            .background(
+                (hovered ? HaloTokens.Color.sunken.color : .clear),
+                in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(isOn ? "Shown" : "Hidden")
+    }
+}
+
+/// A calendar's color as a small rounded square (the user's data color, L11).
+struct CalendarSwatchDot: View {
+    let swatch: CalendarSwatch
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 2)
+            .fill(swatch.color(dark: colorScheme == .dark))
+            .frame(width: 10, height: 10)
+            .accessibilityHidden(true)
+    }
+}

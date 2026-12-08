@@ -13,6 +13,12 @@ import SwiftUI
     private(set) var now: Date
     /// The grid has keyboard focus (selection outlines draw graphite only then, D5).
     var isGridFocused = true
+    /// A request to scroll the hours to a minute (Today on today's period); the strip applies each id once.
+    private(set) var scrollRequest = CalendarScrollRequest(minute: 8 * 60, id: 0)
+    /// The Halo kinds that have a source in this build (D29): only these are listed, drawn or named as hidden.
+    var sourcedKinds: Set<CalendarHaloKind> = [.dictation]
+    /// The toolbar subtitle changed; the main window shows it.
+    @ObservationIgnored var onSubtitle: (@MainActor (String) -> Void)?
 
     @ObservationIgnored let router: any CalendarLinkRouter
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
@@ -34,9 +40,14 @@ import SwiftUI
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now
+        updateTodayInterval()
         let ticks = clock.ticks()
         tickTask = Task { [weak self] in
-            for await date in ticks { self?.now = date }
+            for await date in ticks {
+                guard let self else { return }
+                now = date
+                updateTodayInterval()
+            }
         }
     }
 
@@ -62,6 +73,142 @@ import SwiftUI
         guard next != settings else { return }
         settings = next
         settingsStore.save(next)
+        updateTodayInterval()
+    }
+
+    private func updateTodayInterval() {
+        model.service.showToday(calendar.dateInterval(of: .day, for: now))
+    }
+
+    // MARK: Header
+
+    /// The days Day and Week name: from the strip's leading day (at least half visible), as many as the view shows.
+    var visibleDays: [Date] {
+        let view = model.period.view
+        guard view == .day || view == .week else { return [] }
+        let count = view == .day ? 1 : (settings.weekdaysOnly ? 5 : 7)
+        var days: [Date] = []
+        var day = calendar.startOfDay(for: model.stripPosition.leadingDay)
+        while days.count < count {
+            if !(settings.weekdaysOnly && view == .week && calendar.isDateInWeekend(day)) { days.append(day) }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return days
+    }
+
+    /// The period title; in Day and Week it follows the strip live (D27).
+    var title: String {
+        CalendarHeaderText.title(
+            view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar)
+    }
+
+    /// The events the period shows, for the toolbar subtitle (D3).
+    var periodEventCount: Int {
+        let interval = model.period.interval
+        return model.occurrences.values.filter {
+            $0.start < interval.end && ($0.end > interval.start || $0.start >= interval.start)
+                && (settings.showDeclined || $0.ownStatus != .declined)
+        }.count
+    }
+
+    var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
+
+    /// The hidden calendars that still exist, by identifier or by source and title (review E12).
+    var hiddenCalendarCount: Int {
+        let hidden = model.hiddenCalendars
+        return model.service.calendars.filter { calendar in hidden.contains { $0.matches(calendar) } }.count
+    }
+
+    var hiddenKinds: [CalendarHaloKind] {
+        sourcedKinds.subtracting(settings.haloKinds).sorted { $0.rawValue < $1.rawValue }
+    }
+
+    var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
+
+    /// The hidden list's popover is showing (from the header's hidden button).
+    var isHiddenListShown = false
+
+    func showHiddenList() {
+        isHiddenListShown = true
+    }
+
+    /// The zone the grid shows.
+    var displayZone: TimeZone { calendar.timeZone }
+
+    /// The time zone menu: the Mac's zone, the zone shown, and the zones of the period's events.
+    var timeZoneChoices: [TimeZone] {
+        var zones = [baseCalendar.timeZone, displayZone]
+        zones += model.occurrences.values.compactMap(\.timeZone)
+        var seen = Set<String>()
+        return zones.filter { seen.insert($0.identifier).inserted }
+    }
+
+    func setDisplayZone(_ zone: TimeZone) {
+        update { $0.displayZoneID = zone.identifier == baseCalendar.timeZone.identifier ? nil : zone.identifier }
+    }
+
+    func showView(_ view: CalendarViewKind) {
+        guard view != model.period.view else { return }
+        let anchor =
+            model.period.interval.contains(now) ? now : (visibleDays.first ?? model.period.interval.start)
+        show(view, containing: anchor)
+    }
+
+    /// Today (review M11): always enabled. Away from today's period it goes there; on it, it scrolls the hours to
+    /// about an hour before now and selects nothing.
+    func today() {
+        let period = model.period
+        if period.interval.contains(now) {
+            let parts = calendar.dateComponents([.hour, .minute], from: now)
+            let minute = max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60)
+            scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
+        } else {
+            goToToday()
+        }
+    }
+
+    /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
+    func toggleGoToDate(below anchor: NSView?) {
+        guard let anchor else { return }
+        let day = visibleDays.first ?? model.period.interval.start
+        datePicker.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
+            guard let self, case .go(let date) = result else { return }
+            self.show(self.model.period.view, containing: date)
+        }
+    }
+
+    /// The now and next line (U5) is independent of the period. Wait for a successful read of today.
+    var nowNext: NowNext<OccurrenceKey>? {
+        guard let today = model.service.todayOccurrences else { return nil }
+        let events =
+            today
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { occurrence in
+                NowNextEvent(
+                    key: occurrence.key, title: occurrence.title.isEmpty ? "New Event" : occurrence.title,
+                    start: occurrence.start, end: occurrence.end, isAllDay: occurrence.isAllDay,
+                    isArmed: router.availability(.recordIntent(occurrence.key)) != .hidden
+                        && router.isRecordIntentOn(occurrence.key))
+            }
+        return NowNext(events: events, now: now, calendar: calendar, recordServed: events.contains { $0.isArmed })
+    }
+
+    /// An event name in the now and next line: today's period, the event selected and its hour in view.
+    func jump(to key: OccurrenceKey) {
+        guard let occurrence = model.service.todayOccurrences?.first(where: { $0.key == key }) else { return }
+        let view = model.period.view
+        if settings.weekdaysOnly && calendar.isDateInWeekend(now) && view != .day {
+            show(.day, containing: now)
+        } else if view == .month || view == .year {
+            show(.week, containing: now)
+        } else if !visibleDays.contains(where: { calendar.isDate($0, inSameDayAs: now) }) {
+            show(view, containing: now)
+        }
+        model.selection = .event(key)
+        let parts = calendar.dateComponents([.hour, .minute], from: occurrence.start)
+        let minute = max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 30)
+        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
     }
 
     // MARK: Periods
@@ -101,7 +248,9 @@ import SwiftUI
     }
 
     func show(_ view: CalendarViewKind, containing date: Date) {
-        model.show(Self.period(view, containing: date, settings: settings, calendar: calendar))
+        let period = Self.period(view, containing: date, settings: settings, calendar: calendar)
+        model.show(period)
+        model.stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
     }
 
     /// A Month day number, "+N more" or a Year day: Day on that date.
@@ -123,10 +272,16 @@ import SwiftUI
         switch command {
         case .previousPeriod: model.show(stepped(-1))
         case .nextPeriod: model.show(stepped(1))
-        case .today: goToToday()
+        case .today: today()
         default: break
         }
     }
+}
+
+/// A scroll of the hours to `minute`, applied once per `id`.
+nonisolated struct CalendarScrollRequest: Equatable, Sendable {
+    var minute: Int
+    var id: Int
 }
 
 /// The Calendar section root (D2): Day and Week on the day strip, Month and Year.
@@ -134,9 +289,13 @@ struct CalendarSectionView: View {
     @Bindable var section: CalendarSection
 
     var body: some View {
-        content
-            .onAppear { section.setVisible(true) }
-            .onDisappear { section.setVisible(false) }
+        VStack(spacing: 0) {
+            CalendarSectionHeader(section: section)
+            content
+        }
+        .onAppear { section.setVisible(true) }
+        .onDisappear { section.setVisible(false) }
+        .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
     }
 
     @ViewBuilder private var content: some View {
@@ -145,7 +304,7 @@ struct CalendarSectionView: View {
         case .day, .week:
             CalendarDayWeekView(
                 model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-                isFocused: section.isGridFocused
+                isFocused: section.isGridFocused, scrollRequest: section.scrollRequest
             )
             .id(section.settings.weekdaysOnly)
         case .month:

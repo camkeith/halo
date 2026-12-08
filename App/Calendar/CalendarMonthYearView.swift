@@ -28,6 +28,8 @@ nonisolated enum CalendarMonthGrid {
 /// Month (D4): the weekday row, then six weeks of cells. A day number opens Day on that date; a pill selects its
 /// event; "+N more" opens Day on that date, where every event has room.
 struct CalendarMonthView: View {
+    static let weekColumnWidth: CGFloat = 24
+
     @Bindable var section: CalendarSection
 
     var body: some View {
@@ -35,24 +37,35 @@ struct CalendarMonthView: View {
         let calendar = section.calendar
         GeometryReader { proxy in
             let headerHeight: CGFloat = 24
+            let weekColumn: CGFloat = section.settings.showWeekNumbers ? CalendarMonthView.weekColumnWidth : 0
             let cell = CGSize(
-                width: (proxy.size.width / 7).rounded(.down),
+                width: ((proxy.size.width - weekColumn) / 7).rounded(.down),
                 height: max(60, ((proxy.size.height - headerHeight) / 6).rounded(.down)))
             let layout = CalendarMonthGrid.layout(
                 month: model.period.interval.start, occurrences: Array(model.occurrences.values),
                 settings: section.settings, calendar: calendar, today: section.now, cellSize: cell)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
+                    Color.clear.frame(width: weekColumn, height: headerHeight)
                     ForEach(Array(layout.rows[0].enumerated()), id: \.offset) { _, day in
                         Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
                             .haloTextStyle(HaloTokens.Typography.caption)
                             .foregroundStyle(HaloTokens.Color.ink3.color)
-                            .frame(width: cell.width, height: headerHeight, alignment: .trailing)
                             .padding(.trailing, HaloTokens.Spacing.sm)
+                            .frame(width: cell.width, height: headerHeight, alignment: .trailing)
                     }
                 }
                 ForEach(Array(layout.rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 0) {
+                        if section.settings.showWeekNumbers, let first = row.first {
+                            // Each row's week number in a 24 pt leading column (review N3).
+                            Text("\(calendar.component(.weekOfYear, from: first.date))")
+                                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
+                                .padding(.top, HaloTokens.Spacing.xs)
+                                .frame(width: weekColumn, height: cell.height, alignment: .top)
+                                .accessibilityLabel(CalendarHeaderText.week(of: first.date, calendar: calendar))
+                        }
                         ForEach(Array(row.enumerated()), id: \.offset) { _, day in
                             dayCell(day, size: cell)
                         }

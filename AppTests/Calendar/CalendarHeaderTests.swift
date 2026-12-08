@@ -1,0 +1,317 @@
+import AppKit
+import ApplicationServices
+import Foundation
+import HaloCore
+import HaloUI
+import Observation
+import SwiftUI
+import Testing
+
+@testable import Halo
+
+/// The Calendar header (add-calendar-views D3, D27, review M11, I9, N3): order, stable frames, the title, the
+/// subtitle, Today, the hidden button and week numbers. Fake data, a fake clock and suite-named defaults only.
+@MainActor @Suite(.serialized) struct CalendarHeaderTests {
+    private var gregorian: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    // MARK: Order and frames
+
+    @Test(
+        .enabled(if: AXIsProcessTrusted()),
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
+    )
+    func elementOrderIsVisualOrderAndFramesHoldAcrossMonthTitles() async throws {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        section.show(.month, containing: FakeCalendar.date(1, month: 5))
+        let (window, identifier) = show(CalendarSectionHeader(section: section), width: 900)
+        defer { window.close() }
+        _ = AXFrames.read(windowIdentifier: identifier)
+        try await Task.sleep(for: .milliseconds(400))
+        let may = AXFrames.read(windowIdentifier: identifier)
+        let controls = may.filter { ["AXButton", "AXRadioGroup", "AXPopUpButton", "AXMenuButton"].contains($0.role) }
+        let labels = controls.map(\.label)
+        #expect(labels.starts(with: ["Previous Month", "Today", "Next Month", "May 2026"]), "\(labels)")
+        // VoiceOver's order is the visual order, left to right.
+        let xs = controls.map(\.frame.minX)
+        #expect(xs == xs.sorted(), "\(controls.map { ($0.label, $0.frame.minX) })")
+
+        // A long month title moves nothing but the title.
+        section.show(.month, containing: FakeCalendar.date(1, month: 9))
+        try await Task.sleep(for: .milliseconds(400))
+        let september = AXFrames.read(windowIdentifier: identifier)
+        for label in ["Previous Month", "Today", "Next Month"] {
+            let original = try #require(frame(label, in: may))
+            #expect(original == frame(label, in: september), "\(label)")
+        }
+        let segments = may.first { $0.role == "AXRadioGroup" }?.frame
+        #expect(segments != nil)
+        #expect(segments == september.first { $0.role == "AXRadioGroup" }?.frame)
+    }
+
+    @Test func itemsKeepImproveTimelinesOrder() {
+        #expect(
+            CalendarHeaderItem.items(hiddenShown: true, timeZoneShown: true) == [
+                .previous, .today, .next, .title, .hidden, .timeZone, .views,
+            ])
+        #expect(
+            CalendarHeaderItem.items(hiddenShown: false, timeZoneShown: false) == [
+                .previous, .today, .next, .title, .views,
+            ])
+        #expect(CalendarViewKind.week.chordHelp == "Week, \u{2303}\u{2318}2 or W")
+    }
+
+    // MARK: Words
+
+    @Test func subtitleStrings() async {
+        #expect(CalendarHeaderText.subtitle(count: 14, view: .week) == "14 events this week")
+        #expect(CalendarHeaderText.subtitle(count: 0, view: .week) == "No events this week")
+        #expect(CalendarHeaderText.subtitle(count: 1, view: .day) == "1 event this day")
+        #expect(CalendarHeaderText.subtitle(count: 1_200, view: .year) == "1,200 events this year")
+        let harness = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("review", day: 8, hour: 10),
+            CalendarModelHarness.event("lunch", day: 9, hour: 12),
+            CalendarModelHarness.event("next", day: 15, hour: 9),
+        ])
+        #expect(await harness.model.drawn(["review", "lunch", "next"]))
+        #expect(harness.section.subtitle == "2 events this week")
+        // The toolbar shows it while Calendar is the section.
+        var state = LibraryWindowState()
+        state.ownedSections = LibraryOwnerViews.sections
+        state.select(.section(.calendar))
+        state.ownerSubtitles[.calendar] = harness.section.subtitle
+        #expect(state.subtitle == "2 events this week")
+    }
+
+    @Test func theTitleNamesTheDaysAtLeastHalfVisible() {
+        #expect(CalendarHeaderText.visibleColumns(offset: 0, columnWidth: 100, count: 7) == 0...6)
+        #expect(CalendarHeaderText.visibleColumns(offset: 40, columnWidth: 100, count: 7) == 0...6)
+        #expect(CalendarHeaderText.visibleColumns(offset: 60, columnWidth: 100, count: 7) == 1...7)
+        let calendar = gregorian
+        let days = (8...14).map { FakeCalendar.date($0) }
+        let period = DateInterval(start: FakeCalendar.date(7), end: FakeCalendar.date(14))
+        #expect(
+            CalendarHeaderText.title(view: .week, days: days, period: period, calendar: calendar)
+                == "December 8 to 14, 2026")
+        let across = (28...31).map { FakeCalendar.date($0) } + (1...3).map { FakeCalendar.date($0, month: 13) }
+        #expect(
+            CalendarHeaderText.title(view: .week, days: across, period: period, calendar: calendar)
+                == "December 28, 2026 to January 3, 2027")
+        #expect(
+            CalendarHeaderText.title(view: .day, days: [FakeCalendar.date(9)], period: period, calendar: calendar)
+                == "Wednesday, December 9, 2026")
+        // The section's title follows the strip's leading day as it crosses columns.
+        let harness = CalendarSectionHarness()
+        harness.model.model.stripPosition = CalendarStripPosition(leadingDay: FakeCalendar.date(8), fraction: 0.2)
+        #expect(harness.section.visibleDays == days)
+    }
+
+    @Test func todayIsAlwaysEnabledAndGoesToTodayOrScrollsToAnHourBeforeNow() {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        let model = harness.model.model
+        // On today's period (now is Wednesday at 11:00): the hours scroll to 10:00, nothing is selected.
+        let before = section.scrollRequest.id
+        section.today()
+        #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: before + 1))
+        #expect(model.period.interval == CalendarModelHarness.week)
+        #expect(model.selection == nil)
+        // Away from it: Today goes to today's period.
+        section.show(.week, containing: FakeCalendar.date(23))
+        #expect(!model.period.interval.contains(section.now))
+        section.today()
+        #expect(model.period.interval.contains(section.now))
+        #expect(model.period.view == .week)
+        // The palette's Today does the same.
+        section.show(.month, containing: FakeCalendar.date(1, month: 3))
+        section.perform(.today)
+        #expect(model.period.view == .month && model.period.interval.contains(section.now))
+    }
+
+    @Test func theNowAndNextLineJumpsToItsEvents() async throws {
+        let harness = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("design", title: "Design review", day: 9, hour: 10, minutes: 90),
+            CalendarModelHarness.event("sam", title: "1:1 with Sam", day: 9, hour: 14),
+        ])
+        #expect(await harness.model.drawn(["design", "sam"]))
+        let section = harness.section
+        let line = try #require(section.nowNext)
+        #expect(line.current == CalendarModelHarness.key("design"))
+        #expect(line.next == CalendarModelHarness.key("sam"))
+        #expect(line.text.contains("Design review") && line.text.contains("1:1 with Sam"))
+        section.jump(to: CalendarModelHarness.key("sam"))
+        #expect(harness.model.model.selection == .event(CalendarModelHarness.key("sam")))
+        #expect(section.scrollRequest.minute == 13 * 60 + 30)
+    }
+
+    @Test func nowAndNextReadsTodayWhenFirstOpenedOnADistantPeriod() async throws {
+        let harness = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("design", title: "Design review", day: 9, hour: 10, minutes: 90),
+            CalendarModelHarness.event("sam", title: "1:1 with Sam", day: 9, hour: 14),
+        ])
+        let section = harness.section
+        section.show(.month, containing: FakeCalendar.date(1, month: 3))
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+
+        #expect(await eventually { section.nowNext?.next == CalendarModelHarness.key("sam") })
+        let line = try #require(section.nowNext)
+        #expect(line.current == CalendarModelHarness.key("design"))
+        #expect(harness.model.model.occurrences.isEmpty)
+
+        section.jump(to: CalendarModelHarness.key("sam"))
+        #expect(harness.model.model.period.view == .week)
+        #expect(harness.model.model.period.interval.contains(section.now))
+        #expect(harness.model.model.selection == .event(CalendarModelHarness.key("sam")))
+        #expect(section.scrollRequest.minute == 13 * 60 + 30)
+        #expect(await harness.model.drawn(["design", "sam"]))
+        #expect(harness.model.model.selection == .event(CalendarModelHarness.key("sam")))
+    }
+
+    @Test func theHiddenButtonNamesWhatIsHidden() {
+        #expect(CalendarHeaderText.hidden(calendars: 0, kinds: []) == nil)
+        #expect(CalendarHeaderText.hidden(calendars: 2, kinds: []) == "2 calendars hidden")
+        #expect(CalendarHeaderText.hidden(calendars: 1, kinds: []) == "1 calendar hidden")
+        #expect(CalendarHeaderText.hidden(calendars: 0, kinds: [.dictation]) == "Dictations hidden")
+        #expect(CalendarHeaderText.hidden(calendars: 2, kinds: [.dictation]) == "2 calendars and Dictations hidden")
+        let harness = CalendarSectionHarness { $0.haloKinds.remove(.dictation) }
+        #expect(harness.section.hiddenLabel == "Dictations hidden")
+        // A kind without a source in this build is never named.
+        let meetings = CalendarSectionHarness { $0.haloKinds.remove(.meeting) }
+        #expect(meetings.section.hiddenLabel == nil)
+    }
+
+    @Test func weekNumberCopy() {
+        #expect(CalendarHeaderText.week(of: FakeCalendar.date(7), calendar: gregorian) == "Week 50")
+    }
+
+    @Test(
+        .enabled(if: AXIsProcessTrusted()),
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
+    )
+    func weekNumbersAboveTheGutterAndInMonthOnly() async throws {
+        let harness = CalendarSectionHarness { $0.showWeekNumbers = true }
+        let section = harness.section
+        let (window, identifier) = show(CalendarSectionView(section: section), width: 1000, height: 700)
+        defer { window.close() }
+        func labels() async throws -> [String] {
+            _ = AXFrames.read(windowIdentifier: identifier)
+            try await Task.sleep(for: .milliseconds(400))
+            return AXFrames.read(windowIdentifier: identifier).map(\.label)
+        }
+        let week = CalendarHeaderText.week(of: FakeCalendar.date(7), calendar: section.calendar)
+        #expect(try await labels().contains(week))
+        section.show(.month, containing: FakeCalendar.date(9))
+        #expect(try await labels().contains(week))
+        section.show(.year, containing: FakeCalendar.date(9))
+        let yearLabels = try await labels()
+        #expect(yearLabels.contains(section.title))
+        #expect(!yearLabels.contains { $0.hasPrefix("Week ") })
+    }
+
+    @Test func theStripPositionUpdatesOncePerColumnCrossed() {
+        let harness = CalendarSectionHarness()
+        let model = harness.model.model
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: .current))
+        strip.columnWidth = 100
+        let coordinator = CalendarStripRepresentable.Coordinator()
+        coordinator.model = model
+        var writes = 0
+        for offset in stride(from: 0.0, through: 260.0, by: 5.0) {
+            let flag = ObservationFlag()
+            withObservationTracking {
+                _ = model.stripPosition
+            } onChange: {
+                flag.fire()
+            }
+            coordinator.crossed(offset: CGFloat(offset), strip: strip)
+            if flag.fired { writes += 1 }
+        }
+        // Columns 1, 2 and 3 (from 50, 150 and 250): three changes for 53 frames; column 0 is where it was.
+        #expect(writes == 3)
+        #expect(model.stripPosition.leadingDay == FakeCalendar.date(10))
+    }
+
+    // MARK: Helpers
+
+    private func show(_ view: some View, width: CGFloat, height: CGFloat = 80) -> (NSWindow, String) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.contentView = NSHostingView(rootView: view.frame(width: width, height: height))
+        let identifier = "calendar-header-\(UUID().uuidString)"
+        window.setAccessibilityIdentifier(identifier)
+        window.orderFront(nil)
+        return (window, identifier)
+    }
+
+    private func frame(_ label: String, in nodes: [AXFrames.Node]) -> CGRect? {
+        nodes.first { $0.label == label }?.frame
+    }
+}
+
+/// Reads labels, roles and frames of a window's accessibility tree on this process (as `AXTree` does, with frames).
+@MainActor enum AXFrames {
+    struct Node {
+        let role: String
+        let label: String
+        let frame: CGRect
+    }
+
+    static func read(windowIdentifier: String) -> [Node] {
+        let app = AXUIElementCreateApplication(getpid())
+        guard
+            let window = children(of: app).first(where: {
+                string($0, kAXIdentifierAttribute) == windowIdentifier
+            })
+        else { return [] }
+        var nodes: [Node] = []
+        visit(window, depth: 0, into: &nodes)
+        return nodes
+    }
+
+    private static func visit(_ element: AXUIElement, depth: Int, into nodes: inout [Node]) {
+        guard depth < 40 else { return }
+        let role = string(element, kAXRoleAttribute) ?? ""
+        var label = string(element, kAXDescriptionAttribute) ?? ""
+        if label.isEmpty { label = string(element, kAXTitleAttribute) ?? "" }
+        if label.isEmpty, role == "AXStaticText" { label = string(element, kAXValueAttribute) ?? "" }
+        nodes.append(Node(role: role, label: label, frame: frame(element)))
+        for child in children(of: element) { visit(child, depth: depth + 1, into: &nodes) }
+    }
+
+    private static func frame(_ element: AXUIElement) -> CGRect {
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &value) == .success, let value {
+            AXValueGetValue(value as! AXValue, .cgPoint, &position)
+        }
+        if AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success, let value {
+            AXValueGetValue(value as! AXValue, .cgSize, &size)
+        }
+        return CGRect(origin: position, size: size)
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        AXUIElementSetMessagingTimeout(element, 2)
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private static func children(of element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        AXUIElementSetMessagingTimeout(element, 2)
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+            let array = value as? [AnyObject]
+        else { return [] }
+        return array.map { $0 as! AXUIElement }
+    }
+}

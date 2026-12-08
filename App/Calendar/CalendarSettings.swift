@@ -15,6 +15,8 @@ nonisolated struct CalendarSettings: Equatable, Sendable {
     var firstWeekday: Int?
     var showWeekNumbers = false
     var timeZoneSupport = false
+    /// The zone the grid shows with Time zone support on; nil for the Mac's own.
+    var displayZoneID: String?
     var showDeclined = false
     /// The Halo kinds drawn on the grid; a kind without a source is never drawn whatever this says.
     var haloKinds: Set<CalendarHaloKind> = Set(CalendarHaloKind.allCases)
@@ -27,6 +29,7 @@ nonisolated struct CalendarSettings: Equatable, Sendable {
     func calendar(base: Calendar = .current) -> Calendar {
         var calendar = base
         if let firstWeekday { calendar.firstWeekday = firstWeekday }
+        if timeZoneSupport, let id = displayZoneID, let zone = TimeZone(identifier: id) { calendar.timeZone = zone }
         return calendar
     }
 }
@@ -47,6 +50,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         static let firstWeekday = "calendar.firstWeekday"
         static let showWeekNumbers = "calendar.showWeekNumbers"
         static let timeZoneSupport = "calendar.timeZoneSupport"
+        static let displayZone = "calendar.displayZone"
         static let showDeclined = "calendar.showDeclined"
         static let hiddenHaloKinds = "calendar.hiddenHaloKinds"
         static let hourHeight = "calendar.hourHeight"
@@ -62,6 +66,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         settings.firstWeekday = (1...7).contains(weekday) ? weekday : nil
         settings.showWeekNumbers = defaults.bool(forKey: Key.showWeekNumbers)
         settings.timeZoneSupport = defaults.bool(forKey: Key.timeZoneSupport)
+        settings.displayZoneID = defaults.string(forKey: Key.displayZone)
         settings.showDeclined = defaults.bool(forKey: Key.showDeclined)
         let hidden = Set((defaults.stringArray(forKey: Key.hiddenHaloKinds) ?? []).compactMap(CalendarHaloKind.init))
         settings.haloKinds = Set(CalendarHaloKind.allCases).subtracting(hidden)
@@ -78,6 +83,7 @@ nonisolated struct CalendarSettingsStore: Sendable {
         defaults.set(settings.firstWeekday ?? 0, forKey: Key.firstWeekday)
         defaults.set(settings.showWeekNumbers, forKey: Key.showWeekNumbers)
         defaults.set(settings.timeZoneSupport, forKey: Key.timeZoneSupport)
+        defaults.set(settings.displayZoneID, forKey: Key.displayZone)
         defaults.set(settings.showDeclined, forKey: Key.showDeclined)
         let hidden = Set(CalendarHaloKind.allCases).subtracting(settings.haloKinds).map(\.rawValue).sorted()
         defaults.set(hidden, forKey: Key.hiddenHaloKinds)

@@ -12,15 +12,20 @@ struct CalendarDayWeekView: View {
     let calendar: Calendar
     let now: Date
     let isFocused: Bool
+    let scrollRequest: CalendarScrollRequest
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
-    init(model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool) {
+    init(
+        model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
+        scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 8 * 60, id: 0)
+    ) {
         self.model = model
         self.settings = settings
         self.calendar = calendar
         self.now = now
         self.isFocused = isFocused
+        self.scrollRequest = scrollRequest
         _strip = State(
             initialValue: CalendarStripState(
                 window: DayStripWindow(
@@ -38,12 +43,13 @@ struct CalendarDayWeekView: View {
             let context = gridContext(columnWidth: columnWidth)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    Color.clear.frame(width: TimeGutterView.width)
+                    weekNumberCell(columnWidth: columnWidth)
                     CalendarDayHeaderView(context: context, strip: strip, allDayOpen: $model.allDayExpanded)
                 }
                 CalendarStripRepresentable(
                     model: model, strip: strip, context: context, settings: settings, calendar: calendar,
-                    columnWidth: columnWidth, periodColumns: periodColumns, viewport: area)
+                    columnWidth: columnWidth, periodColumns: periodColumns, viewport: area,
+                    scrollRequest: scrollRequest)
             }
             .opacity(fadeOpacity)
         }
@@ -53,6 +59,23 @@ struct CalendarDayWeekView: View {
             withAnimation(.easeOut(duration: 0.12)) { fadeOpacity = 1 }
         }
         .background(HaloTokens.Color.ground.color)
+    }
+
+    /// The cell above the gutter: "Week 50" for the first visible column with Show week numbers on (review N3).
+    private func weekNumberCell(columnWidth: CGFloat) -> some View {
+        let column = Int((strip.offset / max(1, columnWidth)).rounded())
+        let day = strip.window.date(atColumn: column)
+        return ZStack {
+            if settings.showWeekNumbers {
+                Text(CalendarHeaderText.week(of: day, calendar: calendar))
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .frame(width: TimeGutterView.width, height: CalendarDayHeaderView.dayRowHeight)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func gridContext(columnWidth: CGFloat) -> CalendarGridContext {
@@ -84,6 +107,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
     let columnWidth: CGFloat
     let periodColumns: Int
     let viewport: CGFloat
+    let scrollRequest: CalendarScrollRequest
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -105,6 +129,12 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         }
         view.onFade = { [weak strip] in strip?.fades += 1 }
         coordinator.view = view
+        view.contentView.postsBoundsChangedNotifications = true
+        coordinator.boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: view.contentView, queue: .main
+        ) { [weak coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.hoursScrolled() }
+        }
         return view
     }
 
@@ -134,7 +164,8 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         }
         coordinator.follow(period: model.period, strip: strip, layoutChanged: layoutChanged)
-        coordinator.applyScrollAnchor(model.scrollAnchor, hourHeight: hourHeight)
+        coordinator.hourHeight = hourHeight
+        coordinator.applyScrollAnchor(model.scrollAnchor, request: scrollRequest)
     }
 
     @MainActor final class Coordinator {
@@ -144,7 +175,21 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         var calendar = Calendar.current
         private var shownPeriod: CalendarPeriod?
         private var lastColumn: Int?
-        private var anchoredPeriod: Date?
+        private var applied: CalendarScrollRequest?
+        var hourHeight = TimeGridLayout<String>.defaultHourHeight
+        var boundsObserver: (any NSObjectProtocol)?
+
+        isolated deinit {
+            if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        }
+
+        /// The user scrolled the hours: the anchor keeps the minute at the top, so a reload, a view change or a
+        /// period change keeps the place (D10).
+        func hoursScrolled() {
+            guard let view, let model, applied != nil else { return }
+            let minute = Int((view.contentView.bounds.minY / max(1, hourHeight) * 60).rounded())
+            if model.scrollAnchor.minute != minute { model.scrollAnchor.minute = minute }
+        }
 
         /// Puts the strip on the model's period: at once the first time, on a layout change or beyond the prefetch;
         /// else along the strip.
@@ -194,13 +239,17 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             model.show(period)
         }
 
-        /// Scrolls the hours to the anchor's minute once per period shown first (D10).
-        func applyScrollAnchor(_ anchor: CalendarScrollAnchor, hourHeight: CGFloat) {
-            guard let view, anchoredPeriod == nil else { return }
-            anchoredPeriod = anchor.periodStart
-            let y = CGFloat(anchor.minute) / 60 * hourHeight
+        /// Scrolls the hours to the anchor's minute when first shown, then to each new request's minute (Today).
+        func applyScrollAnchor(_ anchor: CalendarScrollAnchor, request: CalendarScrollRequest) {
+            guard let view, applied != request else { return }
+            let minute = applied == nil && request.id == 0 ? anchor.minute : request.minute
+            applied = request
+            let y = min(
+                CGFloat(minute) / 60 * hourHeight,
+                max(0, hourHeight * 24 - view.contentView.bounds.height))
             view.contentView.scroll(to: NSPoint(x: 0, y: y))
             view.reflectScrolledClipView(view.contentView)
+            model?.scrollAnchor.minute = minute
         }
     }
 }
