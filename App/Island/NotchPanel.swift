@@ -66,6 +66,9 @@ final class NotchPanelContent: NSView {
     private(set) var metrics: NotchMetrics
     private let level: @MainActor () -> Double
     private let actions: NotchContentActions
+    #if DEBUG
+        private var overlay: NotchOverlay?
+    #endif
 
     init(metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions) {
         self.metrics = metrics
@@ -86,6 +89,9 @@ final class NotchPanelContent: NSView {
         host.appearance = NSAppearance(named: .darkAqua)
         host.layer?.mask = hull.mask
         addSubview(host)
+        #if DEBUG
+            if NotchPanel.overlayRequested { overlay = NotchOverlay(in: self) }
+        #endif
     }
 
     @available(*, unavailable)
@@ -110,6 +116,9 @@ final class NotchPanelContent: NSView {
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
         hull.apply(target, spring: spring, at: time)
+        #if DEBUG
+            overlay?.update(metrics: metrics, target: target)
+        #endif
         CATransaction.commit()
     }
 }

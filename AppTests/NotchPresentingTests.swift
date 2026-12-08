@@ -1,0 +1,114 @@
+import AppKit
+import HaloPlatform
+import HaloUI
+import Testing
+
+@testable import Halo
+
+/// Hide While Presenting and Halo's hidden status item (improve-notch-island D7, D8), with fakes for the panel,
+/// sensor, floating bar, status item and the announcement poster.
+@MainActor @Suite struct NotchPresentingTests {
+    private static let session = UUID()
+
+    @Test func presentingOnDrawsNothingAndCommitsNoFrame() async {
+        let rig = NotchRig()
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        #expect(rig.canvas.isShown)
+        let commits = rig.canvas.commits.count
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        #expect(rig.canvas.commits.count == commits)
+        #expect(!rig.canvas.isShown)
+        #expect(rig.canvas.orderOuts >= 1)
+        #expect(!rig.canvas.sensorActive)
+        #expect(rig.bar.presentation == .hidden)
+        #expect(rig.status.badged)
+        #expect(rig.announcements.texts.last == IslandHost.presentingOn)
+        #expect(rig.announcements.texts.filter { $0 == IslandHost.presentingOn }.count == 1)
+    }
+
+    @Test func p0WhilePresentingReachesOnlyTheNoticeLine() {
+        let rig = NotchRig()
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        let commits = rig.canvas.commits.count
+        let b1 = NoticeCatalog.b1()
+        rig.host.post(b1)
+        #expect(rig.canvas.commits.count == commits)
+        #expect(!rig.canvas.isShown)
+        #expect(rig.status.noticeLine == NoticeMapping.line(b1))
+        // B1's home is Halo Needs Attention, which the status item shows; the menu line keeps its text.
+        #expect(b1.home == .attention)
+    }
+
+    @Test func presentingOffDrawsC2AndAnnouncesOnce() async {
+        let rig = NotchRig()
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        rig.update { $0.hide = .shown }
+        #expect(!rig.status.badged)
+        #expect(rig.canvas.isShown)
+        #expect(rig.host.queue.visible?.notice.row == .c2)
+        if case .compactNotice = rig.host.committed {
+        } else {
+            Issue.record("C2 is not drawn at the notch: \(String(describing: rig.host.committed))")
+        }
+        #expect(rig.announcements.texts.filter { $0 == IslandHost.presentingOff }.count == 1)
+    }
+
+    @Test func badgedImageIsATemplateOfTheSameSize() throws {
+        let base = NSImage(size: CGSize(width: 18, height: 18))
+        let badged = StatusItemController.presentingBadge(base)
+        #expect(badged.isTemplate)
+        #expect(badged.size == base.size)
+    }
+
+    @Test func hiddenStatusItemCarriesTheFullMenuAndHomes() {
+        let titles = StatusItemController.Menu().menu.items.map(\.title)
+        #expect(titles.contains("Settings…"))
+        #expect(titles.contains("Quit Halo"))
+        #expect(
+            StatusItemPlacement.fallback(for: NoticeCatalog.d1(app: "Notes"), statusItemHidden: true) == .dictations)
+        #expect(StatusItemPlacement.fallback(for: NoticeCatalog.h1(), statusItemHidden: true) == .mainWindow)
+    }
+
+    @Test func captureWhilePresentingWithHiddenItemShowsBarPushToTalk() {
+        let rig = NotchRig()
+        rig.host.setStatusItemHidden(true)
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: Self.session) }
+        #expect(rig.bar.presentation == .captureOnly)
+        let kind = FloatingBarStateMap.inputKind(rig.host.snapshot.state, presentation: .captureOnly)
+        #expect(kind == .listening(labeled: false))
+        #expect(!rig.canvas.isShown)
+    }
+
+    @Test func captureWhilePresentingWithVisibleItemShowsNoBar() {
+        let rig = NotchRig()
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        rig.update { $0.state = .listening(.pushToTalk, sessionID: Self.session) }
+        #expect(rig.bar.presentation == .hidden)
+        #expect(!rig.canvas.isShown)
+    }
+
+    @Test func hiddenForAnHourShowsC1ThenOnlyP0() {
+        let rig = NotchRig()
+        rig.update { $0.hide = .hiddenForOneHour }
+        #expect(rig.host.queue.visible?.notice.row == .c1)
+        #expect(rig.canvas.isShown)
+        #expect(!rig.canvas.sensorActive)
+    }
+
+    @Test func environmentRules() {
+        var env = NotchEnvironment(
+            surface: .island, hide: .shown, locked: false, statusItemHidden: false, capturing: false)
+        #expect(env.notchDraws && env.sensorOn && env.bar == .yieldsToIsland)
+        env.locked = true
+        #expect(!env.notchDraws)
+        env.locked = false
+        env.surface = .floatingBar
+        #expect(!env.notchDraws && env.bar == .shows)
+        env.hide = .hiddenUntilNextLaunch
+        #expect(env.bar == .hidden)
+        env.statusItemHidden = true
+        env.capturing = true
+        #expect(env.bar == .captureOnly)
+    }
+}

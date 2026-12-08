@@ -9,9 +9,12 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     }
 
     public var loginItem: LoginItem
+    /// Halo's menu bar icon is parked behind the camera housing (improve-notch-island D7).
+    public var menuBarIconHidden: Bool
 
-    public init(loginItem: LoginItem) {
+    public init(loginItem: LoginItem, menuBarIconHidden: Bool = false) {
         self.loginItem = loginItem
+        self.menuBarIconHidden = menuBarIconHidden
     }
 
     public static let openAtLoginTitle = "Open Halo at login"
@@ -21,6 +24,8 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let appearanceLine = "Halo follows the system appearance."
     public static let menuBarTitle = "Menu bar"
     public static let menuBarLine = "Halo keeps an item in the menu bar while it is running."
+    public static let menuBarHiddenLine = "Halo's menu bar icon is hidden behind the camera."
+    public static let openMenuBarTitle = "System Settings \u{203A} Menu Bar"
     public static let setupTitle = "Setup"
     public static let rerunTitle = "Run Setup Again"
     public static let rerunConfirm =
@@ -40,15 +45,18 @@ public struct GeneralSettingsActions: Sendable {
     public var setOpenAtLogin: @MainActor @Sendable (Bool) -> Void
     public var openLoginItems: @MainActor @Sendable () -> Void
     public var rerunSetup: @MainActor @Sendable () -> Void
+    public var openMenuBarSettings: @MainActor @Sendable () -> Void
 
     public init(
         setOpenAtLogin: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         openLoginItems: @escaping @MainActor @Sendable () -> Void = {},
-        rerunSetup: @escaping @MainActor @Sendable () -> Void = {}
+        rerunSetup: @escaping @MainActor @Sendable () -> Void = {},
+        openMenuBarSettings: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setOpenAtLogin = setOpenAtLogin
         self.openLoginItems = openLoginItems
         self.rerunSetup = rerunSetup
+        self.openMenuBarSettings = openMenuBarSettings
     }
 }
 
@@ -83,6 +91,15 @@ public struct GeneralSettingsView: View {
             }
             Section {
                 SettingsLine(text: S.menuBarLine)
+                if state.menuBarIconHidden {
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                        SettingsLine(text: S.menuBarHiddenLine)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button(action: actions.openMenuBarSettings) {
+                            Label(S.openMenuBarTitle, systemImage: "arrow.up.forward.app")
+                        }
+                    }
+                }
             } header: {
                 Text(S.menuBarTitle)
             }

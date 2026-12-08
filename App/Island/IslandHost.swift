@@ -577,6 +577,22 @@ struct NotchEnvironment: Equatable {
         }
     }
 
+    #if DEBUG
+        private var held = false
+
+        /// `-HaloNotchFixture <state>` (task 8.7): commits one state and ignores every later input.
+        func hold(_ content: NotchContentState) {
+            let metrics = content.metrics
+            let canvas = self.canvas ?? makeCanvas(metrics)
+            held = true
+            canvas.sensorActive = false
+            canvas.commit(
+                content, target: NotchLayout.target(content.shape, metrics: metrics), spring: nil, at: deps.clock())
+            committed = content.shape
+            committedContent = content
+        }
+    #endif
+
     // MARK: Dial actions
 
     /// A dial control was chosen.
@@ -612,6 +628,9 @@ struct NotchEnvironment: Equatable {
     }
 
     private func render(cause: Cause = .state) {
+        #if DEBUG
+            if held { return }
+        #endif
         let now = deps.clock()
         syncConditions()
         for announcement in queue.takeAnnouncements() { deps.announce(announcement) }

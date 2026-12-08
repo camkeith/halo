@@ -200,7 +200,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
-            rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
+            rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            openMenuBarSettings: {
+                if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
+            })
     }
 
     var dictationActions: DictationSettingsActions {
@@ -400,7 +403,10 @@ private struct GeneralHost: View {
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(state: GeneralSettingsViewState(loginItem: live.loginItem), actions: actions)
+        GeneralSettingsView(
+            state: GeneralSettingsViewState(
+                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden),
+            actions: actions)
     }
 }
 

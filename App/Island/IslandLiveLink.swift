@@ -44,10 +44,18 @@ import HaloUI
         let gaps = MenuBarGaps()
         self.gaps = gaps
         weak var hostRef: IslandHost?
+        var level: @MainActor () -> Double = { controller.level }
+        #if DEBUG
+            if let name = NotchHeldFixture.requested {
+                let fixed = NotchHeldFixture.level(name)
+                level = { fixed }
+            }
+        #endif
+        let liveLevel = level
         var deps = IslandHost.Dependencies(
             makeCanvas: { metrics, actions in
                 LiveNotchCanvas(
-                    metrics: metrics, level: { controller.level }, actions: actions,
+                    metrics: metrics, level: liveLevel, actions: actions,
                     sensor: { sensor in
                         sensor.onEnter = { MainActor.assumeIsolated { hostRef?.reachedSensor() } }
                         sensor.onMove = { MainActor.assumeIsolated { hostRef?.pointer(.moved, .live()) } }
@@ -85,7 +93,23 @@ import HaloUI
         observeNotifications()
         observe()
         refreshScreens()
+        #if DEBUG
+            holdFixture()
+        #endif
     }
+
+    #if DEBUG
+        /// `-HaloNotchFixture <state>`: one state on the notch, for the screenshot axis check.
+        private func holdFixture() {
+            guard let name = NotchHeldFixture.requested else { return }
+            let metrics = builtInMetrics() ?? .thisMac
+            guard let state = NotchHeldFixture.state(name, metrics: metrics) else {
+                HaloLog.ui.error("notch fixture unknown")
+                return
+            }
+            host.hold(state)
+        }
+    #endif
 
     /// The hotkey path (D11): facts already in memory only, then the renderer's first frame.
     private func hotkey() {

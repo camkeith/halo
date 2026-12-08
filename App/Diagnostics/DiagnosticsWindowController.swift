@@ -135,6 +135,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             Relaunch.quitAndReopen()
         case .install(let model):
             coordinator?.install(model)
+        case .openMenuBar:
+            if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -209,7 +211,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off,
+            menuBarIconHidden: StatusItemPlacement.current.hidden)
     }
 }
 
