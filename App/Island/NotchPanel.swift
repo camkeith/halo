@@ -192,8 +192,8 @@ final class NotchSensorWindow: NSPanel {
     }
 }
 
-/// The sensor's tracking area: entering reads the menu guard once, motion feeds the hover gate; a click opens the dial; a secondary click pops up the
-/// status menu at the notch.
+/// The sensor's tracking area forwards entry and motion for hover intent, clicks for the dial, and secondary clicks
+/// for the status menu at the notch.
 final class NotchSensorView: NSView {
     var onEnter: (() -> Void)?
     var onMove: (() -> Void)?

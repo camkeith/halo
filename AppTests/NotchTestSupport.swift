@@ -98,7 +98,10 @@ import Testing
         flush: @escaping @MainActor () -> Void = {}, gaps: MenuBarGaps? = nil,
         effects: NoticeCenter.Effects = NoticeCenter.Effects(), tipChord: String? = nil,
         defaults: UserDefaults = NotchRig.scratchDefaults(),
-        download: @escaping @MainActor () -> StatusFigure? = { nil }
+        download: @escaping @MainActor () -> StatusFigure? = { nil },
+        clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
+        perform: @escaping @MainActor (DialAction) -> Void = { _ in }
     ) {
         let canvas = canvas
         let log = AnnouncementLog()
@@ -117,7 +120,9 @@ import Testing
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
         deps.flush = flush
-        deps.popUpMenuOnScreen = { false }
+        deps.clock = clock
+        deps.popUpMenuOnScreen = popUpMenuOnScreen
+        deps.perform = perform
         deps.download = download
         if let gaps { deps.gapsPeriodic = { gaps.setPeriodic($0) } }
         host = IslandHost(deps)

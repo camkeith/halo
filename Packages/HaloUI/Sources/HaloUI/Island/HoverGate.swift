@@ -120,18 +120,25 @@ public struct HoverGate: Sendable {
 
     // MARK: - Inputs
 
+    /// A fresh menu observation, which may arrive without pointer motion. Only motion can arm a reveal.
+    public mutating func updateMenuGuard(menuOpen: Bool, yBelowNotch: CGFloat, at time: TimeInterval) {
+        if menuOpen {
+            menuGuardActive = true
+            dismiss(at: time)
+        } else if yBelowNotch >= Island.gateMenuGuardDropPts {
+            menuGuardActive = false
+        }
+    }
+
     /// One pointer-motion event. Returns the phase after it.
     @discardableResult
     public mutating func pointerMoved(_ sample: Sample) -> Phase {
+        updateMenuGuard(menuOpen: sample.menuOpen, yBelowNotch: sample.yBelowNotch, at: sample.time)
+        guard !menuGuardActive else { return phase }
         recentMoves.append((sample.time, sample.location))
         pruneMoves(at: sample.time)
         lastLocation = sample.location
         buttonDown = sample.pressedButtons != 0
-
-        if sample.menuOpen { menuGuardActive = true }
-        if menuGuardActive, !sample.menuOpen, sample.yBelowNotch >= Island.gateMenuGuardDropPts {
-            menuGuardActive = false
-        }
 
         if sample.region == .target || sample.region == .keepZone {
             leftKeepAt = nil

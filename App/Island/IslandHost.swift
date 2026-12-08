@@ -116,7 +116,7 @@ struct NotchEnvironment: Equatable {
         var pointer: @MainActor () -> NotchPointer = { .live() }
         var monitors: NotchHitTester.Monitors = .live
         var flush: @MainActor () -> Void = { CATransaction.flush() }
-        /// A level-101 pop-up menu is on screen; read when the pointer enters the sensor, never on the hotkey path.
+        /// A level-101 pop-up menu is on screen; read for pointer intent, never on the dictation hotkey path.
         var popUpMenuOnScreen: @MainActor () -> Bool = { IslandHost.popUpMenuOnScreen() }
         var signposter = HaloLog.signposter
         /// A dial control (`StatusItemController.Actions` behind it).
@@ -160,7 +160,7 @@ struct NotchEnvironment: Equatable {
     private var committedContent: NotchContentState?
     private var hovered: DialControlID?
     private var openedByClick = false
-    private var menuOpen = false
+    private var trackingNotchMenu = false
     private var statusItemHidden = false
     private var gapL: CGFloat = 0
     private var gapR: CGFloat = 0
@@ -472,6 +472,7 @@ struct NotchEnvironment: Equatable {
 
     /// A pointer event from the sensor (at rest) or the monitors (a shape shows).
     func pointer(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer) {
+        guard !trackingNotchMenu else { return }
         let now = deps.clock()
         switch kind {
         case .leftDown:
@@ -485,10 +486,13 @@ struct NotchEnvironment: Equatable {
         }
         guard let metrics = snapshot.metrics else { return }
         let before = hover.phase
+        let region = region(of: pointer.location)
+        let y = metrics.top - pointer.location.y
+        let checkMenu = region == .target || hover.phase != .rest || hover.menuGuardActive
         let sample = HoverGate.Sample(
-            time: now, location: CGPoint(x: pointer.location.x, y: metrics.top - pointer.location.y),
-            region: region(of: pointer.location), pressedButtons: pointer.buttons, menuOpen: menuOpen,
-            yBelowNotch: metrics.top - pointer.location.y - metrics.h)
+            time: now, location: CGPoint(x: pointer.location.x, y: y), region: region,
+            pressedButtons: pointer.buttons, menuOpen: checkMenu && deps.popUpMenuOnScreen(),
+            yBelowNotch: y - metrics.h)
         hover.pointerMoved(sample)
         hovered = control(at: pointer.location)
         hoveredRow = row(at: pointer.location)
@@ -501,9 +505,15 @@ struct NotchEnvironment: Equatable {
 
     /// The pointer entered the housing sensor at rest.
     func reachedSensor() {
-        menuOpen = deps.popUpMenuOnScreen()
         onReachedSensor?()
         pointer(.moved, deps.pointer())
+    }
+
+    /// Refresh without manufacturing pointer motion. A guarded reveal must reset below the housing.
+    private func refreshMenuGuard(at now: TimeInterval, point: CGPoint) {
+        guard let metrics = snapshot.metrics else { return }
+        let yBelowNotch = metrics.top - point.y - metrics.h
+        hover.updateMenuGuard(menuOpen: deps.popUpMenuOnScreen(), yBelowNotch: yBelowNotch, at: now)
     }
 
     private func region(of point: CGPoint) -> HoverGate.Region {
@@ -520,6 +530,9 @@ struct NotchEnvironment: Equatable {
 
     private func click(_ pointer: NotchPointer, at now: TimeInterval) {
         let region = region(of: pointer.location)
+        if region == .target || hover.phase != .rest {
+            guard menuAllowsReveal(at: now, point: pointer.location) else { return }
+        }
         let expanded = committed?.isExpanded == true
         if expanded {
             guard region != .target || inExpandedBand(pointer.location) else { return }
@@ -539,6 +552,17 @@ struct NotchEnvironment: Equatable {
             hover.click(at: now)
         }
         render(cause: .pointer)
+    }
+
+    private func menuAllowsReveal(at now: TimeInterval, point: CGPoint) -> Bool {
+        let before = hover.phase
+        refreshMenuGuard(at: now, point: point)
+        guard !hover.menuGuardActive else {
+            armHoverTicks()
+            hoverChanged(from: before, at: now)
+            return false
+        }
+        return true
     }
 
     /// The band beside the housing of an open dial or hub (y ≤ T, |x| > N/2), except the status figure.
@@ -603,29 +627,42 @@ struct NotchEnvironment: Equatable {
 
     /// Ticks the hover gate while the pointer may be still over the notch or an exit grace runs.
     private func armHoverTicks() {
-        guard hoverTask == nil, hover.armed || hover.phase != .rest else { return }
+        guard hoverTask == nil, needsHoverTicks else { return }
         hoverTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard let self, !Task.isCancelled else { return }
-                let now = self.deps.clock()
-                let before = self.hover.phase
-                self.hover.tick(at: now)
-                if self.hover.phase == .open || self.hover.phase == .hub,
-                    let metrics = self.snapshot.metrics
-                {
-                    let point = self.deps.pointer().location
-                    if metrics.top - point.y <= HaloTokens.Island.gateTopEdgeRetentionPts {
-                        self.hover.pollTopEdge(outside: self.hitTester?.inKeepZone(point) != true, at: now)
-                    }
-                }
-                self.hoverChanged(from: before, at: now)
-                if !self.hover.armed, self.hover.phase == .rest {
+                self.hoverTick(at: self.deps.clock())
+                if !self.needsHoverTicks {
                     self.hoverTask = nil
                     return
                 }
             }
         }
+    }
+
+    private var needsHoverTicks: Bool {
+        environment.notchShowsCapture && (hover.armed || hover.phase != .rest || hover.menuGuardActive)
+    }
+
+    /// One tick with no pointer event.
+    func hoverTick(at now: TimeInterval) {
+        guard needsHoverTicks, !trackingNotchMenu, let metrics = snapshot.metrics else { return }
+        let before = hover.phase
+        let point = deps.pointer().location
+        let y = metrics.top - point.y
+        // Sample a pending dwell even while the pointer is still. After retraction the sensor cannot see
+        // motion below the housing, so watch for the reset line without reading windows above it.
+        let pendingDwell = hover.armed && (before == .rest || before == .aware)
+        let belowResetLine = y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts
+        if pendingDwell || (hover.menuGuardActive && belowResetLine) {
+            refreshMenuGuard(at: now, point: point)
+        }
+        hover.tick(at: now)
+        if hover.phase == .open || hover.phase == .hub, y <= HaloTokens.Island.gateTopEdgeRetentionPts {
+            hover.pollTopEdge(outside: hitTester?.inKeepZone(point) != true, at: now)
+        }
+        hoverChanged(from: before, at: now)
     }
 
     #if DEBUG
@@ -650,8 +687,9 @@ struct NotchEnvironment: Equatable {
     /// closes, and from the hub it closes. A dial the pointer opened is pinned instead; a compact notice expands, as a
     /// click would.
     func showControls() {
-        guard environment.notchShowsCapture else { return }
+        guard environment.notchShowsCapture, !trackingNotchMenu else { return }
         let now = deps.clock()
+        guard menuAllowsReveal(at: now, point: deps.pointer().location) else { return }
         if let visible = notchNotice {
             if visible.form == .compact { deps.notices.expand() } else { deps.notices.close() }
             render(cause: .state)
@@ -745,6 +783,11 @@ struct NotchEnvironment: Equatable {
             return
         case .showPendingNotice:
             deps.notices.showStatusFigure()
+        case .showMore, .chooseMicrophone:
+            // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
+            trackingNotchMenu = true
+            defer { trackingNotchMenu = false }
+            deps.perform(action)
         default:
             deps.perform(action)
             if case .startDictation = action { hover.dismiss(at: now) }

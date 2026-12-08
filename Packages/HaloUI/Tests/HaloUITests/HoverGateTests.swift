@@ -311,6 +311,24 @@ import Testing
         #expect(!gate.menuGuardActive)
     }
 
+    @Test(arguments: [false, true])
+    func anExternalMenuRetractsAwareOrAnOpenDial(alreadyOpen: Bool) {
+        var gate = HoverGate()
+        move(&gate, at: 1)
+        #expect(gate.tick(at: 1.06) == .aware)
+        if alreadyOpen { #expect(gate.tick(at: 1.31) == .open) }
+
+        move(&gate, at: 1.4, menuOpen: true)
+        #expect(gate.phase == .rest)
+        #expect(!gate.armed && gate.menuGuardActive)
+        move(&gate, at: 1.5)
+        #expect(gate.tick(at: 2) == .rest)
+        move(&gate, at: 2.1, region: .outside, below: 30)
+        #expect(!gate.menuGuardActive)
+        move(&gate, at: 2.2)
+        #expect(gate.tick(at: 2.6) == .open)
+    }
+
     @Test func topEdgeNeedsTwoOutsideSamples() {
         var gate = HoverGate()
         gate.click(at: 0)

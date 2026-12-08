@@ -83,6 +83,69 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    private final class MenuProbe {
+        var open = false
+        var now = 10.0
+        var track: () -> Void = {}
+    }
+
+    @Test func aMenuAppearingDuringStationaryDwellRetractsAware() {
+        let menu = MenuProbe()
+        let rig = NotchRig(clock: { menu.now }, popUpMenuOnScreen: { menu.open })
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.reachedSensor()
+        menu.now = 10.06
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed == .aware(notice: false))
+        #expect(!rig.canvas.sensorActive)
+
+        menu.open = true
+        menu.now = 10.31
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed == nil)
+
+        menu.open = false
+        rig.host.pointer(.moved, rig.pointer.provider())
+        menu.now = 10.7
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed == nil)
+
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h + 30)
+        rig.host.hoverTick(at: menu.now)
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.reachedSensor()
+        menu.now = 11.1
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed?.isExpanded == true)
+    }
+
+    @Test func anExternalMenuBlocksNewClickAndShortcutReveals() {
+        let rig = NotchRig(popUpMenuOnScreen: { true })
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.pointer(.leftDown, NotchPointer(location: rig.pointer.location, buttons: 1))
+        #expect(rig.host.committed == nil)
+        rig.host.showControls()
+        #expect(rig.host.committed == nil)
+    }
+
+    @Test func notchToolMenusKeepTheirDialAnchorWhileTracking() {
+        let menu = MenuProbe()
+        let rig = NotchRig(clock: { menu.now }, popUpMenuOnScreen: { menu.open }, perform: { _ in menu.track() })
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.showControls()
+        menu.track = {
+            menu.open = true
+            rig.host.pointer(.moved, rig.pointer.provider())
+            rig.host.hoverTick(at: menu.now)
+            #expect(rig.host.committed?.isExpanded == true)
+            menu.open = false
+        }
+        rig.host.perform(.showMore)
+        rig.host.perform(.chooseMicrophone)
+        menu.track = {}
+        #expect(rig.host.committed?.isExpanded == true)
+    }
+
     private static func noticeWidth(_ shape: NotchShapeState) -> CGFloat? {
         if case .notice(let width) = shape { return width }
         return nil
