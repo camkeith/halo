@@ -41,7 +41,7 @@ So the one case where the user was most likely speaking a secret is the case Hal
 - Tests: `DictationControllerTests` (HaloPlatform), `DictationHistoryTests` (AppTests), `DictationRecoveryStoreTests` (HaloData), `FloatingBarTests`, `IslandV1Tests`, `OnboardingViewStateTests` (HaloUI), `StatusItemTests`, `AnywhereStepTests`, `IslandHostMappingTests` (new) (AppTests).
 - Data: no schema change, no migration. `HaloData` code is unchanged; only tests and its guide.
 - Legal: `docs/legal/privacy.md` and the byte copy `App/Resources/Legal/privacy.md` (lint guard 12, smoke check 16); the website renders the same file.
-- Behaviour change: a hands-free dictation that ends with the focus in a password field was held (`focusChanged`, kept, Paste Last available); it is now refused and discarded (design D2; implemented as written, still awaiting the lead's recorded confirmation, with a one-branch fallback if declined). This overrides synthesis 2.8 item 9 and four requirements of earlier unarchived changes for password fields only (design "Supersedes").
+- Behaviour change: a hands-free dictation that ends with the focus in a password field was held (`focusChanged`, kept, Paste Last available); it is now refused and discarded (design D2, confirmed by the integration lead on 2026-12-08). This overrides synthesis 2.8 item 9 and four requirements of earlier unarchived changes for password fields only (design "Supersedes").
 - Docs: `docs/research/00-synthesis.md` (row 22a, item 9 clause).
 - Snapshots: two new registry entries (`floating-bar-secure-field`, `island-notice-secure-field`), 4 more PNGs.
 - Dependencies: none added or changed.

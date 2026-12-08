@@ -1103,8 +1103,12 @@ public struct InputEnvironment: Sendable, Equatable {
             session.engine = transcript.engine
             let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if words.isEmpty {
-                historyEnded(session, keepingAudio: false)
-                outcome = .failed(.nothingHeard)
+                if let secure = await session.releaseCheck?.value {
+                    outcome = refuseSecure(session, secure)
+                } else {
+                    historyEnded(session, keepingAudio: false)
+                    outcome = .failed(.nothingHeard)
+                }
             } else {
                 let start = await session.targetRead?.value
                 // The release target is read before cleanup, so the caret context is checked against it. It is read

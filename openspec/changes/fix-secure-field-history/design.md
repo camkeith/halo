@@ -60,7 +60,7 @@ Alternative rejected: re-reading the focused element right before `inserter.inse
 
 The D1 check runs before `focusChanged(from:to:)`. Today a hands-free (toggle or locked) session that started in an ordinary field and ends with the focus in a password field is held as `focusChanged`, kept in history and in `LastTranscript`. After this change it is refused and discarded.
 
-Reason: Halo cannot tell whether the words spoken after the focus moved were meant for the password field. Losing one dictation the user can say again costs less than keeping a password in a searchable library. The notice says plainly that it was not kept. The lead's finding names this case ("focus moved into a password field"), but D2 reverses an existing SHALL (add-dictation's focus-change rule keeps such a session for Paste Last; see Supersedes), so the lead confirms D2. No confirmation is recorded (review fix, 2026-12-07): section 1 implements D2 as written, and the gate stays open until the lead records a decision here. If the lead declines it, only the hands-free branch changes: the D1 check moves after the focus-change rule for `session.mode != .pushToTalk`, and test 1.4 expects `focusChanged` again.
+Halo cannot tell whether words spoken after focus moved were intended for the password field. On 2026-12-08 the integration lead confirmed that a detected password field takes precedence over the hands-free focus-change rule. Halo discards the current dictation and preserves the previous Paste Last entry. The same rule applies when transcription returns only whitespace.
 
 ### D3. History boundary backstop
 
@@ -173,7 +173,6 @@ None added, changed or removed. This change uses only code already in the reposi
 
 ## Open questions
 
-- D2 (refuse rather than hold a hands-free session ending in a password field) reverses add-dictation's focus-change SHALL; it is implemented as written and still awaits the lead's recorded confirmation (D2 states the one-branch fallback if declined).
 - Whether a later change should store the `notInserted` reason (a new outcome code such as `heldFocus`) so future rows can be told apart. Not needed for this fix, because secure-field rows are no longer stored at all.
 
 ## Review decisions

@@ -1083,6 +1083,32 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.clip == .plain("first note"))
     }
 
+    @Test(arguments: [false, true])
+    func aBlankDictationAtAPasswordFieldIsRefused(lateEsc: Bool) async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        _ = await dictateFirstNote(rig)
+        let previous = rig.controller.lastTranscript
+        let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
+        rig.speech.setText(" \n\t", forSession: 2)
+        rig.speech.holdFinish()
+        await dictateTowardAPasswordField(rig)
+        #expect(await eventually { rig.speech.count("finishStart 2") == 1 && history.discarded.count == 1 })
+        if lateEsc { rig.escape() }
+        rig.speech.releaseFinish()
+
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        let outcomes: [DictationOutcome] = lateEsc ? [.cancelled, Self.refusedInNotes] : [Self.refusedInNotes]
+        #expect(await eventually { log.settled.map(\.outcome) == outcomes })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        #expect(history.discarded == [history.began.last])
+        #expect(history.texts.map(\.id) == [previous?.sessionID])
+        #expect(rig.cleanup.requests.count == requests)
+        #expect(rig.controller.lastTranscript == previous)
+    }
+
     @Test func handsFreeEndingInAPasswordFieldIsRefusedNotHeld() async {
         let history = HistoryTexts()
         let rig = DictationRig(history: history.sink)
