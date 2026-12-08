@@ -2,6 +2,13 @@ import Foundation
 import HaloCore
 import HaloLLMEngine
 
+#if HALO_DISTRIBUTION
+    guard let policy = PeerSigningPolicy.distribution() else { fatalError("peer configuration invalid") }
+    let peerSigning: PeerSigningPolicy? = policy
+#else
+    let peerSigning: PeerSigningPolicy? = nil
+#endif
+
 // The language model service (add-llm-service D3, D10): MLX's cache limit for this Mac, the memory-pressure ladder,
 // the dictation gate and the model manager behind the typed interface.
 MemoryPolicy.apply(memoryBytes: ProcessInfo.processInfo.physicalMemory)
@@ -19,6 +26,6 @@ let monitor = MemoryPressureMonitor { level in Task { await manager.handlePressu
 
 withExtendedLifetime(monitor) {
     ServiceHost.run(
-        kind: .llm, interface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
+        kind: .llm, peerSigning: peerSigning, interface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
         makeResponder: { LLMServiceResponder(ping: $0, manager: manager, gate: gate) })
 }

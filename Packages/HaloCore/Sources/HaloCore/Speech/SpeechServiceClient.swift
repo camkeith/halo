@@ -8,6 +8,7 @@ public actor SpeechServiceClient {
     typealias LatencyInterval = @Sendable (StaticString) -> @Sendable () -> Void
 
     private let endpoint: NSXPCListenerEndpoint?
+    private let peerSigning: PeerSigningPolicy?
     private let latencyInterval: LatencyInterval
     private var connection: NSXPCConnection?
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
@@ -15,8 +16,8 @@ public actor SpeechServiceClient {
     private var boostingEnabled: Bool?
 
     /// The speech service embedded in the running app.
-    public static func embedded() -> SpeechServiceClient {
-        SpeechServiceClient(endpoint: nil)
+    public static func embedded(peerSigning: PeerSigningPolicy? = nil) -> SpeechServiceClient {
+        SpeechServiceClient(endpoint: nil, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
     }
 
     /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
@@ -24,9 +25,17 @@ public actor SpeechServiceClient {
         self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
     }
 
-    init(endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval) {
+    init(endpoint: NSXPCListenerEndpoint, peerSigning: PeerSigningPolicy?) {
+        self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
+    }
+
+    init(
+        endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval,
+        peerSigning: PeerSigningPolicy? = nil
+    ) {
         self.endpoint = endpoint
         self.latencyInterval = latencyInterval
+        self.peerSigning = peerSigning
     }
 
     /// The `latency` signposter's interval, the production `LatencyInterval`.
@@ -154,7 +163,8 @@ public actor SpeechServiceClient {
     private func activeConnection() -> NSXPCConnection {
         if let connection { return connection }
         let connection = XPCConnection.open(
-            kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
+            kind: .speech, endpoint: endpoint, peerSigning: peerSigning,
+            interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
             interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }

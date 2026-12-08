@@ -1,9 +1,12 @@
 """Run named release fixture suites and require a pass for every mapped case."""
 
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from typing import cast
+from xml.etree import ElementTree
 
 
 SUITES = {
@@ -45,6 +48,13 @@ SUITES = {
         "test_release_fixtures.LocationConfinementTests.test_service_cannot_depend_on_halo_data",
         "test_release_fixtures.LocationConfinementTests.test_unreadable_service_entitlements_fail_closed",
         "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
+    ),
+    "peers": (
+        "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",
+        "HaloCoreTests.PeerSigningPolicyTests/pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers()",
+        "HaloCoreTests.PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)",
+        "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
+        "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
     ),
     "offline": (
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_must_match_pinned_archive",
@@ -119,21 +129,42 @@ def cases(suite):
             yield test
 
 
+def run_peers():
+    with tempfile.TemporaryDirectory(prefix="halo-peer-results-") as folder:
+        xml = Path(folder).resolve() / "peers.xml"
+        selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"])
+        subprocess.run(["swift", "test", "--jobs", "6", "--package-path", "Packages/HaloCore",
+                        "--filter", selected, "--xunit-output", str(xml)], check=True)
+        report = ElementTree.parse(xml.with_name("peers-swift-testing.xml"))
+        return {
+            f"{case.attrib['classname']}/{case.attrib['name']}": "skipped" if case.find("skipped") is not None
+            else "failed" if case.find("failure") is not None or case.find("error") is not None else "passed"
+            for case in report.iter("testcase")
+        }
+
+
 def main(suite):
     if suite not in SUITES:
         print(f"release-fixtures: unknown suite: {suite}", file=sys.stderr)
         return 2
-    discovered = unittest.defaultTestLoader.discover(
-        str(Path(__file__).resolve().parent), pattern="test_release_fixtures.py"
-    )
-    selected = unittest.TestSuite(
-        test for test in cases(discovered) if test.id() in SUITES[suite]
-    )
-    result = cast(FixtureResult, unittest.TextTestRunner(resultclass=FixtureResult).run(selected))
-    problems = suite_problems(suite, result.statuses())
+    if suite == "peers":
+        try:
+            statuses = run_peers()
+        except (OSError, subprocess.CalledProcessError, ElementTree.ParseError) as error:
+            print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
+            return 1
+        successful = all(status == "passed" for status in statuses.values())
+    else:
+        discovered = unittest.defaultTestLoader.discover(
+            str(Path(__file__).resolve().parent), pattern="test_release_fixtures.py"
+        )
+        selected = unittest.TestSuite(test for test in cases(discovered) if test.id() in SUITES[suite])
+        result = cast(FixtureResult, unittest.TextTestRunner(resultclass=FixtureResult).run(selected))
+        statuses, successful = result.statuses(), result.wasSuccessful()
+    problems = suite_problems(suite, statuses)
     for problem in problems:
         print(f"release-fixtures: {problem}", file=sys.stderr)
-    if problems or not result.wasSuccessful():
+    if problems or not successful:
         return 1
     print(f"ok release-fixtures: {suite}", flush=True)
     return 0

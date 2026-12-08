@@ -8,6 +8,7 @@ enum XPCConnection {
     static func open(
         kind: ServiceKind,
         endpoint: NSXPCListenerEndpoint?,
+        peerSigning: PeerSigningPolicy?,
         interface: NSXPCInterface,
         interruptionHandler: @escaping @Sendable () -> Void,
         invalidated: @escaping @Sendable (ObjectIdentifier) -> Void
@@ -19,6 +20,9 @@ enum XPCConnection {
                 NSXPCConnection(
                     serviceName: kind.serviceName(forMainBundleIdentifier: Bundle.main.bundleIdentifier ?? ""))
             }
+        if let peerSigning {
+            connection.setCodeSigningRequirement(peerSigning.serviceRequirement(kind))
+        }
         connection.remoteObjectInterface = interface
         let id = ObjectIdentifier(connection)
         connection.interruptionHandler = interruptionHandler
@@ -48,8 +52,8 @@ enum XPCConnection {
                 }
                 if first { continuation.resume(with: result) }
             }
-            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
-                finish(.failure(.connectionFailed(description: error.localizedDescription)))
+            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in
+                finish(.failure(.connectionFailed(description: "xpc_transport")))
             }
             guard let service = proxy as? Proxy else {
                 finish(.failure(.badReply(description: "proxy does not conform to \(Proxy.self)")))

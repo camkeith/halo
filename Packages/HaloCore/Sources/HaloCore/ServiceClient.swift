@@ -6,22 +6,23 @@ import os
 public actor ServiceClient {
     public nonisolated let kind: ServiceKind
     private let endpoint: NSXPCListenerEndpoint?
+    private let peerSigning: PeerSigningPolicy?
     private var connection: NSXPCConnection?
 
     /// The service embedded in the running app, named from the main bundle's identifier.
-    public static func embedded(_ kind: ServiceKind) -> ServiceClient {
-        ServiceClient(kind: kind)
+    public static func embedded(_ kind: ServiceKind, peerSigning: PeerSigningPolicy? = nil) -> ServiceClient {
+        ServiceClient(kind: kind, endpoint: nil, peerSigning: peerSigning)
     }
 
     /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
     public init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint) {
-        self.kind = kind
-        self.endpoint = endpoint
+        self.init(kind: kind, endpoint: endpoint, peerSigning: nil)
     }
 
-    private init(kind: ServiceKind) {
+    init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint?, peerSigning: PeerSigningPolicy?) {
         self.kind = kind
-        self.endpoint = nil
+        self.endpoint = endpoint
+        self.peerSigning = peerSigning
     }
 
     // An activated connection stays open until it is invalidated, even after its last reference is gone.
@@ -45,7 +46,8 @@ public actor ServiceClient {
         if let connection { return connection }
         let kind = kind
         let connection = XPCConnection.open(
-            kind: kind, endpoint: endpoint, interface: NSXPCInterface(with: HaloServiceXPC.self),
+            kind: kind, endpoint: endpoint, peerSigning: peerSigning,
+            interface: NSXPCInterface(with: HaloServiceXPC.self),
             interruptionHandler: { @Sendable in
                 HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")
             },

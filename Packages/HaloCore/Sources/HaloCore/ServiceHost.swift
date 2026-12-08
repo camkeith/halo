@@ -10,6 +10,7 @@ public enum ServiceHost {
     /// receives the service's `PingResponder` and returns the object exported on every connection.
     public static func run(
         kind: ServiceKind,
+        peerSigning: PeerSigningPolicy? = nil,
         interface: @escaping @Sendable () -> NSXPCInterface,
         makeResponder: (PingResponder) -> any HaloServiceXPC & Sendable
     ) -> Never {
@@ -27,7 +28,7 @@ public enum ServiceHost {
 
         // A local, not a global: the function never returns, so it lives as long as the process.
         let responder = makeResponder(PingResponder(kind: kind, version: version, build: build))
-        let delegate = ServiceListenerDelegate(responder: responder, makeInterface: interface)
+        let delegate = ServiceListenerDelegate(responder: responder, peerSigning: peerSigning, makeInterface: interface)
         let listener = NSXPCListener.service()
         listener.delegate = delegate  // weak
         // The optimizer may otherwise end the local's lifetime before resume(), which never returns.
@@ -39,18 +40,25 @@ public enum ServiceHost {
 /// Exports a responder on every connection a service accepts.
 public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
     private let responder: any HaloServiceXPC & Sendable
+    private let peerSigning: PeerSigningPolicy?
     // A factory, not an interface: neither `NSXPCInterface` nor the ObjC `Protocol` is `Sendable`.
     private let makeInterface: @Sendable () -> NSXPCInterface
 
     public init(
         responder: any HaloServiceXPC & Sendable,
+        peerSigning: PeerSigningPolicy? = nil,
         makeInterface: @escaping @Sendable () -> NSXPCInterface = { NSXPCInterface(with: HaloServiceXPC.self) }
     ) {
         self.responder = responder
+        self.peerSigning = peerSigning
         self.makeInterface = makeInterface
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // A service listener cannot set a listener-wide requirement. Set it on each incoming connection.
+        if let peerSigning {
+            connection.setCodeSigningRequirement(peerSigning.appRequirement)
+        }
         connection.exportedInterface = makeInterface()
         connection.exportedObject = responder
         if let observer = responder as? any ServiceConnectionObserver {

@@ -124,6 +124,38 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
     }
 }
 
+@Suite(.timeLimit(.minutes(1))) struct LLMPeerAdmissionTests {
+    @Test(arguments: [true, false])
+    func refusesUntrustedLLMPeerOnReconnect(checkOnClient: Bool) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        if checkOnClient {
+            #expect(try await LLMServiceClient(endpoint: listener.endpoint).status() == RecordingLLMResponder.status)
+        }
+        let client = LLMServiceClient(
+            endpoint: listener.endpoint, sleep: { try await Task.sleep(for: $0) },
+            peerSigning: checkOnClient ? policy : nil)
+        for _ in 0..<2 {
+            await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await client.hasLiveConnection, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let hasConnection = await client.hasLiveConnection
+            try #require(!hasConnection)
+        }
+        if !checkOnClient { #expect(responder.events.withLock { $0.isEmpty }) }
+    }
+}
+
 /// A clock the test advances by hand: each `sleep` waits until `advance()`.
 private actor ManualSleeper {
     private(set) var requested: [Duration] = []

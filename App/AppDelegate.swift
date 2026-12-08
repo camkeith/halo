@@ -82,9 +82,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        #if HALO_DISTRIBUTION
+            guard let policy = PeerSigningPolicy.distribution() else {
+                HaloLog.xpc.error("peer configuration invalid")
+                return
+            }
+            let peerSigning: PeerSigningPolicy? = policy
+        #else
+            let peerSigning: PeerSigningPolicy? = nil
+        #endif
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
         Task {
-            _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
+            _ = await ServicePingCheck.run([
+                .embedded(.speech, peerSigning: peerSigning), .embedded(.llm, peerSigning: peerSigning),
+            ])
         }
 
         #if !HALO_DISTRIBUTION
@@ -106,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
-        let speech = SpeechServiceClient.embedded()
+        let speech = SpeechServiceClient.embedded(peerSigning: peerSigning)
         speechClient = speech
         // History and replay exist before the controller, so its first session is journaled (D3).
         let player = DictationPlayer()
@@ -132,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        let llmClient = LLMServiceClient.embedded()
+        let llmClient = LLMServiceClient.embedded(peerSigning: peerSigning)
         let llm = LanguageModelCoordinator(
             client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
             defaults: .standard)
