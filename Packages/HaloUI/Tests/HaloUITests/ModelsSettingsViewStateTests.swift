@@ -207,10 +207,13 @@ import Testing
         #expect(none.fallbackTitle == nil)
 
         let fallbackChecking = speech(
-            .failed("Checking Parakeet v2", fallbackTitle: "Use Parakeet v2", fallbackChecking: Self.since))
+            .failed(
+                "Parakeet Ultra couldn't start on this Mac. Checking Parakeet TDT v2 instead.",
+                fallbackTitle: "Use Parakeet TDT v2", fallbackChecking: Self.since))
         #expect(fallbackChecking.fallbackTitle == nil)
         #expect(fallbackChecking.checking == Self.since)
-        #expect(fallbackChecking.status == "Checking Parakeet v2")
+        #expect(
+            fallbackChecking.status == "Parakeet Ultra couldn't start on this Mac. Checking Parakeet TDT v2 instead.")
     }
 
     @Test func cleanupRowsNeverCarryAFallback() {
@@ -242,8 +245,8 @@ import Testing
 
     @Test func theEngineLineNamesTheRouteAround() {
         let state = ModelsSettingsViewState.make(
-            input(routed: "Parakeet v2", models: [model()], routedAround: "Parakeet Ultra"))
+            input(routed: "Parakeet TDT v2", models: [model()], routedAround: "Parakeet Ultra"))
         #expect(
-            state.speechLine == "Automatic. English uses Parakeet v2 because Parakeet Ultra didn't pass its check.")
+            state.speechLine == "Automatic. English uses Parakeet TDT v2 because Parakeet Ultra didn't pass its check.")
     }
 }

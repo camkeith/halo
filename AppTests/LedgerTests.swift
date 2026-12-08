@@ -125,7 +125,8 @@ import Testing
         #expect(
             phase
                 == failed(
-                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · 0.31 s"))
+                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet\u{00A0}TDT\u{00A0}v2 · 0.31 s"
+                ))
         let made = LedgerRow(id: ultra.id, name: "Parakeet Ultra", phase: phase)
         #expect(made.fallbackTitle == nil)
         #expect(
@@ -138,7 +139,8 @@ import Testing
         #expect(phase == failed("Parakeet Ultra couldn't start on this Mac."))
         #expect(LedgerRow(id: ultra.id, name: "Parakeet Ultra", phase: phase).fallbackTitle == nil)
         let both = row(ultra, .ready(directory), check: .failed(.loadFailed), route: .alsoFailed(.parakeetV2))
-        #expect(both == failed("Parakeet Ultra and Parakeet TDT v2 didn't pass their checks on this Mac."))
+        #expect(
+            both == failed("Parakeet Ultra and Parakeet\u{00A0}TDT\u{00A0}v2 didn't pass their checks on this Mac."))
         let pinned = row(ultra, .ready(directory), check: .failed(.transcriptMismatch), route: .pinned)
         #expect(
             pinned
@@ -151,12 +153,15 @@ import Testing
         let phase = row(ultra, .ready(directory), check: .failed(.transcriptMismatch), route: .offer(.appleSpeech))
         #expect(phase == failed("Parakeet Ultra didn't pass its check on this Mac.", fallback: "Use Apple Speech"))
         let v2 = row(ultra, .ready(directory), check: .failed(.loadFailed), route: .offer(.parakeetV2))
-        #expect(v2 == failed("Parakeet Ultra couldn't start on this Mac.", fallback: "Use Parakeet v2"))
+        #expect(v2 == failed("Parakeet Ultra couldn't start on this Mac.", fallback: "Use Parakeet TDT v2"))
         let since = Date(timeIntervalSinceReferenceDate: 50)
         let checking = row(
             ultra, .ready(directory), check: .failed(.loadFailed),
             route: .fallbackChecking(engine: .appleSpeech, since: since))
-        #expect(checking == failed("Checking Apple Speech", since: since))
+        #expect(
+            checking
+                == failed(
+                    "Parakeet Ultra couldn't start on this Mac. Checking Apple\u{00A0}Speech instead.", since: since))
         #expect(LedgerRow(id: ultra.id, name: "Parakeet Ultra", phase: checking).fallbackTitle == nil)
     }
 

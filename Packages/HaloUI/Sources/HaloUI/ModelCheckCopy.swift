@@ -8,7 +8,7 @@ public enum ModelCheckCopy {
     public static let waiting = "Waiting to check on this Mac"
     /// The checking row's VoiceOver value and Settings status.
     public static let checking = "Checking on this Mac"
-    public static let useParakeetV2 = "Use Parakeet v2"
+    public static let useParakeetV2 = "Use Parakeet TDT v2"
     public static let useAppleSpeech = "Use Apple Speech"
     public static let appleSpeechHelp = "Apple Speech also runs on this Mac."
 
@@ -38,13 +38,18 @@ public enum ModelCheckCopy {
         title == useAppleSpeech ? appleSpeechHelp : nil
     }
 
+    /// An engine name with no-break spaces, so a wrapped sentence never splits "Parakeet TDT v2" across lines.
+    public static func unbroken(_ name: String) -> String {
+        name.replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+
     /// The figure's tail as set after the words, " · 0.31 s" with no-break spaces, so a wrapped sentence never
     /// leaves the separator at a line's end or splits the time from its unit.
     public static func figureTail(_ figure: String) -> String {
         "\u{00A0}·\u{00A0}\(figure.replacingOccurrences(of: " ", with: "\u{00A0}"))"
     }
 
-    /// Splits a sentence that ends in a measured time ("..., so dictation uses Parakeet v2 · 0.31 s") into the
+    /// Splits a sentence that ends in a measured time ("..., so dictation uses Parakeet TDT v2 · 0.31 s") into the
     /// words and the figure, so the figure can be set in Martian Mono. Nil figure when the sentence has none.
     public static func splitFigure(_ sentence: String) -> (words: String, figure: String?) {
         guard let range = sentence.range(of: " · ", options: .backwards) else { return (sentence, nil) }

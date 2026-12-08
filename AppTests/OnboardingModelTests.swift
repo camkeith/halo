@@ -341,7 +341,8 @@ import Testing
             defaultLanguage: DictationLanguage = .en,
             configureDictation: (FakeDictation, DictationSettings) -> Void = { _, _ in },
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
-                majorVersion: 26, minorVersion: 1, patchVersion: 0)
+                majorVersion: 26, minorVersion: 1, patchVersion: 0),
+            passed: [ModelSpec.ID] = []
         ) {
             configure(system)
             capture.startError = captureError
@@ -363,9 +364,17 @@ import Testing
             let world = world
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
             let pinSettings = self.settings
+            // `passed` are checks stored by an earlier launch on this OS build, so they run nothing now.
+            let store = ModelSelfTestStore(defaults: defaults, osBuild: "25B78", appBuild: "1")
+            for id in passed {
+                store.save(
+                    ModelSelfTestRecord(
+                        modelID: id, stamp: store.currentStamp(for: id),
+                        outcome: .passed(milliseconds: 70, engine: .ultra)))
+            }
             selfTests = ModelSelfTests(
                 installs: installer, service: Self.selfTestService(prepare: prepare, transcript: transcript),
-                store: ModelSelfTestStore(defaults: defaults, osBuild: "25B78", appBuild: "1"), quiet: .alwaysOpen(),
+                store: store, quiet: .alwaysOpen(),
                 speechPin: { pinSettings.speechPin }, makeSample: makeSample,
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock())
             model = OnboardingModel(
@@ -1006,7 +1015,8 @@ import Testing
             return
         }
         #expect(
-            message.hasPrefix("Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · "))
+            message.hasPrefix(
+                "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet\u{00A0}TDT\u{00A0}v2 · "))
         #expect(harness.model.state.completion.contains { $0.value == "Uses Parakeet TDT v2" })
     }
 
@@ -1041,6 +1051,53 @@ import Testing
         #expect(await eventually { harness.speech.requests.count == 1 })
         #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
         harness.model.actions.cancelRecording()
+    }
+
+    /// A relaunch into Try it with the check stored as passed: the first status read finds Parakeet Ultra still
+    /// loading, and Try it becomes ready once a later read finds it ready, without leaving the step.
+    @Test("try it sees the engine finish loading after a relaunch") func tryItSeesTheEngineAfterARelaunch() async {
+        let loaded = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: loaded.withLock { $0 } ? .ready : .loading], appleLanguages: [])
+            },
+            passed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(harness.selfTests.checks[Self.ultraID]?.isPassed == true)
+        #expect(
+            await eventually {
+                harness.selfTests.speechStatus != nil
+                    && harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet Ultra"))
+            })
+        loaded.withLock { $0 = true }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Only Parakeet v2 is on this Mac: Try it waits on v2's check, not on a Parakeet Ultra that never comes.
+    @Test("try it with only parakeet v2 waits on v2") func tryItWithOnlyV2() async {
+        let gate = SampleGate()
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.v2ID: Self.installedModel],
+            prepare: { SpeechServiceStatus(engines: [.parakeetV2: .ready], appleLanguages: []) },
+            makeSample: { await gate.make() })
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet TDT v2"))
+            })
+        gate.release()
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// Nothing downloaded and Apple's English installed: Try it records with Apple Speech, which needs no check.
+    @Test("try it with no download uses apple speech") func tryItWithAppleSpeechOnly() async {
+        let harness = Harness(
+            step: .tryIt, prepare: { SpeechServiceStatus(engines: [:], appleLanguages: [.en]) })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
     }
 
     /// Check Again on Try it and on the ledger runs the check again, which passes this time.

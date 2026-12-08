@@ -220,6 +220,9 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
     public var seconds: Double?
     /// The check timed the cleanup model's answer rather than end of speech to text.
     public var cleanup: Bool
+    /// The row keeps its sentence but shows no Check Again or fallback button, because the step's own buttons
+    /// offer them (Try it while it waits on this row's failed check).
+    public var actionsHidden = false
 
     public init(
         id: String, name: String, phase: Phase, role: String = "", checked: Bool = true, seconds: Double? = nil,
@@ -264,7 +267,8 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
     }
 
     public var control: Control {
-        switch phase {
+        if actionsHidden { return .none }
+        return switch phase {
         case .failed: .tryAgain
         case .checkFailed: .checkAgain
         case .ready: .remove(glyph: true)
@@ -275,7 +279,7 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
 
     /// The fallback button's title, while no fallback check is running.
     public var fallbackTitle: String? {
-        guard case .checkFailed(_, let title?, nil) = phase else { return nil }
+        guard !actionsHidden, case .checkFailed(_, let title?, nil) = phase else { return nil }
         return title
     }
 
@@ -637,6 +641,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
+            if case .waitingForModel(.engineFailed) = tryPhase { return "The speech model needs another try." }
             return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
         case .anywhere:
             switch anywherePhase {
@@ -1008,6 +1013,20 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var tryFallback: LedgerRow? {
         guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else { return nil }
         return ledger.first { $0.name == engine && $0.fallbackTitle != nil }
+    }
+
+    /// The ledger as the plate draws it. While Try it waits on a failed check, its footer offers Check Again and the
+    /// fallback, so that row keeps its sentence and drops its own buttons: each action shows once.
+    public var plateLedger: [LedgerRow] {
+        guard currentStep == .tryIt, case .waitingForModel(.engineFailed(let engine, _)) = tryPhase else {
+            return ledger
+        }
+        return ledger.map { row in
+            guard row.name == engine, case .checkFailed = row.phase else { return row }
+            var row = row
+            row.actionsHidden = true
+            return row
+        }
     }
 
     /// The Hold to Talk control's title: "Stop" while a hands-free recording runs.

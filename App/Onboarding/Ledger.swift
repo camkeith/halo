@@ -64,21 +64,23 @@ extension LedgerRow {
                 : "\(name) couldn't start. Dictation uses Halo's rules until it does."
         }
         let didNotPass = "\(name) didn't pass its check on this Mac"
+        let failed =
+            switch failure {
+            case .loadFailed, .loadTimedOut: "\(name) couldn't start on this Mac"
+            default: didNotPass
+            }
         switch route {
         case .pinned:
             return "\(didNotPass). Dictation still uses it because it's chosen in Settings."
         case .routed(let engine, let seconds):
             let figure = seconds.map { " · \(ModelCheckCopy.seconds($0))" } ?? ""
-            return "\(didNotPass), so dictation uses \(engine.displayName)\(figure)"
+            return "\(didNotPass), so dictation uses \(ModelCheckCopy.unbroken(engine.displayName))\(figure)"
         case .fallbackChecking(let engine, _):
-            return "Checking \(engine.displayName)"
+            return "\(failed). Checking \(ModelCheckCopy.unbroken(engine.displayName)) instead."
         case .alsoFailed(let engine):
-            return "\(name) and \(engine.displayName) didn't pass their checks on this Mac."
+            return "\(name) and \(ModelCheckCopy.unbroken(engine.displayName)) didn't pass their checks on this Mac."
         case .none, .offer:
-            switch failure {
-            case .loadFailed, .loadTimedOut: return "\(name) couldn't start on this Mac."
-            default: return "\(didNotPass)."
-            }
+            return "\(failed)."
         }
     }
 

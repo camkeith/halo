@@ -21,6 +21,20 @@ For an installed Parakeet model whose engine the speech service reports ready, H
 - **WHEN** a status read reports the engine `failed`, or it is still loading after 180 s
 - **THEN** the check records `loadFailed` or `loadTimedOut`
 
+### Requirement: Only models with a check are checked
+Halo SHALL check Parakeet Ultra, Parakeet TDT v2, S1-mini and, as a fallback, Apple Speech. Any other installed registry model, such as the word-boosting model Parakeet CTC 110M, SHALL get no check, no `prepare()` and no stored result, and its Settings row SHALL show no check state.
+
+#### Scenario: The word-boosting model is installed
+- **WHEN** Parakeet CTC 110M finishes installing
+- **THEN** no check is queued for it, nothing is stored under its id, and Check Again for its id does nothing
+
+### Requirement: A result that says nothing lasting about the model is not stored
+A check that ends with `connection` (the speech service stopped) or `loadTimedOut` (the wait outlasted 180 s), or a speech pass with no time because no sample could be made, SHALL be shown for this launch but SHALL NOT be stored, and any stored result for that model SHALL be removed, so the next launch checks it again.
+
+#### Scenario: The service stops during a check
+- **WHEN** a check ends with `connection` and Halo launches again with the same OS build
+- **THEN** nothing was stored for that model and the check runs again
+
 ### Requirement: Waiting for an engine never restarts its load
 While a check waits for an engine, Halo SHALL call `prepare()` at most once per check and then read the service's status with the `status` request, which SHALL start no load. A failed load SHALL therefore stay visible as `failed` until Check Again.
 
@@ -35,13 +49,20 @@ For an installed S1-mini that the speech service reports ready, Halo SHALL run `
 - **WHEN** the model returns text that the output guard accepts on both requests
 - **THEN** the check records `passed` with the second model call's measured milliseconds
 
-#### Scenario: The model misses its deadline or trips the guard
-- **WHEN** the outcome's route is `rules` with reason `deadline`, `guardTripped`, `modelFailed` or `modelNotReady`
+#### Scenario: The model trips the guard or fails
+- **WHEN** the outcome's route is `rules` with reason `guardTripped`, `modelFailed` or `modelNotReady`
 - **THEN** the check records `failed(cleanupFailed)`
 
 #### Scenario: Check Again after a failed cleanup check
 - **WHEN** S1-mini's check failed and the user presses Check Again
 - **THEN** the check's requests reach the service and a good answer records `passed`
+
+### Requirement: A missed cleanup deadline is tried again
+A timed cleanup request that misses its deadline SHALL NOT fail the check. The check SHALL wait (5 s, doubling to at most 5 minutes) and run again, showing the queued state, storing nothing, keeping the cleanup model allowed and raising no attention.
+
+#### Scenario: A busy Mac misses the deadline
+- **WHEN** the timed request's outcome is `rules` with reason `deadline`, and the run after the wait answers in 150 ms
+- **THEN** the row is queued between the runs with nothing stored and the cleanup model still allowed, then the check records `passed` with 150 ms
 
 ### Requirement: The sample audio is synthesized on this Mac and never shipped
 The speech sample SHALL be produced at run time by `SelfTestSpeechSample` with `AVSpeechSynthesizer` and an English system voice, into memory only, converted to 16 kHz mono Float32. Its buffer callback SHALL be correct on any thread. The app bundle SHALL contain no recorded speech sample, the check SHALL NOT use the microphone, and the sample SHALL be discarded after each check.
@@ -52,7 +73,7 @@ The speech sample SHALL be produced at run time by `SelfTestSpeechSample` with `
 
 #### Scenario: No English voice
 - **WHEN** no system voice with an English language exists and the engine is ready
-- **THEN** the check records `passed` with no time and begins no session, the row reads `ready` without a time, and the log line `selfTest sample=unavailable` is written
+- **THEN** the check passes with no time for this launch and begins no session, the row reads `ready` without a time, nothing is stored, and the log line `selfTest sample=unavailable` is written
 
 #### Scenario: Callback off the main thread
 - **WHEN** the synthesizer delivers its buffers, and a second end-of-stream buffer, on a background thread
@@ -106,7 +127,7 @@ The launch `refresh()` and Settings › Models Verify Now SHALL NOT start a chec
 - **THEN** the files are hashed again and no check runs
 
 ### Requirement: Check order favors the routed speech engine
-Sample runs SHALL go one at a time. A model SHALL join the run queue only when its engine reports ready. The engine that Try it and dictation route to SHALL run before any other queued model, and the rest SHALL follow the service's load order (Parakeet Ultra, Parakeet v2, S1-mini).
+Sample runs SHALL go one at a time. A model SHALL join the run queue only when its engine reports ready. The engine that Try it and dictation route to SHALL run before any other queued model, and the rest SHALL follow the service's load order (Parakeet Ultra, Parakeet TDT v2, S1-mini).
 
 #### Scenario: S1-mini is ready first
 - **WHEN** S1-mini's engine is ready and waiting for quiet, and Parakeet Ultra's engine becomes ready before S1-mini's run starts
@@ -131,7 +152,7 @@ On the onboarding plate's ledger, a ready model SHALL show a still track while i
 - **THEN** the status reads `0:07`, the track shows the travelling segment, and VoiceOver reads "Checking on this Mac"
 
 #### Scenario: Queued row
-- **WHEN** Parakeet v2 is waiting while Parakeet Ultra's check runs
+- **WHEN** Parakeet TDT v2 is waiting while Parakeet Ultra's check runs
 - **THEN** v2's row shows the still track and no timer
 
 ### Requirement: A failed check is not a failed download
@@ -149,11 +170,11 @@ Settings › Models SHALL show, for each installed model, "Ready" with the measu
 - **THEN** its row reads "Ready" followed by `0.19 s on this Mac`
 
 ### Requirement: A failed speech engine is routed around
-With the dictation engine choice on Automatic, when the engine the routing table picks for English has a failed latest check, dictation and Try it SHALL pass the first later engine in routing order (Parakeet v2, then Apple Speech) whose latest check passed as the preferred engine, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
+With the dictation engine choice on Automatic, when the engine the routing table picks for English has a failed latest check, dictation and Try it SHALL pass the first later engine in routing order (Parakeet TDT v2, then Apple Speech) whose latest check passed as the preferred engine, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
 
 #### Scenario: Ultra failed and v2 passed
 - **WHEN** Ultra's check failed, v2's check passed, the engine choice is Automatic, and the user dictates in English
-- **THEN** the dictation session's preferred engine is Parakeet v2 and Ultra's row reads "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet v2" with v2's time
+- **THEN** the dictation session's preferred engine is Parakeet TDT v2 and Ultra's row reads "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2" with v2's time, the engine name never split across lines
 
 #### Scenario: Ultra passes later
 - **WHEN** Ultra's Check Again passes after the route-around
@@ -167,22 +188,40 @@ An engine the user chose in Settings › Models SHALL be used even when its chec
 - **THEN** the dictation session's preferred engine is Parakeet Ultra and the row says dictation still uses it
 
 ### Requirement: Speech fallback button
-When a speech model's check failed and no later engine has passed, Halo SHALL offer "Use Parakeet v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
+When a speech model's check failed and no later engine has passed, Halo SHALL offer "Use Parakeet TDT v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
 
 #### Scenario: Fallback to Apple Speech
 - **WHEN** Ultra failed, v2 is installed and failed, Apple has English, and the user presses "Use Apple Speech"
-- **THEN** an Apple Speech check runs, the row shows "Checking Apple Speech" with the track, and on a pass the next dictation's preferred engine is Apple Speech
+- **THEN** an Apple Speech check runs, the row keeps its failure and adds "Checking Apple Speech instead." with the track, and on a pass the next dictation's preferred engine is Apple Speech
 
 ### Requirement: Try it uses what passed
-Try it SHALL wait while the engine it would route to is being checked, SHALL name that engine in its waiting and failure copy, SHALL show its engine-failed state with the ledger's failure wording when that engine failed and nothing later passed, SHALL make the fallback button its primary action when one is offered, and SHALL record into an engine only after its check passed.
+Try it SHALL wait while the engine it routes to is being checked or is still loading, reading the service's status once a second meanwhile, and SHALL name that engine in its waiting and failure copy. It SHALL record into a downloaded engine only after its check passed.
 
 #### Scenario: Check still running
 - **WHEN** the user reaches Try it while Ultra's check runs
 - **THEN** Try it shows its waiting state and its key and button do not start a recording
 
-#### Scenario: Waiting on Parakeet v2
-- **WHEN** Try it routes to Parakeet v2 and v2's check runs
-- **THEN** the waiting line reads "Parakeet v2 is starting on this Mac. The first start takes up to a minute."
+### Requirement: Try it's failed engine state
+When Try it's engine failed and nothing later passed, Try it SHALL show its engine-failed state with the ledger's wording and make the fallback button its primary action when one is offered, and the plate's row for that engine SHALL then show no buttons of its own.
+
+#### Scenario: Ultra failed with Apple Speech offered
+- **WHEN** Try it waits on Parakeet Ultra, whose check failed, and "Use Apple Speech" is offered
+- **THEN** the headline reads "The speech model needs another try.", the footer's primary is "Use Apple Speech" with Check Again beside it, and Ultra's plate row keeps its sentence with no buttons
+
+### Requirement: Try it routes by what is on this Mac
+Try it SHALL route to the pin or the route-around engine when set, else to Parakeet Ultra for its languages when Ultra is on this Mac or on its way, else to Parakeet TDT v2 for English, else to Apple Speech when it has the language. Apple Speech, which is no download, SHALL serve without a check unless its check failed.
+
+#### Scenario: Waiting on Parakeet TDT v2
+- **WHEN** only Parakeet TDT v2 is installed and v2's check runs
+- **THEN** the waiting line reads "Parakeet TDT v2 is starting on this Mac. The first start takes up to a minute." and Try it becomes ready once v2 passes
+
+#### Scenario: No download and Apple's English
+- **WHEN** the user chose Download later and Apple Speech has English
+- **THEN** Try it is ready with Apple Speech
+
+#### Scenario: A relaunch into Try it while Ultra loads
+- **WHEN** Halo relaunches at Try it with Ultra's passed result stored and the first status read reports Ultra loading
+- **THEN** Try it waits, and becomes ready once a later read reports Ultra ready, without leaving the step
 
 ### Requirement: A failed cleanup check keeps dictation on the rules
 While S1-mini's latest check is failed, the app's `DictationCleaner` SHALL answer `modelNotReady` without an XPC call, so dictation, Try it and history's Retry use the rules.
@@ -198,8 +237,15 @@ After onboarding is complete, a failed check of a selected model SHALL raise the
 - **WHEN** onboarding is complete and Ultra's re-run after an OS update failed
 - **THEN** `needsAttention` is true and the item opens Settings › Models
 
+### Requirement: Settings keeps a failed model honestly
+When Parakeet Ultra's or S1-mini's check failed, its Settings › Models row SHALL say Halo keeps it so Check Again can try it, rather than that dictation needs it.
+
+#### Scenario: Ultra failed and v2 is in use
+- **WHEN** Ultra's check failed and Automatic routes English to Parakeet TDT v2
+- **THEN** Ultra's row reads "Halo keeps Parakeet Ultra so Check Again can try it." and v2 reads In use
+
 ### Requirement: Logs carry codes and milliseconds only
-Every self-test log line SHALL be logged at `notice` level and SHALL be one of `selfTest start`, `selfTest load`, `selfTest result`, `selfTest deferred`, `selfTest cancelled` or `selfTest sample=unavailable`, carrying only model ids, engine ids, reason or failure codes and milliseconds.
+Every self-test log line SHALL be logged at `notice` level and SHALL be one of `selfTest start`, `selfTest load`, `selfTest result`, `selfTest deferred` (reason `dictating`, `tryIt` or `slow`), `selfTest cancelled` or `selfTest sample=unavailable` from the app, or the speech client's `selfTest ms= engine=`, carrying only model ids, engine ids, reason or failure codes and milliseconds.
 
 #### Scenario: No text in the log
 - **WHEN** a check runs and `log show --predicate 'subsystem == "io.github.camkeith.halo"'` is read

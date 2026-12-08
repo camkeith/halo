@@ -710,7 +710,7 @@ import Testing
         #expect(
             ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: nil)
                 == .failed(
-                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · 0.09 s",
+                    "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet\u{00A0}TDT\u{00A0}v2 · 0.09 s",
                     fallbackTitle: nil, fallbackChecking: nil))
         #expect(
             ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: selfTests, pin: .ultra)
@@ -728,6 +728,13 @@ import Testing
         let (fresh, _) = Self.checks([ModelRegistry.s1MiniQ4KM.id: .passed(milliseconds: nil, engine: nil)])
         #expect(ModelsPaneBuilder.check(ModelRegistry.s1MiniQ4KM, selfTests: fresh, pin: nil) == .passed(seconds: nil))
         #expect(ModelsPaneBuilder.check(ModelRegistry.parakeetUltra, selfTests: fresh, pin: nil) == .none)
+        // A model whose check failed is kept for Check Again, not because dictation needs it now.
+        let ultra = ModelRegistry.parakeetUltra.id
+        #expect(ModelsPaneBuilder.requiredReason(ultra, checkFailed: false) == "Halo needs Parakeet Ultra to dictate.")
+        #expect(
+            ModelsPaneBuilder.requiredReason(ultra, checkFailed: true)
+                == "Halo keeps Parakeet Ultra so Check Again can try it.")
+        #expect(ModelsPaneBuilder.requiredReason(ModelRegistry.parakeetCtc110m.id, checkFailed: true) == nil)
     }
 
     @Test("engine line names the route-around engine") func engineLineNamesTheRouteAroundEngine() {

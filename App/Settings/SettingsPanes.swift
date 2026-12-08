@@ -125,12 +125,8 @@ enum ModelsPaneBuilder {
             case ModelRegistry.parakeetV2.id: .parakeetV2
             default: nil
             }
-        let required: String? =
-            switch spec.id {
-            case ModelRegistry.parakeetUltra.id: "Halo needs Parakeet Ultra to dictate."
-            case ModelRegistry.s1MiniQ4KM.id: "Halo keeps S1-mini for cleanup."
-            default: nil
-            }
+        let checkFailed = if case .failed = check { true } else { false }
+        let required = requiredReason(spec.id, checkFailed: checkFailed)
         let kind: ModelsSettingsInput.Kind = spec.id == ModelRegistry.s1MiniQ4KM.id ? .cleanup : .speech
         let role =
             switch spec.id {
@@ -146,6 +142,19 @@ enum ModelsPaneBuilder {
             revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
             inUse: engine != nil && engine == routed, phase: phase, recommended: choice.recommended.contains(spec.id),
             checked: choice.contains(spec.id), check: check)
+    }
+
+    /// Why Remove is off for a model Halo keeps. Once its check failed, dictation may not use it, so the line says
+    /// what keeping it is for instead (add-model-self-test D8).
+    static func requiredReason(_ id: String, checkFailed: Bool) -> String? {
+        switch id {
+        case ModelRegistry.parakeetUltra.id:
+            checkFailed
+                ? "Halo keeps Parakeet Ultra so Check Again can try it." : "Halo needs Parakeet Ultra to dictate."
+        case ModelRegistry.s1MiniQ4KM.id:
+            checkFailed ? "Halo keeps S1-mini so Check Again can try it." : "Halo keeps S1-mini for cleanup."
+        default: nil
+        }
     }
 
     private static func phase(_ id: String, coordinator: ResourceCoordinator?) -> ModelsSettingsInput.Phase {

@@ -82,6 +82,9 @@ import Observation
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
     @ObservationIgnored private var engineReadyLogged = false
+    /// Reads the speech status while Try it or Any app waits for its engine to load (add-model-self-test D1).
+    @ObservationIgnored private var statusPoll: Task<Void, Never>?
+    @ObservationIgnored private let statusInterval: Duration
     @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// The Any app panel is up (add-dictation D12); a pane's guide replaces it.
     @ObservationIgnored private var anywherePanel: AnywherePanelContent?
@@ -109,6 +112,7 @@ import Observation
         advanceDelay: Duration = .milliseconds(600),
         staleDelay: Duration = .seconds(3),
         meterInterval: Duration = .milliseconds(33),
+        statusInterval: Duration = .seconds(1),
         memoryBytes: UInt64? = HardwareMemory.bytes,
         choice: DownloadChoice? = nil
     ) {
@@ -129,6 +133,7 @@ import Observation
         self.advanceDelay = advanceDelay
         self.staleDelay = staleDelay
         self.meterInterval = meterInterval
+        self.statusInterval = statusInterval
         uptime = clock.stopwatch()
         skipped = progress.skipped
         consent = progress.downloadConsent
@@ -174,7 +179,7 @@ import Observation
 
     isolated deinit {
         for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
-        for task in [meterTask, eventsTask, advanceTask, staleTask] { task?.cancel() }
+        for task in [meterTask, eventsTask, advanceTask, staleTask, statusPoll] { task?.cancel() }
         tryItBusyChanges?.finish()
         capture?.stop()
     }
@@ -224,14 +229,35 @@ import Observation
     }
 
     /// The engine Try it records with and waits on (add-model-self-test D9): the preferred engine (the pin, or the
-    /// engine routed around a failed check) when it can run on this Mac, else Parakeet Ultra.
+    /// engine routed around a failed check) when it can run on this Mac, else the routing table's order over the
+    /// models on this Mac or on their way: Parakeet Ultra for its languages, Parakeet TDT v2 for English, then Apple
+    /// Speech when it has the language. So a Mac with only Parakeet TDT v2, or with no download and Apple's
+    /// English, waits on that engine; with none of them, Parakeet Ultra's download is what Try it offers.
     private var routedEngine: SpeechEngineID {
+        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        let ultra = ModelRegistry.parakeetUltra.id
+        let v2 = ModelRegistry.parakeetV2.id
         switch selfTests.preferredEngine(pin: dictation.settings.speechPin) {
-        case .parakeetV2?:
-            if case .ready = installer.readiness[ModelRegistry.parakeetV2.id] { return .parakeetV2 }
-            return .ultra
+        case .parakeetV2? where language == .en:
+            if case .ready = installer.readiness[v2] { return .parakeetV2 }
         case .appleSpeech?: return .appleSpeech
-        case .ultra?, nil: return .ultra
+        case .ultra? where language.isUltraLanguage && arriving(ultra): return .ultra
+        default: break
+        }
+        if language.isUltraLanguage, arriving(ultra) { return .ultra }
+        if language == .en, arriving(v2) { return .parakeetV2 }
+        if selfTests.speechStatus?.appleLanguages.contains(language) == true { return .appleSpeech }
+        return language.isUltraLanguage ? .ultra : .appleSpeech
+    }
+
+    /// Whether a model is on this Mac or on its way: installing, queued, failed to install, chosen for the
+    /// download the user agreed to, or known to the speech service.
+    private func arriving(_ id: ModelSpec.ID) -> Bool {
+        let engine: SpeechEngineID = id == ModelRegistry.parakeetV2.id ? .parakeetV2 : .ultra
+        if let state = selfTests.speechStatus?.engines[engine], state != .notInstalled { return true }
+        switch installer.readiness[id] {
+        case .ready?, .downloading?, .verifying?, .queued?, .paused?, .failed?: return true
+        case .missing?, nil: return consented(id) && choice.contains(id)
         }
     }
 
@@ -278,7 +304,9 @@ import Observation
             downloadModels: { [weak self] in self?.downloadModels() },
             toggleModel: { [weak self] id in self?.toggleModel(id) },
             setLanguage: { [weak self] code in
-                if let language = DictationLanguage(rawValue: code) { self?.tryIt.language = language }
+                guard let self, let language = DictationLanguage(rawValue: code) else { return }
+                tryIt.language = language
+                pollSpeechStatus()
             },
             setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
             openTerms: { [weak self] in self?.effects.openLegal("terms") },
@@ -439,6 +467,30 @@ import Observation
         selfTests.refreshStatus()
     }
 
+    /// Reads the status now and, while Try it or Any app shows and its engine cannot take the language yet, once a
+    /// second, so an engine that finishes loading after a relaunch is seen without leaving the step. It starts no
+    /// load, stops at a failed engine (its check says so), and stops when the step ends.
+    private func pollSpeechStatus() {
+        statusPoll?.cancel()
+        statusPoll = Task { [weak self, clock, statusInterval] in
+            while await self?.readStatusAndWait() == true {
+                try? await clock.sleep(for: statusInterval)
+            }
+        }
+    }
+
+    private func readStatusAndWait() async -> Bool {
+        await selfTests.readStatus()
+        guard !Task.isCancelled, step == .tryIt || step == .anywhere else { return false }
+        guard let status = selfTests.speechStatus else { return true }
+        let engine = routedEngine
+        if case .failed = status.engines[engine] { return false }
+        let language = step == .anywhere ? dictation.settings.language : tryIt.language
+        return !SpeechServiceStatus.canServe(
+            engine, language: language, ultra: status.engines[.ultra] ?? .notInstalled,
+            v2: status.engines[.parakeetV2] ?? .notInstalled, appleLanguages: Set(status.appleLanguages))
+    }
+
     // MARK: Steps
 
     private var flow: [OnboardingStep] {
@@ -504,11 +556,11 @@ import Observation
         if step == .tryIt {
             if !dictation.settings.hasStoredLanguage { dictation.settings.language = defaultLanguage }
             tryIt.installKeyMonitor()
-            refreshSpeechStatus()
+            pollSpeechStatus()
         }
         if step == .anywhere {
             anywhere.enter(active: effects.isActive())
-            refreshSpeechStatus()
+            pollSpeechStatus()
             watchAnywherePanel()
         }
         guard granted else { return }
@@ -522,6 +574,8 @@ import Observation
     private func stopStep() {
         advanceTask?.cancel()
         advanceTask = nil
+        statusPoll?.cancel()
+        statusPoll = nil
         staleTask?.cancel()
         staleTask = nil
         stopCapture()

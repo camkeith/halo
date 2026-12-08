@@ -263,6 +263,44 @@ import Testing
         }
         harness.clock.advance(by: .seconds(181))
         #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
+        // A load that outlasted the wait says nothing lasting about the model: nothing is stored.
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+    }
+
+    @Test("a connection failure is not stored and the next launch checks again")
+    func connectionFailureChecksAgainNextLaunch() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let failing = harness.service.service
+        let model = ModelSelfTests(
+            installs: harness.installs,
+            service: SelfTestService(
+                prepare: { throw CancellationError() }, status: failing.status, begin: failing.begin,
+                append: failing.append, finish: failing.finish, cancel: failing.cancel, cleanup: failing.cleanup),
+            store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
+            makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
+        model.start()
+        #expect(await eventually { model.checks[Self.ultra] == .failed(.connection) })
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.makeStore().records[Self.ultra]?.outcome == .passed(milliseconds: 71, engine: .ultra))
+    }
+
+    @Test("a registry model with no check gets no check, prepare or record") func modelWithoutACheckIsSkipped()
+        async
+    {
+        let other = ModelRegistry.parakeetCtc110m.id
+        let harness = Harness(readiness: [Self.ultra: Self.installed, other: Self.installed])
+        defer { harness.cleanUp() }
+        harness.installs.installCompletions[other] = 1
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        model.checkAgain(other)
+        await settle()
+        #expect(model.checks[other] == nil)
+        #expect(harness.service.read { $0.prepares } == 1)
+        #expect(harness.makeStore().records[other] == nil)
     }
 
     @Test("no English voice passes without a time", arguments: [SelfTestSampleError.noVoice, .timedOut])
@@ -273,6 +311,8 @@ import Testing
         harness.start()
         #expect(await eventually { harness.phase(Self.ultra) == Self.passed(nil, .ultra) })
         #expect(harness.begins == 0)
+        // Nothing ran through the model, so the next launch tries again.
+        #expect(harness.makeStore().records[Self.ultra] == nil)
     }
 
     // MARK: Triggers (D6)
@@ -489,15 +529,43 @@ import Testing
         #expect(!model.cleanupModelAllowed())
     }
 
-    @Test("cleanup model failure or deadline fails the check", arguments: [CleanupModelFailure.modelFailed, .deadline])
-    func cleanupFailureFails(_ failure: CleanupModelFailure) async {
+    @Test("cleanup model failure fails the check") func cleanupFailureFails() async {
         let harness = Harness(readiness: [Self.s1: Self.installed])
         defer { harness.cleanUp() }
         harness.service.update {
-            $0.cleanupReply = { _ in CleanupModelReply(text: nil, failure: failure, modelMilliseconds: nil) }
+            $0.cleanupReply = { _ in CleanupModelReply(text: nil, failure: .modelFailed, modelMilliseconds: nil) }
         }
         harness.start()
         #expect(await eventually { harness.phase(Self.s1) == .failed(.cleanupFailed) })
+    }
+
+    @Test("a missed cleanup deadline waits and checks again, then passes with the gate open")
+    func cleanupDeadlineMissRetries() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        let calls = Mutex(0)
+        harness.service.update {
+            // The warm-up and the first timed run miss the deadline on a busy Mac; the next run answers.
+            $0.cleanupReply = { _ in
+                let call = calls.withLock { count in
+                    count += 1
+                    return count
+                }
+                return call <= 2
+                    ? CleanupModelReply(text: nil, failure: .deadline, modelMilliseconds: nil)
+                    : CleanupModelReply(text: ModelSelfTestsTests.goodCleanup, failure: nil, modelMilliseconds: 50)
+            }
+            $0.cleanupLatencies = [.milliseconds(2_000), .milliseconds(1_000), .milliseconds(400), .milliseconds(150)]
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.s1) == .queued && harness.clock.sleepers > 0 })
+        #expect(model.cleanupModelAllowed())
+        #expect(harness.makeStore().records[Self.s1] == nil)
+        harness.clock.advance(by: .seconds(5))
+        #expect(await eventually { harness.phase(Self.s1) == Self.passed(150, nil) })
+        #expect(harness.service.read { $0.cleanupDeadlines } == [2_000, 1_000, 2_000, 1_000])
+        #expect(model.cleanupModelAllowed())
+        #expect(harness.makeStore().records[Self.s1]?.outcome == .passed(milliseconds: 150, engine: nil))
     }
 
     @Test("cleanup load failure is recorded as loadFailed") func cleanupLoadFailed() async {

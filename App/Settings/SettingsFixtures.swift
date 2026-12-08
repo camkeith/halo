@@ -48,8 +48,9 @@
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input)
-                .environment(\.checkTrackFrozen, true)
+                actions: ModelsSettingsActions(), languageModels: language?.input
+            )
+            .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
@@ -195,9 +196,26 @@
         }
 
         /// Parakeet Ultra couldn't start and nothing later passed: the sentence, Check Again and "Use Apple Speech".
+        /// A failed load leaves Ultra out of the routing table, so Automatic's English line names Apple Speech.
         static var modelsCheckFailed: ModelsSettingsViewState {
-            checkedModels(ultra: ultraFailed(.loadFailed, route: .offer(.appleSpeech)))
+            checkedModels(ultra: ultraFailed(.loadFailed, route: .offer(.appleSpeech)), routedName: "Apple Speech")
         }
+
+        /// S1-mini waits for its check while Parakeet Ultra's runs; scrolled to the Cleanup section.
+        static var modelsCleanupQueued: ModelsSettingsViewState {
+            checkedModels(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// S1-mini didn't pass its check: the sentence, Check Again, and dictation on Halo's rules.
+        static var modelsCleanupCheckFailed: ModelsSettingsViewState {
+            let spec = ModelRegistry.s1MiniQ4KM
+            let sentence = LedgerRow.checkSentence(
+                name: spec.displayName, failure: .cleanupFailed, cleanup: true, route: .none)
+            return checkedModels(s1Mini: .failed(sentence, fallbackTitle: nil, fallbackChecking: nil))
+        }
+
+        /// How far down the Models pane its Cleanup section starts, past This Mac and the four Speech rows.
+        static let cleanupSectionOffset: CGFloat = 620
 
         /// "Use Apple Speech" was pressed and its check runs on Ultra's failed row.
         static var modelsFallbackChecking: ModelsSettingsViewState {
@@ -232,12 +250,13 @@
         private static func checkedModels(
             ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
             v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
-            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
         ) -> ModelsSettingsViewState {
             ModelsSettingsViewState.make(
                 modelsInput(
                     boosting: boostingModel(phase: .missing), ultra: ultra, v2: v2, s1Mini: s1Mini,
-                    routedAround: routedAround))
+                    routedAround: routedAround, routedName: routedName))
         }
 
         /// The Models pane on this M4 Max with Automatic and English. `routedAround` sends English to Parakeet v2
@@ -246,7 +265,8 @@
             boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552,
             ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
             v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
-            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false,
+            routedName: String? = nil
         ) -> ModelsSettingsInput {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
@@ -257,23 +277,31 @@
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
                     inUse: inUse, phase: phase, checked: checked, check: check)
             }
+            func failed(_ check: ModelsSettingsInput.Check) -> Bool {
+                if case .failed = check { return true }
+                return false
+            }
             let ultraName = ModelRegistry.parakeetUltra.displayName
+            let v2Name = ModelRegistry.parakeetV2.displayName
+            let routed = routedName ?? (routedAround ? v2Name : ultraName)
+            let ultraID = ModelRegistry.parakeetUltra.id
+            let s1ID = ModelRegistry.s1MiniQ4KM.id
             return ModelsSettingsInput(
                 chip: chip, memoryBytes: memoryBytes, freeBytes: 120_400_000_000,
                 choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                routedName: routedAround ? ModelRegistry.parakeetV2.displayName : ultraName,
-                appleLanguageNames: ["English", "French", "German"],
+                routedName: routed, appleLanguageNames: ["English", "French", "German"],
                 models: [
                     model(
                         ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                        required: "Halo needs Parakeet Ultra to dictate.", inUse: !routedAround, phase: .ready,
-                        check: ultra),
+                        required: ModelsPaneBuilder.requiredReason(ultraID, checkFailed: failed(ultra)),
+                        inUse: routed == ultraName, phase: .ready, check: ultra),
                     model(
                         ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                        inUse: routedAround, phase: v2.phase, checked: v2.phase == .ready, check: v2.check),
+                        inUse: routed == v2Name, phase: v2.phase, checked: v2.phase == .ready, check: v2.check),
                     model(
                         ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                        required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready, check: s1Mini),
+                        required: ModelsPaneBuilder.requiredReason(s1ID, checkFailed: failed(s1Mini)), inUse: false,
+                        phase: .ready, check: s1Mini),
                     boosting,
                 ],
                 routedAroundName: routedAround ? ultraName : nil)

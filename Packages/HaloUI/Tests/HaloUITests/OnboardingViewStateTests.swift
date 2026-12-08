@@ -74,7 +74,7 @@ import Testing
             (
                 state(.tryIt) {
                     $0.tryPhase = .waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
-                }, "Hold Fn and say hello.", "Check Again"
+                }, "The speech model needs another try.", "Check Again"
             ),
             (
                 state(.tryIt) { $0.tryPhase = .waitingForModel(.downloadFailed) }, "Hold Fn and say hello.",

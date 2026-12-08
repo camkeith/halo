@@ -18,7 +18,9 @@ import Testing
             .checkFailed(
                 message: "Parakeet Ultra didn't pass its check on this Mac.", fallbackTitle: "Use Apple Speech",
                 fallbackChecking: nil),
-            .checkFailed(message: "Checking Parakeet v2", fallbackTitle: "Use Parakeet v2", fallbackChecking: since),
+            .checkFailed(
+                message: "Parakeet Ultra couldn't start on this Mac. Checking Parakeet TDT v2 instead.",
+                fallbackTitle: "Use Parakeet TDT v2", fallbackChecking: since),
         ]
         for phase in failures {
             #expect(row(phase).control == .checkAgain)
@@ -75,7 +77,9 @@ import Testing
         #expect(failed.isDownloaded)
 
         let fallbackChecking = row(
-            .checkFailed(message: "Checking Parakeet v2", fallbackTitle: "Use Parakeet v2", fallbackChecking: since))
+            .checkFailed(
+                message: "Parakeet Ultra couldn't start on this Mac. Checking Parakeet TDT v2 instead.",
+                fallbackTitle: "Use Parakeet TDT v2", fallbackChecking: since))
         #expect(fallbackChecking.fallbackTitle == nil)
         #expect(fallbackChecking.checkingSince == since)
     }
@@ -123,8 +127,8 @@ import Testing
 
     @Test("a trailing measured time is split off for Martian Mono") func splitFigure() {
         let split = ModelCheckCopy.splitFigure(
-            "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet v2 · 0.31 s")
-        #expect(split.words == "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet v2")
+            "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2 · 0.31 s")
+        #expect(split.words == "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2")
         #expect(split.figure == "0.31 s")
         #expect(ModelCheckCopy.splitFigure("Parakeet Ultra couldn't start on this Mac.").figure == nil)
         #expect(ModelCheckCopy.splitFigure("on this Mac · Parakeet Ultra").figure == nil)
@@ -134,13 +138,13 @@ import Testing
         #expect(ModelCheckCopy.figureTail("0.31 s") == "\u{00A0}·\u{00A0}0.31\u{00A0}s")
     }
 
-    @Test("waiting line names Parakeet v2") func waitingLineNamesEngine() {
+    @Test("waiting line names Parakeet TDT v2") func waitingLineNamesEngine() {
         #expect(
-            WaitReason.loading(engine: "Parakeet v2").line
-                == "Parakeet v2 is starting on this Mac. The first start takes up to a minute.")
+            WaitReason.loading(engine: "Parakeet TDT v2").line
+                == "Parakeet TDT v2 is starting on this Mac. The first start takes up to a minute.")
         #expect(
-            WaitReason.engineFailed(engine: "Parakeet v2", failure: .couldNotStart).line
-                == "Parakeet v2 couldn't start on this Mac.")
+            WaitReason.engineFailed(engine: "Parakeet TDT v2", failure: .couldNotStart).line
+                == "Parakeet TDT v2 couldn't start on this Mac.")
         #expect(
             WaitReason.engineFailed(engine: "Parakeet Ultra", failure: .didNotPass).line
                 == "Parakeet Ultra didn't pass its check on this Mac.")
@@ -170,6 +174,44 @@ import Testing
         #expect(state.primaryButton == .checkAgain)
         #expect(state.primaryTitle == "Check Again")
         #expect(state.secondaryButtons == [.skip])
+    }
+
+    @Test("try it's failed row keeps its sentence and leaves the buttons to the footer")
+    func tryItPlateRowHasNoButtons() {
+        let failed = WaitReason.engineFailed(engine: "Parakeet Ultra", failure: .didNotPass)
+        let ultra = row(
+            .checkFailed(
+                message: "Parakeet Ultra didn't pass its check on this Mac.", fallbackTitle: "Use Apple Speech",
+                fallbackChecking: nil))
+        let cleanup = LedgerRow(
+            id: "s", name: "S1-mini",
+            phase: .checkFailed(
+                message: "S1-mini didn't pass its check.",
+                fallbackTitle: nil, fallbackChecking: nil))
+        var state = OnboardingViewState(
+            currentStep: .tryIt, numberedSteps: [.microphone, .typing, .tryIt], typingListName: "Accessibility",
+            appName: "Halo", tryPhase: .waitingForModel(failed), ledger: [ultra, cleanup])
+        #expect(state.headline == "The speech model needs another try.")
+        #expect(state.plateLedger[0].control == .none)
+        #expect(state.plateLedger[0].fallbackTitle == nil)
+        #expect(state.plateLedger[0].phase == ultra.phase)
+        // Another failed row keeps its own Check Again; the footer still offers both of Ultra's actions.
+        #expect(state.plateLedger[1].control == .checkAgain)
+        #expect(state.primaryTitle == "Use Apple Speech")
+        #expect(state.secondaryButtons == [.skip, .checkAgain])
+        state.currentStep = .complete
+        #expect(state.plateLedger == state.ledger)
+    }
+
+    @Test("the plate takes the smaller mark only when the ledger overflows") func plateCompactsOnlyOnOverflow() {
+        #expect(!PlateView.isCompact(available: 0, index: 200, ledger: 0))
+        #expect(!PlateView.isCompact(available: 700, index: 200, ledger: 150))
+        #expect(PlateView.isCompact(available: 500, index: 200, ledger: 150))
+    }
+
+    @Test("the fallback button names Parakeet TDT v2 like every sentence") func fallbackNamesTheEngineOnce() {
+        #expect(ModelCheckCopy.useParakeetV2 == "Use Parakeet TDT v2")
+        #expect(ModelCheckCopy.unbroken("Parakeet TDT v2") == "Parakeet\u{00A0}TDT\u{00A0}v2")
     }
 
     @MainActor @Test("try it buttons run check again and the offered fallback") func tryItActions() {

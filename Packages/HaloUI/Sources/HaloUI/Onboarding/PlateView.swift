@@ -11,6 +11,11 @@ public struct PlateView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: Double
+    /// The step index's and the ledger's natural heights, measured each layout.
+    @State private var indexHeight: CGFloat = 0
+    @State private var ledgerHeight: CGFloat = 0
+    /// Set shortly after the plate appears, so the window opens at its size with no motion.
+    @State private var settled = false
 
     @MainActor private static let glossyMark = HaloBrand.glossyMark
     /// The window's titlebar band, which holds the close and minimize buttons.
@@ -26,13 +31,29 @@ public struct PlateView: View {
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
         // A tall ledger (three ready models, or a failed check with its sentence and buttons) takes the room of a
-        // smaller mark rather than pushing the plate past the window (add-model-self-test D15 review).
-        ViewThatFits(in: .vertical) {
-            content(mark: 96, stepsTop: HaloTokens.Spacing.xl3)
-            content(mark: 64, stepsTop: HaloTokens.Spacing.lg)
+        // smaller mark rather than pushing the plate past the window (add-model-self-test D15 review). A check
+        // result can change the ledger mid-step, so the mark and the step index move with the snap motion, or
+        // cross-fade under Reduce Motion, never jump.
+        // The reader takes the plate's proposed height, which a tall ledger cannot grow (the window is a fixed size).
+        let motion = reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.snap
+        GeometryReader { proxy in
+            let compact = Self.isCompact(available: proxy.size.height, index: indexHeight, ledger: ledgerHeight)
+            Group {
+                if reduceMotion {
+                    content(compact: compact).id(compact).transition(.opacity)
+                } else {
+                    content(compact: compact)
+                }
+            }
+            .animation(settled ? .easeInOut(duration: motion) : nil, value: compact)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            settled = true
+        }
         .background {
             ZStack {
                 // Lydite `surface`, one step above the dark ground, so the plate keeps its edge in dark appearance.
@@ -55,9 +76,23 @@ public struct PlateView: View {
 }
 
 extension PlateView {
-    /// The mark, the step index and the ledger, with the mark `mark` points square.
-    private func content(mark size: CGFloat, stepsTop: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    /// The full mark's size, and the smaller one a tall ledger takes the room of.
+    nonisolated static let fullMark: CGFloat = 96
+    nonisolated static let compactMark: CGFloat = 64
+
+    /// Whether the full mark, its gaps, the step index and the ledger at its natural height overflow the plate.
+    nonisolated static func isCompact(available: CGFloat, index: CGFloat, ledger: CGFloat) -> Bool {
+        guard available > 0, ledger > 0 else { return false }
+        let full =
+            HaloTokens.Spacing.xl + fullMark + HaloTokens.Spacing.xl3 + index + HaloTokens.Spacing.lg + ledger
+        return full > available
+    }
+
+    /// The mark, the step index and the ledger; compact uses the smaller mark and gap.
+    private func content(compact: Bool) -> some View {
+        let size = compact ? Self.compactMark : Self.fullMark
+        let stepsTop = compact ? HaloTokens.Spacing.lg : HaloTokens.Spacing.xl3
+        return VStack(alignment: .leading, spacing: 0) {
             if let mark = Self.glossyMark {
                 Image(nsImage: mark)
                     .resizable()
@@ -68,12 +103,24 @@ extension PlateView {
                     .padding(.top, HaloTokens.Spacing.xl)
             }
             StepIndexView(state: state)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    indexHeight = $0
+                }
                 .padding(.top, stepsTop)
             Spacer(minLength: HaloTokens.Spacing.lg)
             LedgerView(
-                rows: state.ledger, recommendationLine: state.recommendationLine,
+                rows: state.plateLedger, recommendationLine: state.recommendationLine,
                 downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
-                actions: actions)
+                actions: actions
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                ledgerHeight = $0
+            }
         }
     }
 }

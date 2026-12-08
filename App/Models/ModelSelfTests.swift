@@ -122,8 +122,12 @@ struct SelfTestService: Sendable {
     }
 
     private enum RunEnd {
-        case finished(ModelSelfTestRecord.Outcome, detail: String? = nil)
+        /// `persist` is false for a result that says nothing lasting about the model (D6): a lost connection, a load
+        /// that outlasted the wait, or a speech pass with no sample. It shows now and the next launch checks again.
+        case finished(ModelSelfTestRecord.Outcome, detail: String? = nil, persist: Bool = true)
         case requeue
+        /// S1-mini answered after its deadline on a busy Mac: no result yet; it runs again after a growing wait.
+        case slow
         case gone
     }
 
@@ -152,6 +156,7 @@ struct SelfTestService: Sendable {
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let loadTimeout: Duration
     @ObservationIgnored private let finishCeiling: Duration
+    @ObservationIgnored private let slowRetryDelay: Duration
     @ObservationIgnored private let allowed: OSAllocatedUnfairLock<Bool>
 
     @ObservationIgnored private var started = false
@@ -165,6 +170,9 @@ struct SelfTestService: Sendable {
     @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var quietListener: Task<Void, Never>?
     @ObservationIgnored private var tryItListener: Task<Void, Never>?
+    /// S1-mini's waits after an answer that missed its deadline (a busy Mac), and how many it has had.
+    @ObservationIgnored private var slowWaits: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var slowAttempts: [String: Int] = [:]
 
     /// `cleanupGate` holds the S1-mini gate (D10); the app makes it before the dictation wiring, whose cleaner reads
     /// it, and passes it here.
@@ -181,6 +189,7 @@ struct SelfTestService: Sendable {
         pollInterval: Duration = .seconds(1),
         loadTimeout: Duration = .seconds(180),
         finishCeiling: Duration = .seconds(30),
+        slowRetryDelay: Duration = .seconds(5),
         cleanupGate: OSAllocatedUnfairLock<Bool> = OSAllocatedUnfairLock(initialState: true)
     ) {
         self.installs = installs
@@ -195,12 +204,13 @@ struct SelfTestService: Sendable {
         self.pollInterval = pollInterval
         self.loadTimeout = loadTimeout
         self.finishCeiling = finishCeiling
+        self.slowRetryDelay = slowRetryDelay
         allowed = cleanupGate
         cleanupModelAllowed = { cleanupGate.withLock { $0 } }
     }
 
     isolated deinit {
-        for task in [poll, quietListener, tryItListener] { task?.cancel() }
+        for task in [poll, quietListener, tryItListener] + Array(slowWaits.values) { task?.cancel() }
     }
 
     // MARK: Commands
@@ -226,7 +236,7 @@ struct SelfTestService: Sendable {
 
     /// Check Again on the ledger, in Settings or on Try it. Its `prepare()` restarts a failed load once.
     func checkAgain(_ id: String) {
-        guard started, !isPending(id) else { return }
+        guard started, Self.subject(for: id) != nil, !isPending(id) else { return }
         if id != ModelSelfTestStore.appleSpeechID {
             guard case .ready? = installs.readiness[id] else { return }
         }
@@ -235,11 +245,13 @@ struct SelfTestService: Sendable {
 
     /// One status read, for Try it's languages and engines (D1); it starts no load. The poll also publishes it.
     func refreshStatus() {
-        let status = service.status
-        Task { [weak self] in
-            guard let answer = try? await status() else { return }
-            self?.speechStatus = answer
-        }
+        Task { [weak self] in await self?.readStatus() }
+    }
+
+    /// One status read that publishes the answer; onboarding awaits it while Try it waits for an engine to load.
+    func readStatus() async {
+        guard let answer = try? await service.status() else { return }
+        speechStatus = answer
     }
 
     /// The fallback button for a failed speech model: checks the offered engine first (D9).
@@ -327,8 +339,10 @@ struct SelfTestService: Sendable {
         }
     }
 
+    /// Only models with a check (Parakeet Ultra, Parakeet TDT v2 and S1-mini) are tracked; another registry model, such
+    /// as the word-boosting model, gets no check, no `prepare()` and no record.
     private func installsChanged() {
-        for spec in ModelRegistry.all {
+        for spec in ModelRegistry.all where Self.subject(for: spec.id) != nil {
             let id = spec.id
             switch installs.readiness[id] {
             case .ready?:
@@ -370,19 +384,22 @@ struct SelfTestService: Sendable {
         }
         loading[id] = nil
         runnable.remove(id)
+        slowWaits.removeValue(forKey: id)?.cancel()
+        slowAttempts[id] = nil
         if priority == id { priority = nil }
         if checks[id] != nil { setPhase(nil, for: id) }
         if deleteRecord { store.remove(id) }
     }
 
     private func isPending(_ id: String) -> Bool {
-        loading[id] != nil || runnable.contains(id) || (running?.id == id && running?.removed == false)
+        loading[id] != nil || runnable.contains(id) || slowWaits[id] != nil
+            || (running?.id == id && running?.removed == false)
     }
 
     // MARK: Waiting for the engine (D2 step 2)
 
     private func enqueue(_ id: String, reason: Reason) {
-        guard !isPending(id) else { return }
+        guard Self.subject(for: id) != nil, !isPending(id) else { return }
         log("start model=\(id) reason=\(reason.rawValue)")
         setPhase(.queued, for: id)
         let wait = LoadWait(elapsed: clock.stopwatch())
@@ -400,7 +417,7 @@ struct SelfTestService: Sendable {
         guard var wait = loading[id], wait.token == token else { return }
         guard let status else {
             loading[id] = nil
-            finish(id, .failed(.connection))
+            finish(id, .failed(.connection), persist: false)
             return
         }
         speechStatus = status
@@ -438,7 +455,7 @@ struct SelfTestService: Sendable {
                 if wait.elapsed() >= loadTimeout {
                     log("load model=\(id) ms=\(ms) state=timeout")
                     loading[id] = nil
-                    finish(id, .failed(.loadTimedOut))
+                    finish(id, .failed(.loadTimedOut), persist: false)
                 } else if checks[id] == .queued, let status, Self.earlierLoadsDone(id, in: status) {
                     setPhase(.checking(since: now()), for: id)
                 }
@@ -529,8 +546,9 @@ struct SelfTestService: Sendable {
         running = nil
         if !removed {
             switch end {
-            case .finished(let outcome, let detail): finish(id, outcome, detail: detail)
+            case .finished(let outcome, let detail, let persist): finish(id, outcome, detail: detail, persist: persist)
             case .requeue: runnable.insert(id)
+            case .slow: retryWhenSlow(id)
             case .gone: break
             }
         }
@@ -553,7 +571,7 @@ struct SelfTestService: Sendable {
         } catch {
             if let stop = interrupted(token) { return stop }
             log("sample=unavailable")
-            return .finished(.passed(milliseconds: nil, engine: engine))
+            return .finished(.passed(milliseconds: nil, engine: engine), persist: false)
         }
         if let stop = interrupted(token) { return stop }
         let sessionID = UUID()
@@ -570,7 +588,7 @@ struct SelfTestService: Sendable {
             return .finished(.failed(.sessionFailed))
         } catch {
             if let stop = interrupted(token) { return stop }
-            return .finished(.failed(.connection))
+            return .finished(.failed(.connection), persist: false)
         }
         if let stop = interrupted(token) {
             sendCancel(sessionID)
@@ -601,7 +619,7 @@ struct SelfTestService: Sendable {
             }
             return .finished(.passed(milliseconds: ms, engine: engine))
         case .failed(let failure):
-            return .finished(.failed(failure))
+            return .finished(.failed(failure), persist: failure != .connection)
         }
     }
 
@@ -634,19 +652,32 @@ struct SelfTestService: Sendable {
 
     // MARK: The cleanup check (D4)
 
+    /// An untimed warm-up, then the timed run. A missed deadline is a busy Mac, not a broken model: a slow warm-up
+    /// still warmed it, and a slow timed run is tried again later (`RunEnd.slow`), so it never closes the cleanup
+    /// gate or raises attention. Any other answer that is not the model's decides the check.
     private func runCleanup(_ id: String, token: UUID) async -> RunEnd {
         let warm = await cleanupRequest(deadlineMilliseconds: 2_000)
         if let stop = interrupted(token) { return stop }
-        if let failure = warm.failure { return failure }
+        if case .failed(let end) = warm { return end }
         let timed = await cleanupRequest(deadlineMilliseconds: 1_000)
         if let stop = interrupted(token) { return stop }
-        if let failure = timed.failure { return failure }
-        return .finished(.passed(milliseconds: timed.milliseconds, engine: nil))
+        switch timed {
+        case .answered(let milliseconds): return .finished(.passed(milliseconds: milliseconds, engine: nil))
+        case .slow: return .slow
+        case .failed(let end): return end
+        }
+    }
+
+    private enum CleanupAnswer {
+        case answered(milliseconds: Int?)
+        /// The service's deadline passed before the model answered.
+        case slow
+        case failed(RunEnd)
     }
 
     /// One run of the fixed input through `CleanupPipeline` on the model route, with the check's deadline set on
     /// the request before the client call, timed around that call.
-    private func cleanupRequest(deadlineMilliseconds: Int) async -> (failure: RunEnd?, milliseconds: Int?) {
+    private func cleanupRequest(deadlineMilliseconds: Int) async -> CleanupAnswer {
         let cleanup = service.cleanup
         let clock = clock
         let call = OSAllocatedUnfairLock<(threw: Bool, elapsed: Duration?)>(initialState: (false, nil))
@@ -668,17 +699,41 @@ struct SelfTestService: Sendable {
             }
         }
         let (threw, elapsed) = call.withLock { $0 }
-        if threw { return (.finished(.failed(.connection)), nil) }
-        guard outcome.route == .model else {
-            return (.finished(.failed(.cleanupFailed), detail: "reason=\(outcome.reason.rawValue)"), nil)
+        if threw { return .failed(.finished(.failed(.connection), persist: false)) }
+        if outcome.route == .model { return .answered(milliseconds: elapsed.map(Self.milliseconds)) }
+        if outcome.reason == .deadline { return .slow }
+        return .failed(.finished(.failed(.cleanupFailed), detail: "reason=\(outcome.reason.rawValue)"))
+    }
+
+    /// Queues S1-mini again after 5 s, doubling to at most 5 minutes; Check Again is not needed (D4).
+    private func retryWhenSlow(_ id: String) {
+        let attempt = slowAttempts[id, default: 0]
+        slowAttempts[id] = attempt + 1
+        let delay = min(slowRetryDelay * (1 << min(attempt, 6)), .seconds(300))
+        log("deferred model=\(id) reason=slow")
+        setPhase(.queued, for: id)
+        slowWaits[id] = Task { [weak self, clock] in
+            try? await clock.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            slowWaits[id] = nil
+            runnable.insert(id)
+            pump()
         }
-        return (nil, elapsed.map(Self.milliseconds))
     }
 
     // MARK: Results
 
-    private func finish(_ id: String, _ outcome: ModelSelfTestRecord.Outcome, detail: String? = nil) {
-        store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+    /// Stores the result with the current stamp, or, for a result that says nothing lasting about the model, keeps
+    /// it in memory only and removes any stored one, so the next launch checks again (D6).
+    private func finish(
+        _ id: String, _ outcome: ModelSelfTestRecord.Outcome, detail: String? = nil, persist: Bool = true
+    ) {
+        slowAttempts[id] = nil
+        if persist {
+            store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+        } else {
+            store.remove(id)
+        }
         setPhase(ModelCheckPhase(outcome), for: id)
         if priority == id { priority = nil }
         let engine: String

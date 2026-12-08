@@ -160,6 +160,11 @@
             ("settings-models-check-failed", { S.modelsWindow(S.modelsCheckFailed) }),
             ("settings-models-fallback-checking", { S.modelsWindow(S.modelsFallbackChecking) }),
             ("settings-models-fallback-passed", { S.modelsWindow(S.modelsFallbackPassed) }),
+            ("settings-models-cleanup-queued", { S.modelsWindow(S.modelsCleanupQueued, down: S.cleanupSectionOffset) }),
+            (
+                "settings-models-cleanup-check-failed",
+                { S.modelsWindow(S.modelsCleanupCheckFailed, down: S.cleanupSectionOffset) }
+            ),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
