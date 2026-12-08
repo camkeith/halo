@@ -107,7 +107,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The first search field under `view`: the Shortcuts step's open recorder is the window's only one.
-    private static func searchField(in view: NSView?) -> NSSearchField? {
+    static func searchField(in view: NSView?) -> NSSearchField? {
         guard let view else { return nil }
         if let field = view as? NSSearchField { return field }
         for subview in view.subviews {

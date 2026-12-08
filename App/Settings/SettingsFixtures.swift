@@ -235,6 +235,15 @@
                 backgroundDelivery: .seen, speech: readySpeech, level: -18, apps: apps, cleanupModel: s1Ready)
         }
 
+        /// Control and Option as the dictation key (add-onboarding-shortcuts D2): the fallback toggle is hidden and
+        /// the behavior picker names the keys.
+        static var dictationControlOption: SettingsInputs {
+            SettingsInputs(
+                settings: settings { $0.key = .controlOption }, report: OnboardingFixtures.granted,
+                environment: environment, backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps,
+                cleanupModel: s1Ready)
+        }
+
         /// Every Status row that can show together: Input Monitoring off on 27.3, Microphone not allowed, chosen apps
         /// only, the clipboard asked about, Secure Input held by 1Password; the Globe key on Emoji & Symbols.
         static var dictationAttention: SettingsInputs {

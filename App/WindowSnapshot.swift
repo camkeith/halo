@@ -168,6 +168,29 @@
             ("dictations-search-results", { D.window(.searchResults) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,
+            // Settings and Diagnostics with Control and Option.
+            ("onboarding-shortcuts", { F.shortcutsWindow(F.shortcutsDefault) }),
+            ("onboarding-shortcuts-pressed", { F.shortcutsWindow(F.shortcutsPressed) }),
+            ("onboarding-shortcuts-writing", { F.shortcutsWindow(F.shortcutsWriting) }),
+            ("onboarding-shortcuts-locked", { F.shortcutsWindow(F.shortcutsLocked) }),
+            ("onboarding-shortcuts-practiced", { F.shortcutsWindow(F.shortcutsPracticed) }),
+            ("onboarding-shortcuts-reduce-motion", { F.shortcutsWindow(F.shortcutsReduceMotion) }),
+            ("onboarding-shortcuts-globe", { F.shortcutsWindow(F.shortcutsGlobe) }),
+            ("onboarding-shortcuts-voiceover", { F.shortcutsWindow(F.shortcutsVoiceOver) }),
+            ("onboarding-shortcuts-taken", { F.shortcutsWindow(F.shortcutsTaken) }),
+            ("onboarding-shortcuts-other-app", { F.shortcutsWindow(F.shortcutsOtherApp) }),
+            ("onboarding-shortcuts-recording", { F.shortcutsWindow(F.shortcutsRecording, focusRecorder: true) }),
+            ("onboarding-shortcuts-refused", { F.shortcutsWindow(F.shortcutsRefused, refused: F.refusal) }),
+            ("onboarding-shortcuts-right-option", { F.shortcutsWindow(F.shortcutsRightOption) }),
+            ("onboarding-shortcuts-tap", { F.shortcutsWindow(F.shortcutsTap) }),
+            ("onboarding-complete-shortcuts", { F.completeShortcutsWindow() }),
+            ("onboarding-try-it-right-option", { F.window(F.tryRightOption) }),
+            ("shortcut-sheet", { F.shortcutSheetWindow(F.sheet()) }),
+            ("shortcut-sheet-custom", { F.shortcutSheetWindow(F.customSheet) }),
+            ("shortcut-sheet-not-set", { F.shortcutSheetWindow(F.notSetSheet) }),
+            ("settings-dictation-control-option", { S.window(S.dictationControlOption) }),
+            ("diagnostics-control-option", { F.diagnosticsWindow(F.diagnosticsControlOption) }),
         ]
 
         private static func legal(_ name: String) -> String {
@@ -212,7 +235,8 @@
             return true
         }
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow.
+        /// The window as composited on screen, with a sheet attached to it, at backing scale, in sRGB, without its
+        /// shadow.
         static func capture(_ window: NSWindow) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -227,7 +251,7 @@
                 height: frame.height
             )
             return try await grab(
-                windowID: CGWindowID(window.windowNumber),
+                windowIDs: [window, window.attachedSheet].compactMap { $0.map { CGWindowID($0.windowNumber) } },
                 displayID: displayID,
                 sourceRect: sourceRect,
                 scale: window.backingScaleFactor
@@ -236,19 +260,18 @@
 
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
-            windowID: CGWindowID,
+            windowIDs: [CGWindowID],
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
-            guard let scWindow = content.windows.first(where: { $0.windowID == windowID }) else {
-                throw SnapshotError.missingWindow
-            }
+            let scWindows = windowIDs.compactMap { id in content.windows.first { $0.windowID == id } }
+            guard scWindows.count == windowIDs.count else { throw SnapshotError.missingWindow }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
-            let filter = SCContentFilter(display: display, including: [scWindow])
+            let filter = SCContentFilter(display: display, including: scWindows)
             let configuration = SCStreamConfiguration()
             configuration.sourceRect = sourceRect
             configuration.width = Int(sourceRect.width * scale)
@@ -289,7 +312,9 @@
                     try await Task.sleep(for: .seconds(1.5))
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    let key = isGuide ? "panel" : "\(window.isKeyWindow)"
+                    // A window with a sheet (the recorder's refusal) is not key while its sheet is.
+                    let sheetKey = window.attachedSheet.map { $0.isKeyWindow ? "sheet" : "false" }
+                    let key = isGuide ? "panel" : sheetKey ?? "\(window.isKeyWindow)"
                     let image = try await capture(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
@@ -307,6 +332,7 @@
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
         /// it while a transform animation still exists, crashes in `objc_release`.
         static func dismiss(_ window: NSWindow) {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
             window.animationBehavior = .none
             window.isReleasedWhenClosed = false
             window.orderOut(nil)

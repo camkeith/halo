@@ -48,8 +48,14 @@ import Testing
         let entries = WindowSnapshot.windows.filter {
             $0.name.hasPrefix("onboarding-") && !$0.name.hasPrefix("onboarding-anywhere-panel-")
         }
-        #expect(entries.count == 54)
-        for entry in entries {
+        #expect(entries.count == 70)
+        // A key or chord conflict may scroll the Shortcuts step, with the actions row pinned (add-onboarding-shortcuts
+        // D15); the step scrolls a chord conflict into view.
+        let mayScroll: Set = [
+            "onboarding-shortcuts-globe", "onboarding-shortcuts-voiceover", "onboarding-shortcuts-taken",
+            "onboarding-shortcuts-other-app",
+        ]
+        for entry in entries where !mayScroll.contains(entry.name) {
             let window = entry.make()
             defer { window.close() }
             try await show(window)

@@ -7,7 +7,25 @@ struct ShortcutsStepBody: View {
     let step: ShortcutsStepState
     let actions: ShortcutsStepActions
 
+    /// The first practice row with a chord conflict; its sentence can sit below the window's fold (D15).
+    private var conflictRow: String? { step.rows.first { $0.conflict != nil }?.id }
+
     var body: some View {
+        // Reads the column's scroll view, so a conflict below the fold scrolls into sight when it appears.
+        ScrollViewReader { proxy in
+            column
+                .onAppear { reveal(conflictRow, proxy) }
+                .onChange(of: conflictRow) { _, row in reveal(row, proxy) }
+        }
+    }
+
+    private func reveal(_ row: String?, _ proxy: ScrollViewProxy) {
+        guard let row else { return }
+        // After this layout pass, when the row has its frame in the scroll view.
+        Task { @MainActor in proxy.scrollTo(row, anchor: .bottom) }
+    }
+
+    private var column: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.lg) {
             Grid(horizontalSpacing: HaloTokens.Spacing.sm, verticalSpacing: HaloTokens.Spacing.sm) {
                 let cards = step.cards

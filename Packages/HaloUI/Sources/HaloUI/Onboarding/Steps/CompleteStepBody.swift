@@ -50,38 +50,56 @@ struct CompleteStepBody: View {
 }
 
 /// Complete's "Your shortcuts" block: one line of cells (caps over a label, the hold cell with the listener's
-/// status glyph and words), then the Keyboard Shortcuts button.
+/// status glyph and words) with the Keyboard Shortcuts button at its end, or under it when the caps are wide.
 private struct ShortcutsSummaryView: View {
     let summary: ShortcutsSummary
     let showKeyboardShortcuts: @MainActor () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            HStack(alignment: .top, spacing: HaloTokens.Spacing.xl2) {
-                ForEach(summary.cells) { cell in
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                        KeyCapGroup(cell.caps)
-                        HStack(spacing: HaloTokens.Spacing.xs) {
-                            Text(cell.label)
+        // Keyboard Shortcuts trails the cells on their line when it fits (Fn), which keeps Complete inside the
+        // window with a third model row (D15); wider caps put it on its own line.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: HaloTokens.Spacing.md) {
+                cells(spacing: HaloTokens.Spacing.lg)
+                Spacer(minLength: 0)
+                button
+            }
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                cells(spacing: HaloTokens.Spacing.xl2)
+                button.padding(.top, HaloTokens.Spacing.xxs)
+            }
+        }
+    }
+
+    private var button: some View {
+        Button(ShortcutsStepState.keyboardShortcutsTitle, action: showKeyboardShortcuts)
+            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            .fixedSize()
+    }
+
+    private func cells(spacing: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: spacing) {
+            ForEach(summary.cells) { cell in
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                    KeyCapGroup(cell.caps)
+                    HStack(spacing: HaloTokens.Spacing.xs) {
+                        Text(cell.label)
+                            .haloTextStyle(HaloTokens.Typography.caption)
+                            .foregroundStyle(HaloTokens.Color.ink2.color)
+                        if let status = cell.status, let text = cell.statusText {
+                            StatusGlyph(status)
+                            Text(text)
                                 .haloTextStyle(HaloTokens.Typography.caption)
                                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                            if let status = cell.status, let text = cell.statusText {
-                                StatusGlyph(status)
-                                Text(text)
-                                    .haloTextStyle(HaloTokens.Typography.caption)
-                                    .foregroundStyle(HaloTokens.Color.ink2.color)
-                            }
                         }
-                        .fixedSize()
                     }
+                    .fixedSize()
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ShortcutsSummary.title)
-            .accessibilityValue(summary.accessibilityLabel)
-            Button(ShortcutsStepState.keyboardShortcutsTitle, action: showKeyboardShortcuts)
-                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                .padding(.top, HaloTokens.Spacing.xxs)
         }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ShortcutsSummary.title)
+        .accessibilityValue(summary.accessibilityLabel)
     }
 }

@@ -1,10 +1,12 @@
 #if DEBUG
     import AppKit
+    import Carbon.HIToolbox
     import Foundation
     import HaloCore
     import HaloModels
     import HaloPlatform
     import HaloUI
+    import SwiftUI
 
     /// Fixed onboarding, Settings guide and Diagnostics windows for `make snapshots` and the window tests
     /// (design.md D15). Each window comes from fixed `OnboardingInputs` or `DiagnosticsInputs` passed through the real
@@ -129,14 +131,205 @@
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
         ]
 
-        /// The sheet for `key` with the default chords and Fn + Space on.
-        static func sheet(key: DictationKey = .fn, behavior: DictationKeyBehavior = .hold) -> ShortcutSheet {
-            let chord = { (action: ShortcutAction) in menuKeys[action].map(ShortcutSheetInputs.chord) }
+        /// The sheet for `key` with Fn + Space on and the chords in `keys` (the defaults unless given).
+        static func sheet(
+            key: DictationKey = .fn, behavior: DictationKeyBehavior = .hold,
+            keys: [ShortcutAction: MenuKeyEquivalent] = menuKeys
+        ) -> ShortcutSheet {
+            let chord = { (action: ShortcutAction) in keys[action].map(ShortcutSheetInputs.chord) }
             return ShortcutSheet.make(
                 key: DictationSettingsViewState.Key(rawValue: key.rawValue) ?? .fn,
                 behavior: DictationSettingsViewState.KeyBehavior(rawValue: behavior.rawValue) ?? .hold,
-                keySpace: true, toggle: nil, pause: chord(.pauseDictation), paste: chord(.pasteLastTranscript),
-                copy: chord(.copyLastTranscript), windowRows: LibraryShortcuts.table(registry: .shipping))
+                keySpace: true, toggle: chord(.toggleDictation), pause: chord(.pauseDictation),
+                paste: chord(.pasteLastTranscript), copy: chord(.copyLastTranscript),
+                windowRows: LibraryShortcuts.table(registry: .shipping))
+        }
+
+        // MARK: Shortcuts step (add-onboarding-shortcuts D15)
+
+        /// The rehearsal bar's level in dBFS, inside `PracticeLevel`'s drift, so a listening bar has a fill.
+        static let practiceLevel = -20.0
+
+        /// The step's window with a fixed rehearsal level and a fixed recorder. `focusRecorder` gives the open
+        /// recorder focus, as Change does; `refused` drops Halo's duplicate refusal over the window as the recorder
+        /// does (an alert sheet), with the row back on its caps (D8).
+        static func shortcutsWindow(
+            _ inputs: OnboardingInputs, focusRecorder: Bool = false, refused: String? = nil
+        ) -> NSWindow {
+            var actions = OnboardingActions()
+            actions.shortcuts = ShortcutsStepActions(
+                level: { practiceLevel },
+                recorder: { id in
+                    let action = ShortcutAction(rawValue: id) ?? .pauseDictation
+                    let text = SettingsInputs.shortcutText(action, lookup: .fixed(menuKeys: menuKeys))
+                    return AnyView(FixtureRecorderField(text: text ?? ""))
+                })
+            let window = OnboardingWindowController.makeWindow(
+                state: OnboardingModel.makeState(inputs), actions: actions)
+            if focusRecorder || refused != nil {
+                // After the snapshot run shows the window and gives it its appearance.
+                Task { @MainActor [weak window] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard let window else { return }
+                    if focusRecorder, let field = OnboardingWindowController.searchField(in: window.contentView) {
+                        window.makeFirstResponder(field)
+                        (window.fieldEditor(false, for: field) as? NSTextView)?.insertionPointColor = .clear
+                    }
+                    if let refused {
+                        let alert = NSAlert()
+                        alert.messageText = refused
+                        alert.alertStyle = .warning
+                        alert.window.appearance = window.appearance
+                        alert.beginSheetModal(for: window) { _ in }
+                    }
+                }
+            }
+            return window
+        }
+
+        /// The Shortcuts step on Fn with the default chords; `configure` sets the step's live values.
+        static func shortcuts(
+            key: DictationKey = .fn, instructed: DictationKey? = nil, behavior: DictationKeyBehavior = .hold,
+            report: HealthReport = granted, configure: (inout ShortcutsInputs) -> Void = { _ in }
+        ) -> OnboardingInputs {
+            let instructed = instructed ?? key
+            var step = ShortcutsInputs(selectedKey: key)
+            configure(&step)
+            return inputs(.shortcuts, report, ledger: ready) {
+                $0.dictationKey = instructed
+                $0.sheet = sheet(key: instructed, behavior: behavior)
+                $0.shortcuts = step
+            }
+        }
+
+        /// The demonstration at `phase`, with the bar it draws there.
+        static func demo(_ phase: ShortcutsDemoPhase, reduceMotion: Bool = false) -> (inout ShortcutsInputs) -> Void {
+            { step in
+                step.demo = phase
+                step.bar = bar(phase.barKind, reduceMotion: reduceMotion)
+            }
+        }
+
+        /// A rehearsal bar of `kind`: listening filled from `practiceLevel`, writing with the streak, ready in the
+        /// lower lobe, 2.4 s into the session.
+        static func bar(_ kind: FloatingBarKind, reduceMotion: Bool = false) -> FloatingBarModel {
+            var model = FloatingBarModel(kind: kind, reduceMotion: reduceMotion)
+            let fill = FloatingBarReducer.fillFraction(practiceLevel)
+            switch kind {
+            case .listening, .paused:
+                model.fill = fill
+                model.startedAt = Date().addingTimeInterval(-2.4)
+            case .writing:
+                model.fill = fill
+                model.showStreak = !reduceMotion
+            case .ready:
+                model.fill = FloatingBarMotion.lowerLobeFraction
+            case .hidden, .notice:
+                break
+            }
+            return model
+        }
+
+        static var shortcutsDefault: OnboardingInputs { shortcuts(configure: demo(.holdDown)) }
+        /// Fn held in practice: the hold row's caps lit and ticked, the narrow bar listening.
+        static var shortcutsPressed: OnboardingInputs {
+            shortcuts {
+                $0.keysDown = [.fn]
+                $0.chordsDown = ["hold"]
+                $0.practiced = ["hold"]
+                $0.bar = bar(.listening(labeled: false))
+            }
+        }
+        static var shortcutsWriting: OnboardingInputs { shortcuts(configure: demo(.holdWriting)) }
+        /// A double-tap locked a practice session: the labeled bar listens.
+        static var shortcutsLocked: OnboardingInputs {
+            shortcuts {
+                $0.practiced = ["hold", "lock"]
+                $0.bar = bar(.listening(labeled: true))
+            }
+        }
+        static var shortcutsPracticed: OnboardingInputs {
+            shortcuts { $0.practiced = Set(ShortcutsStepState.practiceIDs) }
+        }
+        static var shortcutsReduceMotion: OnboardingInputs {
+            shortcuts(configure: demo(.locked, reduceMotion: true))
+        }
+        /// Fn chosen while the Globe key shows Emoji & Symbols, so Halo names Control and Option (D20).
+        static var shortcutsGlobe: OnboardingInputs {
+            shortcuts(
+                instructed: .controlOption, report: report(microphone: .granted, trusted: true, fnUsage: 2),
+                configure: demo(.holdDown))
+        }
+        static var shortcutsVoiceOver: OnboardingInputs {
+            shortcuts(key: .controlOption) {
+                demo(.holdDown)(&$0)
+                $0.voiceOver = true
+            }
+        }
+        static var shortcutsTaken: OnboardingInputs {
+            shortcuts {
+                demo(.holdDown)(&$0)
+                $0.conflicts = [.pasteLastTranscript: .system]
+            }
+        }
+        static var shortcutsOtherApp: OnboardingInputs {
+            shortcuts {
+                demo(.holdDown)(&$0)
+                $0.conflicts = [.copyLastTranscript: .otherApp]
+            }
+        }
+        static var shortcutsRecording: OnboardingInputs {
+            shortcuts {
+                demo(.holdDown)(&$0)
+                $0.recording = .pauseDictation
+            }
+        }
+        static var shortcutsRefused: OnboardingInputs { shortcuts(configure: demo(.holdDown)) }
+        /// What the recorder says when Control-Command-V is recorded for Pause (D8).
+        static var refusal: String {
+            let paste = SessionHotkey(keyCode: UInt32(kVK_ANSI_V), carbonModifiers: UInt32(controlKey | cmdKey))
+            return DictationShortcuts.refusal(
+                for: paste, action: .pauseDictation, others: [.pasteLastTranscript: paste], inApp: [:]) ?? ""
+        }
+        static var shortcutsRightOption: OnboardingInputs { shortcuts(key: .rightOption, configure: demo(.holdDown)) }
+        static var shortcutsTap: OnboardingInputs { shortcuts(behavior: .tap, configure: demo(.locked)) }
+
+        /// Complete with every row this branch can show, plus a third model row (Parakeet v2's hallmark) as
+        /// headroom: `add-model-self-test` changes the model rows' values but adds no row, so one spare row keeps
+        /// the no-scroll check honest after the lead merges (D15, Review notes).
+        static func completeShortcutsWindow() -> NSWindow {
+            var state = OnboardingModel.makeState(complete)
+            let spec = ModelRegistry.parakeetV2
+            let extra = CompletionRow(name: spec.displayName, value: LedgerRow.hallmark(for: spec), kind: .hallmark)
+            state.completion.insert(extra, at: state.completion.count - 2)
+            return OnboardingWindowController.makeWindow(state: state, actions: OnboardingActions())
+        }
+
+        static var tryRightOption: OnboardingInputs {
+            var inputs = tryIt(.ready)
+            inputs.dictationKey = .rightOption
+            inputs.sheet = sheet(key: .rightOption)
+            return inputs
+        }
+
+        // MARK: Keyboard Shortcuts window (add-onboarding-shortcuts D12)
+
+        static func shortcutSheetWindow(_ sheet: ShortcutSheet) -> NSWindow {
+            ShortcutSheetWindowController.makeWindow(sheet: sheet)
+        }
+
+        /// Right Command tapped, with Toggle recorded as Control-Option-D.
+        static var customSheet: ShortcutSheet {
+            var keys = menuKeys
+            keys[.toggleDictation] = MenuKeyEquivalent(keyEquivalent: "d", modifierMask: [.control, .option])
+            return sheet(key: .rightCommand, behavior: .tap, keys: keys)
+        }
+
+        /// Copy Last cleared in Settings.
+        static var notSetSheet: ShortcutSheet {
+            var keys = menuKeys
+            keys[.copyLastTranscript] = nil
+            return sheet(keys: keys)
         }
 
         static var welcome: OnboardingInputs { inputs(.welcome, report(), ledger: notDownloaded) }
@@ -405,6 +598,41 @@
                 speech: SpeechServiceStatus(
                     engines: [.ultra: .loading, .parakeetV2: .notInstalled], appleLanguages: [.en, .de]),
                 speechAnswered: true, checkedAt: checkedAt)
+        }
+
+        /// The key is Control and Option and its listener runs, with the Globe key on Emoji & Symbols: the Globe
+        /// row reads "Not used by Halo" (add-onboarding-shortcuts D19).
+        static var diagnosticsControlOption: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.report = report(microphone: .granted, trusted: true, fnUsage: 2)
+            inputs.key = .controlOption
+            inputs.listener = .listening
+            return inputs
+        }
+    }
+
+    /// A stand-in for the shortcut recorder, which reads `UserDefaults.standard` (D4): the same AppKit search field,
+    /// configured as KeyboardShortcuts configures it, showing a fixed chord.
+    private struct FixtureRecorderField: NSViewRepresentable {
+        let text: String
+
+        func makeNSView(context: Context) -> NSSearchField {
+            let field = Field()
+            field.stringValue = text
+            field.placeholderString = "Record Shortcut"
+            field.alignment = .center
+            (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
+            field.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            return field
+        }
+
+        func updateNSView(_ field: NSSearchField, context: Context) {}
+
+        /// KeyboardShortcuts' recorder is 130 pt wide.
+        private final class Field: NSSearchField {
+            override var intrinsicContentSize: NSSize {
+                NSSize(width: 130, height: super.intrinsicContentSize.height)
+            }
         }
     }
 #endif

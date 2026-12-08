@@ -181,8 +181,10 @@ public struct FloatingBarView: View {
         .accessibilityLabel(label)
     }
 
+    /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
+    /// to refract and, in the window captures, drew over the mark and the label.
     @ViewBuilder private var plate: some View {
-        if reduceTransparency {
+        if reduceTransparency || rehearsal {
             shape.fill(HaloTokens.Color.barTint.color)
                 .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
         } else {

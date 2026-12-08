@@ -85,7 +85,8 @@ private struct ShortcutsDemoStage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            HStack(spacing: HaloTokens.Spacing.sm) {
+            // No stack spacing besides the spacer's: `control` `option` and Replay fill the 220 pt column.
+            HStack(spacing: 0) {
                 KeyCapGroup(step.stageCaps, isDown: step.stageKeyDown)
                     .accessibilityHidden(true)
                 Spacer(minLength: HaloTokens.Spacing.sm)
@@ -94,23 +95,28 @@ private struct ShortcutsDemoStage: View {
                 }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
             }
-            ZStack {
-                if barVisible {
-                    FloatingBarView(
-                        model: step.bar, level: actions.level, pause: {}, hide: {}, rehearsal: true
-                    )
-                    // The bar's transparent shadow room overhangs the plate's padding, not the stage's rows.
-                    .padding(-FloatingBarFrame.shadowMargin)
-                    .allowsHitTesting(false)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)))
+            // An overlay, so the labeled bar (236 pt, wider than the plate's 220 pt column) overhangs the plate's
+            // padding by 8 pt a side instead of widening the plate.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: FloatingBarFrame.barHeight)
+                .overlay {
+                    if barVisible {
+                        FloatingBarView(
+                            model: step.bar, level: actions.level, pause: {}, hide: {}, rehearsal: true
+                        )
+                        // The bar's transparent shadow room overhangs the plate's padding, not the stage's rows.
+                        .padding(-FloatingBarFrame.shadowMargin)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)))
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: FloatingBarFrame.barHeight)
-            .animation(
-                .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
-                value: barVisible
-            )
-            .accessibilityHidden(true)
+                .animation(
+                    .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                    value: barVisible
+                )
+                .accessibilityHidden(true)
             HStack(spacing: HaloTokens.Spacing.sm) {
                 ForEach(Array(step.stageLabels.enumerated()), id: \.offset) { index, label in
                     if index > 0 { Spacer(minLength: HaloTokens.Spacing.sm) }
