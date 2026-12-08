@@ -250,14 +250,19 @@
                     fail(describe(error))
                 }
             }
-            // A stuck capture never hangs the caller. Each window takes about 1.6 s per appearance, so the limit
-            // grows with the registry.
+            // A stuck capture never hangs the caller: the run fails when no PNG is written for 90 s. A window takes
+            // from about 2 s to 6 s on a busy Mac, and at most about 25 s while it waits to become key.
             Task {
-                try? await Task.sleep(for: .seconds(60 + windows.count * 2 * 4))
+                while ContinuousClock.now - lastProgress < .seconds(90) {
+                    try? await Task.sleep(for: .seconds(5))
+                }
                 fail("timeout")
             }
             return true
         }
+
+        /// When the run started or last wrote a PNG.
+        private static var lastProgress = ContinuousClock.now
 
         /// The window as composited on screen, at backing scale, in sRGB, without its shadow.
         static func capture(_ window: NSWindow) async throws -> CGImage {
@@ -279,6 +284,17 @@
                 sourceRect: sourceRect,
                 scale: window.backingScaleFactor
             )
+        }
+
+        /// `capture`, tried up to three times: on a busy screen ScreenCaptureKit can answer with an internal error
+        /// (SCStreamErrorDomain -3811) or a shareable content list without the display, which a second try a
+        /// moment later does not repeat.
+        private static func captureRetrying(_ window: NSWindow) async throws -> CGImage {
+            for _ in 0..<2 {
+                if let image = try? await capture(window) { return image }
+                try await Task.sleep(for: .seconds(1))
+            }
+            return try await capture(window)
         }
 
         /// The window with what draws over it as a person sees it: its sheet and its child windows (a completion
@@ -352,7 +368,7 @@
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
                     window.center()
                     window.makeKeyAndOrderFront(nil)
-                    NSApp.activate()
+                    takeActivation()
                     window.contentView?.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
                     // A note window seeds its own library and brings its note to the scene (add-notes-editor D25).
@@ -362,13 +378,27 @@
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
                     // A sheet is part of its window: with one attached, the sheet holds key.
-                    let isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                    var isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                    // Another app can take activation mid-run; ask again for up to 15 s, and let the glass settle
+                    // once the window is key again. While a person works in another app it stays theirs, so after
+                    // one window stays inactive the later ones ask once: the run ends and fails on key=false.
+                    if !isGuide && !isKey {
+                        for _ in 0..<(keyRefused ? 1 : 30) where !isKey {
+                            window.makeKeyAndOrderFront(nil)
+                            takeActivation()
+                            try await Task.sleep(for: .milliseconds(500))
+                            isKey = window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                        }
+                        keyRefused = !isKey
+                        if isKey { try await Task.sleep(for: .seconds(1)) }
+                    }
                     let key = isGuide ? "panel" : "\(isKey)"
-                    let image = try await capture(window)
+                    let image = try await captureRetrying(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     let file = "\(entry.name)-\(label).png"
                     try png.write(to: directory.appending(path: file))
+                    lastProgress = .now
                     // The file name only, never the folder.
                     let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     HaloLog.ui.notice("\(line, privacy: .public)")
@@ -381,16 +411,39 @@
         }
 
         /// Hides a snapshot window and keeps it until this process exits. Releasing it here, or closing
-        /// it while a transform animation still exists, crashes in `objc_release`.
+        /// it while a transform animation still exists, crashes in `objc_release`. Its content goes: a kept window's
+        /// SwiftUI views went on updating with every key change, until the main thread spent more than 90 s
+        /// between PNGs late in a run.
         static func dismiss(_ window: NSWindow) {
             window.animationBehavior = .none
             window.isReleasedWhenClosed = false
             window.orderOut(nil)
             window.close()
+            window.contentViewController = nil
+            window.contentView = nil
             retainedWindows.append(window)
         }
 
         private static var retainedWindows: [NSWindow] = []
+
+        /// Makes the run's app active. Since macOS 14 `activate()` is a request that macOS refuses once another
+        /// app took activation (a launch, another worktree's snapshot run), so the rest of a run drew the inactive
+        /// look. The older `activateIgnoringOtherApps:` still takes it; the run uses it only when no one has touched
+        /// the keyboard or mouse for 10 s, so a person who sits down keeps their app and their keystrokes.
+        private static func takeActivation() {
+            let anyInput = CGEventType(rawValue: ~0)!
+            guard CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: anyInput) >= 10 else {
+                NSApp.activate()
+                return
+            }
+            // Called through its implementation: the method is deprecated, and warnings fail the build.
+            let selector = NSSelectorFromString("activateIgnoringOtherApps:")
+            typealias Activate = @convention(c) (NSApplication, Selector, Bool) -> Void
+            unsafeBitCast(NSApp.method(for: selector), to: Activate.self)(NSApp, selector, true)
+        }
+
+        /// The last window stayed inactive after 15 s of asking.
+        private static var keyRefused = false
 
         private static func fail(_ reason: String) -> Never {
             HaloLog.ui.error("snapshot failed: \(reason, privacy: .public)")

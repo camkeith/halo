@@ -12,7 +12,9 @@ struct HistoryBanner: View {
             Text(title)
                 .haloTextStyle(HaloTokens.Typography.label)
                 .foregroundStyle(HaloTokens.Color.ink.color)
-                .lineLimit(1)
+                // Wraps rather than truncates beside the buttons in a narrow detail column.
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: HaloTokens.Spacing.md)
             if let restore {
