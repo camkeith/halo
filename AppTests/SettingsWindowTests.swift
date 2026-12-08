@@ -92,7 +92,7 @@ import Testing
             content.bounds.size
                 == NSSize(
                     width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
-        #expect(content.bounds.size == NSSize(width: 720, height: 620))
+        #expect(content.bounds.size == NSSize(width: 800, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -108,7 +108,8 @@ import Testing
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
-    /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
+    /// Ten tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16,
+    /// widened for Meetings by add-meeting-capture).
     @Test func everyTabIsVisibleInTheToolbar() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }
@@ -119,8 +120,9 @@ import Testing
         let visible = (toolbar.visibleItems ?? []).map(\.label).filter(labels.contains)
         #expect(visible == labels, "visible \(visible)")
         // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
-        // too: nine, inside the window, clear of the zoom button. AppKit centers them; at 720 pt the leftmost
-        // starts 88 pt in (measured 2026-12-07; nine labels span 543 pt).
+        // too: ten, inside the window, clear of the zoom button. AppKit centers them; ten labels span 632 pt
+        // (measured 2026-12-07: at 720 pt the leftmost started 44 pt in, under the zoom button), so at 800 pt the
+        // leftmost starts 84 pt in.
         let frame = try #require(window.contentView?.superview)
         let zoom = try #require(window.standardWindowButton(.zoomButton))
         let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX

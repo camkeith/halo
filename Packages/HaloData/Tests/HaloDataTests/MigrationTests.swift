@@ -71,8 +71,11 @@ import Testing
             try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
                 .map { row in row.databaseValues.map(\.description) }
         }
-        #expect(before != nil)
-        #expect(after == before)
+        // v5-personalization appends `dictation.corrected_text` (NULL for an old row); every v3 column is unchanged.
+        let v3Row = try #require(before)
+        let v6Row = try #require(after)
+        #expect(Array(v6Row.prefix(v3Row.count)) == v3Row)
+        #expect(Array(v6Row.dropFirst(v3Row.count)) == ["NULL"])
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")
