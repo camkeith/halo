@@ -151,7 +151,7 @@
                     frontmost: { FrontmostApp.current() },
                     isActive: { NSApp.isActive },
                     voiceOverRunning: { false },
-                    announcer: Announcer { _ in },
+                    announcer: .silent(clock: SystemInsertionClock()),
                     clock: SystemInsertionClock()))
         }
 

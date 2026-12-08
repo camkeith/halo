@@ -125,15 +125,9 @@ import HaloUI
     /// The hotkey path (D11): facts already in memory only, then the renderer's first frame.
     private func hotkey() {
         let controller = sources.controller
-        controller.islandOwnsAnnouncements = owns
         let microphoneReady = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         host.hotkey(
             modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName)
-    }
-
-    /// The island draws this dictation (the notch is the surface and Halo is shown), so it owns the announcements.
-    private var owns: Bool {
-        surface == .island && sources.controller.hideState == .shown && !locked
     }
 
     private var speechReady: Bool {
@@ -169,7 +163,6 @@ import HaloUI
             // The surface is chosen at state boundaries only (D3).
             surface = currentSurface()
         }
-        controller.islandOwnsAnnouncements = owns
         if case .inserted = controller.state { host.lastLatency = latencySeconds() }
         var snapshot = IslandHost.Snapshot()
         snapshot.state = controller.state
@@ -244,6 +237,7 @@ import HaloUI
                     if !reported, ContinuousClock.now - since >= .milliseconds(2_200) {
                         reported = true
                         self.host.silence(microphone: name)
+                        self.sources.controller.announcer.noInput(microphone: name)
                     }
                 } else {
                     silentSince = nil

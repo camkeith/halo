@@ -540,10 +540,26 @@ struct DictationControllerTests {
         #expect(await rig.waitForListening())
         controller.shortcutPressed(.toggleDictation)
         #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
+        // On headphones (the rig's route) "Listening" is spoken; a key-down within 3 s of an announcement
+        // interrupts it with a single space (improve-notch-island D18).
         #expect(
             rig.announcements == [
-                "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
+                "Listening", " ", "Listening", "Dictation paused", "Inserted into Notes", " ", "Listening",
             ])
+        #expect(rig.tones == 0)
+    }
+
+    @Test func onSpeakersVoiceOverHearsATone() async {
+        rig.headphones = false
+        rig.voiceOver = true
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(rig.tones == 1)
+        #expect(rig.announcements.isEmpty)
+        controller.cancelFromMenu()
+        #expect(await rig.waitForIdle())
+        #expect(rig.announcements == ["Dictation cancelled"])
     }
 
     @Test func aRetriedTranscriptReplacesOnlyAFailedTranscription() async {

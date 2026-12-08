@@ -28,6 +28,8 @@ public final class NotchHullLayer {
     public var target: NotchShape { movement.target }
     private var movement: NotchShapeMovement
     private let keylineClip = CAShapeLayer()
+    private var highStroke = NSColor.black.cgColor
+    private var plainStroke = NSColor.black.cgColor
     private let edgeClip = CAShapeLayer()
 
     public init(metrics: NotchMetrics, panelSize: CGSize? = nil, at time: TimeInterval = CACurrentMediaTime()) {
@@ -61,9 +63,14 @@ public final class NotchHullLayer {
 
     /// Moves the hull to `target` on `spring` from its current shape and velocity (D9). The model paths are set
     /// to the target first, then a keyframe animation that ends on that same value is added, so nothing jumps
-    /// when it is removed. A nil spring (Reduce Motion, or a jump) sets the target at once.
-    public func apply(_ target: NotchShape, spring: IslandSpring?, at time: TimeInterval = CACurrentMediaTime()) {
+    /// when it is removed. A nil spring sets the target at once; with `crossFade` (Reduce Motion) the settled
+    /// target fades in over `wind` and nothing travels or grows (report 17 §6.2).
+    public func apply(
+        _ target: NotchShape, spring: IslandSpring?, crossFade: Bool = false,
+        at time: TimeInterval = CACurrentMediaTime()
+    ) {
         guard let spring else {
+            if crossFade, target != movement.target { addCrossFade() }
             jump(to: target, at: time)
             return
         }
@@ -117,11 +124,14 @@ public final class NotchHullLayer {
         CATransaction.commit()
     }
 
-    /// Aware's lower edge: only when T = H, where the shape's lower edge would otherwise sit on black (D10).
-    public func setLowerEdge(_ on: Bool) {
+    /// The 1 pt lower edge (D10, report 17 §6.1, §6.2): Aware when T = H, where its lower edge would otherwise
+    /// sit on black, and on every background under Increase Contrast; the compact hover acknowledgement under
+    /// Reduce Motion. `border`, or `border-hc` under Increase Contrast.
+    public func setLowerEdge(_ on: Bool, highContrast: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         lowerEdge.isHidden = !on
+        lowerEdge.strokeColor = highContrast ? highStroke : plainStroke
         CATransaction.commit()
     }
 
@@ -166,6 +176,8 @@ public final class NotchHullLayer {
             high = HaloTokens.Color.border.highContrast.nsColor.cgColor
             plain = HaloTokens.Color.border.nsColor.cgColor
         }
+        highStroke = high
+        plainStroke = plain
         keyline.strokeColor = high
         lowerEdge.strokeColor = plain
     }
@@ -198,6 +210,17 @@ public final class NotchHullLayer {
             layer.path = path
         }
         CATransaction.commit()
+    }
+
+    /// Reduce Motion's form of a shape change: the hull, its strokes and the content mask cross-fade from what
+    /// is drawn to the new path over `wind`.
+    private func addCrossFade() {
+        for layer in [root, mask] as [CALayer] {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = HaloTokens.Motion.wind
+            layer.add(fade, forKey: "crossFade")
+        }
     }
 
     private func hideShadow() {

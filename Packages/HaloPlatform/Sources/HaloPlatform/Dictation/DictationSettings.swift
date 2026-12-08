@@ -25,6 +25,8 @@ import Observation
         public static let showLastDictation = "dictation.showLastDictation"
         /// The notch's recent dictations shelf (improve-notch-island D15, O8).
         public static let showRecentDictations = "dictation.notch.showRecent"
+        /// "Announce when listening starts" (improve-notch-island D18).
+        public static let announceListening = "notices.announceListening"
     }
 
     /// The stored value of `dictation.microphone` for Automatic; any other value is a device UID.
@@ -115,6 +117,11 @@ import Observation
         didSet { defaults.set(showRecentDictations, forKey: Key.showRecentDictations) }
     }
 
+    /// "Announce when listening starts": speak on headphones and play a tone on speakers by default (O18).
+    public var announceListening: AnnounceListening {
+        didSet { defaults.set(announceListening.rawValue, forKey: Key.announceListening) }
+    }
+
     /// The speech engine to prefer, or nil for the automatic table. A pin the service cannot serve falls back.
     public var speechPin: SpeechEngineID? {
         didSet {
@@ -147,6 +154,9 @@ import Observation
         showLatency = defaults.object(forKey: Key.showLatency) as? Bool ?? true
         showLastDictation = defaults.object(forKey: Key.showLastDictation) as? Bool ?? true
         showRecentDictations = defaults.object(forKey: Key.showRecentDictations) as? Bool ?? false
+        announceListening =
+            defaults.string(forKey: Key.announceListening).flatMap(AnnounceListening.init(rawValue:))
+            ?? .headphonesElseTone
     }
 
     /// Puts the dictation choices back to their defaults. The login item registration is left as it is.
@@ -164,5 +174,6 @@ import Observation
         showLatency = true
         showLastDictation = true
         showRecentDictations = false
+        announceListening = .headphonesElseTone
     }
 }

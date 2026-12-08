@@ -113,9 +113,11 @@ final class NotchPanelContent: NSView {
     func show(_ state: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
         CATransaction.begin()
         host.rootView = NotchContentView(state: state, level: level, actions: actions)
+        host.stateValue = state.accessibilityValue
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
-        hull.apply(target, spring: spring, at: time)
+        hull.setLowerEdge(state.lowerEdge, highContrast: state.increaseContrast)
+        hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
         #if DEBUG
             overlay?.update(metrics: metrics, target: target)
         #endif
@@ -133,6 +135,14 @@ final class NotchHullView: NSView {
 /// is still arriving never falls through to the app underneath (D9).
 final class NotchHostingView: NSHostingView<NotchContentView> {
     var acceptsClicks = false
+    /// The panel's one accessibility group, "Halo", whose value is the state (report 17 §6.1): "Listening, into
+    /// Slack", a notice's title. Set with each frame; pointer-only reveals post nothing.
+    var stateValue = ""
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Halo" }
+    override func accessibilityValue() -> Any? { stateValue }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

@@ -750,6 +750,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return app.localizedName
         }
         var deps = NoticeCenter.Dependencies()
+        // Through the dictation announcer, so a notice spoken just before a key-down is interrupted (D18).
+        deps.announce = { announcement in
+            controller.announcer.post(
+                .init(announcement.text, priority: announcement.priority == .high ? .high : .medium))
+        }
         deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
         deps.effects = effects
         return NoticeCenter(deps)

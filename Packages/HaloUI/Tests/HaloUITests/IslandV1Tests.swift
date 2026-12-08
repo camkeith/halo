@@ -57,7 +57,7 @@ enum IslandFixtures {
         _ = landed.handle(.release(over150ms: true))
         let fromProcessing = landed.handle(.pasteDispatched(latencySeconds: 0.38, appName: "Slack"))
         #expect(fromProcessing.capture == .ready)
-        #expect(fromProcessing.announcement == "Text inserted into Slack, 0.38 seconds")
+        #expect(fromProcessing.announcement == "Inserted into Slack, 0.38 seconds")
         let stood = landed.handle(.holdFinished)
         #expect(stood.capture == .rest)
         #expect(stood.leading == 0)
@@ -243,7 +243,7 @@ enum IslandFixtures {
             said.map(\.text) == [
                 "Listening, into Slack", "Listening, no text field, saving to Dictations", "Listening",
                 "No microphone input from MacBook Pro Microphone", "Dictation paused", "Writing",
-                "Text inserted into Slack, 0.38 seconds", "Couldn't type into Figma, copied instead",
+                "Inserted into Slack, 0.38 seconds", "Couldn't type into Figma, copied instead",
                 "Dictation cancelled",
             ])
         #expect(said.filter(\.highPriority).map(\.text) == ["Couldn't type into Figma, copied instead"])

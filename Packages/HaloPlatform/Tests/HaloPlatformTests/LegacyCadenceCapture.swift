@@ -262,7 +262,7 @@ final class RealClockDictationRig {
                 frontmost: { DictationRig.notes },
                 isActive: { false },
                 voiceOverRunning: { false },
-                announcer: Announcer { _ in },
+                announcer: .silent(clock: SystemInsertionClock()),
                 clock: SystemInsertionClock(),
                 timebase: .live))
     }

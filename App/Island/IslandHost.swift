@@ -889,7 +889,7 @@ struct NotchEnvironment: Equatable {
         deps.gapsPeriodic(false)
         hitTester?.setShape(nil, bands: [], metrics: metrics)
         settleTask?.cancel()
-        let delay = (spring?.duration ?? 0) * 1.2
+        let delay = settleDelay(spring)
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, self.committed == nil else { return }
@@ -908,9 +908,16 @@ struct NotchEnvironment: Equatable {
         if let metrics = snapshot.metrics { hitTester?.setShape(nil, bands: [], metrics: metrics) }
     }
 
+    /// How long a shape change takes to settle: the spring's duration with a margin, or Reduce Motion's `wind`
+    /// cross-fade, so the panel never orders out under a fade.
+    private func settleDelay(_ spring: IslandSpring?) -> TimeInterval {
+        if let spring { return spring.duration * 1.2 }
+        return snapshot.reduceMotion ? HaloTokens.Motion.wind : 0
+    }
+
     /// The settled shape: the static shadow fades in and the still pointer is re-tested.
     private func armSettle(_ spring: IslandSpring?) {
-        let delay = (spring?.duration ?? 0) * 1.2
+        let delay = settleDelay(spring)
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
@@ -1014,7 +1021,9 @@ struct NotchEnvironment: Equatable {
     private func contentState(shape: NotchShapeState, metrics: NotchMetrics, now: TimeInterval) -> NotchContentState {
         var state = NotchContentState(
             metrics: metrics, shape: shape, hoveredControl: hovered, hoveredRow: hoveredRow,
-            focus: pinnedFocus?.position, increaseContrast: snapshot.increaseContrast)
+            focus: pinnedFocus?.position, increaseContrast: snapshot.increaseContrast,
+            reduceMotion: snapshot.reduceMotion, lowerEdge: lowerEdge(shape, metrics: metrics),
+            accessibilityValue: accessibilityValue())
         if let shown = notchNotice {
             let notice = shown.notice
             state.leading = .still(badge: notice.role)
@@ -1132,6 +1141,30 @@ struct NotchEnvironment: Equatable {
                 }
             }
         }
+    }
+
+    /// The hull's 1 pt lower edge (D10, report 17 §6.1, §6.2): Aware on a black band (T = H) or under Increase
+    /// Contrast; the compact hover acknowledgement under Reduce Motion, so the acknowledgement never relies on
+    /// motion alone.
+    private func lowerEdge(_ shape: NotchShapeState, metrics: NotchMetrics) -> Bool {
+        switch shape {
+        case .aware: snapshot.increaseContrast || metrics.t - metrics.h < 0.5
+        case .compactCapture(hovered: true), .compactNotice(hovered: true): snapshot.reduceMotion
+        default: false
+        }
+    }
+
+    /// The "Halo" group's value (report 17 §6.1): a notice's title; Ready's "Inserted into Slack, 0.38 seconds";
+    /// otherwise the meta row in words ("Listening, into Slack", "Dictation paused", "Writing").
+    private func accessibilityValue() -> String {
+        if let notice = notchNotice?.notice { return notice.title }
+        if machine.capture == .ready {
+            guard let app = machine.appName else { return "Inserted" }
+            guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
+            return IslandAnnouncer.inserted(app: app, seconds: seconds).text
+        }
+        return metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
+            .replacingOccurrences(of: " \u{00B7} ", with: ", ")
     }
 
     /// The capture layouts' meta row; at rest the catalog's (D14).

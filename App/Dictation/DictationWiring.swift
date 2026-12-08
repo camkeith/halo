@@ -68,6 +68,10 @@ final class DictationWiring {
             sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
+        // The output route is read off the hotkey path and cached for the announcer (improve-notch-island D18).
+        let route = OutputRoute()
+        route.start()
+        let clock = SystemInsertionClock()
         controller = DictationController(
             DictationController.Dependencies(
                 source: tap,
@@ -88,8 +92,8 @@ final class DictationWiring {
                 frontmost: { FrontmostApp.current() },
                 isActive: { NSApp.isActive },
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
-                announcer: .live,
-                clock: SystemInsertionClock(),
+                announcer: .live(route: route, settings: settings, clock: clock),
+                clock: clock,
                 history: history))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 

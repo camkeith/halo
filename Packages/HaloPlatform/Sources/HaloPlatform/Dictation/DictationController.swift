@@ -21,23 +21,6 @@ public enum ListenerState: Sendable, Equatable {
     case failed
 }
 
-/// The single source of dictation announcements to VoiceOver (D11): the floating bar and the notch island render
-/// the state but never announce it again.
-public struct Announcer: Sendable {
-    public var announce: @MainActor @Sendable (String) -> Void
-
-    public init(announce: @escaping @MainActor @Sendable (String) -> Void) {
-        self.announce = announce
-    }
-
-    /// `NSAccessibility.post(element:notification:userInfo:)` with `.announcementRequested` at high priority.
-    public static let live = Announcer { text in
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-    }
-}
-
 /// `mach_timebase_info` as a value: ticks times `numer` over `denom` is nanoseconds (125/3 on Apple silicon).
 public struct MachTimebase: Sendable, Equatable {
     public var numer: UInt32
@@ -121,7 +104,8 @@ public struct InputEnvironment: Sendable, Equatable {
         /// Halo is the active app (for `backgroundDelivery`).
         public var isActive: @MainActor () -> Bool
         public var voiceOverRunning: @MainActor () -> Bool
-        public var announcer: Announcer
+        /// The one poster of capture announcements (improve-notch-island D18).
+        public var announcer: DictationAnnouncer
         /// Timers, the outcome display and the cleanup deadline (add-dictation-cleanup D9).
         public var clock: any InsertionClock
         public var timebase: MachTimebase
@@ -147,7 +131,7 @@ public struct InputEnvironment: Sendable, Equatable {
             frontmost: @escaping @MainActor () -> FrontmostApp?,
             isActive: @escaping @MainActor () -> Bool,
             voiceOverRunning: @escaping @MainActor () -> Bool,
-            announcer: Announcer,
+            announcer: DictationAnnouncer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
             history: DictationHistorySink = .none
@@ -209,9 +193,6 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// Dual-band levels, gate-open edge and digital silence (add-notch-island D3 inputs 2 and 3).
     public var meterReading: CaptureMeterReading { capture.meterReading }
-
-    /// When the notch island is the surface, it posts the capture announcements and this controller stays quiet.
-    public var islandOwnsAnnouncements = false
 
     /// Runs on the main actor at the start of `startCapture`, before the microphone starts (add-notch-island D4).
     public var beforeCapturePaint: (@MainActor () -> Void)?
@@ -321,7 +302,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let frontmost: @MainActor () -> FrontmostApp?
     @ObservationIgnored private let isActive: @MainActor () -> Bool
     @ObservationIgnored private let voiceOverRunning: @MainActor () -> Bool
-    @ObservationIgnored private let announcer: Announcer
+    /// Posts each capture change once, whichever surface draws it (improve-notch-island D18).
+    @ObservationIgnored public let announcer: DictationAnnouncer
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
     @ObservationIgnored private let history: DictationHistorySink
@@ -718,7 +700,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .finalizing: break
         }
         refreshCaptureDot()
-        announce(from: previous, to: next)
+        announcer.stateChanged(from: previous, to: next)
     }
 
     private func refreshCaptureDot() {
@@ -731,23 +713,6 @@ public struct InputEnvironment: Sendable, Equatable {
         case .paused, .finalizing: captureDot = .attention
         case .failed: captureDot = .attention
         case .idle, .inserted: captureDot = .idle
-        }
-    }
-
-    /// "Listening", "Dictation paused", "Text inserted into <App>" (D11, DESIGN.md "Accessibility"). A failure's
-    /// words are its notice's, which the App's notice center announces once (improve-notch-island D16).
-    private func announce(from previous: DictationState, to next: DictationState) {
-        if islandOwnsAnnouncements { return }
-        switch next {
-        case .listening:
-            if case .listening = previous { return }
-            announcer.announce("Listening")
-        case .paused:
-            announcer.announce("Dictation paused")
-        case .inserted(_, let appName):
-            announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
-        case .idle, .finalizing, .failed:
-            break
         }
     }
 
@@ -1256,6 +1221,7 @@ public struct InputEnvironment: Sendable, Equatable {
         outcomeTimer?.cancel()
         outcomeTimer = nil
         shownOutcome = nil
+        announcer.keyDown()
         publish(.keyDown(sessionID: session.id, uptimeNanoseconds: timebase.nanoseconds(session.keyMachTime)))
     }
 
@@ -1271,7 +1237,8 @@ public struct InputEnvironment: Sendable, Equatable {
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
-        case .cancelled, .discarded: break
+        case .cancelled: announcer.cancelled()
+        case .discarded: break
         }
         guard !session.delivering else { return }
         logDone(session, outcome: outcome, insertion: nil)

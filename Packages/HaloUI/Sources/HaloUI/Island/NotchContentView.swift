@@ -95,14 +95,24 @@ public struct NotchContentState: Sendable, Equatable {
     /// The pinned dial's keyboard focus (D17).
     public var focus: PinnedFocus.Position?
     public var increaseContrast: Bool
+    /// Reduce Motion (report 17 §6.2): shapes cross-fade, content fades over 120 ms with no rise or groups, the
+    /// latency reading lands at once. Carried in the state so snapshots render the reduced forms.
+    public var reduceMotion: Bool
+    /// The hull's 1 pt lower edge: Aware on a black band or under Increase Contrast, and the compact hover
+    /// acknowledgement under Reduce Motion (D10). `border`, or `border-hc` under Increase Contrast.
+    public var lowerEdge: Bool
     /// False while the body leaves (`contentOut`); true brings it in, in two groups.
     public var contentShown: Bool
+    /// The panel's "Halo" group's value: the state and destination ("Listening, into Slack"), or the notice's
+    /// title (report 17 §6.1). The App's hosting view is that group; SwiftUI exposes no value on a container.
+    public var accessibilityValue: String
 
     public init(
         metrics: NotchMetrics, shape: NotchShapeState, leading: Leading? = nil, trailing: Trailing? = nil,
         trailingLifted: Bool = false, body: Body = .none, hoveredControl: DialControlID? = nil,
         hoveredRow: String? = nil, focus: PinnedFocus.Position? = nil, increaseContrast: Bool = false,
-        contentShown: Bool = true
+        reduceMotion: Bool = false, lowerEdge: Bool = false, contentShown: Bool = true,
+        accessibilityValue: String = ""
     ) {
         self.metrics = metrics
         self.shape = shape
@@ -114,7 +124,10 @@ public struct NotchContentState: Sendable, Equatable {
         self.hoveredRow = hoveredRow
         self.focus = focus
         self.increaseContrast = increaseContrast
+        self.reduceMotion = reduceMotion
+        self.lowerEdge = lowerEdge
         self.contentShown = contentShown
+        self.accessibilityValue = accessibilityValue
     }
 
     /// The panel the content fills (D5).
@@ -181,7 +194,7 @@ public struct NotchContentView: View {
     private let level: @MainActor () -> Double
     private let actions: NotchContentActions
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     public init(
         state: NotchContentState, level: @escaping @MainActor () -> Double = { -100 },
@@ -193,6 +206,7 @@ public struct NotchContentView: View {
     }
 
     private var metrics: NotchMetrics { state.metrics }
+    private var reduceMotion: Bool { state.reduceMotion || systemReduceMotion }
     private var center: CGFloat { state.panelSize.width / 2 }
 
     public var body: some View {
@@ -204,8 +218,6 @@ public struct NotchContentView: View {
         }
         .frame(width: state.panelSize.width, height: state.panelSize.height, alignment: .topLeading)
         .environment(\.colorScheme, .dark)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Halo")
     }
 
     // MARK: Wings
@@ -241,8 +253,17 @@ public struct NotchContentView: View {
                 .frame(height: metrics.h)
                 .offset(x: x, y: 0)
                 .animation(.easeOut(duration: HaloTokens.Motion.contentOut), value: state.trailingLifted)
-                .animation(.easeOut(duration: HaloTokens.Motion.quick), value: trailing)
+                // The latency reading lands at once under Reduce Motion (`stamp` instant); the chevron keeps its
+                // cross-fade, which is opacity, not motion (report 17 §6.2).
+                .animation(
+                    reduceMotion && Self.isText(trailing) ? nil : .easeOut(duration: HaloTokens.Motion.quick),
+                    value: trailing)
         }
+    }
+
+    private static func isText(_ trailing: NotchContentState.Trailing) -> Bool {
+        if case .text = trailing { return true }
+        return false
     }
 
     @ViewBuilder private func reading(_ trailing: NotchContentState.Trailing) -> some View {
@@ -467,6 +488,9 @@ public struct NotchContentView: View {
             }
         }
         .frame(width: width, alignment: .topLeading)
+        // One group: the title, then the detail, then the action and Close as buttons (report 17 §6.1).
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(notice.title)
         .arriving(state.contentShown, group: 1, reduceMotion: reduceMotion)
     }
 
@@ -552,13 +576,18 @@ private struct CopyAction: ViewModifier {
 
 extension View {
     /// Content arriving in an expanded shape (D9): group 1 at `lead` (60 ms), group 2 at 100 ms, each over
-    /// `quick` (140 ms) with a 2 pt rise; leaving is `contentOut` (100 ms) at once. Reduce Motion fades only.
+    /// `quick` (140 ms) with a 2 pt rise; leaving is `contentOut` (100 ms) at once. Reduce Motion: 120 ms of
+    /// opacity both ways, no rise and no groups (report 17 §6.2).
     fileprivate func arriving(_ shown: Bool, group: Int, reduceMotion: Bool) -> some View {
         let delay = group == 1 ? HaloTokens.Motion.lead : 0.1
         let animation: Animation =
-            shown
-            ? .easeOut(duration: HaloTokens.Motion.quick).delay(delay)
-            : .easeOut(duration: HaloTokens.Motion.contentOut)
+            if reduceMotion {
+                .easeOut(duration: HaloTokens.Motion.reduceMotionFade)
+            } else if shown {
+                .easeOut(duration: HaloTokens.Motion.quick).delay(delay)
+            } else {
+                .easeOut(duration: HaloTokens.Motion.contentOut)
+            }
         return opacity(shown ? 1 : 0)
             .offset(y: shown || reduceMotion ? 0 : HaloTokens.Island.contentRise)
             .allowsHitTesting(shown)

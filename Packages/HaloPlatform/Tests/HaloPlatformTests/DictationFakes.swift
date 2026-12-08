@@ -459,6 +459,10 @@ final class DictationRig {
     let ax: FakeTargetAX
     let snapshotter: FakeSnapshotter
     var announcements: [String] = []
+    /// The announcer's cached output route and VoiceOver flag, and the tones it played.
+    var headphones = true
+    var voiceOver = false
+    private(set) var tones = 0
     var scope = ControlScope.full
     var microphoneAccess = MicrophoneAccess.granted
     var frontmost: FrontmostApp? = DictationRig.notes
@@ -507,7 +511,13 @@ final class DictationRig {
                     return active
                 },
                 voiceOverRunning: { false },
-                announcer: Announcer { [weak self] in self?.announcements.append($0) },
+                announcer: DictationAnnouncer(
+                    post: { [weak self] in self?.announcements.append($0.text) },
+                    playTone: { [weak self] in self?.tones += 1 },
+                    isVoiceOverEnabled: { [weak self] in self?.voiceOver ?? false },
+                    isHeadphones: { [weak self] in MainActor.assumeIsolated { self?.headphones ?? false } },
+                    setting: { [settings] in settings.announceListening },
+                    clock: clock),
                 clock: clock,
                 timebase: timebase,
                 history: history))

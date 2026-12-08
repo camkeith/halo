@@ -401,7 +401,7 @@ public enum IslandAnnouncer {
         } else {
             shown = TimerFormat.latency(seconds)
         }
-        return IslandUtterance(text: "Text inserted into \(app), \(shown) seconds")
+        return IslandUtterance(text: "Inserted into \(app), \(shown) seconds")
     }
 
     public static func couldNotType(app: String) -> IslandUtterance {
