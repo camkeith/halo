@@ -127,7 +127,8 @@ release-fixtures:
 
 # Offline preflight and layout fixture; never signs, launches or promotes an app.
 release-preflight release-offline:
-	$(PYTHON) -I -B Scripts/release_preflight.py $@
+	/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+		$(PYTHON) -I -B Scripts/release_preflight.py $@
 
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.

@@ -1,4 +1,4 @@
-"""Preflight the release fixture without signing or fetching dependencies."""
+"""Preflight the release fixture inside the network sandbox set by Makefile."""
 
 import hashlib
 import json
@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
 CACHE = Path(".spm")
 STAGED = Path("build/release-pins")
-OFFLINE = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
 
 
 XCODEGEN = (
@@ -150,10 +149,10 @@ def compiler_inputs(commit):
 
 
 def toolchain():
-    version, build = output(*OFFLINE, "xcodebuild", "-version").decode().splitlines()
+    version, build = output("xcodebuild", "-version").decode().splitlines()
     if version != f"Xcode {Path('.xcode-version').read_text().strip()}":
         raise ValueError("installed Xcode does not match .xcode-version")
-    metal = output(*OFFLINE, "xcodebuild", "-showComponent", "MetalToolchain").decode().splitlines()
+    metal = output("xcodebuild", "-showComponent", "MetalToolchain").decode().splitlines()
     if "Status: installed" not in metal:
         raise ValueError("missing installed Metal Toolchain")
     metal_build = next(line for line in metal if line.startswith("Build Version:"))
@@ -162,7 +161,7 @@ def toolchain():
 
 def xcode_command(project, derived):
     # macOS cannot nest the manifest and macro sandboxes inside the outer network-denying sandbox.
-    return [*OFFLINE, "xcodebuild", "-IDEPackageSupportDisableManifestSandbox=YES",
+    return ["xcodebuild", "-IDEPackageSupportDisableManifestSandbox=YES",
             "-project", str(project), "-scheme", "Distribution", "-configuration", "Distribution",
             "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(derived),
             "-clonedSourcePackagesDirPath", str(ROOT / CACHE), "-onlyUsePackageVersionsFromResolvedFile",
@@ -189,7 +188,7 @@ def build_fixture(action, inputs, lock_bytes, receipt):
         # Xcode resolves INFOPLIST_FILE and other target settings relative to the generated project.
         stage_app_inputs(ROOT / "App", stage / "App")
         (stage / "Services").symlink_to(ROOT / "Services", target_is_directory=True)
-        subprocess.run([*OFFLINE, str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
+        subprocess.run([str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
                         "--spec", "project.yml", "--project", stage], check=True)
         pbxproj = project / "project.pbxproj"
         pbxproj.write_text(pbxproj.read_text().replace("lastKnownFileType = wrapper.icon;",

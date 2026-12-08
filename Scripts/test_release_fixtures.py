@@ -339,14 +339,31 @@ class OfflinePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "corrupt extracted input root"):
             verify_extracted(archive, "cache", self.stage)
 
-    def test_offline_profile_denies_network(self):
-        from release_preflight import OFFLINE
+    def test_offline_entry_points_deny_network_before_reading_source(self):
+        import os
 
-        result = subprocess.run([*OFFLINE, "/usr/bin/python3", "-I", "-c",
-                                 'import socket; socket.socket().bind(("127.0.0.1", 0))'],
-                                capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("PermissionError", result.stderr)
+        # Probe in the first subprocess, before cache verification or any build.
+        fake_git = self.stage / "git"
+        fake_git.write_text(
+            "#!/usr/bin/python3 -I\n"
+            "import socket\n"
+            "try:\n"
+            "    socket.socket().bind(('127.0.0.1', 0))\n"
+            "except PermissionError:\n"
+            "    raise SystemExit('source subprocess: network denied')\n"
+            "raise SystemExit('source subprocess: network allowed')\n"
+        )
+        fake_git.chmod(0o755)
+        for target in ("release-preflight", "release-offline"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", target, "MODE=offline", "TAG=v0.1.0", "BUILD=1", "COMMIT=" + "0" * 40],
+                    cwd=ROOT, env={**os.environ, "PATH": f"{self.stage}:{os.environ['PATH']}"},
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("source subprocess: network denied", result.stderr)
+                self.assertNotIn("source subprocess: network allowed", result.stderr)
 
     def test_offline_updater_is_present_only_in_the_staged_info(self):
         from base64 import b64decode
