@@ -103,17 +103,14 @@ extension LedgerRow {
         return "\(place) · SHA-256 \(largest?.sha256.prefix(8) ?? "")"
     }
 
-    /// The row on the Complete step: the hallmark with the measured time after the place when ready, else the state
-    /// in words (design.md D13, add-model-self-test D8). `routedTo` names the engine dictation uses instead of a
-    /// failed speech model.
+    /// The row on the Complete step: the hallmark when ready, else the state in words (design.md D13,
+    /// add-model-self-test D8). The measured time stays on the plate's row beside it: with the time, the hallmark is
+    /// wider than the step's value column. `routedTo` names the engine dictation uses instead of a failed speech
+    /// model.
     func completionRow(routedTo: String? = nil) -> CompletionRow {
         switch phase {
         case .ready(let hallmark):
-            guard let measured, hallmark.hasPrefix(Self.place) else {
-                return CompletionRow(name: name, value: hallmark, kind: .hallmark)
-            }
-            let value = "\(Self.place) · \(measured)\(hallmark.dropFirst(Self.place.count))"
-            return CompletionRow(name: name, value: value, kind: .hallmark)
+            return CompletionRow(name: name, value: hallmark, kind: .hallmark)
         case .notDownloaded: return CompletionRow(name: name, value: "Not downloaded", kind: .status(.info))
         case .queued: return CompletionRow(name: name, value: "Queued", kind: .status(.pending))
         case .downloading: return CompletionRow(name: name, value: "Downloading", kind: .status(.pending))

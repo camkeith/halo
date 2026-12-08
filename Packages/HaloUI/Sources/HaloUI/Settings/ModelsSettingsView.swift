@@ -134,14 +134,19 @@ private struct ModelRowView: View {
             if let hallmark = row.hallmark {
                 HallmarkView(text: hallmark)
             }
+            // A failed check's buttons get their own line, so the row's four store buttons keep their full titles.
+            if row.checkAgainTitle != nil || row.fallbackTitle != nil {
+                HStack(spacing: HaloTokens.Spacing.sm) {
+                    if let title = row.checkAgainTitle {
+                        Button(title) { actions.checkAgain(row.id) }
+                    }
+                    if let title = row.fallbackTitle {
+                        Button(title) { actions.useFallback(row.id) }
+                            .help(ModelCheckCopy.fallbackHelp(title) ?? "")
+                    }
+                }
+            }
             HStack(spacing: HaloTokens.Spacing.sm) {
-                if let title = row.checkAgainTitle {
-                    Button(title) { actions.checkAgain(row.id) }
-                }
-                if let title = row.fallbackTitle {
-                    Button(title) { actions.useFallback(row.id) }
-                        .help(ModelCheckCopy.fallbackHelp(title) ?? "")
-                }
                 if let title = row.verifyTitle {
                     Button(title) { actions.verify(row.id) }
                 }
@@ -178,7 +183,7 @@ private struct ModelRowView: View {
         let text: Text
         if row.checkAgainTitle != nil {
             let (words, figure) = ModelCheckCopy.splitFigure(row.status)
-            text = figure.map { Text("\(words)\(Text(" · \($0)").font(mono))") } ?? Text(words)
+            text = figure.map { Text("\(words)\(Text(ModelCheckCopy.figureTail($0)).font(mono))") } ?? Text(words)
         } else if let measured = row.measured {
             text = Text("\(row.status) · \(Text(measured).font(mono)) · \(row.size)")
         } else {

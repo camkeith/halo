@@ -38,6 +38,12 @@ public enum ModelCheckCopy {
         title == useAppleSpeech ? appleSpeechHelp : nil
     }
 
+    /// The figure's tail as set after the words, " · 0.31 s" with no-break spaces, so a wrapped sentence never
+    /// leaves the separator at a line's end or splits the time from its unit.
+    public static func figureTail(_ figure: String) -> String {
+        "\u{00A0}·\u{00A0}\(figure.replacingOccurrences(of: " ", with: "\u{00A0}"))"
+    }
+
     /// Splits a sentence that ends in a measured time ("..., so dictation uses Parakeet v2 · 0.31 s") into the
     /// words and the figure, so the figure can be set in Martian Mono. Nil figure when the sentence has none.
     public static func splitFigure(_ sentence: String) -> (words: String, figure: String?) {

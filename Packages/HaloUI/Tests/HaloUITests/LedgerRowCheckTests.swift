@@ -130,6 +130,10 @@ import Testing
         #expect(ModelCheckCopy.splitFigure("on this Mac · Parakeet Ultra").figure == nil)
     }
 
+    @Test("the figure tail never breaks") func figureTailNeverBreaks() {
+        #expect(ModelCheckCopy.figureTail("0.31 s") == "\u{00A0}·\u{00A0}0.31\u{00A0}s")
+    }
+
     @Test("waiting line names Parakeet v2") func waitingLineNamesEngine() {
         #expect(
             WaitReason.loading(engine: "Parakeet v2").line

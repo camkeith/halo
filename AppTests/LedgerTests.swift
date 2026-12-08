@@ -199,10 +199,10 @@ import Testing
         let timed = LedgerRow(
             id: ultra.id, name: "Parakeet Ultra", phase: .ready(hallmark: "on this Mac · SHA-256 315ba01f"),
             seconds: 0.07)
+        // The time stays on the plate's row; with it the hallmark would not fit the step's value column.
         #expect(
             timed.completionRow()
-                == CompletionRow(
-                    name: "Parakeet Ultra", value: "on this Mac · 0.07 s · SHA-256 315ba01f", kind: .hallmark))
+                == CompletionRow(name: "Parakeet Ultra", value: "on this Mac · SHA-256 315ba01f", kind: .hallmark))
         let engine = LedgerRow(
             id: ultra.id, name: "Parakeet Ultra",
             phase: .checkFailed(message: "m", fallbackTitle: nil, fallbackChecking: nil))

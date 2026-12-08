@@ -25,23 +25,11 @@ public struct PlateView: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            if let mark = Self.glossyMark {
-                Image(nsImage: mark)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 96, height: 96)
-                    .rotationEffect(.degrees(turn))
-                    .accessibilityHidden(true)
-                    .padding(.top, HaloTokens.Spacing.xl)
-            }
-            StepIndexView(state: state)
-                .padding(.top, HaloTokens.Spacing.xl3)
-            Spacer(minLength: HaloTokens.Spacing.lg)
-            LedgerView(
-                rows: state.ledger, recommendationLine: state.recommendationLine,
-                downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
-                actions: actions)
+        // A tall ledger (three ready models, or a failed check with its sentence and buttons) takes the room of a
+        // smaller mark rather than pushing the plate past the window (add-model-self-test D15 review).
+        ViewThatFits(in: .vertical) {
+            content(mark: 96, stepsTop: HaloTokens.Spacing.xl3)
+            content(mark: 64, stepsTop: HaloTokens.Spacing.lg)
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -62,6 +50,30 @@ public struct PlateView: View {
             } else {
                 withAnimation(.easeInOut(duration: HaloTokens.Motion.turn)) { turn = 0 }
             }
+        }
+    }
+}
+
+extension PlateView {
+    /// The mark, the step index and the ledger, with the mark `mark` points square.
+    private func content(mark size: CGFloat, stepsTop: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let mark = Self.glossyMark {
+                Image(nsImage: mark)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size, height: size)
+                    .rotationEffect(.degrees(turn))
+                    .accessibilityHidden(true)
+                    .padding(.top, HaloTokens.Spacing.xl)
+            }
+            StepIndexView(state: state)
+                .padding(.top, stepsTop)
+            Spacer(minLength: HaloTokens.Spacing.lg)
+            LedgerView(
+                rows: state.ledger, recommendationLine: state.recommendationLine,
+                downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
+                actions: actions)
         }
     }
 }
@@ -275,7 +287,7 @@ private struct LedgerRowView: View {
     private func sentence(_ message: String) -> some View {
         let (words, figure) = ModelCheckCopy.splitFigure(message)
         let mono = HaloFonts.font(HaloTokens.Typography.monoMeta)
-        let text = figure.map { Text("\(words)\(Text(" · \($0)").font(mono))") } ?? Text(words)
+        let text = figure.map { Text("\(words)\(Text(ModelCheckCopy.figureTail($0)).font(mono))") } ?? Text(words)
         return
             text
             .haloTextStyle(HaloTokens.Typography.caption)

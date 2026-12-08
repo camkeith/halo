@@ -20,7 +20,8 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
-            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            models: ModelsSettingsViewState? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -35,7 +36,9 @@
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
-            let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
+            // A check's track is drawn frozen at its first frame (add-model-self-test D15).
+            let models = ModelsSettingsView(state: models ?? modelsState, actions: ModelsSettingsActions())
+                .environment(\.checkTrackFrozen, true)
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
@@ -81,7 +84,9 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
-        static func modelsWindow() -> NSWindow { paneWindow(3) }
+        static func modelsWindow(_ state: ModelsSettingsViewState = modelsState) -> NSWindow {
+            paneWindow(3, models: state)
+        }
         static func privacyWindow() -> NSWindow { paneWindow(4) }
         static func advancedWindow() -> NSWindow { paneWindow(5) }
         static func aboutWindow() -> NSWindow { paneWindow(6) }
@@ -102,39 +107,85 @@
 
         private static func paneWindow(
             _ index: Int, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(), models: ModelsSettingsViewState? = nil
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
+            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced, models: models)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             return window
         }
 
-        static var modelsState: ModelsSettingsViewState {
+        /// Every model ready and checked on this Mac (add-model-self-test D8).
+        static var modelsState: ModelsSettingsViewState { models() }
+
+        /// Parakeet Ultra's check runs (since 7 s ago); S1-mini waits for its turn.
+        static var modelsChecking: ModelsSettingsViewState {
+            models(ultra: .checking(since: Date() - 7), s1Mini: .queued)
+        }
+
+        /// Parakeet Ultra couldn't start and nothing later passed: the sentence, Check Again and "Use Apple Speech".
+        static var modelsCheckFailed: ModelsSettingsViewState {
+            models(ultra: ultraFailed(.loadFailed, route: .offer(.appleSpeech)))
+        }
+
+        /// "Use Apple Speech" was pressed and its check runs on Ultra's failed row.
+        static var modelsFallbackChecking: ModelsSettingsViewState {
+            models(
+                ultra: ultraFailed(
+                    .transcriptMismatch, route: .fallbackChecking(engine: .appleSpeech, since: Date() - 7)))
+        }
+
+        /// Parakeet Ultra didn't pass and Parakeet v2 did, so Automatic routes English to v2 (D9).
+        static var modelsFallbackPassed: ModelsSettingsViewState {
+            models(
+                ultra: ultraFailed(.transcriptMismatch, route: .routed(engine: .parakeetV2, seconds: 0.09)),
+                v2: (.ready, .passed(seconds: 0.09)), routedAround: true)
+        }
+
+        /// A failed Ultra check as `ModelsPaneBuilder.check` maps it: the ledger's sentence and the route's button.
+        private static func ultraFailed(_ failure: ModelSelfTestFailure, route: CheckRoute) -> ModelsSettingsInput.Check
+        {
+            let spec = ModelRegistry.parakeetUltra
+            return .failed(
+                LedgerRow.checkSentence(name: spec.displayName, failure: failure, cleanup: false, route: route),
+                fallbackTitle: route.offerTitle, fallbackChecking: route.fallbackSince)
+        }
+
+        /// The Models pane on this M4 Max with Automatic and English. `routedAround` sends English to Parakeet v2
+        /// around a failed Parakeet Ultra.
+        private static func models(
+            ultra: ModelsSettingsInput.Check = .passed(seconds: 0.07),
+            v2: (phase: ModelsSettingsInput.Phase, check: ModelsSettingsInput.Check) = (.missing, .none),
+            s1Mini: ModelsSettingsInput.Check = .passed(seconds: 0.19), routedAround: Bool = false
+        ) -> ModelsSettingsViewState {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
-                phase: ModelsSettingsInput.Phase, checked: Bool = true
+                phase: ModelsSettingsInput.Phase, checked: Bool = true, check: ModelsSettingsInput.Check
             ) -> ModelsSettingsInput.Model {
                 ModelsSettingsInput.Model(
                     id: spec.id, name: spec.displayName, kind: kind, role: role, bytes: spec.totalBytes,
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
-                    inUse: inUse, phase: phase, checked: checked)
+                    inUse: inUse, phase: phase, checked: checked, check: check)
             }
+            let ultraName = ModelRegistry.parakeetUltra.displayName
             return ModelsSettingsViewState.make(
                 ModelsSettingsInput(
                     chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
                     choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                    routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                    routedName: routedAround ? ModelRegistry.parakeetV2.displayName : ultraName,
+                    appleLanguageNames: ["English", "French", "German"],
                     models: [
                         model(
                             ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                            required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                            required: "Halo needs Parakeet Ultra to dictate.", inUse: !routedAround, phase: .ready,
+                            check: ultra),
                         model(
                             ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                            inUse: false, phase: .missing, checked: false),
+                            inUse: routedAround, phase: v2.phase, checked: v2.phase == .ready, check: v2.check),
                         model(
                             ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                            required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
-                    ]))
+                            required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready, check: s1Mini),
+                    ],
+                    routedAroundName: routedAround ? ultraName : nil))
         }
 
         static var privacyState: PrivacySettingsViewState {
