@@ -71,6 +71,7 @@ SUITES = {
         "test_release_fixtures.LoadedLaneTests.test_clean_loaded_images",
         "test_release_fixtures.LoadedLaneTests.test_static_pass_cannot_hide_runtime_only_loads",
         "test_release_fixtures.LoadedLaneTests.test_missing_trace_or_wrong_sparkle_location_fails",
+        "test_release_fixtures.LoadedLaneTests.test_premain_requires_exit_marker_and_complete_image_records",
     ),
     "lanes": (
         "test_release_fixtures.BuiltLaneTests.test_debug",
@@ -80,6 +81,8 @@ SUITES = {
     "lanes-runtime": (
         "test_release_fixtures.LoadedLaneTests.test_debug_loaded_images",
         "test_release_fixtures.LoadedLaneTests.test_distribution_loaded_images_at_maintenance_stop",
+        "test_release_fixtures.LoadedLaneTests.test_release_loaded_images_before_main",
+        "test_release_fixtures.LoadedLaneTests.test_services_loaded_images_before_main",
     ),
     "location-confinement": (
         "test_release_fixtures.LocationConfinementTests.test_app_only_library_key_and_service_model_group_are_allowed",

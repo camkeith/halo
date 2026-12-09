@@ -1,4 +1,4 @@
-"""Release fixture checks. No signing, app launch or network access."""
+"""Release fixtures, including opt-in sandboxed probes of unsigned products."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
@@ -992,6 +992,25 @@ class LoadedLaneTests(unittest.TestCase):
         self.assertIn(f"Distribution: missing loaded image: {self.sparkle}", problems)
         self.assertIn(f"Distribution: unexpected loaded image: {other_sparkle}", problems)
 
+    def test_premain_requires_exit_marker_and_complete_image_records(self):
+        from release_lane_runtime import check_probe
+
+        probe = Path("/fixture/stop.dylib")
+        trace = self.trace(self.executable, probe) + "\n"
+        good = subprocess.CompletedProcess([], 86, "halo lane probe: stopped before main\n", trace)
+        check_probe(self.app, "Release", "Halo", good, probe)
+        for result, reason in (
+            (subprocess.CompletedProcess([], 0, good.stdout, trace), "startup stop"),
+            (subprocess.CompletedProcess([], 86, "", trace), "startup stop"),
+            (subprocess.CompletedProcess([], 86, good.stdout, self.trace(probe)), "missing loaded image"),
+            (subprocess.CompletedProcess([], 86, good.stdout, trace + "dyld[123]: <0123"), "malformed dyld"),
+            (subprocess.CompletedProcess([], 86, good.stdout, trace + self.trace(self.sparkle)),
+             "unexpected loaded image"),
+        ):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    check_probe(self.app, "Release", "Halo", result, probe)
+
     def test_debug_loaded_images(self):
         from release_lane_runtime import verify_startup_images
         verify_startup_images(ROOT, "Debug")
@@ -999,6 +1018,17 @@ class LoadedLaneTests(unittest.TestCase):
     def test_distribution_loaded_images_at_maintenance_stop(self):
         from release_lane_runtime import verify_startup_images
         verify_startup_images(ROOT, "Distribution")
+
+    def test_release_loaded_images_before_main(self):
+        from release_lane_runtime import verify_startup_images
+        verify_startup_images(ROOT, "Release")
+
+    def test_services_loaded_images_before_main(self):
+        from release_lane_runtime import verify_startup_images
+        for lane in ("Debug", "Release", "Distribution"):
+            for service in ("HaloSpeech", "HaloLLM"):
+                with self.subTest(lane=lane, service=service):
+                    verify_startup_images(ROOT, lane, service=service)
 
 
 class ExportTests(unittest.TestCase):
