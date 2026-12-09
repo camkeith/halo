@@ -7,6 +7,7 @@ import SwiftUI
 struct DatePickerTimeField: View {
     @Binding var state: DatePickerState
     let focused: FocusState<Bool>.Binding
+    let submit: @MainActor () -> Void
     /// After a typed time is committed, so a new error is announced.
     let committed: @MainActor () -> Void
 
@@ -55,7 +56,7 @@ struct DatePickerTimeField: View {
                     colors(state.timeError == nil ? HaloTokens.Color.border : HaloTokens.Color.error), lineWidth: 1)
             }
             .focused(focused)
-            .onSubmit(commit)
+            .onSubmit(submit)
             .onChange(of: focused.wrappedValue) { _, isFocused in
                 if !isFocused { commit() }
             }
@@ -96,6 +97,7 @@ struct DatePickerTimeField: View {
 
     private func step(up: Bool, hour: Bool) {
         state.stepTime(by: (hour ? 60 : 5) * (up ? 1 : -1))
+        committed()
     }
 
     private func commit() {

@@ -45,7 +45,7 @@ struct DatePickerContent: View {
             grid
                 .frame(maxWidth: .infinity)
             if state.showsTimeRow {
-                DatePickerTimeField(state: $state, focused: $timeFocused, committed: announce)
+                DatePickerTimeField(state: $state, focused: $timeFocused, submit: apply, committed: announce)
                     .frame(height: DatePickerLayout.timeRowHeight + DatePickerLayout.timeErrorHeight)
             }
             footer

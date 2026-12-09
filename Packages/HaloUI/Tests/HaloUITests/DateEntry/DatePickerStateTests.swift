@@ -321,6 +321,45 @@ import Testing
         #expect(late.applyValue == .date(F.date(2026, 12, 7, 0, 0)))
     }
 
+    @Test func applyNamesTheEditedTimeBeforeItIsCommitted() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "3:07 PM"
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 15, 7)))
+        #expect(state.applyAccessibilityLabel == "Apply Today, 3:07 PM")
+    }
+
+    @Test func steppingUsesTheUncommittedEditRatherThanTheOldTime() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "3:07 PM"
+        state.stepTime(by: 5)
+        #expect(state.timeText == "3:10 PM")
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 15, 10)))
+    }
+
+    @Test func steppingDoesNotReplaceUnreadableTimeWithAnOldValue() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "25:99"
+        #expect(state.applyValue == nil)
+        state.stepTime(by: 5)
+        #expect(state.timeText == "25:99")
+        #expect(state.timeError != nil)
+        #expect(state.pressReturn() == .stay)
+    }
+
+    @Test func restoringTheOriginalSpellingAllowsReturnAfterATimeError() {
+        let initial = F.date(2026, 12, 7, 14, 30)
+        var state = picker(.dateAndTime, initial)
+        let originalText = state.timeText
+        state.timeText = "25:99"
+        state.commitTimeText()
+        #expect(!state.isApplyEnabled)
+        state.timeText = originalText
+        #expect(state.isApplyEnabled)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.timeError == nil)
+        #expect(state.applyValue == .date(initial))
+    }
+
     @Test func typedTimeIsExact() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.timeText = "3:07pm"

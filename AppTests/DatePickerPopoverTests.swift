@@ -70,6 +70,55 @@ import Testing
         #expect(!rig.typedLineIsEditing)
     }
 
+    // MARK: Time field (D9)
+
+    @Test(arguments: ["return", "tab", "up", "restore"])
+    func editingTheTimeFieldAppliesTheTimeItNames(_ action: String) async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.clickItem(DatePickerIdentifier.time)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+
+        if action == "restore" {
+            try await rig.replaceEditedText(with: "25:99")
+            try await rig.press(.returnKey)
+            try await waitUntil { rig.pickerItems.contains { $0.label == "Type a time like 2:30 PM." } }
+            #expect(rig.host.start == D.date(2026, 12, 11, 15))
+            try await rig.clickItem(DatePickerIdentifier.time)
+            try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+            try await rig.replaceEditedText(with: "3:00 PM")
+        } else {
+            try await rig.replaceEditedText(with: "3:07 PM")
+        }
+
+        if action == "tab" {
+            try await rig.press(.tab)
+            try await waitUntil { rig.focusedIdentifier != nil && rig.focusedIdentifier != DatePickerIdentifier.time }
+        }
+        if action == "up" { try await rig.press(.up) }
+        let minute = action == "up" ? 10 : action == "restore" ? 0 : 7
+        let time = action == "up" ? "3:10 PM" : action == "restore" ? "3:00 PM" : "3:07 PM"
+        try await waitUntil {
+            rig.pickerItems.contains {
+                $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 11, \(time)"
+            }
+        }
+        if action == "tab" || action == "restore" {
+            try await rig.clickItem(DatePickerIdentifier.apply)
+        } else {
+            try await rig.press(.returnKey)
+        }
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, minute))
+        if action == "return" {
+            try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+            try await rig.press(.commandZ)
+            try await waitUntil { rig.host.start == D.date(2026, 12, 11, 15) }
+        }
+    }
+
     // MARK: Tab order (D7)
 
     @Test func tabOrderFollowsFullKeyboardAccess() async throws {
@@ -649,6 +698,13 @@ import Testing
 
     func type(_ text: String) async throws {
         for character in text { try await press(.character(String(character))) }
+    }
+
+    func replaceEditedText(with text: String) async throws {
+        let editor = try #require(pickerWindow?.firstResponder as? NSTextView)
+        editor.selectAll(nil)
+        try await type(text)
+        #expect(editedText == text)
     }
 
     // MARK: Nested

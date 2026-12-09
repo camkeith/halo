@@ -180,10 +180,11 @@ public struct DatePickerState: Equatable, Sendable {
     /// unreadable time, or no range yet. Uses the selection shown in the preview and grid.
     public var applyValue: Value? {
         if isRemoved { return .date(nil) }
-        if timeError != nil || hasUnresolvedText { return nil }
+        if hasUnresolvedText { return nil }
         switch mode {
         case .range: return range.map(Value.range)
-        case .date, .dateAndTime: return value.map { Value.date($0) }
+        case .date: return value.map { Value.date($0) }
+        case .dateAndTime: return pendingTimeValue.map { Value.date($0) }
         }
     }
 
@@ -191,7 +192,7 @@ public struct DatePickerState: Equatable, Sendable {
     /// range. While typing is pending it keeps the look it had.
     public var isApplyEnabled: Bool {
         if case .unreadable = preview { return false }
-        if timeError != nil { return false }
+        if timeError != nil && pendingTimeValue == nil { return false }
         return mode != .range || range != nil
     }
 
@@ -325,11 +326,7 @@ public struct DatePickerState: Equatable, Sendable {
     /// Return or Apply: tries to commit an edited time, then applies when there is a value. An unreadable line
     /// shows its message at once and stays open.
     public mutating func pressReturn() -> Outcome {
-        if mode == .dateAndTime, let value,
-            timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
-        {
-            commitTimeText()
-        }
+        commitTimeText()
         if applyValue != nil { return .apply }
         if case .pending = preview { preview = .unreadable(unreadableMessage) }
         return .stay
@@ -455,10 +452,22 @@ public struct DatePickerState: Equatable, Sendable {
 
     // MARK: Time (D9)
 
+    /// Read the editor without mutating the selection. An untouched time keeps its exact instant, even in a
+    /// repeated hour. Apply's label, submit, blur and stepping all use this same candidate.
+    private var pendingTimeValue: Date? {
+        guard let value else { return nil }
+        if timeText == DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar) { return value }
+        return DateResolver(calendar: calendar).resolveTime(timeText).map { time($0, on: value) }
+    }
+
     /// Up and Down: plus or minus 5 minutes, snapping to the 5-minute grid first (2:32 PM Up is 2:35 PM); a whole
     /// number of hours (Shift) moves by that many hours exactly. The day stays; the time wraps around midnight.
     public mutating func stepTime(by minutes: Int) {
-        guard mode == .dateAndTime, let current = value else { return }
+        guard mode == .dateAndTime, !hasUnresolvedText, let day = value else { return }
+        guard let current = pendingTimeValue else {
+            markUnreadableTime()
+            return
+        }
         let parts = localCalendar.dateComponents([.hour, .minute], from: current)
         let total = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         var next: Int
@@ -470,23 +479,26 @@ public struct DatePickerState: Equatable, Sendable {
             next = (total % 5 == 0 ? total - 5 : total - total % 5) + (minutes + 5)
         }
         next = ((next % 1440) + 1440) % 1440
-        setTime(TimeOfDay(hour: next / 60, minute: next % 60))
+        setTime(time(TimeOfDay(hour: next / 60, minute: next % 60), on: day))
     }
 
     /// Return, Tab or leaving the time field: reads the typed time exactly ("3:07pm", "15:30", "noon", a bare hour
     /// by the hour-cycle rule), or shows "Type a time like 2:30 PM." and turns Apply off.
     public mutating func commitTimeText() {
-        guard mode == .dateAndTime, let value,
-            timeError != nil || timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
-        else { return }
         // Committing a time clears the typed date. A blur or submit must not erase an unreadable phrase.
-        guard !hasUnresolvedText else { return }
-        guard let time = DateResolver(calendar: calendar).resolveTime(timeText) else {
-            timeError = "Type a time like \(DateEntryFormat.timeExample(calendar: calendar))."
-            timeErrorUnannounced = true
+        guard mode == .dateAndTime, let value, !hasUnresolvedText else { return }
+        guard let next = pendingTimeValue else {
+            markUnreadableTime()
             return
         }
-        setTime(time)
+        if timeError != nil || timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar) {
+            setTime(next)
+        }
+    }
+
+    private mutating func markUnreadableTime() {
+        timeError = "Type a time like \(DateEntryFormat.timeExample(calendar: calendar))."
+        timeErrorUnannounced = true
     }
 
     // MARK: Remove Date
@@ -622,10 +634,8 @@ public struct DatePickerState: Equatable, Sendable {
         typingBaseRange = nil
     }
 
-    private mutating func setTime(_ time: TimeOfDay) {
-        guard let current = value else { return }
+    private mutating func setTime(_ next: Date) {
         clearTyped()
-        let next = self.time(time, on: current)
         value = next
         timeText = DateEntryFormat.timeText(next, timeZone: timeZone, calendar: calendar)
         timeError = nil
