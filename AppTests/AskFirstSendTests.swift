@@ -72,6 +72,74 @@ import Testing
         #expect(window.firstResponder === composer)
     }
 
+    @Test func returnSendsOneIdleFollowUpAfterTheSelectedVersion() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: .now)
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = RecordingService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner)
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        try #require(window.makeFirstResponder(composer))
+        composer.insertText("What did we promise Dev?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForAsk { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let chatID = try #require(session.transcript?.thread.id)
+        await runner.waitForReply(in: chatID)
+        let firstID = try #require(session.transcript?.thread.selectedPath().first?.id)
+        await session.retry(firstID)
+        try await waitForAsk {
+            guard let root = session.transcript?.thread.selectedPath().first else { return false }
+            return root.id != firstID && root.reply?.state == .searchOnly
+        }
+        await runner.waitForReply(in: chatID)
+        let parent = try #require(session.transcript?.thread.selectedPath().last)
+        #expect(window.firstResponder === composer)
+
+        let followUp = "Which deck did we promise Dev?"
+        composer.insertText(followUp, replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForAsk {
+            let path = session.transcript?.thread.selectedPath()
+            return path?.count == 2 && path?.last?.reply?.state == .searchOnly
+        }
+        await runner.waitForReply(in: chatID)
+        #expect(library.state.path == [.item(.chat, chatID)])
+        #expect(window.firstResponder === composer)
+        #expect(composer.string.isEmpty)
+
+        let reopened = try await fixture.reopened()
+        let saved = try #require(try await reopened.conversation(id: chatID))
+        let second = try #require(saved.selectedPath().last)
+        #expect(saved.turns.count == 2)
+        #expect(saved.selectedPath().map(\.id) == [parent.id, second.id])
+        #expect(saved.turns.first { $0.id == second.turnID }?.parentVersionID == parent.id)
+        #expect(saved.version(id: firstID)?.reply?.state == .searchOnly)
+        #expect(second.text == followUp)
+        #expect(second.reply?.state == .searchOnly)
+        let details = try await reopened.replyDetails(conversationID: chatID)[second.id]
+        #expect(details?.sources.map(\.itemID) == [item])
+        #expect(try await reopened.recentConversations(limit: 5).map(\.id) == [chatID])
+        #expect(await service.requests == 0)
+        await reopened.close()
+    }
+
     @Test(arguments: [false, true])
     func heldReplyShowsEvidenceThenStreamsAndReopensWithItsCitation(purge: Bool) async throws {
         let fixture = try await TemporaryStore()

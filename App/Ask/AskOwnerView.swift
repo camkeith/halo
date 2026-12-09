@@ -95,7 +95,9 @@ struct AskOwnerView: View {
         let id = chatID
         return AskSessionComposer(
             session: session, field: field, chatID: id, appearance: appearance,
-            dictationKey: library.state.dictationKeyName, showsThreadDraft: session.showsHandedOffDraft,
+            dictationKey: library.state.dictationKeyName, showsThreadDraft: true,
+            canSendInThread: id.map { session.canSendFollowUp(in: $0) && library.state.askSearchVersionID == nil }
+                ?? false,
             send: send
         )
         .task {
@@ -105,11 +107,17 @@ struct AskOwnerView: View {
     }
 
     private func send() {
-        guard chatID == nil else { return }
+        let id = chatID
         Task {
-            await session.sendFirst { id in
-                guard library.state.destination == .section(.ask), chatID == nil else { return }
-                open(id)
+            guard library.state.destination == .section(.ask), chatID == id else { return }
+            if let id {
+                guard library.state.askSearchVersionID == nil else { return }
+                await session.sendFollowUp(in: id)
+            } else {
+                await session.sendFirst { id in
+                    guard library.state.destination == .section(.ask), chatID == nil else { return }
+                    open(id)
+                }
             }
         }
     }
@@ -129,6 +137,7 @@ struct AskSessionComposer: View {
     let dictationKey: String
     var host: AskComposerState.Host = .main
     var showsThreadDraft = false
+    var canSendInThread = false
     var placeholder: String?
     var escape: @MainActor () -> Void = {}
     var openInHalo: (@MainActor () -> Void)?
@@ -152,7 +161,7 @@ struct AskSessionComposer: View {
                     label: model, family: model, tooltip: model,
                     items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
                 sendSlot: activeChat == nil ? .send : .stop,
-                canSend: chatID == nil && session.canSend,
+                canSend: chatID == nil ? session.canSend : canSendInThread,
                 micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),

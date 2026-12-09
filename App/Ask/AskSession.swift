@@ -34,7 +34,6 @@ import Observation
     }
 
     private(set) var draftFiles: [DraftFile] = []
-    private(set) var showsHandedOffDraft = false
     private(set) var isAttaching = false
     private(set) var isSending = false
     private(set) var notice: String?
@@ -101,7 +100,6 @@ import Observation
         draft = incoming.text
         draftFiles = incoming.files
         scope = incoming.scope
-        showsHandedOffDraft = true
         return true
     }
 
@@ -302,7 +300,7 @@ import Observation
     }
 
     private func changeVersion(of versionID: String, work: (String) async throws -> Void) async {
-        guard !isChangingVersion, !isRevealingSearch, let chatID = transcript?.thread.id,
+        guard !isSending, !isChangingVersion, !isRevealingSearch, let chatID = transcript?.thread.id,
             visibleVersion(versionID) != nil
         else { return }
         let read = chatRead
@@ -315,6 +313,47 @@ import Observation
             try await work(chatID)
         } catch {
             if chatRead == read { notice = "Ask can’t open your library right now." }
+        }
+    }
+
+    private func followUpParent(in chatID: String) -> AskVersion? {
+        guard canSend, !isChangingVersion, edit == nil, !isRevealingSearch, preview == nil,
+            let thread = transcript?.thread, thread.id == chatID,
+            let parent = thread.selectedPath().last, parent.reply?.state.isFinal == true
+        else { return nil }
+        return parent
+    }
+
+    func canSendFollowUp(in chatID: String) -> Bool { followUpParent(in: chatID) != nil }
+
+    func sendFollowUp(in chatID: String) async {
+        guard let parent = followUpParent(in: chatID) else { return }
+        let read = chatRead
+        let text = draft
+        let files = draftFiles.map(\.file)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            attachments: files.map(\.reference))
+        let model = modelForNextReply()
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        // The store can publish a terminal reply just before the runner releases its slot.
+        if let finishing = await runner.preview(in: chatID) {
+            guard finishing.versionID == parent.id else { return }
+            await runner.waitForReply(in: chatID)
+        }
+        guard chatRead == read, transcript?.thread.selectedPath().last?.id == parent.id else { return }
+        do {
+            try await store.appendTurn(
+                conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft))
+            if draft == text { draft = "" }
+            draftFiles.removeAll()
+            try await runner.enqueue(chatID: chatID, versionID: version.id, model: model)
+        } catch StoreError.invalidAttachment {
+            notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
+        } catch {
+            notice = "Ask can’t open your library right now."
         }
     }
 
@@ -335,7 +374,6 @@ import Observation
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now)
             if draft == text { draft = "" }
             draftFiles.removeAll()
-            showsHandedOffDraft = false
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil
