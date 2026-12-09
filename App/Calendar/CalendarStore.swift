@@ -35,6 +35,9 @@ nonisolated struct CalendarFetch: Sendable {
 }
 
 nonisolated struct CalendarFetchFailed: Error {}
+nonisolated struct CalendarReadNotAuthorized: Error {
+    let check: CalendarAccessCheck
+}
 
 /// What an authorization check found: the state, and whether full access changed since the last check (by any path,
 /// so a grant through another store counts; review E6), after which the store has already called `reset()`.
@@ -77,6 +80,7 @@ actor CalendarStore {
         if changed {
             backend.reset()
             held.removeAll()
+            calendarsByID.removeAll()
             calendarsStale = true
         }
         return CalendarAccessCheck(state: state, fullAccessChanged: changed)
@@ -95,6 +99,7 @@ actor CalendarStore {
     }
 
     func refreshSourcesIfNecessary() {
+        guard hasReadAccess() else { return }
         backend.refreshSourcesIfNecessary()
     }
 
@@ -107,8 +112,9 @@ actor CalendarStore {
     // MARK: Reads
 
     func calendars() -> [CalendarInfo] {
+        guard hasReadAccess() else { return [] }
         refreshCalendarsIfStale()
-        return sortedCalendars()
+        return hasReadAccess() ? sortedCalendars() : []
     }
 
     /// The occurrences overlapping `interval` in the calendars not hidden. No EventKit read runs when every calendar
@@ -116,19 +122,24 @@ actor CalendarStore {
     func fetch(_ interval: DateInterval, hidden: Set<HiddenCalendar>, depth: CalendarReadDepth) throws
         -> CalendarFetch
     {
+        try requireReadAccess()
         generation += 1
         let started = ContinuousClock.now
         refreshCalendarsIfStale()
+        try requireReadAccess()
         let shown = calendarsByID.values.filter { calendar in !hidden.contains { $0.matches(calendar) } }.map(\.id)
         var occurrences: [CalendarOccurrence] = []
         if !shown.isEmpty {
             let calendarIDs = shown.count == calendarsByID.count ? nil : shown.sorted()
             let fetchZone = TimeZone.current
             guard let records = try? backend.events(in: interval, calendarIDs: calendarIDs) else {
+                try requireReadAccess()
                 throw CalendarFetchFailed()
             }
+            try requireReadAccess()
             occurrences = mapRecords(records, depth: depth, fetchZone: fetchZone)
         }
+        try requireReadAccess()
         let elapsed = ContinuousClock.now - started
         let line = CalendarLogLine.fetch(
             events: occurrences.count, milliseconds: elapsed.milliseconds, generation: generation)
@@ -140,26 +151,30 @@ actor CalendarStore {
     /// Every occurrence overlapping `interval` in every calendar, fully read: the read meeting capture's
     /// `CalendarLink` becomes a client of in add-calendar-links (D9 contract).
     func occurrences(overlapping interval: DateInterval) -> [CalendarOccurrence] {
+        guard hasReadAccess() else { return [] }
         refreshCalendarsIfStale()
+        guard hasReadAccess() else { return [] }
         let fetchZone = TimeZone.current
         let records = (try? backend.events(in: interval, calendarIDs: nil)) ?? []
-        return mapRecords(records, depth: .full, fetchZone: fetchZone)
+        guard hasReadAccess() else { return [] }
+        let occurrences = mapRecords(records, depth: .full, fetchZone: fetchZone)
+        return hasReadAccess() ? occurrences : []
     }
 
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
     /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
     func detail(for occurrence: CalendarOccurrence, holdForResolve: Bool = true) -> CalendarEventDetail? {
-        guard !Task.isCancelled, backend.authorizationStatus() == .fullAccess else { return nil }
+        guard !Task.isCancelled, hasReadAccess() else { return nil }
         let fetchZone = TimeZone.current
         guard let record = locate(occurrence, fetchZone: fetchZone) else { return nil }
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, hasReadAccess() else { return nil }
         let fields = record.fields
         let detail = CalendarEventMapper.detail(
             key: CalendarEventMapper.key(fields, fetchZone: fetchZone),
             participants: fields.hasAttendees ? record.participants() : nil,
             notes: fields.hasNotes ? record.notes() : nil,
             alarms: fields.hasAlarms ? record.alarms() : [])
-        guard !Task.isCancelled, backend.authorizationStatus() == .fullAccess else { return nil }
+        guard !Task.isCancelled, hasReadAccess() else { return nil }
         if holdForResolve { held[occurrence.key] = record }
         return detail
     }
@@ -169,9 +184,17 @@ actor CalendarStore {
     /// changes every `occurrenceDate`, and the occurrence is the one of the same item on the same day (review E4),
     /// else the refreshed object itself.
     func resolve(_ occurrence: CalendarOccurrence) -> PopoverResolve {
+        guard hasReadAccess() else { return .accessLost }
+        let result = resolveAuthorizedOccurrence(occurrence)
+        return hasReadAccess() ? result : .accessLost
+    }
+
+    private func resolveAuthorizedOccurrence(_ occurrence: CalendarOccurrence) -> PopoverResolve {
         let fetchZone = TimeZone.current
         var seriesStarts: [SeriesIdentity: Date?] = [:]
-        if let record = locate(occurrence, fetchZone: fetchZone) {
+        let match = locate(occurrence, fetchZone: fetchZone)
+        guard hasReadAccess() else { return .accessLost }
+        if let record = match {
             held[occurrence.key] = record
             let now = map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts)
             if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
@@ -183,6 +206,7 @@ actor CalendarStore {
             held[occurrence.key] = nil
             return .deleted
         }
+        guard hasReadAccess() else { return .accessLost }
         held[occurrence.key] = nil
         let record = sameDayOccurrence(of: occurrence, fetchZone: fetchZone) ?? last
         return .moved(map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts))
@@ -194,6 +218,15 @@ actor CalendarStore {
     }
 
     // MARK: Private
+
+    private func hasReadAccess() -> Bool {
+        checkAccess().state == .fullAccess
+    }
+
+    private func requireReadAccess() throws {
+        let check = checkAccess()
+        guard check.state == .fullAccess else { throw CalendarReadNotAuthorized(check: check) }
+    }
 
     private func sortedCalendars() -> [CalendarInfo] {
         calendarsByID.values.sorted { ($0.accountTitle, $0.title, $0.id) < ($1.accountTitle, $1.title, $1.id) }

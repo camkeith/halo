@@ -264,6 +264,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     /// Applies an authorization check: on any state but full access every cached occurrence is dropped and the
     /// observer removed (D11); with full access the observer runs while visible.
     private func apply(_ check: CalendarAccessCheck) -> Bool {
+        let fullAccessChanged = (access == .fullAccess) != (check.state == .fullAccess)
         if check.state != access {
             HaloLog.calendar.info("\(CalendarLogLine.access(check.state), privacy: .public)")
             access = check.state
@@ -278,7 +279,7 @@ nonisolated struct CalendarSyncClock: Sendable {
             calendars = []
             fetchFailed = false
         }
-        return check.fullAccessChanged
+        return fullAccessChanged || check.fullAccessChanged
     }
 
     private func startObserving() {
@@ -316,23 +317,34 @@ nonisolated struct CalendarSyncClock: Sendable {
         let epoch = eventDataEpoch
         fetchedSinceAppear = true
         Task { [weak self, store] in
-            let result = try? await store.fetch(interval, hidden: hidden, depth: scale == .year ? .light : .full)
-            if let today, self?.canPublishToday(today, hidden: hidden, epoch: epoch) == true {
-                let todayRange = CalendarTimeRules.fetchInterval(for: today.interval, in: .current)
-                let todayResult: CalendarFetch?
-                if interval.start <= todayRange.start, todayRange.end <= interval.end {
-                    todayResult = result
-                } else {
-                    todayResult = try? await store.fetch(todayRange, hidden: hidden, depth: .light)
+            do {
+                let result = try await store.fetch(interval, hidden: hidden, depth: scale == .year ? .light : .full)
+                if let today, self?.canPublishToday(today, hidden: hidden, epoch: epoch) == true {
+                    let todayRange = CalendarTimeRules.fetchInterval(for: today.interval, in: .current)
+                    let todayResult: CalendarFetch?
+                    if interval.start <= todayRange.start, todayRange.end <= interval.end {
+                        todayResult = result
+                    } else {
+                        do {
+                            todayResult = try await store.fetch(todayRange, hidden: hidden, depth: .light)
+                        } catch is CalendarFetchFailed {
+                            todayResult = nil
+                        }
+                    }
+                    if let self, let todayResult, canPublishToday(today, hidden: hidden, epoch: epoch) {
+                        let occurrences = todayResult.occurrences
+                            .map { CalendarWeekGrid.project($0, to: today.zone) }
+                            .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
+                        if todayOccurrences != occurrences { todayOccurrences = occurrences }
+                    }
                 }
-                if let self, let todayResult, canPublishToday(today, hidden: hidden, epoch: epoch) {
-                    let occurrences = todayResult.occurrences
-                        .map { CalendarWeekGrid.project($0, to: today.zone) }
-                        .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
-                    if todayOccurrences != occurrences { todayOccurrences = occurrences }
-                }
+                self?.finishFetch(result, scale: scale, epoch: epoch)
+            } catch let denied as CalendarReadNotAuthorized {
+                if let self, epoch == eventDataEpoch { _ = apply(denied.check) }
+                self?.finishFetch(nil, scale: scale, epoch: epoch)
+            } catch {
+                self?.finishFetch(nil, scale: scale, epoch: epoch)
             }
-            self?.finishFetch(result, scale: scale, epoch: epoch)
         }
     }
 

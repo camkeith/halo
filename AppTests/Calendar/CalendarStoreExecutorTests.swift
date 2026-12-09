@@ -147,6 +147,78 @@ import Testing
         #expect(resynced.occurrences.map(\.key.itemID) == ["h"])
     }
 
+    @Test(arguments: [CalendarAccessState.denied, .writeOnly, .restricted])
+    func nonReadAccessDoesNotReachCalendarOrEventGetters(_ access: CalendarAccessState) async throws {
+        let database = FakeCalendarDatabase()
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "private", start: FakeCalendar.date(8, 9), hasNotes: true, hasAttendees: true),
+                notes: "Private agenda"))
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+        let initial = try await store.fetch(week, hidden: [], depth: .full)
+        let event = try #require(initial.occurrences.first)
+        #expect(initial.calendars.map(\.id) == ["work"])
+        #expect(await store.detail(for: event)?.notes == "Private agenda")
+        let reads = backend.counters.withLock { $0.readQueues.count }
+
+        // The fake intentionally still serves private data. Revoke without first notifying or probing the store.
+        database.setAuthorization(access)
+        #expect(await store.calendars().isEmpty)
+        await #expect(throws: CalendarReadNotAuthorized.self) { try await store.fetch(week, hidden: [], depth: .full) }
+        #expect(await store.occurrences(overlapping: week).isEmpty)
+        #expect(await store.detail(for: event) == nil)
+        #expect(await store.resolve(event) == .accessLost)
+        #expect(backend.counters.withLock { $0.readQueues.count } == reads)
+
+        database.state.withLock { $0.calendars[0].title = "After regrant" }
+        database.setAuthorization(.fullAccess)
+        let recovered = try await store.fetch(week, hidden: [], depth: .full)
+        #expect(recovered.calendars.map(\.title) == ["After regrant"])
+        #expect(recovered.occurrences.map(\.key) == [event.key])
+        #expect(await store.detail(for: event)?.notes == "Private agenda")
+    }
+
+    @MainActor @Test func revocationInsideAFetchDropsVisibleRowsWithoutAChangeNotification() async throws {
+        let database = FakeCalendarDatabase()
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields("private", start: FakeCalendar.date(8, 9), hasNotes: true),
+                notes: "Private agenda"))
+        let backend = FakeCalendarBackend(database: database)
+        let center = NotificationCenter()
+        let service = CalendarService(
+            store: CalendarStore(backend: backend), center: center, workspaceCenter: NotificationCenter())
+        let model = CalendarModel(service: service, period: CalendarPeriod(view: .week, interval: week))
+        service.show(week, scale: .days)
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        defer { service.updateVisibility(sectionShown: false, windowVisible: false) }
+        let key = OccurrenceKey(itemID: "private", instance: .single)
+        try #require(await eventually { model.occurrences[key] != nil })
+        model.openPopover = .event(key)
+        try #require(await eventually { model.presentedEventDetail?.notes == "Private agenda" })
+        let notesRead = backend.counters.withLock { $0.noteReads }
+
+        backend.counters.withLock { $0.afterNextEventSnapshot = { database.setAuthorization(.denied) } }
+        service.refreshCommand()
+        try #require(await eventually { backend.database.state.withLock { $0.authorization } == .denied })
+        #expect(await eventually { service.access == .denied && model.occurrences.isEmpty })
+        #expect(service.calendars.isEmpty)
+        #expect(service.cache.occurrences.isEmpty)
+        #expect(model.presentedEventDetail == nil)
+        #expect(backend.observers.count == 0)
+        #expect(backend.counters.withLock { $0.noteReads } == notesRead)
+
+        database.update(itemID: "private") { $0.fields.title = "Restored event" }
+        database.setAuthorization(.fullAccess)
+        // Another store read can already have detected the grant before Calendar's activation handler runs.
+        _ = await service.store.occurrences(overlapping: week)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        #expect(await eventually { model.occurrences[key]?.title == "Restored event" })
+        #expect(backend.observers.count == 1)
+    }
+
     @Test func aFailedFetchThrows() async {
         let backend = FakeCalendarBackend()
         backend.counters.withLock { $0.failFetches = true }
