@@ -126,6 +126,42 @@ import Testing
             DateRangePreset.thisWeek.interval(now: now, calendar: monday) == days((2026, 12, 7), (2026, 12, 14)))
     }
 
+    @Test func rollingRangesMatchPresetsAcrossSkippedMidnight() {
+        let calendar = DateFixture.calendar("America/Sao_Paulo")
+        let resolver = DateResolver(calendar: calendar)
+        let transition = DateFixture.utc("2018-11-04T15:00:00Z")
+        let nextDay = DateFixture.utc("2018-11-05T02:00:00Z")
+        let skippedMidnight = DateFixture.utc("2018-11-04T03:00:00Z")
+        let cases: [(DateRangePreset, [String], Date, DateInterval)] = [
+            (
+                .last7Days, ["last 7 days", "past seven days"], transition,
+                DateInterval(start: DateFixture.utc("2018-10-29T03:00:00Z"), end: nextDay)
+            ),
+            (
+                .last30Days, ["last 30 days", "past 30 days"], transition,
+                DateInterval(start: DateFixture.utc("2018-10-06T03:00:00Z"), end: nextDay)
+            ),
+            (
+                .last7Days, ["last 7 days", "past seven days"], DateFixture.utc("2018-11-10T15:00:00Z"),
+                DateInterval(start: skippedMidnight, end: DateFixture.utc("2018-11-11T02:00:00Z"))
+            ),
+            (
+                .last30Days, ["last 30 days", "past 30 days"], DateFixture.utc("2018-12-03T15:00:00Z"),
+                DateInterval(start: skippedMidnight, end: DateFixture.utc("2018-12-04T02:00:00Z"))
+            ),
+        ]
+        for (preset, phrases, now, expected) in cases {
+            #expect(preset.interval(now: now, calendar: calendar) == expected, "\(preset.title) at \(now)")
+            for phrase in phrases {
+                #expect(resolver.resolveRange(phrase, now: now, preference: .recent) == expected, "\(phrase)")
+                #expect(resolver.resolveRange(phrase, now: now, preference: .upcoming) == expected, "\(phrase)")
+            }
+        }
+        #expect(
+            resolver.resolveRange("past 2 days", now: transition, preference: .recent)
+                == DateInterval(start: DateFixture.utc("2018-11-03T03:00:00Z"), end: nextDay))
+    }
+
     @Test func datePresets() {
         let expected: [(DatePreset, String, Date)] = [
             (.today, "Today", DateFixture.date(2026, 12, 7)),

@@ -507,6 +507,11 @@ public struct DateResolver: Sendable {
         guard tokens.count == 3, tokens[0] == .word("last") || tokens[0] == .word("past"),
             let count = Self.count(tokens[1]), count >= 1, let unit = Self.word(tokens[2])
         else { return nil }
+        switch (unit, count) {
+        case ("day", 7), ("days", 7): return DateRangePreset.last7Days.interval(now: now, calendar: calendar)
+        case ("day", 30), ("days", 30): return DateRangePreset.last30Days.interval(now: now, calendar: calendar)
+        default: break
+        }
         guard let end = wholeDay(today)?.end else { return nil }
         let start: Date?
         switch unit {
