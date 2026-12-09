@@ -77,12 +77,15 @@ private struct MicrophoneStatusRow: View {
             .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
             value: status?.text
         )
+        .onChange(of: status?.text) { _, text in
+            if text == nil { announcements.reset() }
+        }
         .task(id: status?.text) {
             guard let status, status.announcesItself else { return }
             let start = ContinuousClock.now
             try? await Task.sleep(until: start + MicrophoneStatusAnnouncements.standTime, clock: .continuous)
             guard !Task.isCancelled,
-                let text = announcements.announcement(for: status, stoodFor: start.duration(to: .now))
+                let text = announcements.announcement(for: status, since: start, at: .now)
             else { return }
             AccessibilityNotification.Announcement(text).post()
         }
@@ -91,13 +94,21 @@ private struct MicrophoneStatusRow: View {
 
 struct MicrophoneStatusAnnouncements {
     static let standTime: Duration = .seconds(1)
-    // Keep the verdicts heard since this row appeared, even when the level oscillates between bands.
-    private var announced: Set<String> = []
+    private static let repeatCooldown: Duration = .seconds(10)
+    private var lastSpoken: [String: ContinuousClock.Instant] = [:]
 
-    mutating func announcement(for status: OnboardingViewState.MicrophoneStatus?, stoodFor: Duration) -> String? {
-        guard stoodFor >= Self.standTime, let status, status.announcesItself,
-            announced.insert(status.text).inserted
-        else { return nil }
+    mutating func reset() {
+        lastSpoken.removeAll()
+    }
+
+    mutating func announcement(
+        for status: OnboardingViewState.MicrophoneStatus?, since start: ContinuousClock.Instant,
+        at now: ContinuousClock.Instant
+    ) -> String? {
+        guard start.duration(to: now) >= Self.standTime, let status, status.announcesItself else { return nil }
+        // Measure at the start of the new episode so an unchanged line never becomes eligible as it ages.
+        if let previous = lastSpoken[status.text], start < previous + Self.repeatCooldown { return nil }
+        lastSpoken[status.text] = now
         return status.text
     }
 }
