@@ -128,13 +128,15 @@ actor MeetingRepass: MeetingSessionHandling {
                 $0.startMilliseconds * SpeechAudioFormat.sampleRate / 1_000..<$0.endMilliseconds
                     * SpeechAudioFormat.sampleRate / 1_000
             }
-            let windows = try await voice.append(samples) { start in
+            var windows = try await voice.append(samples) { start in
                 gated.contains { $0.overlaps(start..<start + VoiceGate.windowSamples) }
+            }
+            if final {
+                windows.append(try await voice.drain { tail in gated.contains { $0.overlaps(tail) } })
             }
             for window in windows {
                 pending += window.speech == false ? [Float](repeating: 0, count: window.samples.count) : window.samples
             }
-            if final { pending += await voice.drain().samples }
         } else {
             pending += samples
         }

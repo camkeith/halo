@@ -135,6 +135,26 @@ import Testing
         #expect(!updates.flatMap(\.confirmed).isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func aGatedLiveTailReachesTheDecoderOnlyIfItIsSpeech(speech: Bool) async throws {
+        let runner = FakeRunner()
+        let voice = FakeVoice()
+        let session = await Self.session(runner, voice: voice)
+        await session.setGate(true)
+        let full = [Float](repeating: 0.5, count: VoiceGate.windowSamples)
+        let tail = [Float](repeating: speech ? 0.5 : 0.1, count: 1_024)
+        let update = await session.append(full + tail)
+        #expect(update.speech == [true])
+        guard case .transcribed(let transcript) = await session.finish() else {
+            Issue.record("finish failed")
+            return
+        }
+        let inputs = runner.calls.withLock { $0.wordInputs }
+        #expect(inputs == [full + (speech ? tail : [Float](repeating: 0, count: tail.count))])
+        #expect(transcript.audioMilliseconds == 320)
+        #expect(voice.counts.withLock { $0.windows } == 2)
+    }
+
     @Test func anUngatedSessionDecodesEverySample() async throws {
         let runner = FakeRunner()
         let session = await Self.session(runner, voice: FakeVoice())

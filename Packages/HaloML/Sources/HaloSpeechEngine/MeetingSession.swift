@@ -93,8 +93,17 @@ actor MeetingSession: MeetingSessionHandling {
     /// segment not yet sent.
     func finish() async -> MeetingTranscriptOutcome {
         if let voice {
-            let rest = await voice.drain().samples
-            ring += gated ? [Float](repeating: 0, count: rest.count) : rest
+            do {
+                let gateTail = gated && runner != nil
+                let tail = try await voice.drain { _ in gateTail }
+                ring += tail.speech == false ? [Float](repeating: 0, count: tail.samples.count) : tail.samples
+            } catch {
+                // Keep the tail available for captions if the detector fails, as in append.
+                HaloLog.speech.error(
+                    "meetingLive vad failed error=\(String(describing: type(of: error)), privacy: .public)")
+                self.voice = nil
+                ring += await voice.drain().samples
+            }
         }
         if runner != nil, total > center { await decodeWindow(end: total, last: true) }
         let transcript = MeetingTranscript(

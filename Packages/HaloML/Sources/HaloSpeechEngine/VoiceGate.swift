@@ -50,6 +50,16 @@ public actor VoiceGate {
         }
         return Window(samples: remainder, start: position, speech: nil)
     }
+
+    /// At finish, pad only the detector input. Classify against the actual audio range and return its original length.
+    func drain(classify: @Sendable (Range<Int>) -> Bool) async throws -> Window {
+        guard !remainder.isEmpty, classify(position..<position + remainder.count) else { return drain() }
+        let padding = [Float](repeating: 0, count: Self.windowSamples - remainder.count)
+        let speech = try await stream.isSpeech(remainder + padding)
+        var tail = drain()
+        tail.speech = speech
+        return tail
+    }
 }
 
 extension VoiceGate {

@@ -81,6 +81,11 @@ The service SHALL run VAD on each live track with one stream state and a remaind
 - **WHEN** 3 s of audio arrive in 1 s appends
 - **THEN** exactly 11 flags are returned in total (the 11 complete 4,096-sample windows) and the remaining samples carry into the next append
 
+#### Scenario: Finishing with a partial window
+- **WHEN** a live caption session finishes with bleed gating on, or a post-meeting pass finishes with a partial window that overlaps a bleed-gated span
+- **THEN** the service pads only the detector input, keeps the original samples for a speech result and substitutes equal-length silence for a non-speech result; the padding never reaches the decoder or extends the timeline
+- **AND** a partial window outside gating passes through unchanged
+
 #### Scenario: VAD not installed
 - **WHEN** the VAD model is not installed during a meeting
 - **THEN** speech flags are absent, captions continue, the silence auto-stop is off for that meeting, and nothing is downloaded

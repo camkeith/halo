@@ -107,6 +107,23 @@ import Testing
         #expect(Array(decoded[tail...]) == Array(samples[tail...]))
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func anIncompleteRepassWindowIsGatedOnlyWhenItOverlapsTheRange(overlaps: Bool, speech: Bool) async throws {
+        let runner = FakeRunner()
+        let voice = FakeVoice()
+        // The tail covers [256, 320) ms. A range in detector padding alone must not gate it.
+        let range = MeetingTimeRange(startMilliseconds: overlaps ? 319 : 320, endMilliseconds: 500)
+        let session = await Self.repass(runner, gated: [range], voice: voice)
+        let full = [Float](repeating: 0.5, count: VoiceGate.windowSamples)
+        let tail = [Float](repeating: speech ? 0.5 : 0.1, count: 1_024)
+        await Self.feed(session, full + tail)
+        let transcript = try Self.transcript(await session.finish())
+        let inputs = runner.calls.withLock { $0.wordInputs }
+        #expect(inputs == [full + (overlaps && !speech ? [Float](repeating: 0, count: tail.count) : tail)])
+        #expect(transcript.audioMilliseconds == 320)
+        #expect(voice.counts.withLock { $0.windows } == (overlaps ? 1 : 0))
+    }
+
     @Test func aFailingDecoderReportsWhereItStopped() async throws {
         let runner = FakeRunner(words: { call, _ in
             if call == 1 { throw FakeError() }
