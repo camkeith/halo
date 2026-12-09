@@ -1,16 +1,21 @@
 """Release fixture checks. No signing, app launch or network access."""
 
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 import zipfile
 
@@ -768,6 +773,43 @@ class PackageTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("RELEASE_DIR is required", result.stderr)
+
+    def test_notary_commands_refuse_before_running_packaging_tools(self):
+        from release_package import main
+
+        _, path, _ = self.fixture()
+        offline = path / "NON-PROMOTABLE.json"
+        offline.write_text(json.dumps({"mode": "offline-fixture", "promotable": False}))
+        credentials = {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345",
+                       "NOTARY_PROFILE": "fixture-profile", "DMG_SIGN_IDENTITY": "fixture-identity"}
+        for stage in ("release-app-notary", "release-dmg"):
+            for receipt in ("", str(offline)):
+                stderr = io.StringIO()
+                with self.subTest(stage=stage, receipt=bool(receipt)), \
+                        patch.dict(os.environ, {**credentials, "RELEASE_AUTHORIZED_RECEIPT": receipt}, clear=True), \
+                        patch.object(sys, "argv", ["release_package.py", stage]), \
+                        patch("release_package.PackageRelease") as release, redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as error:
+                        main()
+                    self.assertEqual(error.exception.code, 1)
+                    self.assertIn("requires the owner-authorized release preflight", stderr.getvalue())
+                    release.assert_not_called()
+
+    def test_local_verify_dispatches_without_notary_authorization(self):
+        from release_package import main
+
+        release, path, calls = self.fixture()
+        release.notarize_app()
+        release.package_dmg()
+        calls.clear()
+        stdout = io.StringIO()
+        with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345"}, clear=True), \
+                patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
+                patch("release_package.PackageRelease", return_value=release), redirect_stdout(stdout):
+            main()
+        self.assertIn("ok release-verify: local package only", stdout.getvalue())
+        self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "attach") for call in calls))
+        self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
     def test_two_notarizations_and_final_stapled_digest(self):
         release, path, calls = self.fixture()

@@ -256,16 +256,14 @@ def main():
             raise ValueError("RELEASE_DIR is required")
         mode = os.environ.get("MODE", "")
         if mode not in ("", "local"):
-            raise ValueError("only local packaging and verification are available")
-        release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""),
-                                 profile=os.environ.get("NOTARY_PROFILE"), identity=os.environ.get("DMG_SIGN_IDENTITY"))
-        if args.stage == "release-app-notary":
-            print(f"ok {args.stage}: {release.notarize_app()['submission_id']}")
-        elif args.stage == "release-dmg":
-            print(f"ok {args.stage}: {release.package_dmg()['submission_id']}")
-        else:
-            print(json.dumps(release.verify(), sort_keys=True))
-            print("ok release-verify: local package only; no release approval or publication")
+            raise ValueError("only local verification is available")
+        if args.stage != "release-verify":
+            # Task 7.1 does not issue trusted authorization receipts yet. Do not
+            # treat a caller-supplied file or configured credentials as approval.
+            raise ValueError("notarization requires the owner-authorized release preflight (task 7.1)")
+        release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""))
+        print(json.dumps(release.verify(), sort_keys=True))
+        print("ok release-verify: local package only; no release approval or publication")
     except (OSError, ValueError, plistlib.InvalidFileException) as error:
         parser.exit(1, f"{args.stage}: {error}\n")
     except subprocess.CalledProcessError:

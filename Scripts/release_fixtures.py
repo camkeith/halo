@@ -85,6 +85,8 @@ SUITES = {
     ),
     "package": (
         "test_release_fixtures.PackageTests.test_make_targets_require_explicit_candidate_directory",
+        "test_release_fixtures.PackageTests.test_notary_commands_refuse_before_running_packaging_tools",
+        "test_release_fixtures.PackageTests.test_local_verify_dispatches_without_notary_authorization",
         "test_release_fixtures.PackageTests.test_two_notarizations_and_final_stapled_digest",
         "test_release_fixtures.PackageTests.test_rejected_or_unavailable_notary_stops_before_stapling",
         "test_release_fixtures.PackageTests.test_notary_log_for_different_bytes_prevents_stapling",
