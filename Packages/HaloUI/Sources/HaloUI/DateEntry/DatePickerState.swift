@@ -513,7 +513,7 @@ public struct DatePickerState: Equatable, Sendable {
         if let value, timeError == nil {
             timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: mac)
         }
-        if !typedText.isEmpty { resolveTyped() }
+        if !typedText.isEmpty { resolveTyped(followResult: false) }
     }
 
     /// The days with items in the shown grid, from the caller's marks provider.
@@ -524,7 +524,7 @@ public struct DatePickerState: Equatable, Sendable {
 
     // MARK: Private
 
-    private mutating func resolveTyped() {
+    private mutating func resolveTyped(followResult: Bool = true) {
         if !hasTypedText {
             // Erasing the line puts back the value typing started from.
             preview = .none
@@ -532,17 +532,19 @@ public struct DatePickerState: Equatable, Sendable {
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
             }
-            if let shown = mode == .range ? range?.start : value { show(localCalendar.startOfDay(for: shown)) }
+            if followResult, let shown = mode == .range ? range?.start : value {
+                show(localCalendar.startOfDay(for: shown))
+            }
             return
         }
         if let text = previewText() {
             switch mode {
             case .range:
                 range = typedRange()
-                if let range { show(range.start) }
+                if followResult, let range { show(range.start) }
             case .date, .dateAndTime:
                 value = typedValue()
-                if let value { show(localCalendar.startOfDay(for: value)) }
+                if followResult, let value { show(localCalendar.startOfDay(for: value)) }
             }
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)

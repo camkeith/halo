@@ -399,6 +399,21 @@ import Testing
         #expect(state.displayedMonth.interval.start == F.date(2027, 1, 1))
     }
 
+    @Test func refreshAfterPagingKeepsTheBrowsedMonthForATypedRange() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        state.type("March", at: now)
+        #expect(state.displayedMonth.interval.start == F.date(2026, 3, 1))
+        state.page(by: 1)
+        let aprilGrid = state.marksInterval
+        #expect(state.displayedMonth.interval.start == F.date(2026, 4, 1))
+
+        // The presenter refreshes after paging before asking for the new month's marks.
+        state.refresh(now: F.date(2026, 12, 8), calendar: us)
+        #expect(state.displayedMonth.interval.start == F.date(2026, 4, 1))
+        #expect(state.marksInterval == aprilGrid)
+        #expect(state.applyValue == .range(F.days((2026, 3, 1), (2026, 3, 31))))
+    }
+
     @Test func marksIntervalFollowsTheShownGrid() {
         var state = picker(.date, F.date(2026, 12, 7))
         #expect(state.marksInterval == DateInterval(start: F.date(2026, 11, 29), end: F.date(2027, 1, 10)))
