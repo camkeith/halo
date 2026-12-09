@@ -396,3 +396,11 @@ After a successful slotted Debug build at `45e29d5f10bf3b8442c1dea2bdf14d9238b5c
 ### Pending snapshot fixture (task 9.5)
 
 The first complete render showed the unreadable error in both `date-picker-typed-pending` captures. The fixture had seeded an edit timestamp 60 seconds in the future, which still let the preview settle during a delayed capture. The Debug fixture now seeds the pending preview without leaving an active edit timestamp. A later edit starts the normal 500 ms debounce again.
+
+### Snapshot review (task 9.5, in progress)
+
+Reviewed the 28 light/dark whole-window pairs retained in `build/date-picker-45-final-snapshots`. The review used the last complete historical capture, not a render of the current tip. The chips and narrow field wrap. The 12-hour and 24-hour clocks, zone suffix, flipped and side placements, and nested layers are visible. The typed pending fixture shows its previous preview without the error. The small host window leaves a stepped change in the material behind many light popovers; the snapshots alone cannot tell whether that transition is also present live. No picker gold or clipped control was apparent in the contact sheets.
+
+The first failing material pair is the light weekday row: glyph sRGB `(71, 77, 74)` against nearby `(182, 182, 182)` measures 4.26:1, below 4.5:1. The equivalent dark pair, `(172, 179, 175)` against `(19, 21, 20)`, measures 8.58:1. The weekday initials now use `ink` instead of `ink2`. Rendering the real grid over the sampled background catches the light failure before the change, with and without Increase Contrast. This offscreen regression does not measure the new native popover material.
+
+The same historical light capture also shows the adjacent-month numerals at about 4.26:1 and the pending preview at about 3.09:1 on the darker part of the material. The sampled dot is above its 3:1 floor. These are separate review findings, not fixed by the weekday change. Keep 9.5 unchecked until the remaining pairs are addressed and the final native captures are measured and reviewed.

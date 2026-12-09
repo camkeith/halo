@@ -121,7 +121,7 @@ public struct DatePickerMonthGrid: View {
             ForEach(Array(model.weekdayInitials.enumerated()), id: \.offset) { _, initial in
                 Text(initial)
                     .haloTextStyle(HaloTokens.Typography.caption)
-                    .foregroundStyle(colors(HaloTokens.Color.ink2))
+                    .foregroundStyle(colors(HaloTokens.Color.ink))
                     .frame(width: DatePickerLayout.cellWidth)
             }
         }

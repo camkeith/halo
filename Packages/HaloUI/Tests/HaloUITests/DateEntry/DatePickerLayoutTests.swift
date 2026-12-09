@@ -103,6 +103,56 @@ import Testing
         #expect(model.position(of: F.date(2026, 12, 6)) == .inRange)
     }
 
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func weekdayInitialsMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
+        // Opaque sRGB samples from the native popover immediately beside the weekday row.
+        let channel: Double = scheme == .light ? 182 : 21
+        let background = Color(.sRGB, red: channel / 255, green: channel / 255, blue: channel / 255)
+        let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
+        let model = MonthGridModel(grid: grid, today: F.now, increaseContrast: increaseContrast, reduceMotion: true)
+        let scale = 4
+        let renderer = ImageRenderer(
+            content: DatePickerMonthGrid(model: model, select: { _, _ in }, page: { _ in })
+                .background(background)
+                .environment(\.colorScheme, scheme))
+        renderer.scale = CGFloat(scale)
+        let image = try #require(renderer.cgImage)
+        let top = Int(DatePickerLayout.headerHeight + DatePickerLayout.gap) * scale
+        let height = Int(DatePickerLayout.weekdayHeight) * scale
+        let width = Int(DatePickerLayout.cellWidth) * scale
+        let crop = try #require(image.cropping(to: CGRect(x: 0, y: top, width: 7 * width, height: height)))
+        let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(
+            CGContext(
+                data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8, bytesPerRow: crop.width * 4,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+
+        func linear(_ channel: Double) -> Double {
+            let fraction = channel / 255
+            return fraction <= 0.04045 ? fraction / 12.92 : pow((fraction + 0.055) / 1.055, 2.4)
+        }
+        let backgroundLuminance = linear(channel)
+        for column in 0..<7 {
+            var glyphLuminance = backgroundLuminance
+            for y in 0..<height {
+                for x in (column * width)..<((column + 1) * width) {
+                    let index = y * context.bytesPerRow + x * 4
+                    let luminance =
+                        0.2126 * linear(Double(bytes[index])) + 0.7152 * linear(Double(bytes[index + 1]))
+                        + 0.0722 * linear(Double(bytes[index + 2]))
+                    glyphLuminance =
+                        scheme == .light ? min(glyphLuminance, luminance) : max(glyphLuminance, luminance)
+                }
+            }
+            let ratio =
+                (max(glyphLuminance, backgroundLuminance) + 0.05)
+                / (min(glyphLuminance, backgroundLuminance) + 0.05)
+            #expect(ratio >= 4.5, "Weekday \(column) rendered at \(ratio):1")
+        }
+    }
+
     @Test func contrastStyle() {
         let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
         let plain = MonthGridModel(grid: grid, today: F.now)
