@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,8 @@ SUITES = {
         "test_release_fixtures.HostedPeerGateTests.test_package_success_cannot_substitute_for_a_hosted_peer_run",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_result_requires_each_case_to_pass",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_receipt_binds_commit_and_result",
+        "test_release_fixtures.HostedPeerGateTests.test_fresh_hosted_result_cannot_relabel_stale_products",
+        "test_release_fixtures.HostedPeerGateTests.test_build_receipt_fingerprints_the_plan_host_and_test_bundle",
         "test_release_fixtures.HostedPeerGateTests.test_package_result_requires_each_argument",
     ),
     "distribution-graph": (
@@ -364,40 +367,127 @@ def hosted_receipt_path(result):
     return result.with_suffix(".peer-receipt.json")
 
 
-def run_hosted(result, command):
-    receipt = hosted_receipt_path(result)
+HOSTED_PRODUCTS = Path("DerivedData/Build/Products")
+HOSTED_APP = Path("Debug/Halo.app")
+HOSTED_BUNDLE = Path("Contents/PlugIns/HaloAppTests.xctest")
+HOSTED_SUITES = ("PeerSigningPolicyTests", "SpeechServiceClientTests", "LLMPeerAdmissionTests")
+
+
+def hosted_products(stage):
+    from release_package import app_fingerprint, sha256
+
+    products = stage / HOSTED_PRODUCTS
+    plans = list(products.glob("Halo_*.xctestrun"))
+    if len(plans) != 1 or plans[0].is_symlink():
+        raise ValueError("expected one generated Halo test plan")
+    plan = plans[0]
+    config = plistlib.loads(plan.read_bytes())
+    version = config.get("__xctestrun_metadata__", {}).get("FormatVersion")
+    if version == 1:
+        targets = [config.get("HaloAppTests", {})]
+    elif version == 2:
+        targets = [target for item in config["TestConfigurations"] for target in item["TestTargets"]
+                   if target.get("BlueprintName") == "HaloAppTests"]
+    else:
+        raise ValueError("unsupported hosted test plan format")
+    if len(targets) != 1 or not (
+        targets[0].get("BlueprintName") == "HaloAppTests"
+        and targets[0].get("IsAppHostedTestBundle") is True
+        and targets[0].get("TestHostPath") == f"__TESTROOT__/{HOSTED_APP}"
+        and targets[0].get("TestBundlePath") == f"__TESTHOST__/{HOSTED_BUNDLE}"
+    ):
+        raise ValueError("test plan does not select the built HaloAppTests host and bundle")
+    app = products / HOSTED_APP
+    return {"plan": str(plan.relative_to(stage)), "plan_sha256": sha256(plan),
+            "host_sha256": app_fingerprint(app), "test_bundle_sha256": app_fingerprint(app / HOSTED_BUNDLE)}
+
+
+def build_hosted(stage):
+    if os.environ.get("XCODE_XCCONFIG_FILE"):
+        raise ValueError("unset XCODE_XCCONFIG_FILE before building peer evidence")
     commit = clean_source()
-    receipt.unlink(missing_ok=True)
-    info = result / "Info.plist"
-    previous = info.read_bytes() if info.exists() else None
-    subprocess.run(command, check=True)
-    current = info.read_bytes()
-    if previous == current:
-        raise ValueError("hosted peer command did not produce a fresh result")
-    report = hosted_report(result)
+    stage.mkdir()
+    subprocess.run(["make", "generate"], check=True)
+    subprocess.run(["xcodebuild", "build-for-testing", "-project", "Halo.xcodeproj", "-scheme", "Halo",
+                    "-configuration", "Debug", "-destination", "platform=macOS,arch=arm64",
+                    "-derivedDataPath", str(stage / "DerivedData"), "-clonedSourcePackagesDirPath", ".spm",
+                    "-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution",
+                    "-skipPackageUpdates", "-packageAuthorizationProvider", "netrc", "-jobs", "6",
+                    "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual"], check=True)
+    products = hosted_products(stage)
     if clean_source() != commit:
-        raise ValueError("source changed during the hosted peer run")
-    receipt.write_text(json.dumps({"commit": commit, "result_sha256": hosted_binding(current, report)}) + "\n")
+        raise ValueError("source changed during the hosted peer build")
+    with (stage / "build-receipt.json").open("x") as stream:
+        json.dump({"commit": commit, "products": products}, stream, sort_keys=True)
+
+
+def verify_hosted_build(stage, commit):
+    path = stage / "build-receipt.json"
+    if not path.is_file():
+        raise ValueError("missing hosted peer build receipt")
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
+    if receipt.get("commit") != commit:
+        raise ValueError("hosted peer build is not for the current commit")
+    products = hosted_products(stage)
+    if products != receipt.get("products"):
+        raise ValueError("hosted peer products do not match their build receipt")
+    return stage / products["plan"], hashlib.sha256(raw).hexdigest()
+
+
+def complete_hosted_report(report):
+    statuses = hosted_peer_statuses(json.loads(report))
+    if any(statuses.get(f"HaloAppTests.{case}") != "passed" for case in HOSTED_PEER_CASES):
+        raise ValueError("hosted peer report is missing passing cases or arguments")
+    return statuses
+
+
+def run_hosted(result):
+    if result.exists() or hosted_receipt_path(result).exists():
+        raise ValueError("hosted peer run needs an unused result path")
+    if os.environ.get("XCODE_XCCONFIG_FILE"):
+        raise ValueError("unset XCODE_XCCONFIG_FILE before running peer evidence")
+    commit = clean_source()
+    plan, build_digest = verify_hosted_build(result.parent, commit)
+    # Use the shared hosted window lock without invoking make test, which can rebuild.
+    subprocess.run(["/usr/bin/lockf", "-k", "-t", os.environ.get("HALO_LOCK_WAIT", "420"),
+                    "/tmp/halo-hermes-snapshots.lock", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
+                    "-xctestrun", str(plan), "-destination", "platform=macOS,arch=arm64",
+                    "-resultBundlePath", str(result), "-parallel-testing-enabled", "NO",
+                    *(f"-only-testing:HaloAppTests/{suite}" for suite in HOSTED_SUITES)], check=True)
+    if clean_source() != commit or verify_hosted_build(result.parent, commit) != (plan, build_digest):
+        raise ValueError("source or build receipt changed during the hosted peer run")
+    report = hosted_report(result)
+    complete_hosted_report(report)
+    with hosted_receipt_path(result).open("x") as stream:
+        json.dump({"commit": commit, "build_sha256": build_digest,
+                   "result_sha256": hosted_binding((result / "Info.plist").read_bytes(), report)}, stream, sort_keys=True)
 
 
 def verify_hosted(result):
     receipt = json.loads(hosted_receipt_path(result).read_text())
-    if receipt["commit"] != clean_source():
+    commit = clean_source()
+    if receipt["commit"] != commit:
         raise ValueError("hosted peer result is not for the current commit")
+    if receipt.get("build_sha256") != verify_hosted_build(result.parent, commit)[1]:
+        raise ValueError("hosted peer result does not match its build receipt")
     report = hosted_report(result)
     if receipt["result_sha256"] != hosted_binding((result / "Info.plist").read_bytes(), report):
         raise ValueError("hosted peer result does not match its receipt")
-    return hosted_peer_statuses(json.loads(report))
+    return complete_hosted_report(report)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 3 and sys.argv[1] == "run-hosted-peers":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    if len(sys.argv) == 3 and sys.argv[1] in ("build-hosted-peers", "run-hosted-peers"):
         try:
-            run_hosted(Path(sys.argv[2]), sys.argv[3:])
+            action = build_hosted if sys.argv[1] == "build-hosted-peers" else run_hosted
+            action(Path(sys.argv[2]).absolute())
+            print(f"ok {sys.argv[1]}: {sys.argv[2]}")
         except subprocess.CalledProcessError as error:
             sys.exit(error.returncode)
-        except (OSError, ValueError) as error:
-            sys.exit(f"release-fixtures: hosted peer run failed: {error}")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            sys.exit(f"release-fixtures: {sys.argv[1]} failed: {error}")
         sys.exit(0)
     if len(sys.argv) != 2 or not sys.argv[1]:
         sys.exit("usage: make release-fixtures SUITE=<suite>")

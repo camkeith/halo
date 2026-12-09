@@ -195,6 +195,31 @@ class FixtureGateTests(unittest.TestCase):
 
 
 class HostedPeerGateTests(unittest.TestCase):
+    def passing_report(self):
+        cases = [{"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed", "children": [
+            {"nodeType": "Arguments", "name": arm, "result": "Passed"} for arm in ("true", "false")
+        ] if "checkOnClient:" in case else []} for case in release_fixtures.HOSTED_PEER_CASES]
+        bundle = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": [{"children": cases}]}
+        return {"testNodes": [{"children": [bundle]}]}
+
+    def products(self, stage):
+        products = stage / "DerivedData/Build/Products"
+        app = products / "Debug/Halo.app"
+        bundle = app / "Contents/PlugIns/HaloAppTests.xctest"
+        host_file = app / "Contents/MacOS/Halo"
+        test_file = bundle / "Contents/MacOS/HaloAppTests"
+        for file in (host_file, test_file):
+            file.parent.mkdir(parents=True)
+            file.write_bytes(file.name.encode())
+        plan = products / "Halo_macosx26.0-arm64.xctestrun"
+        plan.write_bytes(plistlib.dumps({
+            "__xctestrun_metadata__": {"FormatVersion": 1},
+            "HaloAppTests": {"BlueprintName": "HaloAppTests", "IsAppHostedTestBundle": True,
+                             "TestHostPath": "__TESTROOT__/Debug/Halo.app",
+                             "TestBundlePath": "__TESTHOST__/Contents/PlugIns/HaloAppTests.xctest"},
+        }))
+        return plan, host_file, test_file
+
     def test_package_success_cannot_substitute_for_a_hosted_peer_run(self):
         package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
                            if case.startswith("HaloCoreTests.")}
@@ -207,7 +232,8 @@ class HostedPeerGateTests(unittest.TestCase):
     def test_hosted_receipt_binds_commit_and_result(self):
         commit = "a" * 40
         with tempfile.TemporaryDirectory() as folder:
-            result = Path(folder) / "Test.xcresult"
+            stage = Path(folder)
+            result = stage / "Stale.xcresult"
             result.mkdir()
             info = result / "Info.plist"
             info.write_bytes(b"result one")
@@ -221,20 +247,97 @@ class HostedPeerGateTests(unittest.TestCase):
                 self.assertEqual(release_fixtures.main("peers"), 1)
                 package.assert_not_called()
             self.assertIn("hosted peer result is not for the current commit", stderr.getvalue())
-            report = '{"testNodes": []}'
+            self.products(stage)
+            (stage / "build-receipt.json").write_text(json.dumps({
+                "commit": commit, "products": release_fixtures.hosted_products(stage),
+            }))
+            report = json.dumps(self.passing_report())
+            result = stage / "Fresh.xcresult"
+            receipt = release_fixtures.hosted_receipt_path(result)
+            info = result / "Info.plist"
+
+            def write_result(*args, **kwargs):
+                result.mkdir()
+                info.write_bytes(b"result two")
+
             with patch.object(release_fixtures, "clean_source", return_value=commit), \
                  patch.object(release_fixtures, "hosted_report", return_value=report), \
-                 patch.object(release_fixtures.subprocess, "run") as hosted:
-                command = ["hosted-test", "test"]
-                with self.assertRaisesRegex(ValueError, "did not produce a fresh result"):
-                    release_fixtures.run_hosted(result, command)
-                self.assertFalse(receipt.exists())
-                hosted.side_effect = lambda *args, **kwargs: info.write_bytes(b"result two")
-                release_fixtures.run_hosted(result, command)
-                self.assertEqual(release_fixtures.verify_hosted(result), {})
+                 patch.object(release_fixtures.subprocess, "run", side_effect=write_result) as hosted:
+                release_fixtures.run_hosted(result)
+                command = hosted.call_args.args[0]
+                self.assertIn("test-without-building", command)
+                self.assertEqual(command[command.index("-xctestrun") + 1],
+                                 str(stage / "DerivedData/Build/Products/Halo_macosx26.0-arm64.xctestrun"))
+                self.assertEqual(set(release_fixtures.verify_hosted(result).values()), {"passed"})
+                saved = receipt.read_bytes()
+                with self.assertRaisesRegex(ValueError, "unused result path"):
+                    release_fixtures.run_hosted(result)
+                hosted.assert_called_once()
+                self.assertEqual(receipt.read_bytes(), saved)
                 info.write_bytes(b"result one")
                 with self.assertRaisesRegex(ValueError, "does not match its receipt"):
                     release_fixtures.verify_hosted(result)
+
+    def test_fresh_hosted_result_cannot_relabel_stale_products(self):
+        old_commit = "a" * 40
+        new_commit = "b" * 40
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            result = stage / "Test.xcresult"
+            (stage / "build-receipt.json").write_text(json.dumps({"commit": old_commit}))
+            report = json.dumps(self.passing_report())
+
+            def write_result(*args, **kwargs):
+                result.mkdir()
+                (result / "Info.plist").write_bytes(b"fresh result from old products")
+
+            with patch.object(release_fixtures, "clean_source", return_value=new_commit), \
+                 patch.object(release_fixtures, "hosted_report", return_value=report), \
+                 patch.object(release_fixtures.subprocess, "run", side_effect=write_result) as hosted:
+                with self.assertRaisesRegex(ValueError, "hosted peer build is not for the current commit"):
+                    release_fixtures.run_hosted(result)
+                hosted.assert_not_called()
+                self.assertFalse(release_fixtures.hosted_receipt_path(result).exists())
+
+    def test_build_receipt_fingerprints_the_plan_host_and_test_bundle(self):
+        commit = "a" * 40
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder) / "fresh"
+            files = []
+
+            def fake_build(command, **kwargs):
+                if "build-for-testing" in command:
+                    self.assertFalse((stage / "DerivedData").exists())
+                    files.extend(self.products(stage))
+
+            with patch.object(release_fixtures, "clean_source", return_value=commit), \
+                 patch.object(release_fixtures.subprocess, "run", side_effect=fake_build):
+                release_fixtures.build_hosted(stage)
+                bound = release_fixtures.verify_hosted_build(stage, commit)
+                self.assertEqual(bound[0], files[0])
+                with self.assertRaises(FileExistsError):
+                    release_fixtures.build_hosted(stage)
+                for file in files:
+                    with self.subTest(file=file.name):
+                        original = file.read_bytes()
+                        file.write_bytes(original + b"\n")
+                        with self.assertRaisesRegex(ValueError, "products do not match"):
+                            release_fixtures.verify_hosted_build(stage, commit)
+                        file.write_bytes(original)
+
+                result = stage / "Changed.xcresult"
+
+                def change_product(*args, **kwargs):
+                    files[-1].write_bytes(b"changed during test")
+                    result.mkdir()
+                    (result / "Info.plist").write_bytes(b"new result")
+
+                with patch.object(release_fixtures.subprocess, "run", side_effect=change_product), \
+                     patch.object(release_fixtures, "hosted_report") as report:
+                    with self.assertRaisesRegex(ValueError, "products do not match"):
+                        release_fixtures.run_hosted(result)
+                    report.assert_not_called()
+                self.assertFalse(release_fixtures.hosted_receipt_path(result).exists())
 
     def test_package_result_requires_each_argument(self):
         identifier = "HaloCoreTests.PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)"
