@@ -339,8 +339,8 @@ public actor LocalStore {
             for id in ids {
                 try await self.purgeNoteNow(id: id)
             }
-            // A trashed meeting keeps its audio until now: the purge deletes its recordings' rows and wrapped keys,
-            // and the files are unlinked after the full truncate.
+            // Purging deletes the rows and wrapped keys for any meeting audio its retention window still keeps.
+            // The files are unlinked after the full truncate.
             let paths = try await self.write { db -> [String] in
                 let meetings = try String.fetchAll(db, sql: "SELECT id FROM meeting WHERE trashed_at IS NOT NULL")
                 var paths: [String] = []
@@ -1118,9 +1118,9 @@ public actor LocalStore {
         return outcome.report
     }
 
-    /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of `done` meetings
-    /// outside Trash (the text stays; untranscribed audio stays with its dictation or meeting; a trashed meeting keeps
-    /// its audio for Restore until its purge), and due trashed notes and meetings with their audio.
+    /// The sweep deletes expired dictations with their audio and purges due trashed notes and meetings.
+    /// It also erases expired audio for transcribed dictations and `done` meetings, including meetings in Trash,
+    /// without deleting their text. Restore returns only the audio that has not expired.
     /// A `recording` dictation, a journaling meeting and their journals are never touched.
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }

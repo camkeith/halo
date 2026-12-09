@@ -95,6 +95,32 @@ import Testing
         #expect(!restored.hasAudio)
     }
 
+    @Test func ordinarySweepExpiresCallAudioBeforeTrashPurge() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = try meetingDate("2026-03-01T09:00:00Z")
+        let id = try await finishedMeeting(store, at: start, title: "Vendor call")
+        let daySix = start.addingTimeInterval(6 * 86_400)
+        let daySeven = start.addingTimeInterval(7 * 86_400)
+        try await store.applyMeetingRetention(
+            track: .me, audioSeconds: 30 * 86_400, untilTranscribed: false, at: daySix)
+        try await store.applyMeetingRetention(
+            track: .others, audioSeconds: 7 * 86_400, untilTranscribed: false, at: daySix)
+        try await store.trashMeeting(id: id, at: daySix)
+        let trashed = try #require(try await store.meeting(id: id))
+        let call = try #require(trashed.recordings.first { $0.track == .others })
+        let callFile = fixture.root.appending(path: "Audio/\(call.id).haloaudio")
+        #expect(FileManager.default.fileExists(atPath: callFile.path))
+
+        try await store.runRetention(at: daySeven)
+
+        #expect(!FileManager.default.fileExists(atPath: callFile.path))
+        #expect(try await store.meeting(id: id)?.recordings.map(\.track) == [.me])
+        #expect(try await store.trashRows().map(\.id) == [id])
+    }
+
     /// Delete Now on a trashed meeting crypto-shreds its audio: wrapped keys gone from every decrypted page, the WAL
     /// truncated, then the files unlinked.
     @Test func deleteNowShredsATrashedMeetingsAudio() async throws {
