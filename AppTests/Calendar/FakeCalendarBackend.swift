@@ -81,6 +81,7 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         var fetchDelay: Duration = .zero
         var beforeNextEventSnapshot: (@Sendable () -> Void)?
         var afterNextEventSnapshot: (@Sendable () -> Void)?
+        var afterNextIdentifierSnapshot: (@Sendable () -> Void)?
         var afterNextParticipantSnapshot: (@Sendable () -> Void)?
         var omitItemFromNextFetch: String?
         var refreshReads = 0
@@ -145,6 +146,12 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         let first = database.state.withLock { state in
             state.events.filter { $0.fields.itemID == itemID }.min { $0.fields.start < $1.fields.start }
         }
+        let hook = counters.withLock { counters in
+            let hook = counters.afterNextIdentifierSnapshot
+            counters.afterNextIdentifierSnapshot = nil
+            return hook
+        }
+        hook?()
         return first.map { FakeEventRecord(backend: self, fields: $0.fields) }
     }
 

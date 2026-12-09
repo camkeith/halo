@@ -154,7 +154,8 @@ import Testing
         return view.subviews.lazy.compactMap { blockAnchor(in: $0, at: point) }.first
     }
 
-    @Test func syncReplacesVisibleDetailsAndRevocationKeepsThePopoverWithoutPrivateRows() async throws {
+    @Test(arguments: [true, false])
+    func syncReplacesVisibleDetailsAndRevocationKeepsThePopoverWithoutPrivateRows(notify: Bool) async throws {
         let harness = CalendarModelHarness(events: [fixture()])
         try #require(await harness.drawn(["review"]))
         let model = harness.model
@@ -167,7 +168,7 @@ import Testing
         let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
         try #require(window.contentView).addSubview(anchor)
         window.orderFront(nil)
-        let coordinator = CalendarPopoverCoordinator()
+        let coordinator = CalendarPopoverCoordinator(router: CalendarFixtureRouter())
         defer {
             coordinator.dismissEvent(at: anchor)
             window.close()
@@ -177,9 +178,11 @@ import Testing
         model.selection = .event(key)
         coordinator.openWeekEvent(event, in: model, calendar: .current, at: anchor)
         let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let body = try #require(child.contentView)
         let content = CalendarEventPopoverView(model: model, source: .week(key), calendar: .current, close: {})
         #expect(content.currentEvent?.title == "Original review")
         try #require(await eventually { guests(in: model) == ["First guest"] })
+        try #require(await eventually { findButton("Open in Calendar", in: body) != nil })
 
         let gate = DetailGate()
         var released = false
@@ -191,22 +194,27 @@ import Testing
         }
         harness.backend.postChange()
         let began = await eventually { gate.entered.withLock { $0 } }
-        #expect(began, "A same-key sync must re-read the visible details.")
+        try #require(began, "A same-key sync must re-read the visible details.")
         #expect(content.currentEvent?.title == "Renamed review")
         #expect(guests(in: model) == ["First guest"], "Keep the old detail while a refresh is pending.")
+        if !notify { harness.database.setAuthorization(.denied) }
         gate.release.signal()
         released = true
-        #expect(await eventually { guests(in: model) == ["Second guest"] })
-        #expect(child.isVisible)
 
-        harness.database.setAuthorization(.denied)
-        harness.backend.postChange()
-        try #require(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+        if notify {
+            try #require(await eventually { guests(in: model) == ["Second guest"] })
+            #expect(child.isVisible)
+            harness.database.setAuthorization(.denied)
+            harness.backend.postChange()
+        }
+        #expect(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+        #expect(model.service.cache.occurrences(in: model.period.interval).isEmpty)
         anchor.removeFromSuperview()
         #expect(model.presentedEventDetail == nil)
         #expect(content.currentEvent == nil)
         #expect(model.openPopover == .event(key))
         #expect(window.childWindows?.first(where: \.isVisible) === child)
+        #expect(await eventually { findButton("Open in Calendar", in: body) == nil })
     }
 
     @Test func onlyConfirmedDeletionChangesTheNativePopoverAndForgetsTheExactIntent() async throws {
@@ -275,6 +283,29 @@ import Testing
         #expect(router.performed == [.forgetRecordIntent(key)])
     }
 
+    @Test func authorizationLostDuringResolveAlsoEvictsOtherEvents() async throws {
+        let neighbor = FakeCalendar.event(FakeCalendar.fields("neighbor", start: FakeCalendar.date(10, 10)))
+        let harness = CalendarModelHarness(events: [fixture(), neighbor])
+        try #require(await harness.drawn(["review", "neighbor"]))
+        let model = harness.model
+        let key = CalendarModelHarness.key("review")
+        model.openPopover = .event(key)
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+
+        let database = harness.database
+        harness.backend.counters.withLock {
+            $0.omitItemFromNextFetch = "review"
+            $0.afterNextIdentifierSnapshot = { database.setAuthorization(.writeOnly) }
+        }
+        harness.refetch()
+
+        try #require(await eventually { model.service.access == .writeOnly })
+        #expect(model.service.cache.occurrences.isEmpty)
+        #expect(model.occurrences.isEmpty)
+        #expect(model.presentedEventDetail == nil)
+        #expect(model.openPopover == .event(key))
+    }
+
     @Test func closingDuringAReadCannotRepublishInvitees() async throws {
         let harness = CalendarModelHarness(events: [fixture()])
         try #require(await harness.drawn(["review"]))
@@ -301,12 +332,12 @@ import Testing
         var released = false
         defer { if !released { gate.release.signal() } }
         harness.backend.counters.withLock { $0.afterNextParticipantSnapshot = { gate.hold() } }
-        let read = Task { await harness.service.store.detail(for: event) }
+        let read = Task { try await harness.service.store.detail(for: event) }
         try #require(await eventually { gate.entered.withLock { $0 } })
         harness.database.setAuthorization(.denied)
         gate.release.signal()
         released = true
-        #expect(await read.value == nil)
+        await #expect(throws: CalendarReadNotAuthorized.self) { try await read.value }
     }
 
     private func fixture() -> FakeCalendarDatabase.Event {

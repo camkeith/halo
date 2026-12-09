@@ -192,6 +192,32 @@ nonisolated struct CalendarSyncClock: Sendable {
         apply(await store.checkAccess())
     }
 
+    func detail(for occurrence: CalendarOccurrence, presentation: UUID?) async -> CalendarEventDetail? {
+        await readPresentedEvent(fallback: nil) { store throws(CalendarReadNotAuthorized) in
+            try await store.detail(for: occurrence, presentation: presentation)
+        }
+    }
+
+    func resolve(_ occurrence: CalendarOccurrence, presentation: UUID?) async -> PopoverResolve {
+        await readPresentedEvent(fallback: .unresolved) { store throws(CalendarReadNotAuthorized) in
+            try await store.resolve(occurrence, presentation: presentation)
+        }
+    }
+
+    private func readPresentedEvent<Value>(
+        fallback: Value, read: (CalendarStore) async throws(CalendarReadNotAuthorized) -> Value
+    ) async -> Value {
+        guard access == .fullAccess else { return fallback }
+        let epoch = eventDataEpoch
+        do {
+            let result = try await read(store)
+            return epoch == eventDataEpoch ? result : fallback
+        } catch {
+            if epoch == eventDataEpoch { _ = apply(error.check) }
+            return fallback
+        }
+    }
+
     /// The API meeting capture becomes a client of (D9): every calendar's occurrences overlapping `interval`, read on
     /// the store's utility queue, never on the main thread.
     func occurrences(overlapping interval: DateInterval) async -> [CalendarOccurrence] {

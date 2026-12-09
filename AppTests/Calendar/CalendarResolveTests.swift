@@ -25,9 +25,9 @@ import Testing
         let (store, backend) = store()
         #expect(backend.event(withIdentifier: "s")?.fields.start == FakeCalendar.date(1, 9))
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
-        let detail = try #require(await store.detail(for: fifteenth))
+        let detail = try #require(try await store.detail(for: fifteenth))
         #expect(detail.key == OccurrenceKey(itemID: "s", instance: .occurrence(FakeCalendar.date(15, 9))))
-        guard case .present(let now) = await store.resolve(fifteenth) else {
+        guard case .present(let now) = try await store.resolve(fifteenth) else {
             Issue.record("expected present")
             return
         }
@@ -43,10 +43,10 @@ import Testing
         missing.occurrenceDate = FakeCalendar.date(22, 9)
         missing.start = FakeCalendar.date(22, 9)
         missing.externalID = nil
-        #expect(await store.detail(for: missing) == nil)
+        #expect(try await store.detail(for: missing) == nil)
 
         database.add(FakeCalendar.weekly("s", starts: [FakeCalendar.date(15, 9)]))
-        #expect(await store.detail(for: fifteenth) == nil)
+        #expect(try await store.detail(for: fifteenth) == nil)
     }
 
     @Test func aDroppedLocalIdentifierFallsBackToTheExternalIdentifier() async throws {
@@ -54,9 +54,9 @@ import Testing
         let (store, _) = store()
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
         database.update(itemID: "s") { $0.fields.itemID = "s-resynced" }
-        let detail = try #require(await store.detail(for: fifteenth))
+        let detail = try #require(try await store.detail(for: fifteenth))
         #expect(detail.key == OccurrenceKey(itemID: "s-resynced", instance: .occurrence(FakeCalendar.date(15, 9))))
-        guard case .present(let now) = await store.resolve(fifteenth) else {
+        guard case .present(let now) = try await store.resolve(fifteenth) else {
             Issue.record("expected present")
             return
         }
@@ -69,13 +69,13 @@ import Testing
         let (store, _) = store()
         let event = try await occurrence(store, itemID: "a", on: 8)
         let presentation = UUID()
-        _ = await store.detail(for: event, presentation: presentation)
-        guard case .present = await store.resolve(event, presentation: presentation) else {
+        _ = try await store.detail(for: event, presentation: presentation)
+        guard case .present = try await store.resolve(event, presentation: presentation) else {
             Issue.record("expected present")
             return
         }
         database.remove(itemID: "a")
-        #expect(await store.resolve(event, presentation: presentation) == .deleted)
+        #expect(try await store.resolve(event, presentation: presentation) == .deleted)
     }
 
     @Test func aMissingRecordWithoutARefreshAndAFailedLookupDoNotConfirmDeletion() async throws {
@@ -84,16 +84,16 @@ import Testing
         let event = try await occurrence(store, itemID: "a", on: 8)
         let unrelatedStore = CalendarStore(backend: backend)
         let presentation = UUID()
-        _ = await store.detail(for: event, presentation: presentation)
+        _ = try await store.detail(for: event, presentation: presentation)
         database.remove(itemID: "a")
 
-        #expect(await unrelatedStore.resolve(event) != .deleted)
+        #expect(try await unrelatedStore.resolve(event) != .deleted)
         backend.counters.withLock { $0.failFetches = true }
-        #expect(await store.resolve(event, presentation: presentation) == .unresolved)
+        #expect(try await store.resolve(event, presentation: presentation) == .unresolved)
         #expect(backend.counters.withLock { $0.refreshReads } == 0)
 
         backend.counters.withLock { $0.failFetches = false }
-        #expect(await store.resolve(event, presentation: presentation) == .deleted)
+        #expect(try await store.resolve(event, presentation: presentation) == .deleted)
         #expect(backend.counters.withLock { $0.refreshReads } == 1)
     }
 
@@ -105,7 +105,7 @@ import Testing
             $0.fields.start = FakeCalendar.date(8, 16)
             $0.fields.end = FakeCalendar.date(8, 17)
         }
-        guard case .moved(let now) = await store.resolve(event) else {
+        guard case .moved(let now) = try await store.resolve(event) else {
             Issue.record("expected moved")
             return
         }
@@ -118,14 +118,14 @@ import Testing
         let (store, _) = store()
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
         let presentation = UUID()
-        _ = await store.detail(for: fifteenth, presentation: presentation)
+        _ = try await store.detail(for: fifteenth, presentation: presentation)
         // Calendar.app moves the series from 2:00 to 3:00 PM: every occurrence date changes with it.
         database.update(itemID: "s") { event in
             event.fields.start = event.fields.start.addingTimeInterval(3600)
             event.fields.end = event.fields.end.addingTimeInterval(3600)
             event.fields.occurrenceDate = event.fields.start
         }
-        let result = await store.resolve(fifteenth, presentation: presentation)
+        let result = try await store.resolve(fifteenth, presentation: presentation)
         guard case .moved(let now) = result else {
             Issue.record("expected moved, got \(result)")
             return
@@ -139,9 +139,9 @@ import Testing
         let (store, _) = store()
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
         let presentation = UUID()
-        _ = await store.detail(for: fifteenth, presentation: presentation)
+        _ = try await store.detail(for: fifteenth, presentation: presentation)
         database.remove(itemID: "s")
-        #expect(await store.resolve(fifteenth, presentation: presentation) == .deleted)
+        #expect(try await store.resolve(fifteenth, presentation: presentation) == .deleted)
     }
 
     @Test func movedToAReadOnlyCalendarResolvesAsReadOnly() async throws {
@@ -153,7 +153,7 @@ import Testing
         let event = try await occurrence(store, itemID: "a", on: 8)
         database.update(itemID: "a") { $0.fields.calendarID = "team" }
         await store.storeDidChange()
-        guard case .readOnly(let now) = await store.resolve(event) else {
+        guard case .readOnly(let now) = try await store.resolve(event) else {
             Issue.record("expected read only")
             return
         }

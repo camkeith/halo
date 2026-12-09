@@ -26,8 +26,8 @@ import Testing
         _ = await store.checkAccess()
         let fetch = try await store.fetch(week, hidden: [], depth: .full)
         let event = try #require(fetch.occurrences.first)
-        _ = await store.detail(for: event)
-        _ = await store.resolve(event)
+        _ = try await store.detail(for: event)
+        _ = try await store.resolve(event)
         _ = await store.calendars()
         _ = await store.occurrences(overlapping: week)
 
@@ -101,10 +101,10 @@ import Testing
         #expect(lightEvent.callLinkURL == nil)
         #expect(backend.counters.withLock { $0.noteReads } == 1)
         _ = await store.occurrences(overlapping: week)
-        _ = await store.resolve(event)
+        _ = try await store.resolve(event)
         #expect(backend.counters.withLock { $0.attendeeReads } == 0)
 
-        let detail = try #require(await store.detail(for: event))
+        let detail = try #require(try await store.detail(for: event))
         #expect(backend.counters.withLock { $0.attendeeReads } == 1)
         #expect(detail.organizerName == "Sentinel organizer")
         #expect(detail.invitees.map(\.displayName) == ["Sentinel organizer", "sentinel@example.com"])
@@ -160,7 +160,7 @@ import Testing
         let initial = try await store.fetch(week, hidden: [], depth: .full)
         let event = try #require(initial.occurrences.first)
         #expect(initial.calendars.map(\.id) == ["work"])
-        #expect(await store.detail(for: event)?.notes == "Private agenda")
+        #expect(try await store.detail(for: event)?.notes == "Private agenda")
         let reads = backend.counters.withLock { $0.readQueues.count }
 
         // The fake intentionally still serves private data. Revoke without first notifying or probing the store.
@@ -168,8 +168,8 @@ import Testing
         #expect(await store.calendars().isEmpty)
         await #expect(throws: CalendarReadNotAuthorized.self) { try await store.fetch(week, hidden: [], depth: .full) }
         #expect(await store.occurrences(overlapping: week).isEmpty)
-        #expect(await store.detail(for: event) == nil)
-        #expect(await store.resolve(event) == .accessLost)
+        await #expect(throws: CalendarReadNotAuthorized.self) { try await store.detail(for: event) }
+        await #expect(throws: CalendarReadNotAuthorized.self) { try await store.resolve(event) }
         #expect(backend.counters.withLock { $0.readQueues.count } == reads)
 
         database.state.withLock { $0.calendars[0].title = "After regrant" }
@@ -177,7 +177,7 @@ import Testing
         let recovered = try await store.fetch(week, hidden: [], depth: .full)
         #expect(recovered.calendars.map(\.title) == ["After regrant"])
         #expect(recovered.occurrences.map(\.key) == [event.key])
-        #expect(await store.detail(for: event)?.notes == "Private agenda")
+        #expect(try await store.detail(for: event)?.notes == "Private agenda")
     }
 
     @MainActor @Test func revocationInsideAFetchDropsVisibleRowsWithoutAChangeNotification() async throws {

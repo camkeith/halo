@@ -310,13 +310,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         guard let next, deletedWeekEvent != next else { return }
         if period.view == .week, weekPresentation == nil { weekPresentation = UUID() }
         let presentation = weekPresentation
-        let store = service.store
+        let service = self.service
         guard let occurrence = occurrences[next] else {
             // A far move has no block in the prefetch. Absence alone says nothing about what happened.
             guard let previous = lastWeekEvent, previous.key == next else { return }
             detailRead = Task { [weak self] in
                 guard !Task.isCancelled else { return }
-                let result = await store.resolve(previous, presentation: presentation)
+                let result = await service.resolve(previous, presentation: presentation)
                 guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
                 if result == .deleted {
                     resolvedWeekMove = nil
@@ -342,7 +342,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         }
         detailRead = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let detail = await store.detail(for: occurrence, presentation: presentation)
+            let detail = await service.detail(for: occurrence, presentation: presentation)
             guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
             // A failed refresh is not proof that the event was deleted. Keep the rows that are already visible.
             if let detail, detail.key == next, detail != presentedEventDetail { presentedEventDetail = detail }
