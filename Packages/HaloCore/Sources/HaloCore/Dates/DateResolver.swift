@@ -542,6 +542,8 @@ public struct DateResolver: Sendable {
         }
         guard let first, let second else { return nil }
         switch (first, second) {
+        case (.month(let firstMonth, nil, nil), .month(let lastMonth, nil, nil)):
+            return wholeMonthSpan(firstMonth, lastMonth, today: today, preference: preference)
         case (.monthDay(let month1, let day1, let year1), .monthDay(let month2, let day2, let year2)):
             return monthDaySpan(
                 (month1, day1, year1), (month2, day2, year2), today: today, preference: preference)
@@ -574,6 +576,23 @@ public struct DateResolver: Sendable {
         case .weekday(let weekday): day(weekday, from: reference, forward: forward, strictly: false)
         default: nil
         }
+    }
+
+    /// Choose the year of the entire span, including the whole last month.
+    private func wholeMonthSpan(_ first: Int, _ last: Int, today: Date, preference: Preference) -> DateInterval? {
+        let year = calendar.component(.year, from: today)
+        for offset in preference == .upcoming ? [-1, 0, 1] : [0, -1] {
+            let startYear = year + offset
+            let endYear = last < first ? startYear + 1 : startYear
+            guard let start = day(year: startYear, month: first, day: 1),
+                let lastMonth = day(year: endYear, month: last, day: 1),
+                let end = calendar.dateInterval(of: .month, for: lastMonth)?.end
+            else { continue }
+            if preference == .upcoming ? end > today : start <= today {
+                return DateInterval(start: start, end: end)
+            }
+        }
+        return nil
     }
 
     private typealias MonthDay = (month: Int, day: Int, year: Int?)

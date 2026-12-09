@@ -178,6 +178,10 @@ For a range phrase that names no year or week, the upcoming preference SHALL tak
 - **WHEN** "March" is resolved as a range on December 7, 2026 with the upcoming preference
 - **THEN** the interval is March 1 to April 1, 2027
 
+#### Scenario: Yearless whole-month span
+- **WHEN** "December to March" is resolved on December 7, 2026 with either preference
+- **THEN** both intervals run from December 1, 2026 to April 1, 2027 (exclusive), including all of March
+
 #### Scenario: Weekday as a range
 - **WHEN** "fri" is resolved as a range on Monday, December 7, 2026 with the recent preference
 - **THEN** the interval is Friday, December 4 to Saturday, December 5, 2026

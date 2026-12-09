@@ -56,6 +56,22 @@ import Testing
         #expect(both("December") == days((2026, 12, 1), (2027, 1, 1)))
     }
 
+    @Test func yearlessWholeMonthSpansChooseOneOccurrence() {
+        let winter = days((2026, 12, 1), (2027, 4, 1))
+        #expect(both("December to March") == winter)
+        #expect(both("March to December") == days((2026, 3, 1), (2027, 1, 1)))
+
+        let january = DateFixture.date(2027, 1, 1)
+        #expect(us.resolveRange("December to March", now: january, preference: .upcoming) == winter)
+        #expect(us.resolveRange("December to March", now: january, preference: .recent) == winter)
+
+        let april = DateFixture.date(2027, 4, 1)
+        #expect(us.resolveRange("December to March", now: april, preference: .recent) == winter)
+        #expect(
+            us.resolveRange("December to March", now: april, preference: .upcoming)
+                == days((2027, 12, 1), (2028, 4, 1)))
+    }
+
     @Test func spans() {
         #expect(both("Dec 1 to 7") == days((2026, 12, 1), (2026, 12, 8)))
         #expect(both("Dec 1-7") == days((2026, 12, 1), (2026, 12, 8)))
