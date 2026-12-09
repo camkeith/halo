@@ -187,14 +187,20 @@ import Testing
         #expect((view.turn.animationKeys() ?? []).filter { $0 == "turn" }.count == 1)
     }
 
-    @Test func rerenderingThePlateResultDoesNotTurnAgain() throws {
+    @Test(arguments: [false, true])
+    func rerenderingThePlateResultDoesNotTurnAgain(reduceMotion: Bool) throws {
         var state = OnboardingViewState(
             currentStep: .tryIt, numberedSteps: [.tryIt], typingListName: "Accessibility", appName: "Halo")
         state.tryPhase = .result(text: "Hello", hallmark: "h", caption: nil)
         state.level = -24
         let actions = OnboardingActions()
-        let hosting = NSHostingView(
-            rootView: PlateView(state: state, actions: actions))
+        // SwiftUI's public Reduce Motion value is read-only. Set its backing value only in this fixture's view tree
+        // so the same test exercises both renditions independently of the runner's accessibility preferences.
+        func plateRoot(_ state: OnboardingViewState) -> some View {
+            PlateView(state: state, actions: actions)
+                .environment(\._accessibilityReduceMotion, reduceMotion)
+        }
+        let hosting = NSHostingView(rootView: plateRoot(state))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 640), styleMask: [.titled], backing: .buffered,
             defer: false)
@@ -203,13 +209,19 @@ import Testing
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         let mark = try #require(find(HourglassMarkView.self, in: hosting))
-        // Keep the animation from expiring while SwiftUI applies the new inputs.
-        mark.turn.speed = 0
-        let turn = try #require(mark.turn.animation(forKey: "turn"))
         #expect(mark.level?() == -24)
+        #expect(abs(mark.levelMask.bounds.height - FloatingBarMotion.lowerLobeFraction * plate) < 0.01)
+        // The turn animation is retained on completion, so comparing it needs no timing control.
+        let turn = mark.turn.animation(forKey: "turn")
+        if reduceMotion {
+            #expect(turn == nil)
+            #expect(CATransform3DIsIdentity(mark.turn.transform))
+        } else {
+            try #require(turn != nil)
+        }
 
         state.level = -18
-        hosting.rootView = PlateView(state: state, actions: actions)
+        hosting.rootView = plateRoot(state)
         hosting.layoutSubtreeIfNeeded()
         let updated = try #require(find(HourglassMarkView.self, in: hosting))
         #expect(updated.level?() == -18, "The representable received the new input")
