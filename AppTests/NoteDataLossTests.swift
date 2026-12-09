@@ -9,6 +9,135 @@ import Testing
 @testable import Halo
 
 @Suite @MainActor struct NoteDataLossTests {
+    @Test func slowQuitSaveShowsProgressAndThenQuits() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let id = try await rig.coordinator.newNote(folderID: nil)
+        let session = try await rig.open(id)
+        session.view.insert("draft")
+        let indexer = PausedNoteIndexer()
+        await rig.store.setNoteIndexer(indexer)
+        defer { indexer.resume() }
+        var replies: [Bool] = []
+        var progress: [Bool] = []
+        var failures = 0
+        let termination = NoteTermination(
+            coordinator: rig.coordinator, progressDelay: .zero, showProgress: { progress.append($0) },
+            chooseAfterFailure: {
+                failures += 1
+                return .cancel
+            })
+
+        #expect(termination.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { indexer.isWaiting && (!progress.isEmpty || !replies.isEmpty) }
+        #expect(progress == [true])
+        #expect(replies.isEmpty)
+        #expect(failures == 0)
+        indexer.resume()
+        try await waitForCondition { !replies.isEmpty }
+        #expect(replies == [true])
+        #expect(progress == [true, false])
+        #expect(try await rig.body(id) == "draft")
+    }
+
+    @Test func quitWaitsForBusyEditorAndPendingAttachment() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let id = try await rig.store.createNote(title: "Image", at: rig.now)
+        let session = try await rig.open(id)
+        let attachments = NoteAttachments(
+            store: rig.store, noteID: { rig.coordinator.session(for: $0)?.noteID }, now: { rig.now })
+        let support = NotePasteSupport(settings: rig.coordinator.settings, attachments: attachments)
+        session.view.pasteboardProvider = support
+        let png = Data([1])
+        try #require(session.view.readPaste(from: ImagePasteboard(png: png), matchStyle: false))
+        session.beginBusy()
+        defer { session.cancelBusy() }
+        var progress: [Bool] = []
+        var replies: [Bool] = []
+        let termination = NoteTermination(
+            coordinator: rig.coordinator, progressDelay: .zero, showProgress: { progress.append($0) },
+            chooseAfterFailure: { .cancel })
+        #expect(termination.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { !progress.isEmpty }
+        #expect(replies.isEmpty)
+
+        session.cancelBusy()
+        try await waitForCondition { !replies.isEmpty }
+        #expect(replies == [true])
+        let name = NoteAttachments.pastedName(at: rig.now, fileExtension: "png")
+        #expect(try await rig.body(id) == "![[\(name)]]")
+        #expect(try await rig.store.attachmentData(name: name)?.data == png)
+    }
+
+    @Test func failedQuitSaveOffersRetryCancelAndExplicitDiscard() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let (session, other) = try await makeQuitSaveFail(in: rig)
+        let alert = NoteTermination.failureAlert()
+        #expect(alert.messageText == "Halo couldn't save your notes.")
+        #expect(alert.buttons.map(\.title) == ["Try Again", "Cancel", "Quit Without Saving"])
+        #expect(alert.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}", ""])
+        #expect(alert.buttons.map(\.hasDestructiveAction) == [false, false, true])
+
+        var replies: [Bool] = []
+        var choices: [NoteTermination.Choice] = [.retry, .cancel, .discard]
+        let termination = NoteTermination(
+            coordinator: rig.coordinator, showProgress: { _ in }, chooseAfterFailure: { choices.removeFirst() })
+        #expect(termination.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { replies.count == 1 }
+        #expect(replies == [false])
+        #expect(choices == [.discard])
+        #expect(session.view.string == "draft")
+        #expect(try await rig.body(session.noteID) == "")
+        #expect(termination.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { replies.count == 2 }
+        #expect(replies == [false, true])
+        #expect(choices.isEmpty)
+        try await rig.store.deleteNoteNow(id: other)
+    }
+
+    @Test func repeatedQuitDuringFailureCannotDiscardTheDraft() async throws {
+        let rig = try await HeadlessNotesRig()
+        defer { rig.remove() }
+        let (session, other) = try await makeQuitSaveFail(in: rig)
+        var replies: [Bool] = []
+        var repeatedReplies: [Bool] = []
+        var repeatedRequest: NSApplication.TerminateReply?
+        var promptCount = 0
+        var termination: NoteTermination?
+        termination = NoteTermination(
+            coordinator: rig.coordinator, showProgress: { _ in },
+            chooseAfterFailure: {
+                promptCount += 1
+                if promptCount == 1 { repeatedRequest = termination?.request { repeatedReplies.append($0) } }
+                return .cancel
+            })
+        defer { termination = nil }
+        let request = try #require(termination)
+        #expect(request.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { !replies.isEmpty }
+        #expect(repeatedRequest == .terminateLater)
+        #expect(replies == [false])
+        #expect(repeatedReplies.isEmpty)
+        #expect(promptCount == 1)
+        #expect(session.view.string == "draft")
+        try await rig.store.deleteNoteNow(id: other)
+        #expect(request.request { replies.append($0) } == .terminateLater)
+        try await waitForCondition { replies.count == 2 }
+        #expect(replies == [false, true])
+        #expect(try await rig.body(session.noteID) == "draft")
+    }
+
+    private func makeQuitSaveFail(in rig: HeadlessNotesRig) async throws -> (NoteSession, String) {
+        let id = try await rig.coordinator.newNote(folderID: nil)
+        let session = try await rig.open(id)
+        session.view.insert("draft")
+        try await rig.store.commitNote(id: id, title: "Untitled 2", body: "", author: .owner, at: rig.now)
+        let other = try await rig.store.createNote(title: "Untitled", at: rig.now)
+        return (session, other)
+    }
+
     @Test func failedSaveKeepsDraftOnClose() async throws {
         let rig = try await HeadlessNotesRig()
         defer { rig.remove() }

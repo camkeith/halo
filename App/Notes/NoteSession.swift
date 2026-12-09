@@ -48,6 +48,7 @@ import HaloUI
 
     /// Whether the editor holds text that is not saved yet.
     var hasPendingEdits: Bool { editGeneration != savedGeneration }
+    var hasWorkInFlight: Bool { inFlight != nil || view.isBusy || view.pendingAttachmentPaste != nil }
 
     /// Loads the stored body and its runs into the editor (outside Undo) and starts following edits.
     func load() async throws {
@@ -105,6 +106,21 @@ import HaloUI
         idleTask = nil
         guard await commitPending(whileBusy: whileBusy) else { return false }
         return !hasPendingEdits
+    }
+
+    /// Quit waits until the editor can be read. A false result means a commit failed, not that work is pending.
+    func flushForQuit() async -> Bool {
+        idleTask?.cancel()
+        idleTask = nil
+        return await commitPending(waitForEditor: true)
+    }
+
+    func waitForEditorWork() async {
+        while hasWorkInFlight {
+            await view.waitUntilNotBusy()
+            await drainAttachmentPastes()
+            _ = await inFlight?.value
+        }
     }
 
     /// The editor lost focus.
@@ -171,9 +187,15 @@ import HaloUI
 
     // MARK: Commit
 
-    private func commitPending(whileBusy: Bool = false) async -> Bool {
-        while let running = inFlight {
-            guard await running.value else { return false }
+    private func commitPending(whileBusy: Bool = false, waitForEditor: Bool = false) async -> Bool {
+        while true {
+            if let running = inFlight {
+                guard await running.value else { return false }
+            } else if waitForEditor, hasWorkInFlight {
+                await waitForEditorWork()
+            } else {
+                break
+            }
         }
         guard hasPendingEdits, whileBusy || !view.isBusy else { return !hasPendingEdits }
         let generation = editGeneration

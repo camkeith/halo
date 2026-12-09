@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notesGate = NotesWorkGate()
     /// Every note write the App makes (D15); created when the library opens, never for a test host.
     private(set) var notesCoordinator: NotesCoordinator?
+    private var noteTermination: NoteTermination?
     /// No-field dictation into today's note (D17); created with dictation.
     private var today: TodayDictation?
     /// What the main window's note views share (D18); created with the coordinator.
@@ -231,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await self.libraryModel.reload() }
         }
         notesCoordinator = coordinator
+        noteTermination = NoteTermination(coordinator: coordinator)
         let noteViews = makeNoteViews(coordinator)
         self.noteViews = noteViews
         libraryModel.attachNotes(noteViews)
@@ -294,20 +296,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Saves every open note before Halo quits, waiting up to 2 s (D7).
+    /// Waits for note writes before Halo quits (D7).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let coordinator = notesCoordinator else { return .terminateNow }
-        let reply = TerminationReply(application: sender)
-        Task {
-            let saved = await coordinator.flushAll()
-            if reply.send(saved), !saved { coordinator.showSaveFailure() }
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            let saved = !coordinator.hasPendingEdits
-            if reply.send(saved), !saved { coordinator.showSaveFailure() }
-        }
-        return .terminateLater
+        guard let noteTermination else { return .terminateNow }
+        return noteTermination.request { sender.reply(toApplicationShouldTerminate: $0) }
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -943,22 +935,5 @@ extension AppDelegate: NSMenuItemValidation {
         default:
             return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
         }
-    }
-}
-
-/// Answers `applicationShouldTerminate` once, refusing to quit with unsaved notes (D7).
-@MainActor private final class TerminationReply {
-    private let application: NSApplication
-    private var sent = false
-
-    init(application: NSApplication) {
-        self.application = application
-    }
-
-    func send(_ saved: Bool) -> Bool {
-        guard !sent else { return false }
-        sent = true
-        application.reply(toApplicationShouldTerminate: saved)
-        return true
     }
 }

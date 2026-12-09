@@ -78,7 +78,7 @@ import HaloUI
         return true
     }
 
-    /// Saves every open note; `applicationShouldTerminate` waits for it.
+    /// Saves every open note when the main window closes.
     @discardableResult
     func flushAll() async -> Bool {
         var saved = true
@@ -87,6 +87,22 @@ import HaloUI
             if !(await session.flush()) { saved = false }
         }
         return saved && !hasPendingEdits
+    }
+
+    /// Finish all work already in progress before offering to quit with a failed draft.
+    func flushForQuit() async -> Bool {
+        var failed: Set<ObjectIdentifier> = []
+        while true {
+            await waitForHolds(on: heldNoteIDs)
+            for session in Array(sessions.values) where !failed.contains(ObjectIdentifier(session)) {
+                if !(await session.flushForQuit()) { failed.insert(ObjectIdentifier(session)) }
+            }
+            // A hold, paste or another edit can start while an earlier note is flushing.
+            for session in Array(sessions.values) { await session.waitForEditorWork() }
+            guard heldNoteIDs.isEmpty, !sessions.values.contains(where: \.hasWorkInFlight) else { continue }
+            let dirty = sessions.values.filter(\.hasPendingEdits)
+            if dirty.allSatisfy({ failed.contains(ObjectIdentifier($0)) }) { return dirty.isEmpty }
+        }
     }
 
     var hasPendingEdits: Bool {

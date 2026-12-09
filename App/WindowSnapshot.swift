@@ -202,6 +202,15 @@
             ("notes-remote-load-all-confirm", { N.window(.remoteLoadAllConfirm) }),
             ("notes-scheme-confirm", { N.window(.schemeConfirm) }),
             ("notes-remove-history-confirm", { N.window(.removeHistoryConfirm) }),
+            ("notes-quit-saving", { NoteTermination.progressPanel() }),
+            (
+                "notes-quit-save-failed",
+                {
+                    let alert = NoteTermination.failureAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("settings-notes", { S.notesWindow() }),
             ("settings-dictation-today", { S.dictationTodayWindow() }),
             ("settings-privacy-text-services", { S.privacyTextServicesWindow() }),

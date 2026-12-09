@@ -85,6 +85,15 @@ The editor SHALL commit the note's text and taint runs as a version after 2 seco
 - **WHEN** the owner types and then stops for 2 seconds
 - **THEN** one new version holds the typed text and `noteText(id:asOf: now)` returns it
 
+#### Scenario: Quit while a note is still saving
+- **WHEN** the owner quits while a note save, attachment paste or editor write is still in progress
+- **THEN** Halo waits for the work and any resulting edits to save, shows "Still saving your notes…" if the wait takes 2 seconds, and quits once the edits are saved; a timeout never discards edits or counts as a failure
+
+#### Scenario: Quit after a confirmed note save failure
+- **WHEN** a note save fails during Quit and no work is still in progress
+- **THEN** Halo shows "Halo couldn't save your notes." with "Try Again" (default), "Cancel" (keeps Halo open with the draft), and a separate destructive "Quit Without Saving" action
+- **AND** only explicitly choosing "Quit Without Saving" discards unsaved edits; Return retries, Escape cancels, and repeating Quit or waiting never discards the draft
+
 ### Requirement: Unique titles among live notes
 Note titles SHALL be unique among notes not in Trash, compared case-insensitively after Unicode normalization. A trashed note SHALL NOT reserve its title, and restoring a note whose title is taken SHALL append " 2" (then " 3") to it in the same change set as the restore.
 
