@@ -506,14 +506,17 @@ public struct DatePickerState: Equatable, Sendable {
     public mutating func refresh(now: Date, calendar: Calendar) {
         let mac = Calendar.gregorian(matching: calendar)
         let month = self.localCalendar.dateComponents([.year, .month], from: displayedMonth.interval.start)
+        // Reformat the committed time in a new locale, but leave an in-progress edit for Return or blur.
+        if let value, timeError == nil, mac != self.calendar,
+            timeText == DateEntryFormat.timeText(value, timeZone: timeZone, calendar: self.calendar)
+        {
+            timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: mac)
+        }
         self.now = now
         self.calendar = mac
         let local = localCalendar
         if let first = local.date(from: month) {
             displayedMonth = CalendarGrid.month(containing: first, calendar: local)
-        }
-        if let value, timeError == nil {
-            timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: mac)
         }
         // Reword the selection against the new clock, but do not reinterpret a phrase until it is edited.
         if case .resolved = preview, let text = selectionPreviewText() { preview = .resolved(text) }

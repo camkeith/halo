@@ -429,6 +429,38 @@ import Testing
         #expect(state.displayedMonth.interval.start == F.date(2027, 1, 1))
     }
 
+    @Test(arguments: ["3:07pm", "25:99"])
+    func liveRefreshKeepsUncommittedTimeText(_ text: String) {
+        let initial = F.date(2026, 12, 7, 14, 30)
+        var state = picker(.dateAndTime, initial)
+        state.timeText = text
+
+        // The presenter refreshes after SwiftUI updates the anchor, including during a time edit.
+        state.refresh(now: now, calendar: us)
+        state.refresh(now: F.date(2026, 12, 8), calendar: F.calendar(locale: "en_GB"))
+        #expect(state.timeText == text)
+        #expect(state.value == initial)
+
+        if text == "3:07pm" {
+            #expect(state.pressReturn() == .apply)
+            #expect(state.applyValue == .date(F.date(2026, 12, 7, 15, 7)))
+            #expect(state.timeText == "15:07")
+        } else {
+            #expect(state.pressReturn() == .stay)
+            #expect(state.applyValue == nil)
+            #expect(state.timeError == "Type a time like 14:30.")
+        }
+    }
+
+    @Test func liveRefreshReformatsAnUneditedTimeForTheNewHourCycle() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        #expect(state.timeText == "2:30 PM")
+        state.refresh(now: now, calendar: F.calendar(locale: "en_GB"))
+        #expect(state.timeText == "14:30")
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
+    }
+
     @Test func refreshAfterPagingKeepsTheBrowsedMonthForATypedRange() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         state.type("March", at: now)
