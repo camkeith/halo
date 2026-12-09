@@ -48,6 +48,26 @@ import Testing
                 .host == "zoom.us")
     }
 
+    @Test(arguments: [
+        "https://example.invalid/?provider=zoom.us",
+        "https://notzoom.us/j/1",
+        "https://zoom.us.example.invalid/j/1",
+        "ftp://zoom.us/j/1",
+    ]) func rejectsUntrustedJoinDestinations(_ address: String) throws {
+        let url = try #require(URL(string: address))
+        #expect(CallLinkHost.find(url: url, location: nil, notes: nil) == nil)
+        #expect(CallLinkHost.find(url: nil, location: address, notes: nil) == nil)
+        #expect(CallLinkHost.find(url: nil, location: nil, notes: address) == nil)
+    }
+
+    @Test func skipsRejectedCandidatesBeforeAValidLink() {
+        let valid = URL(string: "http://us02web.zoom.us/j/1")!
+        let unrelated = URL(string: "https://example.invalid/?provider=zoom.us")!
+        #expect(
+            CallLinkHost.find(url: unrelated, location: "\(unrelated) then \(valid)", notes: nil)
+                == CallLink(host: "zoom.us", url: valid))
+    }
+
     @Test func plainTextHasNoLink() {
         #expect(CallLinkHost.find(url: nil, location: "Conference room 4", notes: "Bring the slides") == nil)
         #expect(CallLinkHost.find(url: URL(string: "https://example.com/agenda"), location: nil, notes: nil) == nil)

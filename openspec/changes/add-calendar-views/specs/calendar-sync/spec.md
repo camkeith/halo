@@ -39,7 +39,7 @@ Only `App/Calendar/EventKitBackend.swift` SHALL import EventKit, enforced by a l
 - **THEN** it receives that occurrence with its title, series key, occurrence key, occurrence date, end, call link host "zoom.us" and call link URL, and no fetch ran on the main thread
 
 ### Requirement: Call link detection
-The call link host and URL SHALL be found in an event's URL, location or notes by the same lowercased substring rule as `CalendarLink.hasMeetingLink`, without keeping the notes text.
+Halo SHALL look for a join URL in the event URL, location and notes, in that order, without keeping the notes text. A join URL SHALL use HTTP or HTTPS and its parsed host SHALL match a supported provider host or a subdomain of it. Meeting detection may still use `CalendarLink.hasMeetingLink`'s lowercased substring rule.
 
 #### Scenario: Link without a scheme
 - **WHEN** an event's location reads "zoom.us/j/123"

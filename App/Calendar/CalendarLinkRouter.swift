@@ -89,7 +89,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) == nil
                 ? .hidden : .shown(help: "Opens the Calendar app")
         case .join(let url):
-            opener(for: url).map { .shown(help: "Opens the call \($0)") } ?? .hidden
+            CallLinkHost.provider(for: url) == nil
+                ? .hidden : opener(for: url).map { .shown(help: "Opens the call \($0)") } ?? .hidden
         case .openURL(let url):
             opener(for: url).map { .shown(help: "Opens \($0)") } ?? .hidden
         case .copyLink:

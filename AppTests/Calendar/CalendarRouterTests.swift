@@ -56,14 +56,26 @@ import Testing
     }
 
     @Test func joinNamesTheHandlerNeverTheHost() {
-        workspace.handlers["zoommtg"] = URL(fileURLWithPath: "/Applications/Zoom Workplace.app")
+        workspace.handlers["http"] = URL(fileURLWithPath: "/Applications/Example Call Handler.app")
         let router = router
-        let native = URL(string: "zoommtg://zoom.us/join?confno=1")!
-        #expect(router.availability(.join(native)) == .shown(help: "Opens the call in Zoom Workplace"))
+        let appLink = URL(string: "http://zoom.us/j/123")!
+        #expect(router.availability(.join(appLink)) == .shown(help: "Opens the call in Example Call Handler"))
         // A zoom.us https link opens in the browser, so its tooltip says so.
         #expect(router.availability(.join(zoom)) == .shown(help: "Opens the call in your browser"))
         // Nothing opens it: no button.
         #expect(router.availability(.join(URL(string: "unknownscheme://x")!)) == .hidden)
+    }
+
+    @Test func joinDoesNotOpenUntrustedDestinations() async throws {
+        workspace.handlers["zoommtg"] = FakeCalendarWorkspace.browser
+        let router = router
+        let lookalike = try #require(URL(string: "https://notzoom.us/j/123"))
+        let native = try #require(URL(string: "zoommtg://zoom.us/join?confno=1"))
+        for url in [lookalike, native] {
+            #expect(router.availability(.join(url)) == .hidden)
+            await router.perform(.join(url))
+        }
+        #expect(workspace.opened.isEmpty)
     }
 
     @Test func performHandsLinksToTheWorkspace() async {
