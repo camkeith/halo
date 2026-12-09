@@ -90,6 +90,7 @@ import SwiftUI
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
+    private weak var dictationAnchor: NSView?
     private var eventSpan: DateInterval?
     private var overflowShown = false
     var goToWeekEvent: ((CalendarOccurrence) -> Void)?
@@ -167,6 +168,33 @@ import SwiftUI
         datePicker?.toggleGoToDate(below: anchor, day: day, trigger: trigger, onClose: onClose)
     }
 
+    func openDictation(_ item: CalendarHaloItem, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
+        let target = CalendarObjectKey.halo(.dictation, item.id)
+        guard model.openPopover != target,
+            model.haloItems.contains(where: { $0.id == item.id && $0.kind == .dictation })
+        else { return }
+        datePicker?.closeGoToDate()
+        presenter.close(immediately: true)
+        let content = CalendarDictationDetails(model: model, id: item.id, calendar: calendar, router: router) {
+            [weak self] in self?.presenter.close(immediately: true)
+        }
+        if presenter.show(
+            beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
+            onClose: { [weak self, weak model] in
+                self?.dictationAnchor = nil
+                if model?.openPopover == target { model?.openPopover = nil }
+            })
+        {
+            dictationAnchor = anchor
+            model.openPopover = target
+        }
+    }
+
+    func dismissDictation(at anchor: NSView?) {
+        guard let anchor, dictationAnchor === anchor else { return }
+        presenter.close(immediately: true)
+    }
+
     func openMonthOverflow(day: Date, keys: [OccurrenceKey], section: CalendarSection, at anchor: NSView) {
         guard section.model.period.view == .month else { return }
         openOverflow(day: day, keys: keys, span: nil, model: section.model, calendar: section.calendar, at: anchor) {
@@ -221,6 +249,44 @@ import SwiftUI
 
     func dismissEventImmediately() {
         if eventPositioning != nil { presenter.close(immediately: true) }
+    }
+}
+
+private struct CalendarDictationDetails: View {
+    let model: CalendarModel
+    let id: String
+    let calendar: Calendar
+    let router: (any CalendarLinkRouter)?
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            if let item = model.haloItems.first(where: { $0.id == id && $0.kind == .dictation }) {
+                Text(CalendarTimeText.time(item.start, calendar: calendar))
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                Text(item.title)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                let action = CalendarAction.openDictation(id)
+                if let router, case .shown(let help) = router.availability(action) {
+                    CalendarDetailActionButton(title: "Open in Dictations", help: help, isPrimary: true) {
+                        Task { @MainActor in
+                            guard model.openPopover == .halo(.dictation, id),
+                                model.haloItems.contains(where: { $0.id == id && $0.kind == .dictation })
+                            else { return }
+                            if await router.perform(action), model.openPopover == .halo(.dictation, id) { close() }
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+            Button("Close", action: close)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(HaloTokens.Spacing.lg)
+        .onExitCommand(perform: close)
     }
 }
 

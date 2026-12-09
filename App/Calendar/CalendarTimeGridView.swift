@@ -212,16 +212,51 @@ struct CalendarDayColumnView: View {
                     cluster.count == 1
                     ? first.title
                     : "\(cluster.count) dictations, \(CalendarTimeText.range(first.start, last.start, calendar: calendar))"
-                Capsule()
+                let mark = Capsule()
                     .fill(HaloTokens.Color.ink3.color)
                     .frame(width: cluster.count == 1 ? 2 : 4, height: 8)
                     .frame(width: 6)
-                    .contentShape(Rectangle())
                     .help(tooltip)
                     .accessibilityLabel(tooltip)
-                    .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
+                Group {
+                    if cluster.count == 1 {
+                        CalendarDictationTick(item: first, context: context) { mark }
+                    } else {
+                        mark
+                    }
+                }
+                .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
             }
         }
+    }
+}
+
+private struct CalendarDictationTick<Label: View>: View {
+    let item: CalendarHaloItem
+    let context: CalendarGridContext
+    @ViewBuilder let label: () -> Label
+    @State private var anchor = CalendarAnchor()
+
+    var body: some View {
+        let target = CalendarObjectKey.halo(.dictation, item.id)
+        Button {
+            activate(target)
+        } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background { CalendarAnchorView(anchor: anchor).opacity(0).allowsHitTesting(false) }
+        .onChange(of: context.model.openPopover == target) { _, shown in
+            if !shown { context.popovers.dismissDictation(at: anchor.view) }
+        }
+        .onDisappear { context.popovers.dismissDictation(at: anchor.view) }
+    }
+
+    private func activate(_ target: CalendarObjectKey) {
+        guard let view = anchor.view else { return }
+        context.beforeOpenEvent()
+        context.select(target)
+        context.popovers.openDictation(item, in: context.model, calendar: context.grid.calendar, at: view)
     }
 }
 

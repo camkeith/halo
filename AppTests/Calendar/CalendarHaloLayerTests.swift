@@ -58,6 +58,77 @@ import Testing
         #expect(changedColumns(at: 842, in: afterDelete) == [115, 116, 117, 118])
     }
 
+    @Test func aSingleTickOpensDetailsAndRoutesToTheExactDictation() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let start = FakeCalendar.date(9, 2)
+        let id = try await temporary.store.insertDictation(
+            rawText: "Synthetic dictation from the tick", cleanedText: nil, bundleID: nil, createdAt: start)
+        let source = DictationCalendarSource(store: temporary.store, history: nil)
+        let harness = CalendarModelHarness(haloSources: [source])
+        harness.setAccessibility(reduceMotion: true)
+        let model = harness.model
+        try #require(await eventually { model.haloItems.map(\.id) == [id] })
+        let defaults = try #require(UserDefaults(suiteName: "CalendarHaloLayerTests.\(UUID())"))
+        let library = LibraryWindowModel(store: temporary.store, defaults: defaults)
+        library.state.select(.section(.calendar))
+        let popovers = CalendarPopoverCoordinator(
+            router: CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), library: library))
+        let calendar = Calendar.current
+        var settings = CalendarSettings()
+        settings.hourHeight = 60
+        let grid = CalendarWeekGrid(
+            days: [calendar.startOfDay(for: start)], occurrences: [], calendar: calendar, settings: settings,
+            dayWidth: 112, allDayOpen: false)
+        let context = CalendarGridContext(
+            grid: grid, model: model, selection: nil, isFocused: true, now: start, increaseContrast: false,
+            select: { model.selection = $0 }, openDay: { _ in }, popovers: popovers, beforeOpenEvent: {})
+        let host = NSHostingView(
+            rootView: CalendarDayColumnView(context: context, dayIndex: 0, titleSize: 12, width: 120, height: 400))
+        let window = NSWindow(
+            contentRect: NSRect(x: 320, y: 320, width: 120, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        try #require(await eventually { window.isVisible })
+        host.layoutSubtreeIfNeeded()
+        let minute = CGFloat(CalendarTimeRules.wallClockMinute(of: start, in: calendar))
+        let point = host.convert(NSPoint(x: 117, y: host.isFlipped ? minute : host.bounds.height - minute), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+
+        try #require(
+            await eventually { window.childWindows?.contains(where: \.isVisible) == true },
+            "Clicking the single dictation tick must open its details.")
+        #expect(model.selection == .halo(.dictation, id))
+        #expect(library.state.destination == .section(.calendar))
+        let visibleChild = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visibleChild)
+        let surface = try #require(child.contentView)
+        func openButton(in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == "Open in Dictations" { return button }
+            return view.subviews.lazy.compactMap { openButton(in: $0) }.first
+        }
+        try #require(
+            await eventually {
+                surface.layoutSubtreeIfNeeded()
+                return openButton(in: surface)?.toolTip == "Opens in Dictations"
+            })
+        let button = try #require(openButton(in: surface))
+        button.performClick(nil)
+        try #require(await eventually { library.state.destination == .section(.dictations) })
+        #expect(library.state.path == [.item(.dictation, id)])
+        #expect(!child.isVisible)
+    }
+
     @Test func dayAgendaShowsKeptDictationWithoutCalendarAccessAndFollowsDeletion() async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }
