@@ -66,9 +66,39 @@ import Testing
 
         var picker = state.rangePickerState
         #expect(picker.chooseChip(.range(.last7Days)) == .apply)
-        let range = try #require(picker.range)
-        state.applyPickerRange(range, preset: picker.appliedRangePreset)
+        let selection = try #require(picker.applySelection)
+        guard case .range(let range) = selection.value else {
+            Issue.record("Expected the chip to apply a range")
+            return
+        }
+        state.applyPickerRange(range, preset: selection.rangePreset)
         #expect(state.rangeOption == .last7Days)
+    }
+
+    @Test func aChipAppliedAcrossMidnightKeepsTheDaysItSelected() throws {
+        var state = state()
+        let afterMidnight = december(8, hour: 0)
+        state.fixedNow = afterMidnight.addingTimeInterval(-1)
+        var picker = state.rangePickerState
+        #expect(picker.chooseChip(.range(.last7Days)) == .apply)
+        let selection = try #require(picker.applySelection)
+        guard case .range(let chosen) = selection.value else {
+            Issue.record("Expected the chip to apply a range")
+            return
+        }
+        #expect(chosen == range(1, 8))
+        #expect(chosen == picker.range)
+        #expect(selection.rangePreset == .last7Days)
+        picker.beginDrag(at: december(5))
+        #expect(picker.range != chosen, "later picker edits cannot change the captured result")
+
+        state.fixedNow = afterMidnight
+        #expect(DateRangePreset.last7Days.interval(now: state.now, calendar: calendar) == range(2, 9))
+        state.applyPickerRange(chosen, preset: selection.rangePreset)
+        #expect(state.effectiveLens.range == chosen)
+        #expect(state.lens.rangePreset == nil)
+        #expect(state.rangeOption == .custom)
+        #expect(state.rangeTitle(for: state.rangeOption) == "Dec 1 to 7")
     }
 
     @Test func applyingAnUnchangedOpeningRangeKeepsTheExistingPreset() throws {

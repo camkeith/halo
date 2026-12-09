@@ -461,6 +461,16 @@ public struct DatePickerState: Equatable, Sendable {
     /// The exact range chip chosen at Apply, even if two presets currently have equal intervals.
     var appliedRangePreset: DateRangePreset?
 
+    /// Capture the interval and the chip that chose it together, before AppKit closes the popover.
+    var applySelection: ApplySelection? {
+        applyValue.map { ApplySelection(value: $0, rangePreset: appliedRangePreset) }
+    }
+
+    struct ApplySelection {
+        let value: Value
+        let rangePreset: DateRangePreset?
+    }
+
     /// `.date` and `.range`: apply at once. `.dateAndTime`: set the day, keep the time, show its month.
     @discardableResult
     public mutating func chooseChip(_ chip: Chip) -> Outcome {

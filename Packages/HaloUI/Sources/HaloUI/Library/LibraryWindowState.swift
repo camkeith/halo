@@ -372,13 +372,23 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {
         let now = now
+        if let preset {
+            // A chip can close just as the day changes. Keep the days it selected rather than moving
+            // them at commit, and do not substitute a different preset for the one the user chose.
+            if preset.interval(now: now, calendar: calendar) == range {
+                chooseLensRangePreset(preset)
+            } else {
+                lens.range = range
+            }
+            return
+        }
         let existing = lens.rangePreset
         // An unchanged range can match two presets today that will mean different days tomorrow.
         let matching =
             existing?.interval(now: now, calendar: calendar) == range
             ? existing
             : LensRangeOption.option(for: range, now: now, calendar: calendar).preset
-        if let preset = preset ?? matching {
+        if let preset = matching {
             chooseLensRangePreset(preset)
         } else {
             lens.range = range

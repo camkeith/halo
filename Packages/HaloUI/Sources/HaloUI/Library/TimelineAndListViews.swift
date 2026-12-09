@@ -560,8 +560,8 @@ struct LensBar: View {
                     set: { pickerState = $0 }),
                 context: context, marks: { snapshot.daysWithItems(in: $0) }, focus: $rangeFocused,
                 menuIdentifier: Self.rangeIdentifier
-            ) { range in
-                state.applyPickerRange(range, preset: pickerState?.appliedRangePreset)
+            ) { range, preset in
+                state.applyPickerRange(range, preset: preset)
             }
             if state.registry.showsTagLens(hasTags: !state.snapshot.tags.isEmpty) {
                 TagLens(state: $state)

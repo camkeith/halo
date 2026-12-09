@@ -444,11 +444,15 @@ The Lens range menu SHALL offer All time, Today, This week, Last 7 days, This mo
 
 ### Requirement: Lens presets stay relative
 
-A preset chosen for the Lens (from the menu, from a range chip, or by applying a range equal to a preset at the current time) SHALL be kept as that preset and evaluated at the current time whenever the Lens is read. A hand-picked range that equals no preset SHALL be kept as fixed days.
+A preset chosen for the Lens (from the menu, from a range chip, or by applying a range equal to a preset at the current time) SHALL be kept as that preset and evaluated at the current time whenever the Lens is read. If a chosen chip represents different days by the time the Lens commits, the interval selected in the picker SHALL be kept as fixed days. A hand-picked range that equals no preset SHALL be kept as fixed days.
 
 #### Scenario: Last 7 days the next day
 - **WHEN** the user chooses Last 7 days on December 7, 2026 and the Lens is read on December 8
 - **THEN** the range is December 2 to December 9 (exclusive end), the label reads "Last 7 days" and the menu checks Last 7 days
+
+#### Scenario: Midnight before a chip choice commits
+- **WHEN** the picker selects Last 7 days on December 7, 2026 and the Lens receives that selection just after local midnight
+- **THEN** the Lens keeps December 1 to 8 (exclusive end) as fixed days, the label reads "Dec 1 to 7" and the menu checks Custom…
 
 ### Requirement: Lens range label and removal
 

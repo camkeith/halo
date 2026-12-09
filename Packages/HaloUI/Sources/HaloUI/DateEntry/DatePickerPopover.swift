@@ -61,8 +61,8 @@ extension View {
             DatePickerAnchor(
                 isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
                 marks: marks, focus: focus,
-                apply: { value in
-                    if case .date(let date) = value { onApply(date) }
+                apply: { selection in
+                    if case .date(let date) = selection.value { onApply(date) }
                 }))
     }
 
@@ -75,21 +75,21 @@ extension View {
     ) -> some View {
         dateRangePickerPopover(
             isPresented: isPresented, state: state, context: context, marks: marks, focus: focus,
-            menuIdentifier: nil, onApply: onApply)
+            menuIdentifier: nil, onApply: { range, _ in onApply(range) })
     }
 
     /// A menu anchor identifies its focused accessibility element by identifier (K9).
     func dateRangePickerPopover(
         isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext,
         marks: @escaping (DateInterval) -> Set<Date>, focus: FocusState<Bool>.Binding?, menuIdentifier: String?,
-        onApply: @escaping (DateInterval) -> Void
+        onApply: @escaping (DateInterval, DateRangePreset?) -> Void
     ) -> some View {
         background(
             DatePickerAnchor(
                 isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
                 marks: marks, focus: focus, menuIdentifier: menuIdentifier,
-                apply: { value in
-                    if case .range(let range) = value { onApply(range) }
+                apply: { selection in
+                    if case .range(let range) = selection.value { onApply(range, selection.rangePreset) }
                 }))
     }
 }
@@ -106,7 +106,7 @@ struct DatePickerAnchor: NSViewRepresentable {
     let marks: (DateInterval) -> Set<Date>
     let focus: FocusState<Bool>.Binding?
     var menuIdentifier: String? = nil
-    let apply: (DatePickerState.Value) -> Void
+    let apply: (DatePickerState.ApplySelection) -> Void
 
     func makeCoordinator() -> DatePickerPresenter { DatePickerPresenter() }
 
@@ -187,7 +187,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private var box: DatePickerBox?
     private var popover: NSPopover?
     private var pendingClose: DatePickerClose?
-    private var applied: DatePickerState.Value?
+    private var applied: DatePickerState.ApplySelection?
     /// The mouse-down that closed the popover, and the time of one inside the anchor, so the same click's tap on
     /// the anchor does not reopen it (D6).
     private var closingClick: NSEvent?
@@ -441,8 +441,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private func close(_ reason: DatePickerClose) {
         guard let popover, popover.isShown else { return }
         if reason == .apply {
-            guard let value = box?.state.applyValue else { return }
-            applied = value
+            guard let selection = box?.state.applySelection else { return }
+            applied = selection
         }
         pendingClose = reason
         popover.close()
