@@ -120,7 +120,7 @@ In `.date` mode a single click on a day, or Space on the focused day, SHALL appl
 
 ### Requirement: Month grid
 
-The month grid SHALL start each week on the calendar's first weekday (the system setting) and SHALL always draw six rows of seven days, so switching months never changes its size. It SHALL mark today with a graphite ring, draw the selected day with a graphite fill and on-graphite number, draw days outside the shown month and the weekday initials in ink-2, and draw a 3 pt dot under each day in `marks`.
+The month grid SHALL start each week on the calendar's first weekday (the system setting) and SHALL always draw six rows of seven days, so switching months never changes its size. It SHALL mark today with a graphite ring, draw the selected day with a graphite fill and on-graphite number, draw unselected day numbers and weekday initials in `ink` for contrast on the popover material, and draw a 3 pt dot under each day in `marks`.
 
 #### Scenario: Four-row month
 - **WHEN** February 2026 (which starts on a Sunday) is shown with Sunday as the first weekday

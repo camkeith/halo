@@ -105,22 +105,60 @@ import Testing
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
     func weekdayInitialsMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
-        // Opaque sRGB samples from the native popover immediately beside the weekday row.
+        let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
+        let top = DatePickerLayout.headerHeight + DatePickerLayout.gap
+        let rects = (0..<DatePickerLayout.columns).map { column in
+            CGRect(
+                x: CGFloat(column) * DatePickerLayout.cellWidth, y: top,
+                width: DatePickerLayout.cellWidth, height: DatePickerLayout.weekdayHeight)
+        }
+        let ratios = try renderedTextContrast(in: rects, grid: grid, scheme: scheme, increaseContrast: increaseContrast)
+        for (column, ratio) in ratios.enumerated() {
+            #expect(ratio >= 4.5, "Weekday \(column) rendered at \(ratio):1")
+        }
+    }
+
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func adjacentMonthNumbersMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
+        let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
+        let first = try #require(grid.days.first)
+        let last = try #require(grid.days.last)
+        try #require(!first.isInPeriod && !last.isInPeriod)
+        let top = DatePickerLayout.headerHeight + DatePickerLayout.gap + DatePickerLayout.weekdayHeight
+        let indices = [0, grid.days.count - 1]
+        let rects = indices.map { index in
+            CGRect(
+                x: CGFloat(index % DatePickerLayout.columns) * DatePickerLayout.cellWidth,
+                y: top + CGFloat(index / DatePickerLayout.columns) * DatePickerLayout.cellHeight,
+                width: DatePickerLayout.cellWidth, height: DatePickerLayout.cellHeight)
+        }
+        let ratios = try renderedTextContrast(in: rects, grid: grid, scheme: scheme, increaseContrast: increaseContrast)
+        for (index, ratio) in zip(indices, ratios) {
+            #expect(ratio >= 4.5, "Adjacent-month day \(grid.days[index].dayNumber) rendered at \(ratio):1")
+        }
+    }
+
+    @MainActor private func renderedTextContrast(
+        in rects: [CGRect], grid: CalendarGrid, scheme: ColorScheme, increaseContrast: Bool
+    ) throws -> [Double] {
+        // Opaque sRGB background samples from the native popover grid in the historical captures.
         let channel: Double = scheme == .light ? 182 : 21
         let background = Color(.sRGB, red: channel / 255, green: channel / 255, blue: channel / 255)
-        let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
         let model = MonthGridModel(grid: grid, today: F.now, increaseContrast: increaseContrast, reduceMotion: true)
-        let scale = 4
+        let scale: CGFloat = 4
         let renderer = ImageRenderer(
             content: DatePickerMonthGrid(model: model, select: { _, _ in }, page: { _ in })
                 .background(background)
                 .environment(\.colorScheme, scheme))
-        renderer.scale = CGFloat(scale)
+        renderer.scale = scale
         let image = try #require(renderer.cgImage)
-        let top = Int(DatePickerLayout.headerHeight + DatePickerLayout.gap) * scale
-        let height = Int(DatePickerLayout.weekdayHeight) * scale
-        let width = Int(DatePickerLayout.cellWidth) * scale
-        let crop = try #require(image.cropping(to: CGRect(x: 0, y: top, width: 7 * width, height: height)))
+        return try rects.map { rect in
+            let crop = try #require(image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
+            return try textContrast(in: crop, backgroundChannel: channel, scheme: scheme)
+        }
+    }
+
+    private func textContrast(in crop: CGImage, backgroundChannel: Double, scheme: ColorScheme) throws -> Double {
         let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(
             CGContext(
@@ -133,24 +171,18 @@ import Testing
             let fraction = channel / 255
             return fraction <= 0.04045 ? fraction / 12.92 : pow((fraction + 0.055) / 1.055, 2.4)
         }
-        let backgroundLuminance = linear(channel)
-        for column in 0..<7 {
-            var glyphLuminance = backgroundLuminance
-            for y in 0..<height {
-                for x in (column * width)..<((column + 1) * width) {
-                    let index = y * context.bytesPerRow + x * 4
-                    let luminance =
-                        0.2126 * linear(Double(bytes[index])) + 0.7152 * linear(Double(bytes[index + 1]))
-                        + 0.0722 * linear(Double(bytes[index + 2]))
-                    glyphLuminance =
-                        scheme == .light ? min(glyphLuminance, luminance) : max(glyphLuminance, luminance)
-                }
+        let backgroundLuminance = linear(backgroundChannel)
+        var glyphLuminance = backgroundLuminance
+        for y in 0..<crop.height {
+            for x in 0..<crop.width {
+                let index = y * context.bytesPerRow + x * 4
+                let luminance =
+                    0.2126 * linear(Double(bytes[index])) + 0.7152 * linear(Double(bytes[index + 1]))
+                    + 0.0722 * linear(Double(bytes[index + 2]))
+                glyphLuminance = scheme == .light ? min(glyphLuminance, luminance) : max(glyphLuminance, luminance)
             }
-            let ratio =
-                (max(glyphLuminance, backgroundLuminance) + 0.05)
-                / (min(glyphLuminance, backgroundLuminance) + 0.05)
-            #expect(ratio >= 4.5, "Weekday \(column) rendered at \(ratio):1")
         }
+        return (max(glyphLuminance, backgroundLuminance) + 0.05) / (min(glyphLuminance, backgroundLuminance) + 0.05)
     }
 
     @Test func contrastStyle() {

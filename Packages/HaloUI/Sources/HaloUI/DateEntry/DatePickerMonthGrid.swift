@@ -230,8 +230,7 @@ private struct DayCell: View {
         let isEnd = position == .selected || model.isSelectionEnd(day.date)
         let hovered = model.isHovered(day.date)
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-        let numberColor: ColorToken =
-            isEnd ? HaloTokens.Color.onGraphite : day.isInPeriod ? HaloTokens.Color.ink : HaloTokens.Color.ink2
+        let numberColor = isEnd ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink
         ZStack {
             band(position: position, colors: colors)
             if isEnd {
