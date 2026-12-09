@@ -278,12 +278,22 @@ public struct NoticeQueue: Sendable {
 
     /// The notice's condition no longer holds (a permission came back, a download succeeded).
     public mutating func resolve(key: String, at time: TimeInterval) {
-        unresolved.removeAll { $0.key == key }
-        pending.removeAll { $0.notice.key == key }
-        awaitingReturn.removeAll { $0.notice.key == key }
-        countedP2[key] = nil
-        if visible?.notice.key == key { visible = nil }
+        retire(keys: [key])
         promote(at: time)
+    }
+
+    /// Apply one observation's removals and suppression together before promoting any remaining notice.
+    public mutating func resolve(keys: Set<String>, conditions: Conditions, at time: TimeInterval) {
+        retire(keys: keys)
+        update(conditions, at: time)
+    }
+
+    private mutating func retire(keys: Set<String>) {
+        unresolved.removeAll { keys.contains($0.key) }
+        pending.removeAll { keys.contains($0.notice.key) }
+        awaitingReturn.removeAll { keys.contains($0.notice.key) }
+        for key in keys { countedP2[key] = nil }
+        if let visible, keys.contains(visible.notice.key) { self.visible = nil }
     }
 
     /// A newer dictation supersedes actions from older sessions, including the status figure and menu line.

@@ -94,12 +94,6 @@ import Testing
             (NoticeCatalog.h4(), "quitAndReopen"),
             (NoticeCatalog.h5(), "openDictations -"),
             (NoticeCatalog.l1(count: 2), "openDictations newest"),
-            (
-                NoticeCatalog.m3(modelID: ultra, modelName: "Parakeet Ultra", failureSentence: "The download stopped."),
-                "downloadModel \(ultra)"
-            ),
-            (NoticeCatalog.m4(modelID: ultra, modelName: "Parakeet Ultra", neededGB: 2.1, freeGB: 0.4), "openModels"),
-            (NoticeCatalog.m5(modelID: cleanup, modelName: "S1-mini"), "downloadModel \(cleanup)"),
         ]
     }
 
@@ -561,5 +555,92 @@ import Testing
         rig.notices.readiness([Self.ultra: .ready(url)])
         #expect(rig.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
         #expect(rig.host.queue.visible?.notice.row != .m3)
+    }
+
+    @Test(arguments: [
+        ModelReadiness.verifying, .downloading(completedBytes: 1, totalBytes: 2), .missing, nil,
+    ])
+    func aQueuedModelFailureDoesNotSurviveTheEndOfItsFailure(replacement: ModelReadiness?) {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        rig.update { $0.state = .finalizing(sessionID: Self.session) }
+        rig.notices.readiness([Self.ultra: .failed(.download(description: "fixture"))])
+        #expect(rig.host.queue.visible == nil)
+        #expect(rig.host.queue.statusFigure(at: 10)?.row == .m3)
+
+        rig.notices.readiness(replacement.map { [Self.ultra: $0] } ?? [:])
+        #expect(rig.host.queue.statusFigure(at: 10) == nil)
+        rig.update { $0.state = .idle }
+        rig.host.perform(.showPendingNotice)
+        #expect(rig.host.queue.visible == nil)
+        #expect(rig.announcements.texts.isEmpty)
+        #expect(log.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        ModelStoreFailure.download(description: "fixture"),
+        .integrity(.sizeMismatch(path: "fixture", expected: 1, actual: 2)),
+        .insufficientSpace(requiredBytes: 2, availableBytes: 1),
+    ])
+    func onlyTheCurrentRenderedModelFailureCanAct(failure: ModelStoreFailure) {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        let failed = [Self.ultra: ModelReadiness.failed(failure)]
+        rig.notices.readiness(failed)
+        rig.host.showControls()
+        guard case .notice(let old)? = rig.canvas.commits.last?.content.body else {
+            Issue.record("the notch did not draw the first failure")
+            return
+        }
+        rig.notices.readiness([Self.ultra: .downloading(completedBytes: 1, totalBytes: 2)])
+        #expect(rig.host.queue.visible == nil)
+        rig.host.perform(.notice(old))
+        #expect(log.calls.isEmpty)
+
+        rig.notices.readiness(failed)
+        rig.host.showControls()
+        guard case .notice(let current)? = rig.canvas.commits.last?.content.body else {
+            Issue.record("the notch did not draw the current failure")
+            return
+        }
+        #expect(current.title == old.title)
+        #expect(current.detail == old.detail)
+        rig.host.perform(.notice(old))
+        #expect(log.calls.isEmpty)
+        #expect(rig.host.queue.visible?.notice == current)
+
+        rig.host.perform(.notice(current))
+        rig.host.perform(.notice(current))
+        #expect(log.calls == [current.row == .m4 ? "openModels" : "downloadModel \(Self.ultra)"])
+    }
+
+    @Test func retryConsultsLiveReadinessBeforeTheObserverRedraws() throws {
+        let log = EffectLog()
+        var live: ModelReadiness = .failed(.download(description: "fixture"))
+        let rig = NotchRig(effects: log.effects, liveModelReadiness: { _ in live }, clock: { 10 })
+        rig.notices.readiness([Self.ultra: live])
+        rig.host.showControls()
+        let notice = try #require(rig.host.queue.visible?.notice)
+        #expect(notice.row == .m3)
+
+        live = .verifying
+        rig.host.perform(.notice(notice))
+        #expect(log.calls.isEmpty)
+
+        rig.notices.readiness([Self.ultra: live])
+        #expect(rig.host.queue.visible == nil)
+    }
+
+    @Test func resolvingTwoModelFailuresDoesNotBrieflyAnnounceTheSecond() {
+        let rig = NotchRig(clock: { 10 })
+        let failed = ModelReadiness.failed(.download(description: "fixture"))
+        rig.notices.readiness([Self.ultra: failed, Self.cleanup: failed])
+        #expect(rig.host.queue.visible?.notice.row == .m3)
+        #expect(rig.announcements.texts.count == 1)
+
+        rig.notices.readiness([Self.ultra: .verifying, Self.cleanup: .verifying])
+        #expect(rig.host.queue.visible == nil)
+        #expect(rig.host.queue.statusFigure(at: 10) == nil)
+        #expect(rig.announcements.texts.count == 1)
     }
 }

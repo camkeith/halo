@@ -56,6 +56,8 @@ import QuartzCore
         var shownByHaloWindow: @MainActor () -> Set<String> = { [] }
         /// The bound Show Halo Controls chord for T1; nil keeps the tip back until one is bound.
         var tipChord: @MainActor () -> String? = { nil }
+        /// At action time the coordinator may already have moved on from the observed readiness snapshot.
+        var liveModelReadiness: (@MainActor (ModelSpec.ID) -> ModelReadiness?)?
         var effects = Effects()
     }
 
@@ -148,10 +150,16 @@ import QuartzCore
             case .missing, .ready, .failed: break
             }
         }
-        let diff = NoticeMapping.readiness(
+        var diff = NoticeMapping.readiness(
             from: readiness, to: new, downloaded: downloaded,
             name: { id in ModelRegistry.all.first { $0.id == id }?.displayName ?? id })
         readiness = new
+        for index in diff.posts.indices {
+            switch diff.posts[index].row {
+            case .m3, .m4, .m5: diff.posts[index].modelFailureID = UUID()
+            default: break
+            }
+        }
         apply(diff)
     }
 
@@ -174,8 +182,12 @@ import QuartzCore
     private func apply(_ diff: NoticeMapping.Diff) {
         guard !diff.posts.isEmpty || !diff.resolved.isEmpty else { return }
         let now = deps.clock()
-        refreshWindows()
-        for key in diff.resolved { queue.resolve(key: key, at: now) }
+        var conditions = queue.conditions
+        conditions.shownByHaloWindow = deps.shownByHaloWindow()
+        let superseded = diff.posts.filter {
+            $0.modelFailureID != nil && conditions.shownByHaloWindow.contains($0.key)
+        }.map(\.key)
+        queue.resolve(keys: Set(diff.resolved + superseded), conditions: conditions, at: now)
         let surface = diff.posts.isEmpty ? nil : selectSurface?()
         for notice in diff.posts { queue.post(notice, at: now, surface: surface) }
         changed()
@@ -227,6 +239,12 @@ import QuartzCore
 
     /// The user chose the notice's action: it closes, then its effect runs.
     func act(on notice: HaloNotice) {
+        switch notice.row {
+        case .m3, .m4, .m5:
+            actOnModelFailure(notice)
+            return
+        default: break
+        }
         if queue.visible?.notice == notice {
             queue.close(at: deps.clock())
             changed()
@@ -251,10 +269,26 @@ import QuartzCore
         case .showHalo: deps.effects.showHalo()
         case .quitAndReopen: deps.effects.quitAndReopen()
         case .downloadModel:
-            let prefix = NoticeCatalog.modelKey("")
-            guard notice.key.hasPrefix(prefix) else { return }
-            deps.effects.downloadModel(String(notice.key.dropFirst(prefix.count)))
+            break  // Only current model failures can start a download.
         }
+    }
+
+    private func actOnModelFailure(_ notice: HaloNotice) {
+        let prefix = NoticeCatalog.modelKey("")
+        guard notice.modelFailureID != nil, queue.visible?.notice == notice,
+            notice.key.hasPrefix(prefix), let action = notice.action
+        else { return }
+        let id = String(notice.key.dropFirst(prefix.count))
+        guard case .failed? = readiness[id] else { return }
+        if let read = deps.liveModelReadiness, read(id) != readiness[id] { return }
+
+        queue.close(at: deps.clock())
+        switch action.effect {
+        case .downloadModel: deps.effects.downloadModel(id)
+        case .openModels: deps.effects.openModels()
+        default: break
+        }
+        changed()
     }
 
     /// D10's Retry: the history pass in place. Success posts D13 with Paste; failure posts D10's `retried` form,

@@ -814,6 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(announcement.text, priority: announcement.priority == .high ? .high : .medium))
         }
         deps.shownByHaloWindow = { [weak self] in self?.noticeKeysShownByWindows() ?? [] }
+        deps.liveModelReadiness = { [weak self] id in self?.resourceCoordinator?.readiness[id] }
         // T1 names the bound Show Halo Controls chord; it waits while that shortcut is unbound (D16).
         deps.tipChord = { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.showHaloControls)) }
         deps.effects = effects

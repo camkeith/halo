@@ -1,4 +1,5 @@
 import AppKit
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
@@ -105,6 +106,7 @@ import Testing
     init(
         flush: @escaping @MainActor () -> Void = {}, gaps: MenuBarGaps? = nil,
         effects: NoticeCenter.Effects = NoticeCenter.Effects(), tipChord: String? = nil,
+        liveModelReadiness: (@MainActor (String) -> ModelReadiness?)? = nil,
         defaults: UserDefaults = NotchRig.scratchDefaults(),
         download: @escaping @MainActor () -> StatusFigure? = { nil },
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -121,6 +123,7 @@ import Testing
         center.idleSeconds = { 0 }
         center.defaults = defaults
         center.tipChord = { tipChord }
+        center.liveModelReadiness = liveModelReadiness
         center.effects = effects
         let notices = NoticeCenter(center)
         notices.status = status

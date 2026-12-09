@@ -134,24 +134,23 @@ enum NoticeMapping {
     // MARK: Readiness (M2 to M6)
 
     /// M2 or M6 for models a download made ready (`downloaded`: ids seen downloading this session, so a launch's
-    /// verification never posts), and M3, M4 or M5 for a new failure. A model that became ready resolves its key,
-    /// which clears a queued M3.
+    /// verification never posts), and M3, M4 or M5 for a new failure. Leaving failure retires that notice.
     static func readiness(
         from old: [ModelSpec.ID: ModelReadiness], to new: [ModelSpec.ID: ModelReadiness], downloaded: Set<ModelSpec.ID>,
         name: (ModelSpec.ID) -> String
     ) -> Diff {
         var diff = Diff()
         var ready: [ModelSpec.ID] = []
-        for id in new.keys.sorted() {
-            guard let now = new[id], now != old[id] else { continue }
-            switch now {
-            case .ready:
+        for id in Set(old.keys).union(new.keys).sorted() {
+            guard new[id] != old[id] else { continue }
+            switch new[id] {
+            case .ready?:
                 diff.resolved.append(NoticeCatalog.modelKey(id))
                 if downloaded.contains(id) { ready.append(id) }
-            case .failed(let failure):
+            case .failed(let failure)?:
                 diff.posts.append(failed(id: id, name: name(id), failure: failure))
-            case .missing, .downloading, .verifying:
-                break
+            case .missing?, .downloading?, .verifying?, nil:
+                if case .failed? = old[id] { diff.resolved.append(NoticeCatalog.modelKey(id)) }
             }
         }
         if ready.count == 1, let id = ready.first {

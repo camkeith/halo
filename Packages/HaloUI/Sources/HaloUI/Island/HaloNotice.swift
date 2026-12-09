@@ -124,6 +124,8 @@ public struct HaloNotice: Sendable, Equatable {
     public var action: Action?
     /// The source of an outcome action, attached by the app when the dictation settles.
     public var sourceSessionID: UUID?
+    /// Assigned by the app for a particular model failure, even when later failures display identical copy.
+    public var modelFailureID: UUID?
     /// True only for a blocker emitted directly in response to the dictation hotkey.
     var fromHotkey = false
     /// Seconds at the Standard setting of "Keep notices on screen".
