@@ -27,6 +27,7 @@ import Testing
 
     @Test func listeningMaskSpansThePlateRibbon() {
         let view = plateView(level: -12)
+        defer { view.apply(.hidden) }
         view.apply(model(.listening(labeled: false), level: -12))
         #expect(view.levelMask.bounds.width == 75)
         #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-12) * 75) < 0.01)
@@ -75,6 +76,7 @@ import Testing
     @Test func reducedListeningStepsWithoutAnimation() {
         let level = LevelBox(-24)
         let view = plateView(level: level)
+        defer { view.apply(.hidden) }
         view.apply(model(.listening(labeled: false), level: -24, reduceMotion: true))
         view.layout()
         #expect(abs(view.levelMask.bounds.height - FloatingBarReducer.fillFraction(-24) * 75) < 0.01)
