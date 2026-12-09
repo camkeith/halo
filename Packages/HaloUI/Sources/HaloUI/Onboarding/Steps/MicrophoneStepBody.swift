@@ -45,7 +45,7 @@ struct MicrophoneStepBody: View {
     }
 }
 
-/// The Microphone step's one status row (onboarding-live-mark D6). It keeps one line of height while the meter shows,
+/// The Microphone step's one status row (onboarding-live-mark D6). It keeps two lines of height while the meter shows,
 /// so the first verdict does not move the column, and fades its text in. A glyph row is ink; a plain verdict line is
 /// ink-2. Nothing here is gold. The verdict lines announce themselves once they have stood for 1 s; "Heard you" and
 /// the no-sound line are announced by the window.
@@ -53,9 +53,9 @@ private struct MicrophoneStatusRow: View {
     let status: OnboardingViewState.MicrophoneStatus?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var announcements = MicrophoneStatusAnnouncements()
 
-    /// One callout line, or the glyph when it is taller.
-    private static let lineHeight = max(HaloTokens.Typography.callout.lineHeight, 16)
+    private static let reservedHeight = 2 * HaloTokens.Typography.callout.lineHeight
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -72,16 +72,32 @@ private struct MicrophoneStatusRow: View {
                 .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: Self.lineHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: Self.reservedHeight, alignment: .topLeading)
         .animation(
             .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
             value: status?.text
         )
         .task(id: status?.text) {
             guard let status, status.announcesItself else { return }
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            AccessibilityNotification.Announcement(status.text).post()
+            let start = ContinuousClock.now
+            try? await Task.sleep(until: start + MicrophoneStatusAnnouncements.standTime, clock: .continuous)
+            guard !Task.isCancelled,
+                let text = announcements.announcement(for: status, stoodFor: start.duration(to: .now))
+            else { return }
+            AccessibilityNotification.Announcement(text).post()
         }
+    }
+}
+
+struct MicrophoneStatusAnnouncements {
+    static let standTime: Duration = .seconds(1)
+    // Keep the verdicts heard since this row appeared, even when the level oscillates between bands.
+    private var announced: Set<String> = []
+
+    mutating func announcement(for status: OnboardingViewState.MicrophoneStatus?, stoodFor: Duration) -> String? {
+        guard stoodFor >= Self.standTime, let status, status.announcesItself,
+            announced.insert(status.text).inserted
+        else { return nil }
+        return status.text
     }
 }
