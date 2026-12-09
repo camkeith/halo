@@ -87,8 +87,12 @@ import Testing
             try await store.emptyTrash()
             #expect(try await store.conversation(id: first.id) == nil)
             #expect(attachmentFiles(fixture).isEmpty)
-            #expect(try await store.undoChangeSet(id: trashed, at: askEpoch).state == .tombstone)
-            #expect(try await store.undoChangeSet(id: renamed, at: askEpoch).state == .tombstone)
+            for id in [trashed, renamed] {
+                let undo = try await store.undoChangeSet(id: id, at: askEpoch)
+                #expect(undo.state == .tombstone)
+                #expect(undo.unavailableReason == "This change can't be undone because a chat in it was erased.")
+                #expect(undo.recordedChangeSetID == nil)
+            }
             let values = try await store.withDatabase { db in
                 try String.fetchAll(
                     db,

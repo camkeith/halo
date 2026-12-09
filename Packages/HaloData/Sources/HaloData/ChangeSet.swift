@@ -23,6 +23,7 @@ public struct UndoResult: Sendable, Equatable {
     public var keptFields: [String]
     /// The owner `undone` row this call inserted. Nil when the original set was not available.
     public var recordedChangeSetID: String?
+    var isChatTombstone = false
 }
 
 /// Change sets, field rows, and the sentences rendered from a template key plus the live title.
@@ -299,7 +300,15 @@ enum ChangeJournal {
         let refs: String = row["message_refs"]
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
         guard state == .available else {
-            return UndoResult(changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil)
+            // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
+            let isChatTombstone =
+                state == .tombstone
+                && (try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8)))?.contains {
+                    $0.kind == AskJournal.objectKind
+                } == true
+            return UndoResult(
+                changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
+                isChatTombstone: isChatTombstone)
         }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
             let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
@@ -1057,7 +1066,10 @@ extension UndoResult {
     /// The sentence to show when this undo changed nothing because the change can no longer be undone.
     public var unavailableReason: String? {
         switch state {
-        case .tombstone: "This change can't be undone because a note in it was erased."
+        case .tombstone:
+            isChatTombstone
+                ? "This change can't be undone because a chat in it was erased."
+                : "This change can't be undone because a note in it was erased."
         case .expired: "This change is too old to undo."
         case .available, .undone: nil
         }
