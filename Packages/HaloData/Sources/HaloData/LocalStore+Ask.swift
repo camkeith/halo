@@ -49,7 +49,7 @@ extension LocalStore {
                             SELECT COUNT(*) FROM ask_turn WHERE conversation_id = ? AND parent_version_id IS ?
                             """,
                         arguments: [conversationID, parentVersionID]) ?? 0
-                guard turns == 0, try AskStore.conversationExists(db, id: conversationID) else {
+                guard turns == 0, try AskStore.activeConversation(db, id: conversationID) else {
                     throw StoreError.invalidChat
                 }
                 if let parentVersionID {
@@ -77,7 +77,8 @@ extension LocalStore {
                 db in
                 guard
                     let chat = try String.fetchOne(
-                        db, sql: "SELECT conversation_id FROM ask_turn WHERE id = ?", arguments: [turnID])
+                        db, sql: "SELECT conversation_id FROM ask_turn WHERE id = ?", arguments: [turnID]),
+                    try AskStore.activeConversation(db, id: chat)
                 else { throw StoreError.invalidChat }
                 if select {
                     try db.execute(sql: "UPDATE ask_version SET selected = 0 WHERE turn_id = ?", arguments: [turnID])
@@ -163,8 +164,8 @@ extension LocalStore {
         return try await exclusive {
             try await self.write { db in
                 guard
-                    try String.fetchOne(db, sql: "SELECT id FROM ask_version WHERE id = ?", arguments: [versionID])
-                        != nil
+                    let chat = try AskStore.conversationID(db, versionID: versionID),
+                    try AskStore.activeConversation(db, id: chat)
                 else { throw StoreError.invalidChat }
                 try db.execute(
                     sql: """
@@ -822,6 +823,12 @@ enum AskStore {
     static func conversationExists(_ db: Database, id: String) throws -> Bool {
         try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ?)", arguments: [id])
             ?? false
+    }
+
+    static func activeConversation(_ db: Database, id: String) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ? AND trashed_at IS NULL)",
+            arguments: [id]) ?? false
     }
 
     static func conversationID(_ db: Database, versionID: String) throws -> String? {

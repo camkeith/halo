@@ -35,6 +35,48 @@ import Testing
         }
     }
 
+    @Test func trashedChatRefusesNewTurnsVersionsAndRepliesUntilRestored() async throws {
+        try await withAskStore { store, fixture in
+            let seeded = AskThread.start(text: "Original question", lookIn: askScope(), at: askEpoch)
+            let id = try await store.createConversation(
+                firstVersion: try #require(seeded.selectedPath().first), attachments: [], at: askEpoch)
+            let chat = try #require(try await store.conversation(id: id))
+            let original = try #require(chat.selectedPath().first)
+            let draft = askDraft("new card")
+            let ref = AskAttachmentRef(blobHash: draft.hash, name: "New.txt")
+            let next = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: askEpoch,
+                lookIn: original.lookIn, attachments: [ref])
+            var edited = chat
+            let retry = edited.retry(versionID: original.id, at: askEpoch)
+            let fork = try #require(retry)
+            try await store.trashConversation(id: chat.id, at: askEpoch)
+
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.appendTurn(
+                    conversationID: chat.id, parentVersionID: original.id, version: next, attachments: [draft],
+                    startsReply: true)
+            }
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.addVersion(
+                    turnID: original.turnID, version: fork, attachments: [], select: true, startsReply: true)
+            }
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.beginReply(versionID: original.id, at: askEpoch)
+            }
+            #expect(try await store.conversation(id: chat.id) == chat)
+            #expect(attachmentFiles(fixture).isEmpty)
+
+            try await store.restoreConversation(id: chat.id, at: askEpoch)
+            try await store.beginReply(versionID: original.id, at: askEpoch)
+            try await store.appendTurn(
+                conversationID: chat.id, parentVersionID: original.id, version: next, attachments: [draft],
+                startsReply: true)
+            #expect(try await store.conversation(id: chat.id)?.selectedPath().map(\.id) == [original.id, next.id])
+            #expect(try await store.blobData(hash: draft.hash) == Data("new card".utf8))
+        }
+    }
+
     @Test func trashRowsListNotesAndChatsNewestFirst() async throws {
         try await withAskStore { store, _ in
             let note = try await store.insertNote(title: "Groceries", body: "milk", createdAt: askEpoch)

@@ -63,6 +63,60 @@ import Testing
         #expect(try await store.search(.note, query: "noteneighbor") == [id])
     }
 
+    @Test func trashStopsWritingAndUndoKeepsThePartialWithoutSendingTheDraft() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let bytes = Data("Original attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Original.txt")
+        let scope = AskScope(shipped: [.dictations])
+        let thread = AskThread.start(text: "First question", attachments: [card], lookIn: scope, at: .now)
+        let first = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(firstVersion: first, attachments: [blob], at: .now)
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        let library = await self.model(store)
+        library.askRunner = runner
+        let controller = MainWindowController(model: library, ask: AskSession(store: store, runner: runner))
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        library.state.open(.item(.chat, id))
+        let undo = try #require(controller.window.undoManager)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let draft = AskDraftAttachment(data: Data("Unsent attachment".utf8), kind: "text")
+        let draftCard = AskAttachmentRef(blobHash: draft.hash, name: "Draft.txt")
+        let next = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: .now, lookIn: scope,
+            attachments: [draftCard])
+        try await runner.queueMessage(in: id, version: next, attachments: [draft], model: model)
+
+        controller.perform(.moveToTrash)
+        try await waitUntil { library.state.trash.count == 1 && undo.canUndo }
+        #expect(await runner.preview(in: id) == nil)
+        #expect(try await store.conversation(id: id)?.selectedPath().first?.reply?.state == .stopped)
+        #expect(try await store.trashRows().map(\.id) == [id])
+
+        undo.undo()
+        try await waitUntil { library.state.trash.isEmpty }
+        let restored = try #require(try await store.conversation(id: id))
+        #expect(restored.selectedPath().map(\.id) == [first.id])
+        #expect(restored.version(id: first.id)?.reply?.text == "Original partial")
+        #expect(restored.version(id: first.id)?.attachments == [card])
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        #expect(await runner.queuedMessage(in: id)?.version == next)
+        #expect(await runner.queuedMessage(in: id)?.attachments.map(\.hash) == [draft.hash])
+        #expect(await service.requestCount == 1)
+        await runner.stopAll()
+    }
+
     @Test func trashActionsNeverRestoreOrEraseTheNoteWithTheSameID() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -104,6 +158,21 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(2)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), sourceLocation: location)
+    }
+
+    private actor HeldGeneration: AskStreamingService {
+        private(set) var requestCount = 0
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            requestCount += 1
+            onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Original partial")))
+            try await Task.sleep(for: .seconds(10))
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
     }
 
     private actor NoGeneration: AskStreamingService {

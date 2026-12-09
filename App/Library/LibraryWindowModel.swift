@@ -48,6 +48,7 @@ final class LibraryWindowModel {
     }
 
     @ObservationIgnored var host = Host()
+    @ObservationIgnored var askRunner: AskRunner?
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A VoiceOver announcement; tests record it.
@@ -410,8 +411,9 @@ final class LibraryWindowModel {
             if state.path.last == .item(.chat, id) { state.back() }
             announce("Moved chat to Trash. Press Command-Z to undo.")
         }
-        write("Move Chat to Trash", onSuccess: didTrash) { store, now in
-            [try await store.trashConversation(id: id, at: now)]
+        write("Move Chat to Trash", onSuccess: didTrash) { [askRunner] store, now in
+            if let askRunner { return [try await askRunner.trashConversation(id: id, at: now)] }
+            return [try await store.trashConversation(id: id, at: now)]
         }
     }
 

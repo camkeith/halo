@@ -74,6 +74,7 @@ actor AskRunner {
     private var runs: [String: Run] = [:]
     private var observers: [String: [UUID: AsyncStream<Preview?>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
+    private var trashingChats: Set<String> = []
     private var recovery: Task<Int, Error>?
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
@@ -118,7 +119,7 @@ actor AskRunner {
         let ticket: UUID
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
         if runs[chatID]?.versionID == versionID { return }
-        guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil else {
+        guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil, !trashingChats.contains(chatID) else {
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
         }
@@ -198,21 +199,31 @@ actor AskRunner {
         await requestStop(chatID: chatID)?.value
     }
 
+    /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
+    func trashConversation(id: String, at time: Date) async throws -> String {
+        guard trashingChats.insert(id).inserted else { throw StoreError.invalidChat }
+        defer { trashingChats.remove(id) }
+        suppressFollowUp(in: id)
+        await requestStop(chatID: id)?.value
+        return try await store.trashConversation(id: id, at: time)
+    }
+
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
     func stopAll() async {
         stoppingAll += 1
         admissionEpoch = UUID()
         defer { stoppingAll -= 1 }
-        let running = admission.running
-        for id in running {
-            runs[id]?.suppressFollowUp = true
-            runs[id]?.followUpSave?.cancel()
-        }
+        for id in admission.running { suppressFollowUp(in: id) }
         let tasks = runs.keys.sorted().compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
         for task in tasks {
             await task.value
         }
+    }
+
+    private func suppressFollowUp(in chatID: String) {
+        runs[chatID]?.suppressFollowUp = true
+        runs[chatID]?.followUpSave?.cancel()
     }
 
     private func requestStop(chatID: String) -> Task<Void, Never>? {
@@ -287,7 +298,7 @@ actor AskRunner {
             if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
                 followUp = try await saveQueuedMessage(in: chatID, after: run)
                 if let versionID = followUp?.version.id, runs[chatID]?.suppressFollowUp == true {
-                    // The append finished committing before Stop All could cancel it.
+                    // The append finished committing before the stop boundary could cancel it.
                     await settleUnadmittedReply(versionID)
                     followUp = nil
                 }
@@ -304,7 +315,7 @@ actor AskRunner {
         else { return nil }
         queuedMessages[chatID] = nil
         // The stopped producer is cancelled, but a normal Stop still sends its follow-up.
-        // Stop All can cancel this save until the store commits. A committed question is no longer a draft.
+        // Stop All and Trash can cancel this save until the store commits. A committed question is no longer a draft.
         let save = Task { [appendTurn] in
             try Task.checkCancellation()
             var version = message.version

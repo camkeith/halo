@@ -144,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
                 let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
                 askRunner = runner
+                libraryModel.askRunner = runner
                 askSession = AskSession(
                     store: localStore, runner: runner, languageModels: llm, defaults: .standard,
                     openModels: { [weak self] in self?.showSettings(tab: "Models") })
