@@ -14,7 +14,8 @@ class PeerBoundaryTests(unittest.TestCase):
         from release_preflight import xcode_command
 
         archive = subprocess.check_output(["make", "-n", "release-lane-archive"], cwd=ROOT, text=True)
-        for command in (shlex.split(archive), xcode_command(ROOT / "Halo.xcodeproj", ROOT / "build")):
+        for command in (shlex.split(archive), xcode_command(ROOT / "Halo.xcodeproj", ROOT / "build",
+                                                          ROOT / "build/SourcePackages")):
             settings = [argument for argument in command if argument.startswith("OTHER_SWIFT_FLAGS=")]
             self.assertEqual(len(settings), 1)
             self.assertEqual(settings[0].split("=", 1)[1].split()[:2], ["$(inherited)", "-DHALO_DISTRIBUTION"])

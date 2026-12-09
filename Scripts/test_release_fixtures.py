@@ -597,20 +597,18 @@ class OfflinePreflightTests(unittest.TestCase):
     def test_offline_updater_is_present_only_in_the_staged_info(self):
         from base64 import b64decode
         import plistlib
-        from release_preflight import stage_app_inputs
+        from release_preflight import stage_source
 
-        source = self.stage / "source"
-        source.mkdir()
-        info = source / "Info.plist"
-        original = plistlib.dumps({"NSServices": [{"NSMessage": "addToDictionary"}]})
-        info.write_bytes(original)
-        (source / "Resources").mkdir()
-        staged = self.stage / "App"
-        stage_app_inputs(source, staged)
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        original = subprocess.check_output(["git", "show", f"{commit}:App/Info.plist"], cwd=ROOT)
+        staged = self.stage / "source"
+        stage_source(commit, staged)
 
-        self.assertEqual(info.read_bytes(), original)
-        self.assertEqual((staged / "Resources").resolve(), source / "Resources")
-        staged_info = plistlib.loads((staged / "Info.plist").read_bytes())
+        self.assertEqual((ROOT / "App/Info.plist").read_bytes(), original)
+        for component in ("App/Resources", "Services", "Packages", "Design"):
+            self.assertTrue((staged / component).is_dir())
+            self.assertFalse((staged / component).is_symlink())
+        staged_info = plistlib.loads((staged / "App/Info.plist").read_bytes())
         self.assertEqual(staged_info["NSServices"], plistlib.loads(original)["NSServices"])
         self.assertEqual(staged_info["SUFeedURL"], "https://example.invalid/halo-offline/appcast.xml")
         self.assertEqual(len(b64decode(staged_info["SUPublicEDKey"], validate=True)), 32)
@@ -621,6 +619,34 @@ class OfflinePreflightTests(unittest.TestCase):
         self.assertIs(type(staged_info["SUSignedFeedFailureExpirationInterval"]), int)
         self.assertEqual(staged_info["SUSignedFeedFailureExpirationInterval"], 0)
 
+    def test_offline_subprocess_cannot_write_shared_inputs(self):
+        import os
+
+        sentinel = self.stage / "shared-cache"
+        sentinel.write_bytes(b"untouched")
+        fake_git = self.stage / "git"
+        fake_git.write_text(
+            "#!/usr/bin/python3 -I\n"
+            "import os, tempfile\n"
+            "from pathlib import Path\n"
+            "with tempfile.TemporaryFile() as scratch:\n"
+            "    scratch.write(b'private scratch works')\n"
+            "try:\n"
+            "    Path(os.environ['OFFLINE_SENTINEL']).write_bytes(b'changed')\n"
+            "except PermissionError:\n"
+            "    raise SystemExit('source subprocess: shared write denied')\n"
+            "raise SystemExit('source subprocess: shared write allowed')\n"
+        )
+        fake_git.chmod(0o755)
+        result = subprocess.run(
+            ["make", "release-offline", "MODE=offline", "TAG=v0.1.0", "BUILD=1", "COMMIT=" + "0" * 40],
+            cwd=ROOT, env={**os.environ, "PATH": f"{self.stage}:{os.environ['PATH']}",
+                           "OFFLINE_SENTINEL": str(sentinel)}, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source subprocess: shared write denied", result.stderr)
+        self.assertEqual(sentinel.read_bytes(), b"untouched")
+
     def test_verify_cache_rejects_malformed_workspace_state(self):
         from unittest.mock import patch
         import release_preflight
@@ -629,6 +655,41 @@ class OfflinePreflightTests(unittest.TestCase):
         with patch.object(release_preflight, "CACHE", self.stage):
             with self.assertRaisesRegex(ValueError, "corrupt SwiftPM workspace cache"):
                 release_preflight.verify_cache(b'{"pins": []}')
+
+    def test_private_cache_rebases_checkout_objects_without_editing_seed(self):
+        from unittest.mock import patch
+        import release_preflight
+
+        seed = self.stage / ".spm"
+        objects = seed / "repositories/Package/objects"
+        objects.mkdir(parents=True)
+        alternates = Path("checkouts/Package/.git/objects/info/alternates")
+        (seed / alternates).parent.mkdir(parents=True)
+        (seed / alternates).write_text(f"{objects}\n")
+        (seed / alternates).chmod(0o444)
+        copy = self.stage / "private-cache"
+        with patch.object(release_preflight, "ROOT", self.stage):
+            release_preflight.stage_cache(copy)
+        self.assertEqual((seed / alternates).read_text(), f"{objects}\n")
+        self.assertEqual((copy / alternates).read_text(), f"{copy / 'repositories/Package/objects'}\n")
+
+    def test_cache_refuses_redirected_root_and_intermediate_directories(self):
+        from unittest.mock import patch
+        import release_preflight
+
+        seed = self.stage / "seed"
+        seed.mkdir()
+        cached = self.stage / ".spm"
+        cached.symlink_to(seed, target_is_directory=True)
+        with patch.object(release_preflight, "ROOT", self.stage):
+            with self.assertRaisesRegex(ValueError, "symlinked release input"):
+                release_preflight.stage_cache(self.stage / "first-copy")
+            self.assertFalse((self.stage / "first-copy").exists())
+            cached.unlink()
+            cached.mkdir()
+            (cached / "checkouts").symlink_to(seed, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlinked release cache input: checkouts"):
+                release_preflight.stage_cache(self.stage / "second-copy")
 
     def test_missing_cache(self):
         from release_preflight import verified_asset

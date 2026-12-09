@@ -1,4 +1,4 @@
-"""Preflight the release fixture inside the network sandbox set by Makefile."""
+"""Build a non-promotable release fixture in a private, offline workspace."""
 
 import hashlib
 import json
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
 CACHE = Path(".spm")
 STAGED = Path("build/release-pins")
+OFFLINE = ROOT / "build/release-offline"
 
 
 XCODEGEN = (
@@ -50,6 +51,51 @@ ARTIFACTS = {
 
 def output(*args, cwd=ROOT):
     return subprocess.check_output(args, cwd=cwd)
+
+
+def local_path(path, root=None):
+    """Check all existing ancestors rather than following redirected inputs."""
+    root = ROOT if root is None else root
+    for name in path.relative_to(root).parts:
+        if name == "..":
+            raise ValueError(f"release input escapes its root: {path}")
+        root /= name
+        if root.is_symlink():
+            raise ValueError(f"symlinked release input: {root}")
+    return path
+
+
+def sandboxed(action):
+    location = local_path(OFFLINE)
+    location.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="preflight-", dir=location) as folder:
+        stage = Path(folder).resolve()
+        temp = stage / "tmp"
+        temp.mkdir()
+        home = stage / "home"
+        home.mkdir()
+        xcode = Path("Library/Developer/Xcode/XcodeToMetalToolchainIndexMapping.plist")
+        if (Path.home() / xcode).is_file():
+            (home / xcode).parent.mkdir(parents=True)
+            shutil.copyfile(Path.home() / xcode, home / xcode)
+        # Foundation's atomic file replacement uses the OS-managed per-user temporary directory.
+        darwin_temp = Path(output("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").decode().strip()).resolve(strict=True)
+        profile = ('(version 1)(allow default)(deny network*)(deny file-write*)'
+                   '(allow file-write* (subpath (param "STAGE")) (subpath (param "DARWIN_TEMP"))'
+                   ' (literal "/dev/null"))')
+        entry = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                 "from release_preflight import run; run(sys.argv[2], Path(sys.argv[3]))")
+        subprocess.run(["/usr/bin/sandbox-exec", "-D", f"STAGE={stage}", "-D", f"DARWIN_TEMP={darwin_temp}", "-p", profile,
+                        sys.executable, "-I", "-B", "-c", entry, Path(__file__).parent, action, stage], cwd=ROOT,
+                       env={**os.environ, "TMPDIR": str(temp), "HOME": str(home),
+                            "CFFIXED_USER_HOME": str(home)}, check=True)
+        if action == "release-offline":
+            archive = stage / "OfflineFixture.xcarchive"
+            if not (archive / "NON-PROMOTABLE.json").is_file():
+                raise ValueError("missing verified offline archive")
+            result = Path(tempfile.mkdtemp(prefix="fixture-", dir=location)) / archive.name
+            archive.rename(result)
+            print(f"offline archive: {result.relative_to(ROOT)}")
 
 
 def verified_asset(path, expected):
@@ -95,11 +141,15 @@ def verify_extracted(archive, prefix, parent):
                 raise ValueError(f"corrupt extracted input: {path}")
 
 
-def verify_cache(lock_bytes):
-    if not (CACHE / "workspace-state.json").is_file():
+def verify_cache(lock_bytes, cache=None, *, original=None):
+    cache = CACHE if cache is None else cache
+    original = cache if original is None else original
+    if not (cache / "workspace-state.json").is_file():
         raise ValueError("missing SwiftPM workspace cache; warm with make resolve SCHEME=Distribution")
     try:
-        workspace = json.loads((CACHE / "workspace-state.json").read_bytes())["object"]
+        state_path = cache / "workspace-state.json"
+        document = json.loads(state_path.read_bytes())
+        workspace = document["object"]
         checkouts = {dep["packageRef"]["identity"]: dep for dep in workspace["dependencies"]}
         artifacts = {artifact["packageRef"]["identity"]: artifact for artifact in workspace["artifacts"]}
         prebuilts = workspace["prebuilts"]
@@ -111,7 +161,7 @@ def verify_cache(lock_bytes):
         if not state:
             raise ValueError(f"missing pinned checkout: {identity}")
         name = state["subpath"]
-        path = CACHE / "checkouts" / name
+        path = cache / "checkouts" / name
         if Path(name).name != name or not (path / ".git").exists():
             raise ValueError(f"missing pinned checkout: {identity}")
         if (output("git", "rev-parse", "HEAD", cwd=path).decode().strip() != pin["state"]["revision"]
@@ -121,18 +171,46 @@ def verify_cache(lock_bytes):
     if artifacts.keys() != ARTIFACTS.keys() or prebuilts:
         raise ValueError("unexpected or missing SwiftPM binary inputs; review the staged input inventory")
     for identity, (asset, checksum, name) in ARTIFACTS.items():
-        archive = STAGED / asset
+        archive = local_path(ROOT / STAGED / asset)
         verified_asset(archive, checksum)
         artifact = artifacts[identity]
         prefix = f"{name}.xcframework"
-        parent = CACHE / "artifacts" / identity / name
-        if (Path(artifact["path"]) != ROOT / parent / prefix
+        suffix = Path("artifacts") / identity / name
+        parent = local_path(cache / suffix, cache)
+        if (Path(artifact["path"]) != ROOT / original / suffix / prefix
                 or artifact["source"]["checksum"] != checksum):
             raise ValueError(f"corrupt SwiftPM artifact record: {identity}")
         verify_extracted(archive, prefix, parent)
-    verified_asset(*SPARKLE_TOOLS)
-    verified_asset(*XCODEGEN)
-    verify_extracted(XCODEGEN[0], "xcodegen", Path(".tools"))
+        artifact["path"] = str(ROOT / parent / prefix)
+    if cache != original:
+        state_path.write_text(json.dumps(document))
+    verified_asset(local_path(ROOT / SPARKLE_TOOLS[0]), SPARKLE_TOOLS[1])
+    verified_asset(local_path(ROOT / XCODEGEN[0]), XCODEGEN[1])
+    verify_extracted(ROOT / XCODEGEN[0], "xcodegen", local_path(ROOT / ".tools"))
+
+
+def stage_cache(destination):
+    source = local_path(ROOT / CACHE)
+    if not source.is_dir():
+        raise ValueError("missing SwiftPM workspace cache; warm with make resolve SCHEME=Distribution")
+    # Preserve the framework's relative links. Never dereference warmed cache links while copying.
+    shutil.copytree(source, destination, symlinks=True)
+    for link in destination.rglob("*"):
+        if link.is_symlink():
+            target = Path(os.readlink(link))
+            if (not link.is_relative_to(destination / "artifacts") or target.is_absolute()
+                    or not link.resolve().is_relative_to(destination / "artifacts")):
+                raise ValueError(f"symlinked release cache input: {link.relative_to(destination)}")
+    # SwiftPM's shared Git clones reference their cache repository by absolute path.
+    for alternates in destination.glob("checkouts/*/.git/objects/info/alternates"):
+        paths = []
+        for line in alternates.read_text().splitlines():
+            path = Path(line)
+            if path.parent.parent != source / "repositories" or path.name != "objects":
+                raise ValueError("SwiftPM checkout alternates escape the warmed cache")
+            paths.append(str(destination / path.relative_to(source)))
+        alternates.unlink()
+        alternates.write_text("\n".join(paths) + "\n")
 
 
 def release_inputs():
@@ -144,7 +222,7 @@ def compiler_inputs(commit):
     if commit != head:
         raise ValueError("COMMIT must match the current HEAD")
     lock_bytes = output("git", "show", f"{commit}:{LOCK.as_posix()}")
-    check_lock(LOCK, lock_bytes)
+    check_lock(local_path(ROOT / LOCK), lock_bytes)
     # Scope the check to the Xcode inputs. The release scripts may be under test.
     inputs = ["project.yml", ".xcode-version", "App", "AppTests", "Services", "Packages", "Design"]
     if output("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
@@ -163,76 +241,68 @@ def toolchain():
     return {"xcode": f"{version} ({build})", "metal": metal_build.removeprefix("Build Version: ")}
 
 
-def xcode_command(project, derived):
+def xcode_command(project, derived, cache):
     # macOS cannot nest the manifest and macro sandboxes inside the outer network-denying sandbox.
     return ["xcodebuild", "-IDEPackageSupportDisableManifestSandbox=YES",
             "-project", str(project), "-scheme", "Distribution", "-configuration", "Distribution",
             "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(derived),
-            "-clonedSourcePackagesDirPath", str(ROOT / CACHE), "-onlyUsePackageVersionsFromResolvedFile",
+            "-clonedSourcePackagesDirPath", str(cache), "-onlyUsePackageVersionsFromResolvedFile",
             "-disableAutomaticPackageResolution", "-skipPackageUpdates", "-packageAuthorizationProvider", "netrc",
             "ARCHS=arm64", "CODE_SIGNING_ALLOWED=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
             "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_DISTRIBUTION -disable-sandbox"]
 
 
-def stage_app_inputs(source, destination):
+def stage_source(commit, destination):
     destination.mkdir()
-    for child in source.iterdir():
-        if child.name != "Info.plist":
-            (destination / child.name).symlink_to(child, target_is_directory=child.is_dir())
-    info = plistlib.loads((source / "Info.plist").read_bytes())
-    (destination / "Info.plist").write_bytes(plistlib.dumps({**info, **OFFLINE_UPDATER}))
+    # Materialize the pinned Git tree, not links to the working checkout.
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=stream, check=True)
+        stream.seek(0)
+        subprocess.run(["/usr/bin/tar", "-xf", "-", "-C", destination], stdin=stream, check=True)
+    path = destination / "App/Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    path.write_bytes(plistlib.dumps({**info, **OFFLINE_UPDATER}))
 
 
-def build_fixture(action, inputs, lock_bytes, receipt):
-    location = Path("build/release-offline").resolve()
-    location.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="preflight-", dir=location) as folder:
-        stage = Path(folder)
-        project = stage / "Halo.xcodeproj"
-        # Xcode resolves INFOPLIST_FILE and other target settings relative to the generated project.
-        stage_app_inputs(ROOT / "App", stage / "App")
-        (stage / "Services").symlink_to(ROOT / "Services", target_is_directory=True)
-        subprocess.run([str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
-                        "--spec", "project.yml", "--project", stage], check=True)
-        pbxproj = project / "project.pbxproj"
-        pbxproj.write_text(pbxproj.read_text().replace("lastKnownFileType = wrapper.icon;",
-                                                       "lastKnownFileType = folder.iconcomposer.icon;"))
-        staged_lock = stage / LOCK
-        staged_lock.parent.mkdir(parents=True, exist_ok=True)
-        staged_lock.write_bytes(lock_bytes)
-        command = xcode_command(project, location / "DerivedData")
-        try:
-            settings = json.loads(output(*command, "-showBuildSettings", "-json"))
-            if [item.get("target") for item in settings] != ["HaloDistribution"]:
-                raise ValueError("could not read Distribution app settings")
-            settings = settings[0]["buildSettings"]
-            check_build(inputs, "HaloDistribution", settings.get("MARKETING_VERSION"),
-                        settings.get("CURRENT_PROJECT_VERSION"))
-            if action == "release-offline":
-                archive = stage / "OfflineFixture.xcarchive"
-                subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], check=True)
-                app = archive / "Products/Applications/Halo.app"
-                metadata, nested, images = inspect_lane(app)
-                problems = lane_problems("Distribution", metadata, nested, images, updater_profile="offline")
-                if problems:
-                    raise ValueError("offline fixture layout: " + "; ".join(problems))
-                check_bundle_builds(inputs, metadata)
-                signature = subprocess.run(["/usr/bin/codesign", "-dv", app], capture_output=True, text=True)
-                if "TeamIdentifier=not set" not in signature.stderr or "Signature=adhoc" not in signature.stderr:
-                    raise ValueError("offline fixture must carry only the arm64 linker's ad hoc signature")
-                if subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], capture_output=True).returncode == 0:
-                    raise ValueError("offline fixture unexpectedly passed signed bundle verification")
-                (archive / "NON-PROMOTABLE.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        finally:
-            check_lock(staged_lock, lock_bytes)
-            check_lock(LOCK, lock_bytes)
+def build_fixture(action, inputs, lock_bytes, receipt, stage, cache):
+    source = stage / "source"
+    stage_source(inputs.commit, source)
+    subprocess.run([str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
+                    "--spec", "project.yml"], cwd=source, check=True)
+    project = source / "Halo.xcodeproj"
+    pbxproj = project / "project.pbxproj"
+    pbxproj.write_text(pbxproj.read_text().replace("lastKnownFileType = wrapper.icon;",
+                                                   "lastKnownFileType = folder.iconcomposer.icon;"))
+    staged_lock = source / LOCK
+    check_lock(staged_lock, lock_bytes)
+    command = xcode_command(project, stage / "DerivedData", cache)
+    try:
+        settings = json.loads(output(*command, "-showBuildSettings", "-json", cwd=source))
+        if [item.get("target") for item in settings] != ["HaloDistribution"]:
+            raise ValueError("could not read Distribution app settings")
+        settings = settings[0]["buildSettings"]
+        check_build(inputs, "HaloDistribution", settings.get("MARKETING_VERSION"),
+                    settings.get("CURRENT_PROJECT_VERSION"))
         if action == "release-offline":
-            # Keep a brand-new, visibly non-promotable local fixture only after validation.
-            if compiler_inputs(inputs.commit) != lock_bytes:
-                raise ValueError("release inputs changed during the build")
-            result = Path(tempfile.mkdtemp(prefix="fixture-", dir=location)) / archive.name
-            shutil.move(str(archive), result)
-            print(f"offline archive: {result.relative_to(ROOT)}")
+            archive = stage / "OfflineFixture.xcarchive"
+            subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], cwd=source, check=True)
+            app = archive / "Products/Applications/Halo.app"
+            metadata, nested, images = inspect_lane(app)
+            problems = lane_problems("Distribution", metadata, nested, images, updater_profile="offline")
+            if problems:
+                raise ValueError("offline fixture layout: " + "; ".join(problems))
+            check_bundle_builds(inputs, metadata)
+            signature = subprocess.run(["/usr/bin/codesign", "-dv", app], capture_output=True, text=True)
+            if "TeamIdentifier=not set" not in signature.stderr or "Signature=adhoc" not in signature.stderr:
+                raise ValueError("offline fixture must carry only the arm64 linker's ad hoc signature")
+            if subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], capture_output=True).returncode == 0:
+                raise ValueError("offline fixture unexpectedly passed signed bundle verification")
+            (archive / "NON-PROMOTABLE.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    finally:
+        check_lock(staged_lock, lock_bytes)
+        check_lock(LOCK, lock_bytes)
+    if compiler_inputs(inputs.commit) != lock_bytes:
+        raise ValueError("release inputs changed during the build")
 
 
 def main(action):
@@ -245,21 +315,36 @@ def main(action):
         raise ValueError("unknown preflight MODE")
     if os.environ.get("XCODE_XCCONFIG_FILE"):
         raise ValueError("unset XCODE_XCCONFIG_FILE; offline build settings cannot be overridden")
+    sandboxed(action)
+
+
+def build_offline(action, stage):
     os.chdir(ROOT)
     inputs = release_inputs()
     lock = compiler_inputs(inputs.commit)
-    verify_cache(lock)
+    cache = stage / "SourcePackages"
+    stage_cache(cache)
+    verify_cache(lock, cache, original=CACHE)
     source = SourceReceipt(inputs, hashlib.sha256(lock).hexdigest(), **toolchain())
     receipt = {"mode": "offline-fixture", "promotable": False, "tag": inputs.tag,
                "build": inputs.build, "commit": inputs.commit, "lockSHA256": source.lock_sha256,
                "updater": "non-production-fixture", "xcode": source.xcode, "metal": source.metal}
-    build_fixture(action, inputs, lock, receipt)
+    build_fixture(action, inputs, lock, receipt, stage, cache)
     print(json.dumps(receipt, sort_keys=True))
     print(f"ok {action}: non-promotable, pinned inputs; lock unchanged")
 
 
-if __name__ == "__main__":
+def run(action, stage=None):
     try:
-        main(sys.argv[1])
+        if stage is None:
+            main(action)
+        else:
+            build_offline(action, stage)
     except (ValueError, OSError, KeyError, StopIteration, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         sys.exit(f"error: {error}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: release_preflight.py release-preflight|release-offline")
+    run(sys.argv[1])
