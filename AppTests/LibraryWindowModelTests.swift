@@ -82,7 +82,6 @@ import Testing
         let window = controller.window
         defer { window.close() }
         try await PickerRig.activate(window)
-        let content = try #require(window.contentView)
         let table = try #require(collectionTable(in: window))
         let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
 
@@ -110,7 +109,7 @@ import Testing
                             start: PickerRig.date(2026, 12, 1), end: PickerRig.date(2026, 12, 8)))
                 label = "Last 7 days"
             }
-            try await waitUntil { AXItem.tree(content).contains { $0.label == label && $0.id == "library-lens-range" } }
+            try await waitUntil { self.lensRangeButton(in: window, titled: label) != nil }
             let focused = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
             if fullKeyboardAccess {
                 #expect(focused.accessibilityLabel() == label)
@@ -136,9 +135,8 @@ import Testing
     }
 
     private func openCustomLensRange(in window: NSWindow, label: String) async throws -> NSWindow {
-        let content = try #require(window.contentView)
-        let anchor = try #require(AXItem.tree(content).first { $0.label == label && $0.id == "library-lens-range" })
-        let range = try #require(allViews(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.title == label })
+        let range = try #require(lensRangeButton(in: window, titled: label))
+        let anchor = window.convertToScreen(range.convert(range.bounds, to: nil))
         // SwiftUI builds the native menu on tracking, not when it creates the pop-up button.
         let tracking = NotificationCenter.default.addObserver(
             forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
@@ -163,9 +161,16 @@ import Testing
         try await waitUntil { editedField(picker) != nil }
         let focus = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
         #expect(focus.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
-        #expect(picker.frame.minX < anchor.frame.midX && anchor.frame.midX < picker.frame.maxX)
-        #expect(min(abs(picker.frame.maxY - anchor.frame.minY), abs(picker.frame.minY - anchor.frame.maxY)) < 24)
+        #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
+        #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
         return picker
+    }
+
+    private func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
+        // The SwiftUI menu has a native button even when the hosting view exposes no AX descendants.
+        window.contentView.flatMap { content in
+            allViews(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.title == title }
+        }
     }
 
     // The observer and the tracking-mode callback both execute on the main thread.
