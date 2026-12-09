@@ -202,6 +202,37 @@ import Testing
         #expect(state.applyValue == .date(F.date(2026, 12, 11, 15)))
     }
 
+    @Test func typedMonthKeepsGridSpaceAndReturnOnThePreviewedDay() {
+        let target = F.date(2027, 3, 18)
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("Mar 18 2027 3:07pm", at: F.editStart)
+        #expect(state.displayedMonth.interval.start == F.date(2027, 3, 1))
+        #expect(state.displayedMonth.days.first { state.gridModel.isFocused($0.date) }?.date == target)
+
+        // Down hands focus to the grid without changing its day. Space selects that cell.
+        #expect(state.select(day: state.focusedDay) == .stay)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2027, 3, 18, 15, 7)))
+    }
+
+    @Test func clearingTypedRangeRestoresTheOriginalGridFocus() {
+        let opening = F.days((2026, 11, 28), (2026, 12, 7))
+        var state = DatePickerState(range: opening, now: now, calendar: us)
+        state.move(.right)
+        let originalFocus = F.date(2026, 12, 8)
+        #expect(state.focusedDay == originalFocus)
+
+        state.type("Mar 18 2027 to Mar 20 2027", at: F.editStart)
+        let start = F.date(2027, 3, 18)
+        #expect(state.gridModel.position(of: start) == .start)
+        #expect(state.gridModel.focusedDay == start)
+        state.type("", at: F.at(1))
+        #expect(state.gridModel.isFocused(originalFocus))
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .range(opening))
+    }
+
     @Test func emptyLineReturnAppliesTheGrid() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.type("tomorrow", at: F.editStart)

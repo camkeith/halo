@@ -128,6 +128,7 @@ public struct DatePickerState: Equatable, Sendable {
     private var submittedUnreadableEdit = false
     private var typingBase: Date?
     private var typingBaseRange: DateInterval?
+    private var typingBaseFocus: Date?
 
     // MARK: Opening
 
@@ -333,6 +334,7 @@ public struct DatePickerState: Equatable, Sendable {
         if typedText.isEmpty {
             typingBase = value
             typingBaseRange = range
+            typingBaseFocus = focusedDay
         }
         typedText = text
         lastEdit = time
@@ -574,6 +576,7 @@ public struct DatePickerState: Equatable, Sendable {
                 return local.startOfDay(for: local.date(from: components) ?? day)
             }
             focusedDay = rebase(focusedDay)
+            typingBaseFocus = typingBaseFocus.map(rebase)
             anchor = anchor.map(rebase)
             hoveredDay = nil
         }
@@ -594,26 +597,29 @@ public struct DatePickerState: Equatable, Sendable {
 
     private mutating func resolveTyped() {
         if !hasTypedText {
-            // Erasing the line puts back the value typing started from.
+            // Erasing the line puts back the value and grid focus typing started from.
             typedPreview = .none
             if mode == .range { range = typingBaseRange } else { value = typingBase }
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
             }
-            if let shown = mode == .range ? range?.start : value {
-                show(localCalendar.startOfDay(for: shown))
+            if let typingBaseFocus {
+                focusedDay = typingBaseFocus
+                show(focusedDay)
             }
             return
         }
         if mode == .range, let typed = typedRange() {
             range = typed
-            show(typed.start)
+            focusedDay = localCalendar.startOfDay(for: typed.start)
+            show(focusedDay)
             typedPreview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
             return
         }
         if mode != .range, let typed = typedValue() {
             value = typed
-            show(localCalendar.startOfDay(for: typed))
+            focusedDay = localCalendar.startOfDay(for: typed)
+            show(focusedDay)
             if mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(typed, timeZone: timeZone, calendar: calendar)
                 timeError = nil
@@ -671,6 +677,7 @@ public struct DatePickerState: Equatable, Sendable {
         typedPreview = .none
         typingBase = nil
         typingBaseRange = nil
+        typingBaseFocus = nil
     }
 
     private mutating func setTime(_ next: Date) {

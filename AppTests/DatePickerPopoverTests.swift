@@ -94,9 +94,18 @@ import Testing
         defer { rig.close() }
         try await rig.click("start")
         try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("Mar 18 2027 3:07pm")
+        try await waitUntil { rig.pickerItems.contains { $0.label == "Apply Thu, Mar 18, 2027, 3:07 PM" } }
         try await rig.press(.down)
         try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
         #expect(!rig.typedLineIsEditing)
+        try await rig.press(.space)
+        try await rig.press(.returnKey)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2027, 3, 18, 15, 7))
+        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+        try await rig.press(.commandZ)
+        try await waitUntil { rig.host.start == D.date(2026, 12, 11, 15) }
     }
 
     // MARK: Time field (D9)
