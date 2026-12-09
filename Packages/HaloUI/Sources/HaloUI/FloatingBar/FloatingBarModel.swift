@@ -60,12 +60,15 @@ public struct FloatingBarInput: Equatable, Sendable {
     public var levelDBFS: Double
     public var reduceMotion: Bool
     public var at: Date
+    /// Keep the live mark but omit the reading and controls for the hidden-status-item fallback.
+    public var markOnly: Bool
 
-    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date) {
+    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, markOnly: Bool = false) {
         self.kind = kind
         self.levelDBFS = levelDBFS
         self.reduceMotion = reduceMotion
         self.at = at
+        self.markOnly = markOnly
     }
 }
 
@@ -79,6 +82,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var startedAt: Date?
     public var frozenElapsed: TimeInterval?
     public var finalizingSince: Date?
+    public fileprivate(set) var markOnly = false
 
     public init(
         kind: FloatingBarKind = .hidden,
@@ -115,6 +119,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsTimer(at date: Date) -> Bool {
+        guard !markOnly else { return false }
         switch kind {
         case .paused:
             return true
@@ -127,7 +132,8 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     /// Visible label. Push-to-talk listening and writing keep it off the bar; VoiceOver still has one.
     public var visibleLabel: String? {
-        switch kind {
+        guard !markOnly else { return nil }
+        return switch kind {
         case .listening(let labeled): labeled ? "Listening" : nil
         case .writing(let labeled): labeled ? "Writing" : nil
         case .paused: "Paused"
@@ -154,7 +160,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsPause(hovering: Bool) -> Bool {
-        switch kind {
+        guard !markOnly else { return false }
+        return switch kind {
         case .listening(let labeled): labeled || hovering
         case .paused: true
         case .writing, .ready, .notice, .hidden: false
@@ -162,7 +169,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsHide(hovering: Bool) -> Bool {
-        switch kind {
+        guard !markOnly else { return false }
+        return switch kind {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled):
             labeled || hovering
         case .paused: true
@@ -325,6 +333,7 @@ public enum FloatingBarReducer {
     public static func step(_ model: FloatingBarModel, _ input: FloatingBarInput) -> FloatingBarModel {
         var next = model
         next.reduceMotion = input.reduceMotion
+        next.markOnly = input.markOnly
         let fraction = fillFraction(input.levelDBFS)
         switch input.kind {
         case .idle:

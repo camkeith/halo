@@ -53,6 +53,19 @@ enum FloatingBarStateMap {
             nil
         }
     }
+
+    static func input(
+        _ state: DictationState, presentation: Presentation, notice: HaloNotice? = nil,
+        levelDBFS: Double, reduceMotion: Bool, at: Date
+    ) -> FloatingBarInput {
+        let kind: FloatingBarInput.Kind =
+            if let notice, presentation == .shows { .notice(notice) } else {
+                inputKind(state, presentation: presentation)
+            }
+        return FloatingBarInput(
+            kind: kind, levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at,
+            markOnly: presentation == .captureOnly)
+    }
 }
 
 /// Shows the floating bar for the live dictation controller. It never becomes key and never announces:
@@ -114,12 +127,8 @@ enum FloatingBarStateMap {
             return
         }
         let state = dictation.state
-        let kind: FloatingBarInput.Kind =
-            if let notice, presentation == .shows { .notice(notice) } else {
-                FloatingBarStateMap.inputKind(state, presentation: presentation)
-            }
-        let input = FloatingBarInput(
-            kind: kind,
+        let input = FloatingBarStateMap.input(
+            state, presentation: presentation, notice: notice,
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             at: Date())

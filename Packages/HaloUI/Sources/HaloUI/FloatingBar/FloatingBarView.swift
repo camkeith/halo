@@ -53,6 +53,9 @@ public struct FloatingBarView: View {
     @ViewBuilder private var content: some View {
         if case .notice(let notice) = model.kind {
             noticeRow(notice)
+        } else if model.markOnly {
+            well.accessibilityElement(children: .ignore)
+                .accessibilityLabel(model.accessibilityLabel)
         } else {
             meterRow
         }

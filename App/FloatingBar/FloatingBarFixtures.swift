@@ -58,7 +58,11 @@
                         NoticeCatalog.m4(
                             modelID: "parakeet-ultra", modelName: "Parakeet Ultra", neededGB: 2.4, freeGB: 0.8)))
             case .pttHiddenIndicator:
-                return FloatingBarModel(kind: .listening(labeled: false), fill: 0.6, startedAt: started)
+                return FloatingBarReducer.step(
+                    .hidden,
+                    FloatingBarInput(
+                        kind: .listening(labeled: false), levelDBFS: level(sample), reduceMotion: false,
+                        at: started, markOnly: true))
             }
         }
 

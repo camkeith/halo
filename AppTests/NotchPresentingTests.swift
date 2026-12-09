@@ -69,15 +69,39 @@ import Testing
         #expect(StatusItemPlacement.fallback(for: NoticeCatalog.h1(), statusItemHidden: true) == .mainWindow)
     }
 
-    @Test func captureWhilePresentingWithHiddenItemShowsBarPushToTalk() {
+    @Test func captureWhilePresentingWithHiddenItemShowsOnlyTheLiveMark() throws {
         let rig = NotchRig()
         rig.host.setStatusItemHidden(true)
         rig.update { $0.hide = .hiddenWhilePresenting }
         rig.update { $0.state = .listening(.pushToTalk, sessionID: Self.session) }
-        #expect(rig.bar.presentation == .captureOnly)
-        let kind = FloatingBarStateMap.inputKind(rig.host.snapshot.state, presentation: .captureOnly)
-        #expect(kind == .listening(labeled: false))
+        let presentation = try #require(rig.bar.presentation)
+        #expect(presentation == .captureOnly)
         #expect(!rig.canvas.isShown)
+
+        let state = rig.host.snapshot.state
+        let start = Date(timeIntervalSinceReferenceDate: 10)
+        let later = start.addingTimeInterval(8)
+        let ordinary = FloatingBarStateMap.input(
+            state, presentation: .shows, levelDBFS: -30, reduceMotion: false, at: start)
+        let indicator = FloatingBarStateMap.input(
+            state, presentation: presentation, levelDBFS: -30, reduceMotion: false, at: later)
+        let listening = FloatingBarReducer.step(.hidden, ordinary)
+        let markOnly = FloatingBarReducer.step(listening, indicator)
+
+        #expect(markOnly.fill == 0.5)
+        #expect(markOnly.size == CGSize(width: 112, height: 36))
+        #expect(markOnly.accessibilityLabel == "Listening")
+        #expect(markOnly.visibleLabel == nil)
+        #expect(!markOnly.showsTimer(at: later))
+        #expect(!markOnly.showsPause(hovering: true))
+        #expect(!markOnly.showsHide(hovering: true))
+
+        let normalAgain = FloatingBarStateMap.input(
+            state, presentation: .shows, levelDBFS: -30, reduceMotion: false, at: later)
+        let restored = FloatingBarReducer.step(markOnly, normalAgain)
+        #expect(restored.showsTimer(at: later))
+        #expect(restored.showsPause(hovering: true))
+        #expect(restored.showsHide(hovering: true))
     }
 
     @Test func captureWhilePresentingWithVisibleItemShowsNoBar() {
