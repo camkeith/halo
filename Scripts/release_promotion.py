@@ -36,7 +36,9 @@ def fixture_candidate(directory):
     inputs = approved.source.inputs
     if (request.get("tag"), request.get("commit")) != (inputs.tag, inputs.commit):
         raise ValueError("dispatch tag or commit differs from the approval")
-    return approved, promotion_state(request.get("expected"))
+    expected = request.get("expected")
+    state = promotion_state(expected)
+    return approved, state, expected.get("prior_feed_sha256")
 
 
 def fixture_live_state(directory):
@@ -93,7 +95,7 @@ class FixturePromotionStore:
 
 
 def promote_fixture(directory, store):
-    approved, expected = fixture_candidate(directory)
+    approved, expected, prior_digest = fixture_candidate(directory)
     inputs = approved.source.inputs
     dmg = (directory / "Halo.dmg").read_bytes()
     feed = (directory / "appcast.xml").read_bytes()
@@ -107,6 +109,14 @@ def promote_fixture(directory, store):
         prior_feed = store.feed
         if (expected[0] is None) != (prior_feed is None):
             raise ValueError("prior feed bytes do not match live feed presence")
+        if prior_feed is None:
+            if prior_digest is not None:
+                raise ValueError("prior feed digest must be absent when there is no live generation")
+        else:
+            if not isinstance(prior_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", prior_digest):
+                raise ValueError("expected prior feed SHA-256 must be 64 lowercase hex digits")
+            if hashlib.sha256(prior_feed).hexdigest() != prior_digest:
+                raise ValueError("prior feed digest does not match the expected generation")
         store.create_asset(inputs.tag, dmg)
         served = store.read_asset(inputs.tag)
         if len(served) != len(dmg) or hashlib.sha256(served).hexdigest() != approved.dmg_sha256:
@@ -131,7 +141,7 @@ def main():
             raise ValueError("RELEASE_DIR is required")
         candidate = Path(directory)
         if mode == "fixture":
-            approved, expected = fixture_candidate(candidate)
+            approved, expected, _ = fixture_candidate(candidate)
             check_state(expected, fixture_live_state(candidate), approved.source.inputs.build)
             result = "promotion admission fixture only; nothing published"
         else:

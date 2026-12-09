@@ -232,6 +232,8 @@ SUITES = {
         "test_release_fixtures.PromotionTests.test_bad_feed_readback_restores_prior_bytes_without_lowering_watermark",
         "test_release_fixtures.PromotionTests.test_failed_feed_readback_does_not_undo_newer_generation",
         "test_release_fixtures.PromotionTests.test_existing_generation_requires_prior_feed_snapshot_for_transaction",
+        "test_release_fixtures.PromotionTests.test_rejects_substituted_prior_bytes_under_lock_before_any_mutation",
+        "test_release_fixtures.PromotionTests.test_requires_canonical_prior_digest_only_for_an_existing_generation",
     ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs",

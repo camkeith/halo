@@ -2345,17 +2345,19 @@ class PromotionTests(ApprovalFixture):
                 return actual if self.replacement is None else self.replacement
 
         state = {"generation": "old-feed", "build_watermark": "6"}
-        self.write("promotion-request.json", {**self.entry, "expected": state})
+        prior = b"prior feed bytes"
+        expected = {**state, "prior_feed_sha256": hashlib.sha256(prior).hexdigest()}
+        self.write("promotion-request.json", {**self.entry, "expected": expected})
         self.write("promotion-live.json", state)
         dmg = (self.stage / "Halo.dmg").read_bytes()
-        store = BadReadback("old-feed", "6", b"prior feed bytes")
+        store = BadReadback("old-feed", "6", prior)
         for bad in (dmg[:-1], b"X" + dmg[1:]):
             with self.subTest(bad=bad):
                 store.replacement = bad
                 with self.assertRaisesRegex(ValueError, "asset readback"):
                     promote_fixture(self.stage, store)
                 self.assertEqual(store.state(), ("old-feed", "6"))
-                self.assertEqual(store.feed, b"prior feed bytes")
+                self.assertEqual(store.feed, prior)
         store.replacement = None
         self.assertEqual(store.read_asset("v0.1.0"), dmg)
         generation = promote_fixture(self.stage, store)
@@ -2407,7 +2409,8 @@ class PromotionTests(ApprovalFixture):
         for prior, watermark, fail_read in ((None, "0", True), (b"prior feed bytes\n", "6", False)):
             with self.subTest(prior=prior):
                 generation = None if prior is None else "prior-generation"
-                state = {"generation": generation, "build_watermark": watermark}
+                state = {"generation": generation, "build_watermark": watermark,
+                         "prior_feed_sha256": None if prior is None else hashlib.sha256(prior).hexdigest()}
                 self.write("promotion-request.json", {**self.entry, "expected": state})
                 store = BadFeedReadback(generation, watermark, prior)
                 store.fail_read = fail_read
@@ -2445,13 +2448,58 @@ class PromotionTests(ApprovalFixture):
 
     def test_existing_generation_requires_prior_feed_snapshot_for_transaction(self):
         state = {"generation": "old-feed", "build_watermark": "6"}
-        self.write("promotion-request.json", {**self.entry, "expected": state})
+        prior = b"prior feed bytes"
+        expected = {**state, "prior_feed_sha256": hashlib.sha256(prior).hexdigest()}
+        self.write("promotion-request.json", {**self.entry, "expected": expected})
         self.write("promotion-live.json", state)
         self.assert_refused("promotion-live-appcast.xml", mode="fixture-transaction")
-        (self.stage / "promotion-live-appcast.xml").write_bytes(b"prior feed bytes")
+        snapshot = self.stage / "promotion-live-appcast.xml"
+        snapshot.write_bytes(b"other feed bytes")
+        self.assert_refused("prior feed digest does not match", mode="fixture-transaction")
+        snapshot.write_bytes(prior)
         result = self.run_promotion(mode="fixture-transaction")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("fixture transaction verified", result.stdout)
+
+    def test_rejects_substituted_prior_bytes_under_lock_before_any_mutation(self):
+        from contextlib import contextmanager
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        class SubstitutedSnapshot(FixturePromotionStore):
+            @contextmanager
+            def locked(self):
+                with super().locked():
+                    self.feed = b"other feed bytes"
+                    yield
+
+        prior = b"prior feed bytes"
+        state = {"generation": "old-feed", "build_watermark": "6",
+                 "prior_feed_sha256": hashlib.sha256(prior).hexdigest()}
+        self.write("promotion-request.json", {**self.entry, "expected": state})
+        store = SubstitutedSnapshot("old-feed", "6", prior)
+        with self.assertRaisesRegex(ValueError, "prior feed digest does not match"):
+            promote_fixture(self.stage, store)
+        self.assertEqual(store.state(), ("old-feed", "6"))
+        self.assertEqual(store.feed, b"other feed bytes")
+        with self.assertRaises(KeyError):
+            store.read_asset("v0.1.0")
+
+    def test_requires_canonical_prior_digest_only_for_an_existing_generation(self):
+        snapshot = self.stage / "promotion-live-appcast.xml"
+        prior = b"prior feed bytes"
+        snapshot.write_bytes(prior)
+        digest = hashlib.sha256(prior).hexdigest()
+        state = {"generation": "old-feed", "build_watermark": "6"}
+        self.write("promotion-live.json", {**state, "prior_feed_sha256": digest})
+        for fields in ({}, {"prior_feed_sha256": None}, {"prior_feed_sha256": digest.upper()},
+                       {"prior_feed_sha256": 42}):
+            with self.subTest(fields=fields):
+                self.write("promotion-request.json", {**self.entry, "expected": {**state, **fields}})
+                self.assert_refused("expected prior feed SHA-256", mode="fixture-transaction")
+        state = {"generation": None, "build_watermark": "0"}
+        self.write("promotion-live.json", state)
+        self.write("promotion-request.json", {**self.entry, "expected": {**state, "prior_feed_sha256": digest}})
+        self.assert_refused("prior feed digest must be absent", mode="fixture-transaction")
 
     def test_requires_explicit_generation_and_canonical_watermark(self):
         for invalid in ({"build_watermark": "0"}, {"generation": None, "build_watermark": "00"},
