@@ -134,7 +134,7 @@ struct NotchEnvironment: Equatable {
         /// A shelf row's Copy (D15).
         var copyRow: @MainActor (String) -> Void = { _ in }
         /// The model download running now, for the status figure (D12); read at most once a second while open.
-        var download: @MainActor () -> StatusFigure? = { nil }
+        var download: @MainActor () -> NotchDownload = { NotchDownload() }
         /// The dial was pinned or unpinned (D17): `DictationController.setDialPinned` registers its keys.
         var dialPinned: @MainActor (Bool) -> Void = { _ in }
         /// The one trackpad haptic of a hover open (O12), aligned with the frame that draws it.
@@ -197,7 +197,8 @@ struct NotchEnvironment: Equatable {
     /// The last dictation the user deleted: its words leave the dial at once (D14).
     private var deletedSession: UUID?
     /// The status figure's download reading, sampled once a second while a dial is open (D12, D23).
-    private var downloadFigure: StatusFigure?
+    private var download = NotchDownload()
+    private var downloadSampleAt: TimeInterval?
     private var downloadTask: Task<Void, Never>?
     /// The pinned dial's keyboard focus (D17); nil unless the dial is pinned.
     private var pinnedFocus: PinnedFocus?
@@ -294,6 +295,12 @@ struct NotchEnvironment: Equatable {
         guard statusItemHidden != hidden else { return }
         statusItemHidden = hidden
         render()
+    }
+
+    /// A transfer started or ended. Wake the figure sampler only if a dial is actually visible.
+    func downloadAvailabilityChanged() {
+        guard case .dial? = committedContent?.body else { return }
+        scheduleDownloadSample()
     }
 
     /// The cached menu bar gaps (unknown counts as 0, D6). A refresh re-tests the still pointer.
@@ -1089,6 +1096,10 @@ struct NotchEnvironment: Equatable {
         default: captureHovered = false
         }
         updatePresentingHint(shape)
+        switch shape {
+        case .dial, .capturingDial, .hub: break
+        default: stopDownloadSampling()
+        }
         guard shape != .rest else {
             retractToRest(canvas, metrics: metrics, now: now, cause: cause)
             return
@@ -1192,12 +1203,9 @@ struct NotchEnvironment: Equatable {
 
     /// Retracts to the housing and orders the panel out when it settles; at rest only the sensor stays.
     private func retractToRest(_ canvas: NotchCanvas, metrics: NotchMetrics, now: TimeInterval, cause: Cause) {
-        // The closed body has no click gate or download figure to refresh.
+        // The closed body has no click gate to refresh.
         gateTask?.cancel()
         gateTask = nil
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadFigure = nil
         guard let from = committed else {
             canvas.sensorActive = environment.sensorOn
             return
@@ -1251,6 +1259,7 @@ struct NotchEnvironment: Equatable {
     }
 
     private func hideAll() {
+        stopDownloadSampling()
         captureHovered = false
         fadingToRest = false
         settleTask?.cancel()
@@ -1452,11 +1461,11 @@ struct NotchEnvironment: Equatable {
 
     private func dial(shape: NotchShapeState) -> NotchContentState.Dial {
         let date = deps.date().timeIntervalSinceReferenceDate
+        if downloadSampleAt == nil { sampleDownload() }
         let inputs = dialInputs(now: date)
-        armDownloadFigure()
         let figure =
             StatusFigure.pick(
-                pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil) ?? downloadFigure
+                pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil) ?? download.figure
         // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
         let showsText: Bool =
             switch shape {
@@ -1496,30 +1505,31 @@ struct NotchEnvironment: Equatable {
         snapshot.lastTranscript?.sessionID.map { $0.uuidString.lowercased() }
     }
 
-    /// The download reading is sampled now and then once a second, only while a dial or the hub is open (D12, D23).
-    private func armDownloadFigure() {
-        guard downloadTask == nil else { return }
-        downloadFigure = deps.download()
-        guard downloadFigure != nil else { return }
+    /// Cache even an empty reading. Poll only while a transfer is active; an availability edge can restart polling.
+    private func sampleDownload() {
+        downloadSampleAt = deps.clock()
+        download = deps.download()
+        if download.figure != nil || download.speechIsDownloading { scheduleDownloadSample() }
+    }
+
+    private func scheduleDownloadSample() {
+        guard downloadTask == nil, let downloadSampleAt else { return }
+        let delay = max(0, downloadSampleAt + 1 - deps.clock())
         downloadTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, !Task.isCancelled else { return }
-                guard self.hover.phase == .open || self.hover.phase == .hub else {
-                    self.downloadFigure = nil
-                    self.downloadTask = nil
-                    return
-                }
-                let next = self.deps.download()
-                guard next != self.downloadFigure else { continue }
-                self.downloadFigure = next
-                self.render()
-                if next == nil {
-                    self.downloadTask = nil
-                    return
-                }
-            }
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.downloadTask = nil
+            let previous = self.download
+            self.sampleDownload()
+            if self.download != previous { self.render() }
         }
+    }
+
+    private func stopDownloadSampling() {
+        downloadTask?.cancel()
+        downloadTask = nil
+        downloadSampleAt = nil
+        download = NotchDownload()
     }
 
     /// The hull's 1 pt lower edge (D10): Aware in click-only environments or under Increase Contrast, and the
@@ -1608,7 +1618,8 @@ struct NotchEnvironment: Equatable {
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
             showRecent: snapshot.settings.showRecentDictations,
             shelfRowCount: fittedShelfRowCount, hubOpen: hover.phase == .hub,
-            speech: snapshot.speech, holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
+            speech: snapshot.speech == .notReady && download.speechIsDownloading ? .downloading : snapshot.speech,
+            holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
             microphone: snapshot.microphone, copyConfirmed: copiedAt.map { now - $0 < 1 } ?? false,
             chords: snapshot.chords, now: now)
     }

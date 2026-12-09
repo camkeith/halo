@@ -109,7 +109,7 @@ import Testing
         effects: NoticeCenter.Effects = NoticeCenter.Effects(), tipChord: String? = nil,
         liveModelReadiness: (@MainActor (String) -> ModelReadiness?)? = nil,
         defaults: UserDefaults = NotchRig.scratchDefaults(),
-        download: @escaping @MainActor () -> StatusFigure? = { nil },
+        download: @escaping @MainActor () -> NotchDownload = { NotchDownload() },
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },

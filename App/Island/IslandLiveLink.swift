@@ -1,8 +1,42 @@
 import AVFoundation
 import AppKit
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
+
+/// The dial reads transfer progress and speech availability from one sample of the model store's cached state.
+struct NotchDownload: Equatable {
+    var figure: StatusFigure?
+    var speechIsDownloading = false
+
+    static func speechTransfer(
+        _ readiness: [ModelSpec.ID: ModelReadiness], language: DictationLanguage
+    ) -> ModelSpec? {
+        guard language.isUltraLanguage else { return nil }
+        let candidates =
+            language == .en ? [ModelRegistry.parakeetUltra, ModelRegistry.parakeetV2] : [ModelRegistry.parakeetUltra]
+        return candidates.first { spec in
+            if case .downloading = readiness[spec.id] { return true }
+            return false
+        }
+    }
+
+    static func percent(_ readiness: ModelReadiness?) -> Int? {
+        guard case .downloading(let done, let total) = readiness, total > 0 else { return nil }
+        return Int(100 * Double(min(max(0, done), total)) / Double(total))
+    }
+
+    static func sample(_ readiness: [ModelSpec.ID: ModelReadiness], language: DictationLanguage) -> Self {
+        let speech = speechTransfer(readiness, language: language)
+        func figure(for spec: ModelSpec) -> StatusFigure? {
+            percent(readiness[spec.id]).map { StatusFigure.download(modelName: spec.displayName, percent: $0) }
+        }
+        return Self(
+            figure: speech.flatMap(figure(for:)) ?? ModelRegistry.all.lazy.compactMap(figure(for:)).first,
+            speechIsDownloading: speech != nil)
+    }
+}
 
 /// A full-screen observation belongs to one probe in the current app and Space.
 struct IslandFullScreenState {
@@ -87,8 +121,8 @@ struct IslandFullScreenState {
         /// A shelf row's body and its Copy (D15).
         var openRow: @MainActor (String) -> Void = { _ in }
         var copyRow: @MainActor (String) -> Void = { _ in }
-        /// The model download running now, for the status figure (D12).
-        var download: @MainActor () -> StatusFigure? = { nil }
+        /// Cached model-store facts, not a model load or transfer request.
+        var readiness: @MainActor () -> [ModelSpec.ID: ModelReadiness] = { [:] }
     }
 
     let host: IslandHost
@@ -107,6 +141,7 @@ struct IslandFullScreenState {
     private var signalsTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
+    private var downloadingIDs: Set<ModelSpec.ID> = []
     private let axReader = AXReader()
     private var started = false
 
@@ -141,7 +176,7 @@ struct IslandFullScreenState {
         deps.perform = sources.perform
         deps.openRow = sources.openRow
         deps.copyRow = sources.copyRow
-        deps.download = sources.download
+        deps.download = { NotchDownload.sample(sources.readiness(), language: sources.settings.language) }
         deps.dialPinned = { pinned in controller.setDialPinned(pinned) }
         let settings = sources.settings
         deps.presentingHintSeen = { settings.presentingHintShown = true }
@@ -171,7 +206,10 @@ struct IslandFullScreenState {
                     self.hallmarkSession = session
                     self.hallmark = Self.hallmark(
                         engine: engine, milliseconds: milliseconds, cleanupModel: cleanup ?? "rules")
-                    self.sources.notices.dictationEnded(outcome, sessionID: session, context: self.noticeContext())
+                    let speech: NoticeMapping.Speech =
+                        if case .failed(.noSpeechEngine) = outcome { self.noticeSpeech() } else { .serviceFailed }
+                    self.sources.notices.dictationEnded(
+                        outcome, sessionID: session, context: self.noticeContext(speech: speech))
                 }
             }
         }
@@ -223,6 +261,22 @@ struct IslandFullScreenState {
     /// A recorded chord changed (chords are not observable): the dial's captions and the hint read it again.
     func shortcutsChanged() {
         push()
+    }
+
+    func speechStatusChanged() {
+        push()
+    }
+
+    /// The existing readiness observer hands off transfer edges, not byte updates. The open dial samples bytes.
+    func downloadReadinessChanged(_ readiness: [ModelSpec.ID: ModelReadiness]) {
+        let ids = Set(
+            readiness.compactMap { id, state in
+                if case .downloading = state { return id }
+                return nil
+            })
+        guard ids != downloadingIDs else { return }
+        downloadingIDs = ids
+        host.downloadAvailabilityChanged()
     }
 
     func adoptRetryHallmark(_ result: NoticeCenter.RetryResult) {
@@ -288,15 +342,19 @@ struct IslandFullScreenState {
     }
 
     /// The facts a dictation outcome's notice needs, read when it settles.
-    private func noticeContext() -> NoticeMapping.Context {
+    private func noticeContext(speech: NoticeMapping.Speech = .serviceFailed) -> NoticeMapping.Context {
         let keeps = sources.keepsDictations()
         let microphone = sources.settings.microphoneName ?? InputDevice.current()?.name
         return NoticeMapping.Context(
             saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-            device: microphone ?? "The microphone", speech: noticeSpeech(), audioKept: keeps)
+            device: microphone ?? "The microphone", speech: speech, audioKept: keeps)
     }
 
     private func noticeSpeech() -> NoticeMapping.Speech {
+        let readiness = sources.readiness()
+        if let spec = NotchDownload.speechTransfer(readiness, language: sources.settings.language) {
+            return .notReady(modelName: spec.displayName, percent: NotchDownload.percent(readiness[spec.id]))
+        }
         guard let status = sources.speech() else { return .serviceFailed }
         if status.engines[.ultra] == .loading || status.engines[.ultra] == .notInstalled {
             return .notReady(modelName: SpeechEngineID.ultra.displayName, percent: nil)

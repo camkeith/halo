@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Testing
@@ -96,7 +97,8 @@ import Testing
         effects.openModels = { calls.modelEffects.append("openModels") }
         effects.downloadModel = { _ in calls.modelEffects.append("downloadModel") }
         let progress = StatusFigure.download(modelName: "Parakeet Ultra", percent: 62)
-        let tools = NotchToolsRig(rig: NotchRig(effects: effects, download: { progress }, clock: { 10 }))
+        let tools = NotchToolsRig(
+            rig: NotchRig(effects: effects, download: { NotchDownload(figure: progress) }, clock: { 10 }))
         let rig = tools.rig
         #expect(try #require(tools.openDial()).statusFigure == progress)
         #expect(progress.figure == "62%")
@@ -135,13 +137,80 @@ import Testing
         #expect(rendered == notice)
     }
 
+    @Test func redrawsDoNotResampleAnEmptyDownloadFigure() throws {
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        let tools = NotchToolsRig(
+            rig: NotchRig(download: {
+                reads.count += 1
+                return NotchDownload()
+            }))
+        #expect(reads.count == 0)
+        #expect(try #require(tools.openDial()).statusFigure == nil)
+        #expect(reads.count == 1)
+        tools.rig.update { $0.increaseContrast = true }
+        tools.rig.update { $0.increaseContrast = false }
+        #expect(reads.count == 1, "redraws must reuse the empty sample too")
+    }
+
+    @Test func aSpeechDownloadCanStartAndFinishWithTheDialOpen() async throws {
+        final class Source {
+            var count = 0
+            var readiness: [ModelSpec.ID: ModelReadiness] = [:]
+        }
+        let source = Source()
+        let tools = NotchToolsRig(
+            rig: NotchRig(download: {
+                source.count += 1
+                return NotchDownload.sample(source.readiness, language: .en)
+            }))
+        let rig = tools.rig
+        rig.update { $0.speech = .notReady }
+        #expect(try #require(tools.openDial()).slots[0]?.label == "Start dictation: speech model isn't ready")
+        let progress = StatusFigure.download(modelName: "Parakeet TDT v2", percent: 62)
+        let v2 = ModelRegistry.parakeetV2.id
+        source.readiness[v2] = .downloading(completedBytes: 62, totalBytes: 100)
+        source.readiness[ModelRegistry.s1MiniQ4KM.id] = .downloading(completedBytes: 10, totalBytes: 100)
+        rig.host.downloadAvailabilityChanged()
+        rig.update { $0.increaseContrast = true }
+        #expect(source.count == 1)
+        try await waitUntil(timeout: timingBudget(.seconds(3))) { tools.dial?.statusFigure == progress }
+        #expect(source.count == 2)
+        #expect(tools.dial?.slots[0]?.label == "Start dictation: model downloading")
+        #expect(tools.dial?.slots[0]?.enabled == false)
+
+        source.readiness[v2] = .ready(URL(fileURLWithPath: "/fixture/parakeet-v2"))
+        source.readiness[ModelRegistry.s1MiniQ4KM.id] = nil
+        rig.host.downloadAvailabilityChanged()
+        rig.update { $0.speech = .ready }
+        #expect(tools.dial?.slots[0]?.enabled == true)
+        #expect(source.count == 2)
+        try await waitUntil(timeout: timingBudget(.seconds(3))) { tools.dial?.statusFigure == nil }
+        #expect(source.count == 3)
+
+        rig.host.pointer(.leftDown, NotchPointer(location: rig.global(x: 400, y: 400), buttons: 1))
+        #expect(tools.dial == nil)
+        source.readiness[v2] = .downloading(completedBytes: 0, totalBytes: 100)
+        rig.host.downloadAvailabilityChanged()
+        #expect(source.count == 3)
+    }
+
+    @Test func cleanupAndUnsupportedSpeechDownloadsDoNotDisableStartAsDownloading() {
+        let transfer = ModelReadiness.downloading(completedBytes: 0, totalBytes: 100)
+        let cleanup = NotchDownload.sample([ModelRegistry.s1MiniQ4KM.id: transfer], language: .en)
+        #expect(cleanup.figure == .download(modelName: ModelRegistry.s1MiniQ4KM.displayName, percent: 0))
+        #expect(!cleanup.speechIsDownloading)
+        let v2 = NotchDownload.sample([ModelRegistry.parakeetV2.id: transfer], language: .de)
+        #expect(!v2.speechIsDownloading)
+    }
+
     @Test func theDownloadFigureIsReadOnceASecondOnlyWhileOpen() async throws {
         final class Reads { var count = 0 }
         let reads = Reads()
         let rig = NotchToolsRig(
             rig: NotchRig(download: {
                 reads.count += 1
-                return .download(modelName: "Parakeet Ultra", percent: 40 + reads.count)
+                return NotchDownload(figure: .download(modelName: "Parakeet Ultra", percent: 40 + reads.count))
             }))
         #expect(reads.count == 0)
         let dial = try #require(rig.openDial())

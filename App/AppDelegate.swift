@@ -28,7 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recentDictations: RecentDictationsCache?
     private var wakeObserver: NSObjectProtocol?
     /// The speech service's latest status, for the status item's engine line (add-dictation D11).
-    private var speechStatus: SpeechServiceStatus?
+    private var speechStatus: SpeechServiceStatus? {
+        didSet {
+            if speechStatus != oldValue { island?.speechStatusChanged() }
+        }
+    }
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
@@ -444,7 +448,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress: progress, monitor: monitor,
             effects: .live(openLegal: { [weak self] id in self?.showLegal(id) }), guide: .live(guide),
             makeCapture: { hub.client() }, installs: installs,
-            prepare: { try await speech.prepare() }, transcriber: .live(speech), dictation: .live(dictation),
+            prepare: { [weak self] in
+                let status = try await speech.prepare()
+                await self?.recordSpeechStatus(status)
+                return status
+            }, transcriber: .live(speech), dictation: .live(dictation),
             practiceNote: PracticeNote(), choice: downloadChoice)
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
@@ -525,7 +533,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 inactiveSeconds: { dictation.inactiveSeconds },
                 environment: { InputEnvironment.current() },
-                fetchSpeech: { try? await speech.prepare() },
+                fetchSpeech: { [weak self] in
+                    guard let status = try? await speech.prepare() else { return nil }
+                    self?.speechStatus = status
+                    return status
+                },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -705,7 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 perform: { action in tools.perform(action) }, notices: notices,
                 openRow: { [weak self] id in self?.openDictations(selecting: id) },
                 copyRow: { [weak self] id in Task { await self?.dictations?.copy(id: id) } },
-                download: { [weak self] in self?.downloadFigure() }))
+                readiness: { [weak self] in self?.resourceCoordinator?.readiness ?? [:] }))
         self.island = island
         tools.host = island.host
         let recent = RecentDictationsCache(lastSession: { controller.lastTranscript?.sessionID })
@@ -789,17 +801,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ).popUp(at: NSEvent.mouseLocation)
     }
 
-    /// The model download running now, as the dial's status figure reads it (D12).
-    private func downloadFigure() -> StatusFigure? {
-        for spec in ModelRegistry.all {
-            guard case .downloading(let done, let total)? = resourceCoordinator?.readiness[spec.id], total > 0 else {
-                continue
-            }
-            return .download(modelName: spec.displayName, percent: Int(done * 100 / total))
-        }
-        return nil
-    }
-
     /// `NoticeCenter` with every notice action's effect (improve-notch-island D16, task 9.2). Only Open Models, Open
     /// in Dictations and Open Dictations activate Halo; Open Privacy & Security brings System Settings forward.
     private func makeNotices(_ wiring: DictationWiring) -> NoticeCenter {
@@ -854,6 +855,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NoticeCenter.RetryResult(committed: record, session: session)
     }
 
+    /// Shares the latest onboarding speech reply with the notch.
+    private func recordSpeechStatus(_ status: SpeechServiceStatus) {
+        speechStatus = status
+    }
+
     /// B5's Try again: asks the speech service to start and load its models again.
     private func restartSpeech() {
         guard let speechClient else { return }
@@ -906,6 +912,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
             needsAttention: attention)
         notices.readiness(readiness)
+        island?.downloadReadinessChanged(readiness)
     }
 
     private func observeDictation() {

@@ -61,7 +61,7 @@
                 deps.monitors = pointer.monitors
                 deps.popUpMenuOnScreen = { false }
                 deps.gapsPeriodic = { [gaps] in gaps.setPeriodic($0) }
-                deps.download = { .download(modelName: "Fixture model", percent: 25) }
+                deps.download = { NotchDownload(figure: .download(modelName: "Fixture model", percent: 25)) }
                 host = IslandHost(deps)
                 var snapshot = IslandHost.Snapshot()
                 snapshot.surface = .island
