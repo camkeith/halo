@@ -44,7 +44,8 @@ import SwiftUI
         return true
     }
 
-    func close() {
+    func close(immediately: Bool = false) {
+        if immediately { popover.animates = false }
         notifyClosed()
         popover.close()
     }
@@ -67,14 +68,57 @@ import SwiftUI
     }
 }
 
+/// Serializes the section's Week details and Go to Date without waiting for a SwiftUI update to dismiss either.
+@MainActor final class CalendarPopoverCoordinator {
+    private let presenter = CalendarPopoverController()
+    private let datePicker: (any CalendarDatePickerProvider)?
+    private weak var eventAnchor: NSView?
+
+    init(datePicker: (any CalendarDatePickerProvider)? = nil) {
+        self.datePicker = datePicker
+    }
+
+    func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
+        let target = CalendarObjectKey.event(event.key)
+        guard model.period.view == .week, model.openPopover != target else { return }
+        datePicker?.closeGoToDate()
+        presenter.close(immediately: true)
+        let content = CalendarEventPopoverView(model: model, event: event, calendar: calendar) { [weak self] in
+            self?.presenter.close()
+        }
+        if presenter.show(
+            beside: anchor, reduceMotion: model.reduceMotion, content: content,
+            onClose: { [weak self, weak model] in
+                self?.eventAnchor = nil
+                if model?.openPopover == target { model?.openPopover = nil }
+            })
+        {
+            eventAnchor = anchor
+            model.openPopover = target
+        }
+    }
+
+    func toggleGoToDate(
+        below anchor: NSView, day: Date, trigger: NSEvent?, onClose: @escaping (CalendarGoToDateResult) -> Void
+    ) {
+        presenter.close(immediately: true)
+        datePicker?.toggleGoToDate(below: anchor, day: day, trigger: trigger, onClose: onClose)
+    }
+
+    func dismissEvent(at anchor: NSView?) {
+        guard let anchor, eventAnchor === anchor else { return }
+        presenter.close()
+    }
+}
+
 struct CalendarTimedEventInteraction: ViewModifier {
     let model: CalendarModel
     let event: CalendarOccurrence
     let calendar: Calendar
     let select: (CalendarObjectKey?) -> Void
-    let beforeOpen: () -> Void
+    let popovers: CalendarPopoverCoordinator
+    var beforeOpen: () -> Void = {}
     @State private var anchor = CalendarAnchor()
-    @State private var presenter: CalendarPopoverController?
 
     func body(content: Content) -> some View {
         let target = CalendarObjectKey.event(event.key)
@@ -86,31 +130,16 @@ struct CalendarTimedEventInteraction: ViewModifier {
             )
             .accessibilityAction(named: Text("Show Event Details")) { activate(target) }
             .onChange(of: model.openPopover == target) { _, shown in
-                if !shown { presenter?.close() }
+                if !shown { popovers.dismissEvent(at: anchor.view) }
             }
-            .onDisappear {
-                if model.openPopover == target { model.openPopover = nil }
-                presenter?.close()
-            }
+            .onDisappear { popovers.dismissEvent(at: anchor.view) }
     }
 
     private func activate(_ target: CalendarObjectKey) {
         select(target)
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
-        let presenter = self.presenter ?? CalendarPopoverController()
-        self.presenter = presenter
-        let content = CalendarEventPopoverView(model: model, event: event, calendar: calendar) { [weak presenter] in
-            presenter?.close()
-        }
         beforeOpen()
-        if presenter.show(
-            beside: view, reduceMotion: model.reduceMotion, content: content,
-            onClose: { [weak model] in
-                if model?.openPopover == target { model?.openPopover = nil }
-            })
-        {
-            model.openPopover = target
-        }
+        popovers.openWeekEvent(event, in: model, calendar: calendar, at: view)
     }
 }
 

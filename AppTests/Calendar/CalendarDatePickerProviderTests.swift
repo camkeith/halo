@@ -19,7 +19,7 @@ import Testing
         shows += 1
     }
 
-    func close() {
+    func close(immediately: Bool) {
         content = nil
         onSystemClose = nil
     }
@@ -27,7 +27,7 @@ import Testing
     /// The system closed the popover for `event` (a click outside, or its own Esc).
     func systemClose(_ event: NSEvent?) {
         let handler = onSystemClose
-        close()
+        close(immediately: true)
         handler?(event)
     }
 }

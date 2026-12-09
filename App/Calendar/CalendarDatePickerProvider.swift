@@ -37,7 +37,7 @@ protocol CalendarGoToDatePresenting: AnyObject {
     /// the event that closed it.
     func show(_ content: NSViewController, below anchor: NSView, onSystemClose: @escaping (NSEvent?) -> Void)
     /// Closes without calling `onSystemClose`.
-    func close()
+    func close(immediately: Bool)
 }
 
 /// A `.transient` `NSPopover` below the anchor with the system arrow (add-date-picker D6): AppKit flips and shifts it
@@ -50,7 +50,7 @@ final class TransientPopoverPresenter: NSObject, CalendarGoToDatePresenting, NSP
     var isShown: Bool { popover?.isShown ?? false }
 
     func show(_ content: NSViewController, below anchor: NSView, onSystemClose: @escaping (NSEvent?) -> Void) {
-        close()
+        close(immediately: true)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -62,8 +62,9 @@ final class TransientPopoverPresenter: NSObject, CalendarGoToDatePresenting, NSP
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .maxY : .minY)
     }
 
-    func close() {
+    func close(immediately: Bool) {
         guard let popover else { return }
+        if immediately { popover.animates = false }
         closingByCode = true
         popover.close()
         closingByCode = false
@@ -144,15 +145,15 @@ final class SystemCalendarDatePickerProvider: CalendarDatePickerProvider {
 
     func closeGoToDate() {
         guard presenter.isShown else { return }
-        finish(.cancel)
+        finish(.cancel, immediately: true)
     }
 
     func makeMiniMonth(onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth {
         SystemMiniMonth(calendar: calendar, onGoTo: onGoTo)
     }
 
-    private func finish(_ result: CalendarGoToDateResult) {
-        presenter.close()
+    private func finish(_ result: CalendarGoToDateResult, immediately: Bool = false) {
+        presenter.close(immediately: immediately)
         report(result)
     }
 

@@ -14,12 +14,14 @@ struct CalendarDayWeekView: View {
     let isFocused: Bool
     let scrollRequest: CalendarScrollRequest
     let beforeOpenEvent: () -> Void
+    let popovers: CalendarPopoverCoordinator
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
     init(
         model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
         scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0),
+        popovers: CalendarPopoverCoordinator = CalendarPopoverCoordinator(),
         beforeOpenEvent: @escaping () -> Void = {}
     ) {
         self.model = model
@@ -28,6 +30,7 @@ struct CalendarDayWeekView: View {
         self.now = now
         self.isFocused = isFocused
         self.scrollRequest = scrollRequest
+        self.popovers = popovers
         self.beforeOpenEvent = beforeOpenEvent
         _strip = State(
             initialValue: CalendarStripState(
@@ -94,7 +97,7 @@ struct CalendarDayWeekView: View {
                 model.selection = key
                 if key == nil { model.openPopover = nil }
             },
-            openMore: { _ in }, beforeOpenEvent: beforeOpenEvent)
+            openMore: { _ in }, popovers: popovers, beforeOpenEvent: beforeOpenEvent)
     }
 }
 

@@ -24,7 +24,7 @@ import Testing
                 .modifier(
                     CalendarTimedEventInteraction(
                         model: model, event: event, calendar: .current, select: { model.selection = $0 },
-                        beforeOpen: {})))
+                        popovers: CalendarPopoverCoordinator())))
         defer {
             model.openPopover = nil
             window.close()

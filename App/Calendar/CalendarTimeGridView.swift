@@ -39,6 +39,7 @@ struct CalendarGridContext {
     var increaseContrast: Bool
     var select: (CalendarObjectKey?) -> Void
     var openMore: (CalendarGridFocus) -> Void
+    var popovers: CalendarPopoverCoordinator
     var beforeOpenEvent: () -> Void
 }
 
@@ -98,7 +99,7 @@ struct CalendarDayColumnView: View {
                     .modifier(
                         CalendarTimedEventInteraction(
                             model: context.model, event: occurrence, calendar: calendar, select: context.select,
-                            beforeOpen: context.beforeOpenEvent)
+                            popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
                     )
                     .offset(x: block.frame.minX, y: block.frame.minY)
                 }

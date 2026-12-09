@@ -22,6 +22,7 @@ import SwiftUI
 
     @ObservationIgnored let router: any CalendarLinkRouter
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
+    @ObservationIgnored let popovers: CalendarPopoverCoordinator
     @ObservationIgnored private let clock: any CalendarClock
     @ObservationIgnored private let settingsStore: CalendarSettingsStore
     @ObservationIgnored private let baseCalendar: Calendar
@@ -41,6 +42,7 @@ import SwiftUI
         self.clock = clock
         self.router = router
         self.datePicker = datePicker
+        popovers = CalendarPopoverCoordinator(datePicker: datePicker)
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now
@@ -234,9 +236,8 @@ import SwiftUI
     /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
     func toggleGoToDate(below anchor: NSView?) {
         guard let anchor else { return }
-        model.openPopover = nil
         let day = visibleDays.first ?? model.period.interval.start
-        datePicker.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
+        popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
             guard let self, case .go(let date) = result else { return }
             self.show(self.model.period.view, containing: date)
         }
@@ -389,9 +390,8 @@ struct CalendarSectionView: View {
             HStack(spacing: 0) {
                 CalendarDayWeekView(
                     model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest
+                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest, popovers: section.popovers
                 ) {
-                    section.datePicker.closeGoToDate()
                     section.isHiddenListShown = false
                 }
                 // Rebuild the strip's day-to-column mapping when entering or leaving a five-day Week.
