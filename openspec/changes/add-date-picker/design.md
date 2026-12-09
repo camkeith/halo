@@ -387,3 +387,7 @@ Readings D6, D7, K1, K2, K9 and K10 leave open, decided while building the prese
 The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
 
 The outer `make snapshots` invocation timed out while waiting for the app. The app subsequently finished the capture; the lock was unavailable for a clean rerun. Keep 9.1 unchecked until the full Verify command exits successfully.
+
+### Complete registry comparison (task 9.4)
+
+After a successful slotted Debug build at `45e29d5f10bf3b8442c1dea2bdf14d9238b5c5f8`, `make snapshots MAKE=:` ran under the shared GUI lock, ended with `snapshot done`, and exited successfully without any `key=false` entries. All 446 PNG headers matched the capture log, including all 54 date picker images and both redrawn Lens images. Every open-picker fixture and both Lens images logged a child popover. The four-row and six-row month popovers both measured 338x498 pt in each appearance. The other 390 baseline filenames and dimensions matched exactly. This verifies the registry and geometry receipts, not visual appearance or contrast (task 9.5).
