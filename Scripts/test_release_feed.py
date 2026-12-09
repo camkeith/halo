@@ -106,7 +106,8 @@ class FeedTests(unittest.TestCase):
         self.assertFalse(self.draft.exists())
 
     def test_rejects_nonimmutable_candidate_url(self):
-        for url in (URL.replace("https:", "http:"), URL.replace("v0.2.0", "latest"), URL + "?mutable=1"):
+        for url in (URL.replace("https:", "http:"), URL.replace("v0.2.0", "latest"), URL + "?mutable=1",
+                    URL.replace("Halo.dmg", "Other.dmg"), URL.replace("v0.2.0/", "v0.2.0/subdir/")):
             with self.subTest(url=url):
                 result = self.draft_command(RELEASE_DMG_URL=url)
                 self.assertNotEqual(result.returncode, 0, result.stdout)

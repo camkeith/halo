@@ -1,0 +1,48 @@
+"""Shared structural checks for appcast drafts and fixture readback, not signatures."""
+
+import re
+from urllib.parse import urlsplit
+
+
+SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+
+
+def require_https(url):
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.fragment:
+        raise ValueError("expected HTTPS release URL without credentials or a fragment")
+    return parts
+
+
+def appcast_channel(feed):
+    channels = feed.findall("channel")
+    if feed.tag != "rss" or feed.get("version") != "2.0" or len(channels) != 1:
+        raise ValueError("expected one RSS 2.0 appcast channel")
+    return channels[0]
+
+
+def eligibility_fields(inputs):
+    return {"shortVersionString": inputs.version, "version": inputs.build,
+            "minimumSystemVersion": "26.0.0", "hardwareRequirements": "arm64"}
+
+
+def validate_candidate_item(item, inputs, dmg_size):
+    for field, expected in eligibility_fields(inputs).items():
+        nodes = item.findall(SPARKLE_NS + field)
+        if len(nodes) != 1 or len(nodes[0]) or nodes[0].text != expected:
+            raise ValueError(f"appcast item must have exactly one {field} matching {expected}")
+    enclosures = item.findall("enclosure")
+    if len(enclosures) != 1 or enclosures[0].get("length") != str(dmg_size):
+        raise ValueError("appcast enclosure must match the approved DMG length")
+
+    url = enclosures[0].get("url", "")
+    try:
+        segments = require_https(url).path.split("/")[1:]
+        valid_path = (segments[-2:] == [inputs.tag, "Halo.dmg"]
+                      and all(re.fullmatch(r"[a-zA-Z0-9_.-]+", part) and part not in (".", "..")
+                              for part in segments))
+    except ValueError:
+        valid_path = False
+    if not valid_path or any(c in url for c in "?#\\") or any(c.isspace() for c in url):
+        raise ValueError("enclosure must use a per-tag HTTPS Halo.dmg URL")
+    return url

@@ -1880,20 +1880,30 @@ class PublishedTests(ApprovalFixture):
         self.dmg_url = "https://example.invalid/releases/download/v0.1.0/Halo.dmg"
         self.routes = {"feed_url": self.info["SUFeedURL"], "dmg_url": self.dmg_url}
         self.dmg = (self.stage / "Halo.dmg").read_bytes()
-        self.feed = f'''<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+        self.feed = f'''<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
           <channel><item><sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
           <sparkle:version>7</sparkle:version>
+          <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+          <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
           <enclosure url="{self.dmg_url}" length="{len(self.dmg)}"/>
+          </item><item><sparkle:shortVersionString>0.0.1</sparkle:shortVersionString>
+          <sparkle:version>6</sparkle:version>
+          <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+          <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+          <enclosure url="https://example.invalid/releases/download/v0.0.1/Halo.dmg" length="50"/>
           </item></channel></rss>'''.encode()
-        (self.stage / "appcast.xml").write_bytes(self.feed)
-        self.binding["feed_sha256"] = hashlib.sha256(self.feed).hexdigest()
-        hashes = {"privacy.md": "c" * 64, "terms.md": "d" * 64}
-        self.write_gate("legal", legal_hashes={"canonical": hashes, "mounted": hashes})
-        self.write_gate("qa")
-        (self.readback / "appcast.xml").write_bytes(self.feed)
+        self.bind_feed(self.feed)
         (self.readback / "Halo.dmg").write_bytes(self.dmg)
         (self.readback / "Info.plist").write_bytes(plistlib.dumps(self.info))
         (self.readback / "responses.json").write_text(json.dumps(self.routes))
+
+    def bind_feed(self, feed):
+        (self.stage / "appcast.xml").write_bytes(feed)
+        self.binding["feed_sha256"] = hashlib.sha256(feed).hexdigest()
+        hashes = {"privacy.md": "c" * 64, "terms.md": "d" * 64}
+        self.write_gate("legal", legal_hashes={"canonical": hashes, "mounted": hashes})
+        self.write_gate("qa")
+        (self.readback / "appcast.xml").write_bytes(feed)
 
     def run_verify(self, *, readback=None):
         return subprocess.run(["make", "release-verify", "MODE=published", f"RELEASE_DIR={self.stage}",
@@ -1931,6 +1941,45 @@ class PublishedTests(ApprovalFixture):
             with self.subTest(key=key):
                 (self.readback / "Info.plist").write_bytes(plistlib.dumps({**self.info, key: wrong}))
                 self.assert_refused(f"client metadata: {key}")
+
+    def test_refuses_wrong_or_duplicate_eligibility_even_when_hashes_match(self):
+        for field, correct, wrong in (("minimumSystemVersion", "26.0.0", "25.0.0"),
+                                      ("hardwareRequirements", "arm64", "x86_64"),
+                                      ("shortVersionString", "0.1.0", "0.2.0"),
+                                      ("version", "7", "8")):
+            def element(value):
+                return f"<sparkle:{field}>{value}</sparkle:{field}>".encode()
+
+            for replacement in (element(wrong), element(correct) + element(wrong), b""):
+                with self.subTest(field=field, replacement=replacement):
+                    self.bind_feed(self.feed.replace(element(correct), replacement, 1))
+                    self.assert_refused(field)
+
+    def test_refuses_noncanonical_enclosure_even_when_hashes_and_route_match(self):
+        for url in (self.dmg_url.replace("Halo.dmg", "Other.dmg"),
+                    self.dmg_url.replace("v0.1.0/", "v0.1.0/subdir/"),
+                    self.dmg_url.replace("download/", "download/../"),
+                    self.dmg_url.replace("download/", "download/%2e%2e/"),
+                    self.dmg_url.replace("download/", "download//"),
+                    self.dmg_url + "?"):
+            with self.subTest(url=url):
+                self.bind_feed(self.feed.replace(self.dmg_url.encode(), url.encode(), 1))
+                (self.readback / "responses.json").write_text(json.dumps({**self.routes, "dmg_url": url}))
+                self.assert_refused("per-tag HTTPS")
+
+    def test_refuses_ambiguous_candidate_or_enclosure_even_when_hashes_match(self):
+        enclosure = f'<enclosure url="{self.dmg_url}" length="{len(self.dmg)}"/>'.encode()
+        for replacement in (enclosure * 2, enclosure.replace(b'length="', b'length="0')):
+            with self.subTest(enclosure=replacement):
+                self.bind_feed(self.feed.replace(enclosure, replacement, 1))
+                self.assert_refused("appcast enclosure must match")
+        start = self.feed.index(b"<item>")
+        end = self.feed.index(b"</item>", start) + len(b"</item>")
+        for field in (b"<sparkle:version>7", b"<sparkle:shortVersionString>0.1.0"):
+            with self.subTest(retains_other_identifier=field):
+                shadow = self.feed[start:end].replace(field, field + b"1")
+                self.bind_feed(self.feed[:end] + shadow + self.feed[end:])
+                self.assert_refused("expected one appcast item")
 
     def test_refuses_unavailable_or_wrong_url_readback(self):
         for name in ("responses.json", "appcast.xml", "Halo.dmg", "Info.plist"):

@@ -13,8 +13,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_approval import read_object, source_receipt
+from release_appcast import SPARKLE_NS, appcast_channel, eligibility_fields, validate_candidate_item
 from release_inputs import build_order, digest
-from release_published import SPARKLE_NS, require_https
 
 
 def prior_feed(path, expected_digest):
@@ -33,10 +33,7 @@ def prior_feed(path, expected_digest):
 
 
 def add_item(feed, inputs, url, size):
-    channels = feed.findall("channel")
-    if feed.tag != "rss" or feed.get("version") != "2.0" or len(channels) != 1:
-        raise ValueError("expected one RSS 2.0 appcast channel")
-    channel, = channels
+    channel = appcast_channel(feed)
     for item in channel.findall("item"):
         build, = item.findall(SPARKLE_NS + "version")
         version, = item.findall(SPARKLE_NS + "shortVersionString")
@@ -47,23 +44,12 @@ def add_item(feed, inputs, url, size):
         if build_order(inputs.build) <= build_order(build.text):
             raise ValueError("BUILD must exceed every prior appcast build")
 
-    try:
-        parts = require_https(url)
-        segments = parts.path.split("/")[1:]
-        valid_path = (segments[-2:] == [inputs.tag, "Halo.dmg"]
-                      and all(re.fullmatch(r"[a-zA-Z0-9_.-]+", part) and part not in (".", "..")
-                              for part in segments))
-    except ValueError:
-        valid_path = False
-    if not valid_path or any(c in url for c in "?#\\") or any(c.isspace() for c in url):
-        raise ValueError("enclosure must use a per-tag HTTPS Halo.dmg URL")
-
     item = XML.Element("item")
     XML.SubElement(item, "title").text = f"Halo {inputs.version}"
-    for field, text in (("shortVersionString", inputs.version), ("version", inputs.build),
-                        ("minimumSystemVersion", "26.0.0"), ("hardwareRequirements", "arm64")):
+    for field, text in eligibility_fields(inputs).items():
         XML.SubElement(item, SPARKLE_NS + field).text = text
     XML.SubElement(item, "enclosure", url=url, length=str(size), type="application/octet-stream")
+    validate_candidate_item(item, inputs, size)
     first_item = next((index for index, child in enumerate(channel) if child.tag == "item"), len(channel))
     channel.insert(first_item, item)
 

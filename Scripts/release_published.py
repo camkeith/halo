@@ -4,41 +4,25 @@ import hashlib
 import json
 import os
 import plistlib
-from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from release_approval import GATES, read_object, verify_fixture
-from release_inputs import check_update_build, digest
+from release_appcast import SPARKLE_NS, appcast_channel, require_https, validate_candidate_item
+from release_inputs import digest
 from release_lanes import STRICT_UPDATE_KEYS
 
 
-SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
-
-
-def require_https(url):
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.fragment:
-        raise ValueError("expected HTTPS release URL without credentials or a fragment")
-    return parts
-
-
 def approved_enclosure(data, inputs, dmg_size):
-    feed = ElementTree.fromstring(data)
-    items = [item for item in feed.findall("./channel/item")
-             if item.findtext(SPARKLE_NS + "version") == inputs.build]
+    channel = appcast_channel(ElementTree.fromstring(data))
+    # Consider either identifier, so a second item cannot shadow the approved one.
+    identifiers = {SPARKLE_NS + "version": inputs.build,
+                   SPARKLE_NS + "shortVersionString": inputs.version}
+    items = [item for item in channel.findall("item")
+             if any(node.text == identifiers.get(node.tag) for node in item if node.tag in identifiers)]
     if len(items) != 1:
-        raise ValueError("expected one appcast item for the approved build")
+        raise ValueError("expected one appcast item for the approved version and build")
     item, = items
-    check_update_build(inputs, {field: item.findtext(SPARKLE_NS + field)
-                                for field in ("shortVersionString", "version")})
-    enclosures = item.findall("enclosure")
-    if len(enclosures) != 1 or enclosures[0].get("length") != str(dmg_size):
-        raise ValueError("appcast enclosure must match the approved DMG length")
-    url = enclosures[0].get("url", "")
-    parts = require_https(url)
-    if inputs.tag not in parts.path.split("/")[:-1] or parts.query:
-        raise ValueError("appcast enclosure must use a per-tag URL")
-    return url
+    return validate_candidate_item(item, inputs, dmg_size)
 
 
 def verify_published_fixture(candidate, readback):
