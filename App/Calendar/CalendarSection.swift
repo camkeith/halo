@@ -16,7 +16,7 @@ import SwiftUI
     /// A request to scroll the hours to a minute; the strip applies each id once.
     private(set) var scrollRequest = CalendarScrollRequest(minute: 0, id: 0)
     /// The Halo kinds that have a source in this build (D29): only these are listed, drawn or named as hidden.
-    var sourcedKinds: Set<CalendarHaloKind> = [.dictation]
+    var sourcedKinds: Set<CalendarHaloKind> { model.sourcedKinds }
     /// The toolbar subtitle changed; the main window shows it.
     @ObservationIgnored var onSubtitle: (@MainActor (String) -> Void)?
 
@@ -437,7 +437,7 @@ private struct CalendarAccessRequestButton: NSViewRepresentable {
     }
 }
 
-private struct CalendarDayLedgerView: View {
+struct CalendarDayLedgerView: View {
     let model: CalendarModel
     let settings: CalendarSettings
     let calendar: Calendar
@@ -465,10 +465,7 @@ private struct CalendarDayLedgerView: View {
             .map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
             .filter { CalendarOccurrenceCache.overlaps($0, interval) }
             .sorted { ($0.start, $0.end, $0.title) < ($1.start, $1.end, $1.title) }
-        let items = model.haloItems.filter {
-            settings.haloKinds.contains($0.kind) && $0.start < interval.end
-                && ($0.start >= interval.start || $0.end > interval.start)
-        }.sorted { $0.start < $1.start }
+        let items = haloItems
         return ScrollView {
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                 Text("Agenda").accessibilityAddTraits(.isHeader)
@@ -494,6 +491,14 @@ private struct CalendarDayLedgerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(HaloTokens.Spacing.lg)
         }
+    }
+
+    var haloItems: [CalendarHaloItem] {
+        let interval = model.period.interval
+        return model.haloItems.filter {
+            settings.haloKinds.contains($0.kind) && $0.start < interval.end
+                && ($0.start >= interval.start || $0.end > interval.start)
+        }.sorted { $0.start < $1.start }
     }
 
     private func symbol(for kind: CalendarHaloKind) -> String {

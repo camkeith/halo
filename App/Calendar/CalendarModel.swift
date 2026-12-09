@@ -147,6 +147,8 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     var hiddenCalendars: Set<HiddenCalendar> { service.hidden }
 
+    var sourcedKinds: Set<CalendarHaloKind> { Set(haloSources.map(\.kind)) }
+
     func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
         service.setHidden(hidden)
     }

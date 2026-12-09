@@ -369,10 +369,11 @@ import Testing
         #expect(CalendarHeaderText.hidden(calendars: 1, kinds: []) == "1 calendar hidden")
         #expect(CalendarHeaderText.hidden(calendars: 0, kinds: [.dictation]) == "Dictations hidden")
         #expect(CalendarHeaderText.hidden(calendars: 2, kinds: [.dictation]) == "2 calendars and Dictations hidden")
-        let harness = CalendarSectionHarness { $0.haloKinds.remove(.dictation) }
+        let source = CalendarFixtureSource(kind: .dictation, items: [])
+        let harness = CalendarSectionHarness(haloSources: [source]) { $0.haloKinds.remove(.dictation) }
         #expect(harness.section.hiddenLabel == "Dictations hidden")
         // A kind without a source in this build is never named.
-        let meetings = CalendarSectionHarness { $0.haloKinds.remove(.meeting) }
+        let meetings = CalendarSectionHarness(haloSources: [source]) { $0.haloKinds.remove(.meeting) }
         #expect(meetings.section.hiddenLabel == nil)
     }
 

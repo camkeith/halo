@@ -37,7 +37,8 @@ import HaloUI
     let router = CalendarFixtureRouter()
 
     init(
-        events: [FakeCalendarDatabase.Event] = [], configure: (inout CalendarSettings) -> Void = { _ in }
+        events: [FakeCalendarDatabase.Event] = [], haloSources: [any CalendarHaloItemSource] = [],
+        configure: (inout CalendarSettings) -> Void = { _ in }
     ) {
         let suite = "CalendarSectionHarness.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
@@ -46,7 +47,7 @@ import HaloUI
         configure(&settings)
         let store = CalendarSettingsStore(defaults: defaults)
         store.save(settings)
-        model = CalendarModelHarness(events: events)
+        model = CalendarModelHarness(events: events, haloSources: haloSources)
         clock = FakeCalendarClock(now: FakeCalendar.date(9, 11))
         section = CalendarSection(
             model: model.model, settingsStore: store, clock: clock, router: router,

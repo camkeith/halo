@@ -212,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
+        await calendarSection?.model.reloadHaloItems()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -835,20 +836,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// main window, so a launch into onboarding never touches EventKit.
     private func makeCalendarSection() -> CalendarSection {
         if let calendarSection { return calendarSection }
-        let settingsStore = CalendarSettingsStore(defaults: .standard)
-        let calendar = settingsStore.load().calendar()
-        let service = CalendarService(store: CalendarStore(backend: EventKitBackend()))
+        let section = Self.makeCalendarSection(
+            library: libraryModel, service: CalendarService(store: CalendarStore(backend: EventKitBackend())),
+            settingsStore: CalendarSettingsStore(defaults: .standard), clock: LocalMinuteClock(),
+            baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history)
+        calendarSection = section
+        return section
+    }
+
+    static func makeCalendarSection(
+        library: LibraryWindowModel, service: CalendarService, settingsStore: CalendarSettingsStore,
+        clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?
+    ) -> CalendarSection {
+        let settings = settingsStore.load()
+        let calendar = settings.calendar(base: baseCalendar)
+        let dictationSource = localStore.map { DictationCalendarSource(store: $0, history: history) }
         let model = CalendarModel(
             service: service,
-            period: CalendarSection.period(
-                .week, containing: Date(), settings: settingsStore.load(), calendar: calendar))
+            period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
+            haloSources: dictationSource.map { [$0] } ?? [])
         let section = CalendarSection(
-            model: model, settingsStore: settingsStore, clock: LocalMinuteClock(),
-            router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: libraryModel),
-            datePicker: SystemCalendarDatePickerProvider(), calendar: .autoupdatingCurrent)
-        libraryModel.host.calendarCommand = { [weak section] command in section?.perform(command) }
-        section.onSubtitle = { [weak self] subtitle in self?.libraryModel.state.ownerSubtitles[.calendar] = subtitle }
-        calendarSection = section
+            model: model, settingsStore: settingsStore, clock: clock,
+            router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
+            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar)
+        library.host.calendarCommand = { [weak section] command in section?.perform(command) }
+        section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
         return section
     }
 
