@@ -117,11 +117,13 @@ public enum LLMPhase: Codable, Hashable, Sendable {
 }
 
 /// One event of a streaming generation, sent one way to the client's sink (add-ask D4). `sequence` grows by one
-/// per event of a request; text events carry only the newly stable suffix, never a partial UTF-8 sequence.
+/// per event of a request. Service text events carry newly stable suffixes, never a partial UTF-8 sequence.
 public struct LLMStreamEvent: Codable, Hashable, Sendable {
     public enum Kind: Codable, Hashable, Sendable {
         case phase(LLMPhase)
         case text(String)
+        /// The client emits this at completion if the final decode rewrites the accumulated preview.
+        case replaceText(String)
     }
 
     public var requestID: UUID

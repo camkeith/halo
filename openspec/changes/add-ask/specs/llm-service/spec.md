@@ -11,7 +11,7 @@ The service SHALL offer a streaming generation call that, while it runs, sends o
 
 #### Scenario: Streamed text equals the result
 - **WHEN** a streaming request finishes with finish `stop`
-- **THEN** the concatenated text events equal the result's text
+- **THEN** the client delivers any missing suffix before returning, or emits one replacement of the preview if the final decode rewrites earlier text, so the accumulated preview equals the result's text
 
 #### Scenario: Interrupted stream
 - **WHEN** the service exits during a streaming request

@@ -65,8 +65,9 @@ public actor LLMServiceClient {
 
     /// `generate` with stream events (add-ask D4). `onEvent` gets this request's events in order and none after
     /// this returns; it should only hand them on. NSXPC can deliver the reply ahead of the last events. On `.stop`,
-    /// the client delivers any missing suffix from the result before returning, on the client's executor rather
-    /// than the XPC queue. The result remains authoritative. Cancellation or connection loss returns `.cancelled`.
+    /// the client reconciles the preview with the result before returning, on the client's executor rather than
+    /// the XPC queue. Append `.text` events and replace the preview on `.replaceText`. The result remains
+    /// authoritative. Cancellation or connection loss returns `.cancelled`.
     public func generateStreaming(
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult {
@@ -228,17 +229,25 @@ final class LLMStreamSink: NSObject, HaloLLMStreamSinkXPC, Sendable {
         route.open = false
         // Compare scalars, not Characters: a final combining mark can extend the last displayed grapheme.
         let prefix = route.deliveredText.unicodeScalars
-        guard let finalText, finalText.unicodeScalars.starts(with: prefix), route.last < Int.max else { return }
-        let tail = String(finalText.unicodeScalars.dropFirst(prefix.count))
-        guard !tail.isEmpty else { return }
+        guard let finalText, route.last < Int.max else { return }
+        let kind: LLMStreamEvent.Kind
+        if finalText.unicodeScalars.starts(with: prefix) {
+            let tail = String(finalText.unicodeScalars.dropFirst(prefix.count))
+            guard !tail.isEmpty else { return }
+            kind = .text(tail)
+        } else {
+            kind = .replaceText(finalText)
+        }
         let sequence = route.last == Int.min ? 1 : route.last + 1
-        route.handler(LLMStreamEvent(requestID: requestID, sequence: sequence, kind: .text(tail)))
+        route.handler(LLMStreamEvent(requestID: requestID, sequence: sequence, kind: kind))
     }
 
     func deliver(_ event: Data) {
         guard let event = try? LLMStreamEvent(jsonData: event),
             let route = routes.withLock({ $0[event.requestID] })
         else { return }
+        // Only a completed reply can authorize replacing the preview.
+        if case .replaceText = event.kind { return }
         route.lock.lock()
         defer { route.lock.unlock() }
         guard route.open, event.sequence > route.last else { return }
