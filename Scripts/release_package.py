@@ -26,17 +26,46 @@ from release_published import verify_published_fixture
 
 CODESIGN = "/usr/bin/codesign"
 DITTO = "/usr/bin/ditto"
+GIT = "/usr/bin/git"
 HDIUTIL = "/usr/bin/hdiutil"
 SYSPOLICY = "/usr/bin/syspolicy_check"
 XCRUN = "/usr/bin/xcrun"
 NOTICES = "ThirdPartyNotices.txt"
 SHA256 = r"[0-9a-f]{64}"
 JOB_ID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+ROOT = Path(__file__).resolve().parent.parent
+LEGAL_PATHS = ("privacy.md", "terms.md")
 
 
 def sha256(path):
     with path.open("rb") as stream:
         return digest(stream)
+
+
+def canonical_legal_hashes(commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("COMMIT must be a full lowercase commit SHA")
+    git = [GIT, "-C", ROOT, "--no-replace-objects"]
+    try:
+        kind = subprocess.check_output([*git, "cat-file", "-t", commit], stderr=subprocess.DEVNULL)
+        if kind != b"commit\n":
+            raise ValueError("COMMIT must name a candidate commit")
+        return {name: hashlib.sha256(subprocess.check_output(
+            [*git, "cat-file", "blob", f"{commit}:docs/legal/{name}"], stderr=subprocess.DEVNULL
+        )).hexdigest() for name in LEGAL_PATHS}
+    except subprocess.CalledProcessError:
+        raise ValueError("cannot read canonical legal documents from candidate commit") from None
+
+
+def mounted_legal_hashes(app, canonical):
+    mounted = {}
+    for name, expected in canonical.items():
+        path = app / "Contents/Resources" / name
+        actual = sha256(path) if not path.is_symlink() and path.is_file() else None
+        if actual != expected:
+            raise ValueError(f"mounted legal document does not match candidate commit: {name}")
+        mounted[name] = actual
+    return {"canonical": canonical, "mounted": mounted}
 
 
 def app_fingerprint(root):
@@ -278,7 +307,7 @@ class PackageRelease:
         if not re.search(r"^Timestamp=\S", display, re.MULTILINE):
             raise ValueError("DMG signature is missing a secure timestamp")
 
-    def readback(self, image, app_sha256, notices_sha256):
+    def readback(self, image, app_sha256, notices_sha256, *, canonical_legal=None):
         self.check_signed_dmg(image)
         self.run(XCRUN, "stapler", "validate", image)
         self.run(HDIUTIL, "verify", image)
@@ -300,6 +329,8 @@ class PackageRelease:
                 notices = mount / NOTICES
                 if notices.is_symlink() or not notices.is_file() or sha256(notices) != notices_sha256:
                     raise ValueError("mounted notices do not match the staged notices")
+                if canonical_legal is not None:
+                    return mounted_legal_hashes(app, canonical_legal)
             finally:
                 self.run(HDIUTIL, "detach", mount)
 
@@ -384,15 +415,18 @@ class PackageRelease:
             raise ValueError("DMG differs from its final stapled receipt")
         return job
 
-    def verify(self):
+    def verify(self, *, commit):
+        canonical = canonical_legal_hashes(commit)
         app = self.verified_app_receipt()
         image = read_receipt(self.dmg_receipt)
         job = self.check_dmg_binding(self.dmg, image, app)
-        self.readback(self.dmg, app["app_sha256"], image.get("notices_sha256"))
+        legal_hashes = self.readback(self.dmg, app["app_sha256"], image.get("notices_sha256"),
+                                     canonical_legal=canonical)
         if sha256(self.dmg) != image["dmg_sha256"]:
             raise ValueError("DMG changed during readback")
         return {"app_submission_id": app["submission_id"], "dmg_submission_id": job,
-                "dmg_sha256": image["dmg_sha256"], "dmg_bytes": image["dmg_bytes"]}
+                "dmg_sha256": image["dmg_sha256"], "dmg_bytes": image["dmg_bytes"],
+                "commit": commit, "legal_hashes": legal_hashes}
 
 
 def main():
@@ -423,7 +457,7 @@ def main():
             raise ValueError("RELEASE_FEED_URL and RELEASE_PUBLIC_ED_KEY are required for local package verification")
         release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""),
                                  feed_url=feed_url, public_key=public_key)
-        print(json.dumps(release.verify(), sort_keys=True))
+        print(json.dumps(release.verify(commit=os.environ.get("COMMIT", "")), sort_keys=True))
         print("ok release-verify: local package only; no release approval or publication")
     except (OSError, ValueError, plistlib.InvalidFileException) as error:
         parser.exit(1, f"{args.stage}: {error}\n")

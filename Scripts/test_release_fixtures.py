@@ -1360,6 +1360,12 @@ class PackageTests(unittest.TestCase):
     APP_ID = "00000000-0000-0000-0000-000000000001"
     DMG_ID = "00000000-0000-0000-0000-000000000002"
 
+    def candidate_commit(self):
+        return subprocess.check_output(["/usr/bin/git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+    def canonical_document(self, commit, name):
+        return subprocess.check_output(["/usr/bin/git", "show", f"{commit}:docs/legal/{name}"], cwd=ROOT)
+
     def fixture(self, failure=None, *, native_image=False):
         from release_package import PackageRelease, tool_output
 
@@ -1371,6 +1377,11 @@ class PackageTests(unittest.TestCase):
         app = path / "Halo.app"
         app.mkdir()
         (app / "payload").write_bytes(b"signed synthetic app")
+        resources = app / "Contents/Resources"
+        resources.mkdir(parents=True)
+        commit = self.candidate_commit()
+        for name in ("privacy.md", "terms.md"):
+            (resources / name).write_bytes(self.canonical_document(commit, name))
         (path / "ThirdPartyNotices.txt").write_bytes(b"fixture licenses")
         calls = []
         logs = {}
@@ -1475,6 +1486,7 @@ class PackageTests(unittest.TestCase):
         calls.clear()
         stdout = io.StringIO()
         with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345",
+                                     "COMMIT": self.candidate_commit(),
                                      "RELEASE_FEED_URL": ExportTests.FEED_URL,
                                      "RELEASE_PUBLIC_ED_KEY": ExportTests.PUBLIC_KEY}, clear=True), \
                 patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
@@ -1489,6 +1501,11 @@ class PackageTests(unittest.TestCase):
         for _, _, _, trust in export_calls:
             self.assertEqual(trust, {"feed_url": ExportTests.FEED_URL, "public_key": ExportTests.PUBLIC_KEY})
         self.assertIn("ok release-verify: local package only", stdout.getvalue())
+        receipt = json.loads(stdout.getvalue().splitlines()[0])
+        self.assertEqual(receipt["commit"], self.candidate_commit())
+        expected = {name: hashlib.sha256(self.canonical_document(receipt["commit"], name)).hexdigest()
+                    for name in ("privacy.md", "terms.md")}
+        self.assertEqual(receipt["legal_hashes"], {"canonical": expected, "mounted": expected})
         self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "attach") for call in calls))
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
@@ -1496,7 +1513,7 @@ class PackageTests(unittest.TestCase):
         release, path, calls = self.fixture()
         release.notarize_app()
         release.package_dmg()
-        receipt = release.verify()
+        receipt = release.verify(commit=self.candidate_commit())
         self.assertEqual(receipt["app_submission_id"], self.APP_ID)
         self.assertEqual(receipt["dmg_submission_id"], self.DMG_ID)
         self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(b"image+signature+dmg ticket").hexdigest())
@@ -1612,6 +1629,30 @@ class PackageTests(unittest.TestCase):
         self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls))
         self.assertFalse((path / "Halo.dmg").exists())
 
+    def test_verify_rejects_self_consistent_legal_bytes_not_in_candidate_commit(self):
+        from release_package import main
+
+        release, path, calls = self.fixture(native_image=True)
+        commit = self.candidate_commit()
+        resources = path / "Halo.app/Contents/Resources"
+        # The app and mounted copy agree, but both have the wrong Terms.
+        (resources / "terms.md").write_bytes(b"Terms from a different candidate")
+        release.notarize_app()
+        release.package_dmg()
+        calls.clear()
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345", "COMMIT": commit,
+                                     "RELEASE_FEED_URL": ExportTests.FEED_URL,
+                                     "RELEASE_PUBLIC_ED_KEY": ExportTests.PUBLIC_KEY}, clear=True), \
+                patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
+                patch("release_package.PackageRelease", return_value=release), redirect_stderr(stderr), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                main()
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("mounted legal document does not match candidate commit: terms.md", stderr.getvalue())
+        self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls))
+
     def test_verify_rejects_changed_dmg_without_renotarizing(self):
         release, path, calls = self.fixture()
         release.notarize_app()
@@ -1619,7 +1660,7 @@ class PackageTests(unittest.TestCase):
         (path / "Halo.dmg").write_bytes(b"another payload")
         calls.clear()
         with self.assertRaisesRegex(ValueError, "DMG differs from"):
-            release.verify()
+            release.verify(commit=self.candidate_commit())
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
     def test_native_image_retry_finishes_the_same_verified_bytes(self):
@@ -1642,7 +1683,7 @@ class PackageTests(unittest.TestCase):
         inode = release.dmg.stat().st_ino
         self.assertFalse(release.dmg_receipt.exists())
         with self.assertRaisesRegex(ValueError, "missing dmg-notary.json"):
-            release.verify()
+            release.verify(commit=self.candidate_commit())
         calls.clear()
         release = PackageRelease(release.directory, release.team, feed_url=release.feed_url,
                                  public_key=release.public_key, profile=release.profile,
@@ -1651,7 +1692,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(release.dmg.read_bytes(), original)
         self.assertEqual(release.dmg.stat().st_ino, inode)
         self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(original).hexdigest())
-        self.assertEqual(release.verify()["dmg_sha256"], receipt["dmg_sha256"])
+        verified = release.verify(commit=self.candidate_commit())
+        self.assertEqual(verified["dmg_sha256"], receipt["dmg_sha256"])
         self.assertFalse((release.directory / ".dmg-pending").exists())
         self.assertFalse(any(call[1:2] in (("create",), ("--sign",), ("notarytool",))
                              or call[1:3] == ("stapler", "staple") for call in calls))
