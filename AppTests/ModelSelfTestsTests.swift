@@ -54,10 +54,11 @@ import Testing
 
     /// The speech service: records every call. `finish` advances the clock by `finishLatency` and answers the
     /// session's engine's transcript; `cleanup` advances it by the next `cleanupLatencies` entry.
-    final class FakeService: Sendable {
+    final class FakeService: SpeechStatusSource {
         struct State {
             var status = SpeechServiceStatus(engines: [:], appleLanguages: [])
             var prepares = 0
+            var restartsFailedUltra = false
             var statusReads = 0
             var begins: [SpeechSessionRequest] = []
             var sessions: [UUID: SpeechEngineID] = [:]
@@ -104,20 +105,27 @@ import Testing
             }?.resume()
         }
 
+        func prepare() async -> SpeechServiceStatus {
+            state.withLock { state in
+                state.prepares += 1
+                if state.restartsFailedUltra, case .failed? = state.status.engines[.ultra] {
+                    state.status.engines[.ultra] = .loading
+                }
+                return state.status
+            }
+        }
+
+        func status() async -> SpeechServiceStatus {
+            state.withLock { state in
+                state.statusReads += 1
+                return state.status
+            }
+        }
+
         var service: SelfTestService {
             SelfTestService(
-                prepare: { [self] in
-                    state.withLock { state in
-                        state.prepares += 1
-                        return state.status
-                    }
-                },
-                status: { [self] in
-                    state.withLock { state in
-                        state.statusReads += 1
-                        return state.status
-                    }
-                },
+                prepare: { [self] in await prepare() },
+                status: { [self] in await status() },
                 begin: { [self] request in
                     state.withLock { state in
                         state.begins.append(request)
@@ -259,6 +267,27 @@ import Testing
         #expect(harness.service.read { $0.statusReads } == 1)
         #expect(harness.service.read { $0.prepares } == 1)
         #expect(harness.begins == 0)
+    }
+
+    @Test("a Settings status refresh leaves a failed load visible to the check")
+    func settingsRefreshDoesNotRestartLoad() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.restartsFailedUltra = true
+            $0.status.engines[.ultra] = .loading
+        }
+        harness.start()
+        try #require(await eventually { harness.clock.sleepers == 1 })
+        harness.service.update { $0.status.engines[.ultra] = .failed(description: "compile") }
+
+        let status = await AppDelegate.refreshSpeechStatus(harness.service)
+        #expect(status?.engines[.ultra] == .failed(description: "compile"))
+        harness.clock.advance(by: .seconds(181))
+        #expect(await eventually { harness.phase(Self.ultra)?.isFailed == true })
+        #expect(harness.phase(Self.ultra) == .failed(.loadFailed))
+        #expect(harness.makeStore().records[Self.ultra]?.outcome == .failed(.loadFailed))
+        #expect(harness.service.read { $0.prepares } == 1)
     }
 
     @Test("load timeout") func loadTimeout() async {

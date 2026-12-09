@@ -8,6 +8,14 @@ import Observation
 import SwiftUI
 import os
 
+/// The two ways to obtain speech status: only prepare may start a load.
+protocol SpeechStatusSource: Sendable {
+    func prepare() async throws -> SpeechServiceStatus
+    func status() async throws -> SpeechServiceStatus
+}
+
+extension SpeechServiceClient: SpeechStatusSource {}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var mainWindowController: MainWindowController?
     private var statusItemController: StatusItemController?
@@ -595,7 +603,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 inactiveSeconds: { dictation.inactiveSeconds },
                 environment: { InputEnvironment.current() },
-                fetchSpeech: { try? await speech.prepare() },
+                fetchSpeech: { await Self.refreshSpeechStatus(speech) },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -863,6 +871,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
+    /// Settings and the status menu observe the current load without restarting a failed one.
+    static func refreshSpeechStatus(_ speech: any SpeechStatusSource) async -> SpeechServiceStatus? {
+        try? await speech.status()
+    }
+
     /// When the launch status has no engine for the dictation language (a model still loading), asks the service
     /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
     private func refreshSpeechStatusIfNotReady() {
@@ -870,7 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             speechStatus.engine(for: dictation.settings.language) == nil
         else { return }
         Task {
-            guard let status = try? await speechClient.prepare() else { return }
+            guard let status = await Self.refreshSpeechStatus(speechClient) else { return }
             self.speechStatus = status
             await retry?.noteStatus(status)
             updateDictationStatus()
