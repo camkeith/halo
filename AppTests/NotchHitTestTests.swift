@@ -124,6 +124,56 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func coldStartBecomesListeningWithoutResolvingPendingFocus(focusTimesOut: Bool) throws {
+        let rig = NotchRig(clock: { 10 })
+        let id = UUID()
+        rig.host.hotkey(modelCold: true, microphoneReady: true, appName: "Notes")
+        #expect(rig.host.capture == .warming)
+        rig.host.silence(microphone: "Fixture")
+        #expect(rig.canvas.commits.last?.content.trailing == nil)
+
+        rig.update { $0.state = .listening(.toggle, sessionID: id) }
+        #expect(rig.host.capture == .listening)
+        let listening = try #require(rig.canvas.commits.last?.content)
+        if case .live(let mark)? = listening.leading {
+            #expect(mark.kind == .listening(labeled: false))
+        } else {
+            Issue.record("Listening did not commit the live mark")
+        }
+        #expect(listening.trailing == nil)
+        if focusTimesOut {
+            rig.host.focusReadDeadlineReached()
+            #expect(rig.canvas.commits.last?.content.trailing == nil)
+        } else {
+            rig.update { $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false) }
+            #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
+        }
+
+        rig.host.silence(microphone: "Fixture")
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("mic.slash"))
+        rig.host.silenceCleared()
+        #expect(rig.canvas.commits.last?.content.trailing == (focusTimesOut ? nil : .symbol("character.cursor.ibeam")))
+    }
+
+    @Test func pausedCaptureDiscardsItsPreviousSilenceReading() {
+        let rig = NotchRig(clock: { 10 })
+        let id = UUID()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.toggle, sessionID: id)
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+        rig.host.silence(microphone: "Fixture")
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("mic.slash"))
+
+        rig.update { $0.state = .paused(.toggle, sessionID: id) }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:00"))
+        rig.host.silence(microphone: "Fixture")
+        rig.update { $0.state = .listening(.toggle, sessionID: id) }
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
+    }
+
+    @Test(arguments: [false, true])
     func earlyPauseOrWritingShowsFrozenElapsedTime(writes: Bool) throws {
         let clock = MenuProbe()
         let rig = NotchRig(clock: { clock.now })

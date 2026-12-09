@@ -380,7 +380,10 @@ struct NotchEnvironment: Equatable {
             if machine.capture == .paused {
                 machine.handle(.resume)
                 machine.handle(.tick(elapsed: elapsedBeforeSegment))
-            } else if machine.capture != .listening && machine.capture != .warming {
+            } else if machine.capture == .warming {
+                // Capture has started. Keep the destination read pending (or already resolved).
+                machine.handle(.modelReady)
+            } else if machine.capture != .listening {
                 // A start the hotkey path did not paint (a menu start before `beforeCapturePaint`).
                 machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: name))
                 armFocus()
@@ -389,6 +392,7 @@ struct NotchEnvironment: Equatable {
             stepWing(.listening(labeled: false))
             if elapsedStartedAt == nil { armElapsed(at: deps.clock()) }
         case .paused:
+            machine.handle(.silenceCleared)
             if machine.capture == .listening || machine.capture == .warming {
                 machine.handle(.pause)
             }

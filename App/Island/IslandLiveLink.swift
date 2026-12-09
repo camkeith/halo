@@ -74,6 +74,7 @@ import HaloUI
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var signalsTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
+    private var silenceSession: UUID?
     private var probeGeneration = 0
     private let axReader = AXReader()
     private var started = false
@@ -242,7 +243,7 @@ import HaloUI
         snapshot.hallmark = hallmark
         snapshot.noticeContext = noticeContext()
         host.update(snapshot)
-        armSilence(capturing: IslandHost.capturing(controller.state), microphone: microphone)
+        armSilence(state: snapshot.state, microphone: microphone)
     }
 
     /// The facts a dictation outcome's notice needs, read when it settles.
@@ -263,13 +264,13 @@ import HaloUI
     }
 
     /// S4: the microphone stayed digitally silent for 2.2 s while listening.
-    private func armSilence(capturing: Bool, microphone: String?) {
-        guard capturing else {
-            silenceTask?.cancel()
-            silenceTask = nil
-            return
-        }
-        guard silenceTask == nil else { return }
+    private func armSilence(state: DictationState, microphone: String?) {
+        let session: UUID? = if case .listening(_, let id) = state { id } else { nil }
+        guard session != silenceSession else { return }
+        silenceTask?.cancel()
+        silenceTask = nil
+        silenceSession = session
+        guard let session else { return }
         let name = microphone ?? "the microphone"
         silenceTask = Task { @MainActor [weak self] in
             var silentSince: ContinuousClock.Instant?
@@ -277,6 +278,12 @@ import HaloUI
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled else { return }
+                // State changes before the observation callback can cancel this task.
+                guard case .listening(_, let current) = self.sources.controller.state, current == session else {
+                    silentSince = nil
+                    reported = false
+                    continue
+                }
                 let silent = self.sources.controller.meterReading.digitalSilence
                 if silent {
                     let since = silentSince ?? .now
