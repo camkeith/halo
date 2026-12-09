@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Testing
 
 @testable import HaloUI
@@ -68,6 +69,140 @@ import Testing
         let range = try #require(picker.range)
         state.applyPickerRange(range, preset: picker.appliedRangePreset)
         #expect(state.rangeOption == .last7Days)
+    }
+
+    @Test func applyingAnUnchangedOpeningRangeKeepsTheExistingPreset() throws {
+        var state = state()
+        state.calendar.firstWeekday = 1
+        state.fixedNow = LibraryTestSupport.local(calendar, 2026, 12, 5)
+        state.lens.rangePreset = .last7Days
+        var picker = state.rangePickerState
+        let opening = try #require(picker.range)
+        #expect(opening == LensRangeOption.thisWeek.interval(now: state.now, calendar: state.calendar))
+        #expect(picker.pressReturn() == .apply)
+        state.applyPickerRange(opening, preset: picker.appliedRangePreset)
+
+        state.fixedNow = LibraryTestSupport.local(calendar, 2026, 12, 6)
+        #expect(state.rangeOption == .last7Days)
+        let rolling = LensRangeOption.last7Days.interval(now: state.now, calendar: state.calendar)
+        #expect(state.effectiveLens.range == rolling)
+    }
+
+    @Test func aFixedRangeCanMatchAPresetWithoutBecomingRelative() {
+        var state = state()
+        state.fixedNow = december(7)
+        state.lens.range = range(1, 8)
+        #expect(state.rangeOption == .last7Days)
+        #expect(state.rangeTitle(for: state.rangeOption) == "Last 7 days")
+        state.fixedNow = december(8)
+        #expect(state.effectiveLens.range == range(1, 8))
+        #expect(state.rangeOption == .custom)
+        #expect(state.rangeTitle(for: state.rangeOption) == "Dec 1 to 7")
+    }
+
+    @Test(arguments: [DateRangePreset.last7Days, .last30Days])
+    func choosingARollingRangeUsesTheMenuPreset(_ preset: DateRangePreset) {
+        var state = state()
+        state.fixedNow = december(7)
+        state.chooseLensRangePreset(preset)
+        let lastThirtyDays = DateInterval(
+            start: LibraryTestSupport.local(calendar, 2026, 11, 8, 0), end: december(8, hour: 0))
+        let expected = preset == .last7Days ? range(1, 8) : lastThirtyDays
+        #expect(state.effectiveLens.range == expected)
+        #expect(state.rangeOption.preset == preset)
+        #expect(state.rangeTitle(for: state.rangeOption) == preset.title)
+        #expect(state.lens.showsClear)
+        state.lens.range = nil
+        #expect(state.rangeOption == .allTime)
+        #expect(state.rangeTitle(for: state.rangeOption) == "All time")
+        #expect(!state.lens.showsClear)
+    }
+
+    @Test func customRangeOpensWithoutChangingTheLensUntilApply() throws {
+        var state = state()
+        state.fixedNow = december(7)
+        #expect(state.rangePickerState.range == range(1, 8))
+        #expect(state.rangePickerState.isSelected(.range(.last7Days)))
+        var picker = state.rangePickerState
+        picker.beginDrag(at: december(4))
+        picker.drag(to: december(2))
+        picker.endDrag()
+        #expect(state.lens == .allTime, "discarding the picker leaves the committed Lens alone")
+        #expect(picker.pressReturn() == .apply)
+        guard case .range(let chosen) = try #require(picker.applyValue) else {
+            Issue.record("Expected the range picker to apply a range")
+            return
+        }
+        state.applyPickerRange(chosen, preset: picker.appliedRangePreset)
+        state.fixedNow = december(8)
+        #expect(state.effectiveLens.range == range(2, 5))
+        #expect(state.rangePickerState.range == range(2, 5))
+        #expect(state.rangeOption == .custom)
+        #expect(state.rangeTitle(for: state.rangeOption) == "Dec 2 to 4")
+        var reopened = state.rangePickerState
+        reopened.type("March", at: state.now)
+        let march = DateInterval(
+            start: LibraryTestSupport.local(calendar, 2026, 3, 1, 0),
+            end: LibraryTestSupport.local(calendar, 2026, 4, 1, 0))
+        #expect(reopened.applyValue == .range(march))
+        #expect(state.effectiveLens.range == range(2, 5))
+    }
+
+    @Test func draggingTheLastSevenDaysKeepsTheLensRelative() throws {
+        var state = state()
+        state.fixedNow = december(7)
+        var picker = state.rangePickerState
+        picker.beginDrag(at: december(1))
+        picker.drag(to: december(7))
+        picker.endDrag()
+        #expect(picker.pressReturn() == .apply)
+        state.applyPickerRange(try #require(picker.range), preset: picker.appliedRangePreset)
+        state.fixedNow = december(8)
+        #expect(state.effectiveLens.range == range(2, 9))
+        #expect(state.rangeOption == .last7Days)
+        #expect(state.rangeTitle(for: state.rangeOption) == "Last 7 days")
+        state.stepCalendar(by: 1)
+        #expect(state.lens.rangePreset == nil)
+    }
+
+    @Test func visibleItemMarksIgnoreTheSelectedRange() {
+        let snapshot = LibrarySnapshot(
+            notes: [LibraryItem(id: "note", title: "Note", createdAt: december(3))],
+            dictations: [
+                LibraryItem(id: "first", title: "Dictation", createdAt: december(2)),
+                LibraryItem(id: "second", title: "Dictation", createdAt: december(2, hour: 18)),
+                LibraryItem(id: "exclusive-end", title: "Dictation", createdAt: december(5, hour: 0)),
+            ])
+        var state = state(snapshot: snapshot)
+        state.lens.range = range(6, 7)
+        #expect(state.daysWithItems(in: range(1, 5)) == [december(2, hour: 0), december(3, hour: 0)])
+        state.kinds.choose(.kind(.dictation), in: .home)
+        #expect(state.daysWithItems(in: range(1, 5)) == [december(2, hour: 0)])
+        state.select(.section(.notes))
+        #expect(state.daysWithItems(in: range(1, 5)) == [december(3, hour: 0)])
+    }
+
+    @Test(arguments: DateRangePreset.allCases)
+    func menuAndPickerUseTheSamePreset(_ preset: DateRangePreset) throws {
+        let option = try #require(LensRangeOption.allCases.first { $0.preset == preset })
+        var state = state()
+        state.fixedNow = december(7)
+        var picker = state.rangePickerState
+        #expect(picker.chooseChip(.range(preset)) == .apply)
+        let expected = try #require(preset.interval(now: state.now, calendar: calendar))
+        #expect(option.interval(now: state.now, calendar: calendar) == expected)
+        #expect(picker.applyValue == .range(expected))
+        state.applyPickerRange(expected, preset: picker.appliedRangePreset)
+        #expect(state.rangeOption == option)
+        #expect(state.rangeTitle(for: state.rangeOption) == option.title)
+    }
+
+    private func december(_ day: Int, hour: Int = 12) -> Date {
+        LibraryTestSupport.local(calendar, 2026, 12, day, hour)
+    }
+
+    private func range(_ start: Int, _ end: Int) -> DateInterval {
+        DateInterval(start: december(start, hour: 0), end: december(end, hour: 0))
     }
 
     @Test func selectingASectionPopsTheStackAndClearsTheSelection() {

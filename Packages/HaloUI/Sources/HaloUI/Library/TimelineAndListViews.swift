@@ -545,7 +545,7 @@ struct LensBar: View {
                     }
                 }
             } label: {
-                Label(rangeTitle(selected), systemImage: "calendar")
+                Label(snapshot.rangeTitle(for: selected), systemImage: "calendar")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -595,19 +595,12 @@ struct LensBar: View {
         .background(HaloTokens.Color.ground.color)
     }
 
-    /// The same option drives the label and the checkmark.
-    private func rangeTitle(_ option: LensRangeOption) -> String {
-        guard option == .custom, let range = state.effectiveLens.range else { return option.title }
-        return DateEntryFormat.rangeWords(range, calendar: state.calendar, now: state.now)
-    }
-
     private func choose(_ option: LensRangeOption) {
         if option == .custom {
             pickerState = state.rangePickerState
             state.isRangePickerOpen = true
         } else {
-            state.lens.range = nil
-            state.lens.rangePreset = option.preset
+            state.chooseLensRangePreset(option.preset)
         }
     }
 }

@@ -332,17 +332,34 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     var rangeOption: LensRangeOption { LensRangeOption.option(for: lens, now: now, calendar: calendar) }
 
+    func rangeTitle(for option: LensRangeOption) -> String {
+        guard option == .custom, let range = lens.range else { return option.title }
+        return DateEntryFormat.rangeWords(range, calendar: calendar, now: now)
+    }
+
     var rangePickerState: DatePickerState {
         // The range initializer supplies DateDefaults.rangeOpening and uses the recent preference.
         DatePickerState(range: effectiveLens.range, now: now, calendar: calendar)
     }
 
     mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {
-        lens.range = range
-        if let preset = preset ?? rangeOption.preset {
-            lens.range = nil
-            lens.rangePreset = preset
+        let now = now
+        let existing = lens.rangePreset
+        // An unchanged range can match two presets today that will mean different days tomorrow.
+        let matching =
+            existing?.interval(now: now, calendar: calendar) == range
+            ? existing
+            : LensRangeOption.option(for: range, now: now, calendar: calendar).preset
+        if let preset = preset ?? matching {
+            chooseLensRangePreset(preset)
+        } else {
+            lens.range = range
         }
+    }
+
+    mutating func chooseLensRangePreset(_ preset: DateRangePreset?) {
+        lens.range = nil
+        lens.rangePreset = preset
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
