@@ -51,4 +51,9 @@ import Testing
             #expect(us.resolveTime(text) == nil, "\(text)")
         }
     }
+
+    @Test(arguments: ["3rd pm", "3:30th pm", "noon.", "3pm."])
+    func rejectsMisplacedOrdinalsAndPeriods(_ phrase: String) {
+        #expect(us.resolveTime(phrase) == nil)
+    }
 }

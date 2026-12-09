@@ -142,6 +142,7 @@ public struct DateResolver: Sendable {
     enum Token: Hashable, Sendable {
         case word(String)
         case number(Int, digits: Int)
+        case ordinal(Int, digits: Int, suffix: String)
         case symbol(Character)
     }
 
@@ -149,8 +150,8 @@ public struct DateResolver: Sendable {
     private static let connectors: Set<Token> = [.symbol(","), .symbol("@"), .word("at"), .word("on")]
     private static let rangeSeparators: Set<Token> = [.word("to"), .word("through"), .word("thru"), .symbol("-")]
 
-    /// Lowercased words, numbers with their digit count, and single symbols. Ordinal suffixes ("9th") and an
-    /// abbreviation's period ("Dec.") are dropped, "a.m." and "p.m." become "am" and "pm", an en dash is "-".
+    /// Keep ordinal suffixes and periods attached to their tokens so only the matching grammar consumes them.
+    /// An en dash is equivalent to "-".
     static func tokens(_ text: String) -> [Token] {
         let characters = Array(text.lowercased())
         var tokens: [Token] = []
@@ -172,12 +173,15 @@ public struct DateResolver: Sendable {
                     digits += 1
                     index += 1
                 }
-                tokens.append(.number(value, digits: digits))
-                if index + 1 < characters.count, ordinalSuffixes.contains(String(characters[index...(index + 1)])),
-                    !isLetter(at: index + 2)
-                {
-                    index += 2
+                if index + 1 < characters.count, !isLetter(at: index + 2) {
+                    let suffix = String(characters[index...(index + 1)])
+                    if ordinalSuffixes.contains(suffix) {
+                        tokens.append(.ordinal(value, digits: digits, suffix: suffix))
+                        index += 2
+                        continue
+                    }
                 }
+                tokens.append(.number(value, digits: digits))
             } else if character.isLetter {
                 var word = ""
                 while isLetter(at: index) {
@@ -187,10 +191,13 @@ public struct DateResolver: Sendable {
                 if word == "a" || word == "p", index + 1 < characters.count, characters[index] == ".",
                     characters[index + 1] == "m", !isLetter(at: index + 2)
                 {
-                    word += "m"
+                    word += ".m"
                     index += 2
                 }
-                if index < characters.count, characters[index] == "." { index += 1 }
+                if index < characters.count, characters[index] == "." {
+                    word.append(".")
+                    index += 1
+                }
                 tokens.append(.word(word))
             } else {
                 tokens.append(.symbol(character == "\u{2013}" ? "-" : character))
@@ -223,14 +230,20 @@ public struct DateResolver: Sendable {
     private static let timeUnits: [String: Int] = [
         "minute": 60, "minutes": 60, "min": 60, "mins": 60, "hour": 3600, "hours": 3600, "hr": 3600, "hrs": 3600,
     ]
-    private static let meridiems: [String: Bool] = ["am": false, "a": false, "pm": true, "p": true]
+    private static let meridiems: [String: Bool] = [
+        "am": false, "a": false, "a.m": false, "a.m.": false,
+        "pm": true, "p": true, "p.m": true, "p.m.": true,
+    ]
 
     private static func word(_ token: Token) -> String? {
         if case .word(let word) = token { return word }
         return nil
     }
 
-    private static func month(_ token: Token) -> Int? { word(token).flatMap { months[$0] } }
+    private static func month(_ token: Token) -> Int? {
+        guard let name = word(token) else { return nil }
+        return months[name.hasSuffix(".") ? String(name.dropLast()) : name]
+    }
 
     private static func weekday(_ token: Token) -> Int? { word(token).flatMap { weekdays[$0] } }
 
@@ -243,8 +256,26 @@ public struct DateResolver: Sendable {
     }
 
     private static func dayNumber(_ token: Token) -> Int? {
-        if case .number(let value, let digits) = token, digits <= 2 { return value }
-        return nil
+        switch token {
+        case .number(let value, let digits) where digits <= 2:
+            return value
+        case .ordinal(let value, let digits, let suffix) where digits <= 2:
+            let expected: String
+            if (11...13).contains(value) {
+                expected = "th"
+            } else {
+                expected =
+                    switch value % 10 {
+                    case 1: "st"
+                    case 2: "nd"
+                    case 3: "rd"
+                    default: "th"
+                    }
+            }
+            return suffix == expected ? value : nil
+        default:
+            return nil
+        }
     }
 
     private static func fullYear(_ token: Token) -> Int? {
@@ -311,7 +342,7 @@ public struct DateResolver: Sendable {
             default: break
             }
             if let weekday = Self.weekdays[word] { return .weekday(weekday) }
-            if let month = Self.months[word] { return .month(month, year: nil, shift: nil) }
+            if let month = Self.month(tokens[0]) { return .month(month, year: nil, shift: nil) }
             return nil
         }
         if tokens.count == 2, let shift = Shift(tokens[0]) {

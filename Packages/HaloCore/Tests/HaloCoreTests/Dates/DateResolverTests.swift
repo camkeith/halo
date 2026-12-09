@@ -53,6 +53,20 @@ import Testing
         #expect(upcoming(phrase) == nil)
     }
 
+    @Test(arguments: [
+        "3rd pm", "tomorrow at 3rd pm", "12/9th", "2026th-12-09", "Dec 9, 2027th",
+        "December 9st", "in 2nd days", "tomorrow.", "at. 3pm",
+    ])
+    func rejectsMisplacedOrdinalsAndPeriods(_ phrase: String) {
+        #expect(upcoming(phrase) == nil)
+    }
+
+    @Test func namedDayOrdinalsAndDottedMeridiemStillCompose() {
+        #expect(upcoming("Dec. 9th at 3:30 p.m.") == at(2026, 12, 9, 15, 30))
+        #expect(upcoming("11th Dec.") == day(2026, 12, 11))
+        #expect(upcoming("Dec.") == day(2026, 12, 1))
+    }
+
     @Test func dayWords() {
         #expect(upcoming("today") == day(2026, 12, 7))
         #expect(upcoming("tomorrow") == day(2026, 12, 8))
