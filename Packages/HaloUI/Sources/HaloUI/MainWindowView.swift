@@ -71,7 +71,7 @@ public struct MainWindowView: View {
         } message: { alert in
             if let message = state.copy(for: alert).message { Text(message) }
         }
-        .environment(\.libraryLens, state.lens)
+        .environment(\.libraryLens, state.effectiveLens)
         // The hosting controller makes this the window's minimum size (design.md R17).
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }

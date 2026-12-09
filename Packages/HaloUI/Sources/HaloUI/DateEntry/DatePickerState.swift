@@ -402,6 +402,9 @@ public struct DatePickerState: Equatable, Sendable {
 
     // MARK: Chips (D10)
 
+    /// The exact range chip chosen at Apply, even if two presets currently have equal intervals.
+    var appliedRangePreset: DateRangePreset?
+
     /// `.date` and `.range`: apply at once. `.dateAndTime`: set the day, keep the time, show its month.
     @discardableResult
     public mutating func chooseChip(_ chip: Chip) -> Outcome {
@@ -417,6 +420,7 @@ public struct DatePickerState: Equatable, Sendable {
         case .range(let preset):
             guard mode == .range, let interval = preset.interval(now: now, calendar: calendar) else { return .stay }
             clearTyped()
+            appliedRangePreset = preset
             range = interval
             anchor = interval.start
             awaitingEnd = false
@@ -589,6 +593,7 @@ public struct DatePickerState: Equatable, Sendable {
     }
 
     private mutating func clearTyped() {
+        appliedRangePreset = nil
         typedText = ""
         preview = .none
         typingBase = nil

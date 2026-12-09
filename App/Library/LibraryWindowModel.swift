@@ -251,7 +251,7 @@ final class LibraryWindowModel {
         for path in state.effectiveLens.tagPaths.sorted() { query = query.scoped(tag: path) }
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.currentKinds
-        let range = state.lens.range
+        let range = state.effectiveLens.range
         let calendar = state.calendar
         let search = self.search
         searchTask = Task { [weak self] in

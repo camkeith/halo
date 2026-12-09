@@ -269,7 +269,7 @@ import Testing
             strings += LibrarySection.allCases.map(\.title)
         }
         strings += [EmptyStateCopy.folder(named: "Clients").sentence, EmptyStateCopy.tag("review").title]
-        strings += LensRangeOption.allCases.map(\.title) + [CustomRange.endBeforeStart]
+        strings += LensRangeOption.allCases.map(\.title)
         strings += KindSelection.options(registry: LibraryTestSupport.fixtureRegistry).map(\.title)
         strings += [SearchNoResult.Action.searchAllTime.title, SearchNoResult.Action.searchEverything.title]
         for action in [FilteredEmpty.Action.showAllTime, .clearTags, .showAllKinds] {

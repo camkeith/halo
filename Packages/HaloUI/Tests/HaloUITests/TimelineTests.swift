@@ -183,22 +183,6 @@ import Testing
                 == .libraryEmpty)
     }
 
-    @Test func customRangeError() {
-        let later = local(2026, 12, 5)
-        let earlier = local(2026, 12, 3)
-        let wrong = CustomRange(from: later, to: earlier)
-        #expect(wrong.error(calendar: losAngeles) == "The end date is before the start date.")
-        #expect(!wrong.canApply(calendar: losAngeles))
-        #expect(wrong.interval(calendar: losAngeles) == nil)
-        let right = CustomRange(from: earlier, to: later)
-        #expect(right.error(calendar: losAngeles) == nil)
-        #expect(
-            right.interval(calendar: losAngeles)
-                == DateInterval(start: local(2026, 12, 3, 0), end: local(2026, 12, 6, 0)))
-        // One day is allowed.
-        #expect(CustomRange(from: later, to: later).canApply(calendar: losAngeles))
-    }
-
     @Test func sortByCreatedAscendingPutsTheOldestFirst() {
         let snapshot = LibrarySnapshot(dictations: [
             dictation("a", local(2026, 12, 4, 6), "Newest"),

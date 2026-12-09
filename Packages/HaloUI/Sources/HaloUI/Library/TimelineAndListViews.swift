@@ -523,18 +523,21 @@ struct LibraryTableView: View {
 /// Clear when the Lens is not All time with no tags. A pinned row on opaque `ground`, never glass.
 struct LensBar: View {
     @Binding var state: LibraryWindowState
-    @State private var customShown = false
+    @State private var pickerState: DatePickerState?
+    @FocusState private var rangeFocused: Bool
 
     var body: some View {
-        let calendar = state.calendar
-        let now = state.now
+        let snapshot = state
+        let selected = snapshot.rangeOption
+        let context: DatePickerContext =
+            snapshot.fixedNow.map { .fixed(now: $0, calendar: snapshot.calendar) } ?? .system
         HStack(spacing: HaloTokens.Spacing.md) {
             Menu {
                 ForEach(LensRangeOption.allCases, id: \.self) { option in
                     Button {
                         choose(option)
                     } label: {
-                        if option == LensRangeOption.option(for: state.lens.range, now: now, calendar: calendar) {
+                        if option == selected {
                             Label(option.title, systemImage: "checkmark")
                         } else {
                             Text(option.title)
@@ -542,22 +545,21 @@ struct LensBar: View {
                     }
                 }
             } label: {
-                Label(rangeTitle, systemImage: "calendar")
+                Label(rangeTitle(selected), systemImage: "calendar")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .fixedSize()
             .help("Range")
-            .popover(isPresented: $customShown, arrowEdge: .bottom) {
-                CustomRangePopover(
-                    initial: CustomRange(
-                        from: state.lens.range?.start ?? now,
-                        to: state.lens.range.map { $0.end.addingTimeInterval(-1) } ?? now),
-                    calendar: calendar
-                ) { range in
-                    customShown = false
-                    if let range { state.lens.range = range }
-                }
+            .focused($rangeFocused)
+            .dateRangePickerPopover(
+                isPresented: $state.isRangePickerOpen,
+                state: Binding(
+                    get: { pickerState ?? state.rangePickerState },
+                    set: { pickerState = $0 }),
+                context: context, marks: { snapshot.daysWithItems(in: $0) }, focus: $rangeFocused
+            ) { range in
+                state.applyPickerRange(range, preset: pickerState?.appliedRangePreset)
             }
             if state.registry.showsTagLens(hasTags: !state.snapshot.tags.isEmpty) {
                 TagLens(state: $state)
@@ -593,19 +595,19 @@ struct LensBar: View {
         .background(HaloTokens.Color.ground.color)
     }
 
-    /// The menu's label: the preset's name, or the custom range's days ("1 to 7 December").
-    private var rangeTitle: String {
-        let option = LensRangeOption.option(for: state.lens.range, now: state.now, calendar: state.calendar)
-        guard option == .custom, let range = state.lens.range else { return option.title }
-        let phrase = LibraryFormat.rangePhrase(range, calendar: state.calendar, now: state.now)
-        return String(phrase.drop { $0 != " " }.dropFirst())
+    /// The same option drives the label and the checkmark.
+    private func rangeTitle(_ option: LensRangeOption) -> String {
+        guard option == .custom, let range = state.effectiveLens.range else { return option.title }
+        return DateEntryFormat.rangeWords(range, calendar: state.calendar, now: state.now)
     }
 
     private func choose(_ option: LensRangeOption) {
         if option == .custom {
-            customShown = true
+            pickerState = state.rangePickerState
+            state.isRangePickerOpen = true
         } else {
-            state.lens.range = option.interval(now: state.now, calendar: state.calendar)
+            state.lens.range = nil
+            state.lens.rangePreset = option.preset
         }
     }
 }
@@ -652,73 +654,6 @@ private struct TagLens: View {
             .fixedSize()
             .help("Filter by tag")
         }
-    }
-}
-
-/// Custom… (D5): From and To in stepper fields, an inline error when To is before From, Cancel and Apply.
-public struct CustomRangePopover: View {
-    @State private var range: CustomRange
-    private let calendar: Calendar
-    private let done: @MainActor (DateInterval?) -> Void
-
-    /// `done` receives the interval on Apply and nil on Cancel.
-    public init(initial: CustomRange, calendar: Calendar, done: @escaping @MainActor (DateInterval?) -> Void) {
-        _range = State(initialValue: initial)
-        self.calendar = calendar
-        self.done = done
-    }
-
-    public var body: some View {
-        let error = range.error(calendar: calendar)
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
-            Text("Custom range")
-                .haloTextStyle(HaloTokens.Typography.headline)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-            Grid(alignment: .leading, horizontalSpacing: HaloTokens.Spacing.md, verticalSpacing: HaloTokens.Spacing.sm)
-            {
-                GridRow {
-                    Text("From")
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                    StepperDateField(label: "From", date: $range.from)
-                }
-                GridRow {
-                    Text("To")
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                    StepperDateField(label: "To", date: $range.to)
-                }
-            }
-            .environment(\.calendar, calendar)
-            .environment(\.timeZone, calendar.timeZone)
-            InlineError(message: error)
-            HStack {
-                Spacer()
-                Button("Cancel") { done(nil) }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(HaloButtonStyle(.secondary))
-                Button("Apply") { done(range.interval(calendar: calendar)) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(HaloButtonStyle(.primary))
-                    .disabled(error != nil)
-            }
-        }
-        .padding(HaloTokens.Spacing.xl)
-        .frame(width: 300)
-        .background(HaloTokens.Color.surface.color)
-    }
-}
-
-/// A date field with a visible boundary (DESIGN.md Inputs: a field's edge meets 3:1): the system's stepper field,
-/// whose bezel does, where the plain field style draws a borderless well (1.77:1 light, 2.32:1 dark).
-private struct StepperDateField: View {
-    let label: String
-    @Binding var date: Date
-
-    var body: some View {
-        DatePicker(label, selection: $date, displayedComponents: .date)
-            .labelsHidden()
-            .datePickerStyle(.stepperField)
     }
 }
 

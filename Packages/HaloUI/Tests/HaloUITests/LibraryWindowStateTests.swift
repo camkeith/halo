@@ -32,6 +32,44 @@ import Testing
             tags: [LibraryTag(id: "t1", path: "project", noteCount: 0), LibraryTag(id: "t2", path: "project/halo")])
     }
 
+    @Test func lensMenuOffersBothRollingRanges() {
+        #expect(
+            LensRangeOption.allCases.map(\.title) == [
+                "All time", "Today", "This week", "Last 7 days", "This month", "Last 30 days", "Custom…",
+            ])
+    }
+
+    @Test func applyingTheOpeningRangeStoresARollingPreset() throws {
+        var state = state()
+        let opening = try #require(state.rangePickerState.range)
+        #expect(opening == LensRangeOption.last7Days.interval(now: now, calendar: calendar))
+        #expect(state.effectiveLens.range == nil, "opening the picker does not change the Lens")
+        state.applyPickerRange(opening, preset: nil)
+        #expect(state.rangeOption == .last7Days)
+
+        let nextDay = try #require(calendar.date(byAdding: .day, value: 1, to: now))
+        state.fixedNow = nextDay
+        #expect(state.effectiveLens.range == LensRangeOption.last7Days.interval(now: nextDay, calendar: calendar))
+        #expect(state.effectiveLens.range != opening)
+        #expect(state.rangeOption == .last7Days)
+        state.stepCalendar(by: 1)
+        #expect(state.lens.rangePreset == nil)
+    }
+
+    @Test func choosingAChipKeepsItsPresetWhenAnotherPresetHasTheSameDays() throws {
+        var state = state()
+        state.calendar.firstWeekday = 1
+        state.fixedNow = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5))!
+        let week = LensRangeOption.thisWeek.interval(now: state.now, calendar: state.calendar)
+        #expect(week == LensRangeOption.last7Days.interval(now: state.now, calendar: state.calendar))
+
+        var picker = state.rangePickerState
+        #expect(picker.chooseChip(.range(.last7Days)) == .apply)
+        let range = try #require(picker.range)
+        state.applyPickerRange(range, preset: picker.appliedRangePreset)
+        #expect(state.rangeOption == .last7Days)
+    }
+
     @Test func selectingASectionPopsTheStackAndClearsTheSelection() {
         var state = state()
         state.selection = ["dictation:d1"]

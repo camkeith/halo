@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
@@ -154,6 +155,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
     public var lens: Lens
+    public var isRangePickerOpen = false
     public var kinds: KindSelection
     public var path: [LibraryRoute]
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
@@ -315,8 +317,32 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The window's Lens plus the destination's own tag.
     public var effectiveLens: Lens {
         var lens = lens
+        if let preset = lens.rangePreset { lens.range = preset.interval(now: now, calendar: calendar) }
         if case .tag(let path) = destination { lens.tagPaths.insert(path) }
         return lens
+    }
+
+    /// Dots use the current section, kinds and tags but are not restricted to the old Lens range.
+    public func daysWithItems(in interval: DateInterval) -> Set<Date> {
+        var filter = effectiveLens
+        filter.range = interval
+        let calendar = Calendar.gregorian(matching: calendar)
+        return Set(viewState.filtered(lens: filter, kinds: currentKinds).map { calendar.startOfDay(for: $0.createdAt) })
+    }
+
+    var rangeOption: LensRangeOption { LensRangeOption.option(for: lens, now: now, calendar: calendar) }
+
+    var rangePickerState: DatePickerState {
+        // The range initializer supplies DateDefaults.rangeOpening and uses the recent preference.
+        DatePickerState(range: effectiveLens.range, now: now, calendar: calendar)
+    }
+
+    mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {
+        lens.range = range
+        if let preset = preset ?? rangeOption.preset {
+            lens.range = nil
+            lens.rangePreset = preset
+        }
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
@@ -360,8 +386,9 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The visible period: the one that holds the Lens range start, or today for All time (D7).
     public var calendarGrid: CalendarGrid {
+        let lens = effectiveLens
         let anchor = lens.range?.start ?? now
-        let items = viewState.filtered(lens: effectiveLens, kinds: currentKinds)
+        let items = viewState.filtered(lens: lens, kinds: currentKinds)
         switch calendarPeriod {
         case .week: return .week(containing: anchor, calendar: calendar, items: items)
         case .month: return .month(containing: anchor, calendar: calendar, items: items)
@@ -404,7 +431,8 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = trash.count
         } else if ownedSections.contains(section), mode == .timeline, let dates = ownerRowDates[section] {
             count =
-                lens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count } ?? dates.count
+                effectiveLens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count }
+                ?? dates.count
         } else {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
@@ -503,9 +531,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Week or Month: keeps the period that holds the current anchor.
     public mutating func setCalendarPeriod(_ period: CalendarGrid.Period) {
         guard period != calendarPeriod else { return }
-        let anchor = lens.range?.start ?? now
+        let range = effectiveLens.range
+        let anchor = range?.start ?? now
         calendarPeriod = period
-        if lens.range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
+        if range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
     }
 
     // MARK: Palette
