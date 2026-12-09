@@ -1,12 +1,12 @@
-# Allowed regular-file paths from the reviewed Distribution build at ef439779.
+# Required regular-file paths from the reviewed Distribution build at ef439779.
 # Refresh with the candidate's source, package pins and Xcode resource layout; never from the export under test.
-# Generated signature, profile and ticket paths are permitted only at their known locations.
+# Prefix with '? ' for paths allowed here but governed by signing, profile and ticket policy.
 Contents/Info.plist
 Contents/MacOS/Halo
 Contents/PkgInfo
-Contents/CodeResources
-Contents/_CodeSignature/CodeResources
-Contents/embedded.provisionprofile
+? Contents/CodeResources
+? Contents/_CodeSignature/CodeResources
+? Contents/embedded.provisionprofile
 Contents/Resources/Assets.car
 Contents/Resources/GRDB_GRDB.bundle/Contents/Info.plist
 Contents/Resources/GRDB_GRDB.bundle/Contents/Resources/PrivacyInfo.xcprivacy
@@ -62,8 +62,8 @@ Contents/Resources/swift-crypto_Crypto.bundle/Contents/Resources/PrivacyInfo.xcp
 Contents/Resources/terms.md
 Contents/XPCServices/HaloLLM.xpc/Contents/Info.plist
 Contents/XPCServices/HaloLLM.xpc/Contents/MacOS/HaloLLM
-Contents/XPCServices/HaloLLM.xpc/Contents/_CodeSignature/CodeResources
-Contents/XPCServices/HaloLLM.xpc/Contents/embedded.provisionprofile
+? Contents/XPCServices/HaloLLM.xpc/Contents/_CodeSignature/CodeResources
+? Contents/XPCServices/HaloLLM.xpc/Contents/embedded.provisionprofile
 Contents/XPCServices/HaloLLM.xpc/Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Info.plist
 Contents/XPCServices/HaloLLM.xpc/Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib
 Contents/XPCServices/HaloLLM.xpc/Contents/Resources/swift-crypto_Crypto.bundle/Contents/Info.plist
@@ -73,8 +73,8 @@ Contents/XPCServices/HaloLLM.xpc/Contents/Resources/swift-transformers_Hub.bundl
 Contents/XPCServices/HaloLLM.xpc/Contents/Resources/swift-transformers_Hub.bundle/Contents/Resources/t5_tokenizer_config.json
 Contents/XPCServices/HaloSpeech.xpc/Contents/Info.plist
 Contents/XPCServices/HaloSpeech.xpc/Contents/MacOS/HaloSpeech
-Contents/XPCServices/HaloSpeech.xpc/Contents/_CodeSignature/CodeResources
-Contents/XPCServices/HaloSpeech.xpc/Contents/embedded.provisionprofile
+? Contents/XPCServices/HaloSpeech.xpc/Contents/_CodeSignature/CodeResources
+? Contents/XPCServices/HaloSpeech.xpc/Contents/embedded.provisionprofile
 Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE
 Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate
 Contents/Frameworks/Sparkle.framework/Versions/B/Resources/Base.lproj/Sparkle.strings
@@ -121,11 +121,11 @@ Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
 Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/Info.plist
 Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater
 Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/PkgInfo
-Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/_CodeSignature/CodeResources
+? Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/_CodeSignature/CodeResources
 Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/Info.plist
 Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader
-Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/_CodeSignature/CodeResources
+? Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/_CodeSignature/CodeResources
 Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/Info.plist
 Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS/Installer
-Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/_CodeSignature/CodeResources
-Contents/Frameworks/Sparkle.framework/Versions/B/_CodeSignature/CodeResources
+? Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/_CodeSignature/CodeResources
+? Contents/Frameworks/Sparkle.framework/Versions/B/_CodeSignature/CodeResources

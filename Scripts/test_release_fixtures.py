@@ -1002,7 +1002,7 @@ class ExportTests(unittest.TestCase):
 
     def check_export(self, *, mutation=None, bad_layout=None, peer_team_override=None, updater=None,
                      feed_url=FEED_URL, public_key=PUBLIC_KEY, payload=None):
-        from release_export import check_export
+        from release_export import PAYLOAD_MANIFEST, check_export
         from release_lanes import HALO_BUNDLES, SERVICE_DIR, SPARKLE, SPARKLE_IMAGES, SPARKLE_VERSION, inspect_lane
 
         temporary = tempfile.TemporaryDirectory()
@@ -1028,6 +1028,9 @@ class ExportTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
 
+        for relative in PAYLOAD_MANIFEST.read_text().splitlines():
+            if relative and not relative.startswith(("#", "? ")):
+                write(relative, b"fixture resource")
         # Exercise the real filesystem inventory and static inspection for the payload cases.
         if payload is not None:
             for name, (location, _) in HALO_BUNDLES.items():
@@ -1056,6 +1059,11 @@ class ExportTests(unittest.TestCase):
                 resource = app / "Contents/Resources/ModelCatalog.json"
                 resource.unlink()
                 resource.symlink_to("../Info.plist")
+            elif payload == "missing font notice":
+                (app / "Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts/OFL-Archivo.txt").unlink()
+            elif payload == "missing service resource":
+                resources = app / SERVICE_DIR / "HaloLLM.xpc/Contents/Resources"
+                (resources / "mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib").unlink()
         speech = f"{SERVICE_DIR}/HaloSpeech.xpc"
         calls = []
 
@@ -1184,6 +1192,13 @@ class ExportTests(unittest.TestCase):
             ("resource substitution", "unexpected symlink.*ModelCatalog.json"),
         ):
             with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, diagnostic):
+                self.check_export(payload=payload)
+
+    def test_export_requires_built_payload_resources(self):
+        self.assertEqual(sum("-R" in call for call in self.check_export(payload="approved")), 8)
+        for payload, filename in (("missing font notice", "OFL-Archivo.txt"),
+                                  ("missing service resource", "default.metallib")):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, rf"missing payload.*{filename}"):
                 self.check_export(payload=payload)
 
 

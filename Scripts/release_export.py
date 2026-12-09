@@ -40,11 +40,12 @@ SPARKLE_ALIASES = {
 
 
 def check_payload(app):
-    """Reject unexpected on-disk entries before running any tool on the bundle."""
+    """Require the reviewed build payload before running any tool on the bundle."""
     if not stat.S_ISDIR(app.lstat().st_mode):
         raise ValueError("expected a real Halo.app directory")
-    allowed_files = {line for line in PAYLOAD_MANIFEST.read_text().splitlines()
-                     if line and not line.startswith("#")}
+    entries = {line for line in PAYLOAD_MANIFEST.read_text().splitlines() if line and not line.startswith("#")}
+    missing = {line for line in entries if not line.startswith("? ")}
+    allowed_files = {line.removeprefix("? ") for line in entries}
     allowed_dirs = {parent.as_posix() for path in allowed_files for parent in Path(path).parents}
     aliases = []
 
@@ -60,8 +61,12 @@ def check_payload(app):
                 walk(entry)
             elif not (stat.S_ISREG(mode) and relative in allowed_files):
                 raise ValueError(f"Distribution layout: unexpected payload: {relative}")
+            else:
+                missing.discard(relative)
 
     walk(app)
+    if missing:
+        raise ValueError("Distribution layout: missing payload: " + ", ".join(sorted(missing)))
     # The exact relative targets above can only lead to known paths in the
     # inspected tree. Confirm they exist after checking every on-disk link.
     for entry in aliases:
