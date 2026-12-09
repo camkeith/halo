@@ -138,6 +138,43 @@ import Testing
         }
     }
 
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func pendingPreviewStaysLegibleWhileDimmed(scheme: ColorScheme, increaseContrast: Bool) throws {
+        // The preview crosses two backgrounds in the native capture. Use the lower-contrast side.
+        let channel: Double = scheme == .light ? 182 : 25
+        let background = Color(.sRGB, red: channel / 255, green: channel / 255, blue: channel / 255)
+        let scale: CGFloat = 4
+        var state = DatePickerState(mode: .date, value: F.now, now: F.now, calendar: F.calendar())
+        state.increaseContrast = increaseContrast
+        state.reduceMotion = true
+        state.type("tomorrow", at: F.at(0))
+        let preview = "Tomorrow, Tue, Dec 8"
+        try #require(state.preview == .resolved(preview))
+
+        func contrast(of draft: DatePickerState) throws -> Double {
+            let renderer = ImageRenderer(
+                content: DatePickerContent(
+                    state: .constant(draft), type: { _ in }, close: { _ in }, monthChanged: {},
+                    postAnnouncement: { _ in }
+                ).background(background).environment(\.colorScheme, scheme))
+            renderer.scale = scale
+            let image = try #require(renderer.cgImage)
+            let top = DatePickerLayout.inset + DatePickerLayout.typedLineHeight + DatePickerLayout.gap
+            let rect = CGRect(
+                x: DatePickerLayout.inset, y: top, width: DatePickerLayout.width - DatePickerLayout.inset * 2,
+                height: DatePickerLayout.previewHeight)
+            let crop = try #require(image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
+            return try textContrast(in: crop, backgroundChannel: channel, scheme: scheme)
+        }
+
+        let resolvedRatio = try contrast(of: state)
+        state.type("tomorrow at", at: F.at(0))
+        try #require(state.preview == .pending(lastResolved: preview))
+        let pendingRatio = try contrast(of: state)
+        #expect(pendingRatio >= 4.5, "Pending preview rendered at \(pendingRatio):1")
+        #expect(pendingRatio < resolvedRatio, "Pending text must be dimmer than the resolved preview")
+    }
+
     @MainActor private func renderedTextContrast(
         in rects: [CGRect], grid: CalendarGrid, scheme: ColorScheme, increaseContrast: Bool
     ) throws -> [Double] {

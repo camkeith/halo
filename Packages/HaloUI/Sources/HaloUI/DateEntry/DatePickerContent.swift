@@ -104,9 +104,11 @@ struct DatePickerContent: View {
                 Color.clear
             }
         case .resolved(let text):
-            previewText(text, color: HaloTokens.Color.ink2)
+            previewText(text, color: HaloTokens.Color.ink)
         case .pending(let last):
-            previewText(last ?? state.typedPlaceholder, color: HaloTokens.Color.ink3)
+            // Keep the echo dimmer than the resolved line without dropping to ink3 on the popover material.
+            previewText(last ?? state.typedPlaceholder, color: HaloTokens.Color.ink)
+                .opacity(0.9)
                 .accessibilityHidden(true)
         case .unreadable(let message):
             InlineError(message: message, highContrast: state.increaseContrast)
