@@ -27,12 +27,15 @@ struct DictationControllerInProcessTests {
         }
     }
 
-    private let rig = DictationRig()
+    private let history = HistoryRecorder()
+    private let rig: DictationRig
     private let composer = FakeComposer()
 
     private var controller: DictationController { rig.controller }
 
     init() {
+        rig = DictationRig(history: history.sink)
+        history.world = rig.world
         rig.controller.inProcessTarget = composer.provider
     }
 
@@ -55,7 +58,18 @@ struct DictationControllerInProcessTests {
         #expect(world.value.value == value)
         #expect(world.axWrites == 0)
         #expect(world.clip == .user)
+        #expect(world.changeCount == 10)
         #expect(world.events.isEmpty)
+    }
+
+    private func expectFocusLossKeepingHistory(rawText: String) throws {
+        let outcome = DictationOutcome.failed(.notInserted(.focusChanged, appName: "Halo"))
+        let id = try #require(history.starts.first?.id)
+        #expect(controller.lastOutcome == outcome)
+        #expect(controller.lastTranscript?.rawText == rawText)
+        #expect(controller.insertionTiming.insertedText.isEmpty)
+        #expect(history.events.contains(.transcribed(id, text: rawText, inserterUntouched: true)))
+        #expect(history.terminals == [.settled(id, outcome)])
     }
 
     @Test func composerSessionGoesToTheFieldThroughCleanup() async {
@@ -132,9 +146,7 @@ struct DictationControllerInProcessTests {
         rig.cleanup.releaseHung()
 
         #expect(await eventually { controller.lastOutcome != nil })
-        #expect(controller.lastOutcome == .failed(.notInserted(.focusChanged, appName: "Halo")))
-        #expect(controller.lastTranscript?.rawText == "um hello there")
-        #expect(controller.insertionTiming.insertedText.isEmpty)
+        try expectFocusLossKeepingHistory(rawText: "um hello there")
         #expect(composer.words.isEmpty)
         #expect(replacement.words.isEmpty)
         expectNoSystemInsertion()
@@ -187,17 +199,22 @@ struct DictationControllerInProcessTests {
         #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
-    @Test func focusLeavingTheComposerBeforeKeyUpInsertsWhereFocusIs() async {
+    @Test(arguments: [false, true])
+    func focusLeavingTheComposerBeforeKeyUpKeepsWordsInHistory(replacementFocused: Bool) async throws {
         controller.startListening()
         rig.fnDown()
         #expect(await rig.waitForListening())
         #expect(await eventually { rig.clock.sleepers == 2 })
         #expect(controller.presenter == .composer)
+        let replacement = FakeComposer()
         composer.focused = false
+        controller.inProcessTarget = replacementFocused ? replacement.provider : composer.provider
         rig.advance(.milliseconds(300))
         rig.fnUp()
-        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(await eventually { controller.lastOutcome != nil })
+        try expectFocusLossKeepingHistory(rawText: "hello there")
         #expect(composer.words.isEmpty)
-        #expect(rig.world.snapshot.value.value == "Hi hello there")
+        #expect(replacement.words.isEmpty)
+        expectNoSystemInsertion()
     }
 }

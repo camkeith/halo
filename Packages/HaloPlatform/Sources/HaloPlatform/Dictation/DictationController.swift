@@ -1121,7 +1121,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 if !session.cancelled, holding == nil {
                     if let field = inProcessTarget?() {
                         composer = field
-                    } else if let app = frontmost() ?? start?.app {
+                    } else if session.composer == nil, let app = frontmost() ?? start?.app {
+                        // A session started in the composer must never retarget to another app.
                         now = await InsertionTarget.capture(
                             app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                     }
@@ -1190,9 +1191,7 @@ public struct InputEnvironment: Sendable, Equatable {
                             outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name ?? composer.app.name))
                         }
                     } else if let now {
-                        if session.mode != .pushToTalk,
-                            session.composer != nil || Self.focusChanged(from: start, to: now)
-                        {
+                        if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
                             outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                         } else {
                             session.appName = now.app.name
@@ -1208,7 +1207,7 @@ public struct InputEnvironment: Sendable, Equatable {
                             remember(session, words: text, target: now, outcome: inserted.outcome)
                         }
                     } else {
-                        outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                        outcome = .failed(.notInserted(.focusChanged, appName: session.composer?.app.name))
                     }
                 }
             }
