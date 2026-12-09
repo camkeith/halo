@@ -137,20 +137,12 @@ struct DatePickerContent: View {
                 .buttonStyle(
                     PickerButtonStyle(
                         isSelected: state.isSelected(chip), isHovered: state.hoveredChip == chip,
-                        onHover: { inside in hoverChip(chip, inside) }, outlined: true, height: 24,
+                        onHover: { state.hover(chip: chip, inside: $0) }, outlined: true, height: 24,
                         highContrast: state.increaseContrast, reduceMotion: state.reduceMotion)
                 )
                 .accessibilityAddTraits(state.isSelected(chip) ? .isSelected : [])
                 .accessibilityIdentifier(DatePickerIdentifier.chip(chip))
             }
-        }
-    }
-
-    private func hoverChip(_ chip: DatePickerState.Chip, _ inside: Bool) {
-        if inside {
-            state.hoveredChip = chip
-        } else if state.hoveredChip == chip {
-            state.hoveredChip = nil
         }
     }
 
@@ -170,7 +162,7 @@ struct DatePickerContent: View {
             },
             drag: state.mode == .range ? drag : nil,
             page: { state.page(by: $0) },
-            hover: { state.hoveredDay = $0 },
+            hover: { state.hover(day: $0) },
             focus: $gridFocused,
             onKey: gridKey
         )

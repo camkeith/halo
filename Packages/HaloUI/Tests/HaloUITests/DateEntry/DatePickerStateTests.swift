@@ -1,8 +1,7 @@
 import Foundation
 import HaloCore
+@_spi(DatePickerSnapshots) @testable import HaloUI
 import Testing
-
-@testable import HaloUI
 
 @Suite struct DatePickerStateTests {
     private let us = PickerFixture.calendar()
@@ -16,6 +15,38 @@ import Testing
     }
 
     // MARK: Days
+
+    #if DEBUG
+        @Test func snapshotHoverIgnoresLivePointerEntryAndExit() {
+            var state = picker(.date, F.date(2026, 12, 9))
+            let seededDay = F.date(2026, 12, 11)
+            let pointerDay = F.date(2027, 1, 4)
+            state.hoveredDay = seededDay
+            state.hoveredChip = .day(.tomorrow)
+            state.locksFixtureHover = true
+
+            state.hover(day: pointerDay)
+            #expect(state.gridModel.isHovered(seededDay))
+            #expect(!state.gridModel.isHovered(pointerDay))
+            state.hover(day: nil)
+            #expect(state.gridModel.isHovered(seededDay))
+
+            state.hover(chip: .day(.today), inside: true)
+            #expect(state.hoveredChip == .day(.tomorrow))
+            state.hover(chip: .day(.tomorrow), inside: false)
+            #expect(state.hoveredChip == .day(.tomorrow))
+
+            var live = picker(.date, F.date(2026, 12, 9))
+            live.hover(day: pointerDay)
+            live.hover(chip: .day(.today), inside: true)
+            #expect(live.gridModel.isHovered(pointerDay))
+            #expect(live.hoveredChip == .day(.today))
+            live.hover(day: nil)
+            live.hover(chip: .day(.today), inside: false)
+            #expect(!live.gridModel.isHovered(pointerDay))
+            #expect(live.hoveredChip == nil)
+        }
+    #endif
 
     @Test func selectingADayKeepsTheTime() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))

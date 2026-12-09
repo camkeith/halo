@@ -80,6 +80,8 @@ public struct DatePickerState: Equatable, Sendable {
     #if DEBUG
         /// Draw the fixture's grid focus ring without taking native focus from the typed line.
         @_spi(DatePickerSnapshots) public var showsFixtureGridFocus = false
+        /// Preserve the seeded hover state while capturing a snapshot.
+        @_spi(DatePickerSnapshots) public var locksFixtureHover = false
     #endif
     public private(set) var typedText = ""
     private var typedPreview = Preview.none
@@ -121,6 +123,24 @@ public struct DatePickerState: Equatable, Sendable {
     /// Pointer state, settable so fixtures can show it.
     public var hoveredDay: Date?
     public var hoveredChip: Chip?
+
+    mutating func hover(day: Date?) {
+        #if DEBUG
+            guard !locksFixtureHover else { return }
+        #endif
+        hoveredDay = day
+    }
+
+    mutating func hover(chip: Chip, inside: Bool) {
+        #if DEBUG
+            guard !locksFixtureHover else { return }
+        #endif
+        if inside {
+            hoveredChip = chip
+        } else if hoveredChip == chip {
+            hoveredChip = nil
+        }
+    }
 
     /// The value or range the typed line resolved from (the value before typing began).
     private var timeErrorUnannounced = false

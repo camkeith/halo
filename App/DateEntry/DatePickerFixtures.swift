@@ -84,9 +84,11 @@
             case .fourRows, .sixRows:
                 break
             case .hover:
+                picker.locksFixtureHover = true
                 picker.hoveredDay = dates.date(12)
                 picker.hoveredChip = .day(.tomorrow)
             case .focus:
+                picker.locksFixtureHover = true
                 picker.focusedDay = dates.date(10)
                 picker.hoveredDay = dates.date(11)
                 picker.showsFixtureGridFocus = true
@@ -101,6 +103,7 @@
             let context = DatePickerContext.fixed(now: dates.now, calendar: dates.calendar, increaseContrast: true)
             var picker = DatePickerState(
                 mode: .date, value: dates.date(9), now: dates.now, calendar: dates.calendar)
+            picker.locksFixtureHover = true
             picker.hoveredDay = dates.date(12)
             picker.hoveredChip = .day(.tomorrow)
             return window(width: 440, height: 200) {
@@ -113,6 +116,7 @@
             let context = DatePickerContext.fixed(now: dates.now, calendar: dates.calendar, increaseContrast: true)
             let range = DateInterval(start: dates.date(2), end: dates.date(6))
             var picker = DatePickerState(range: range, now: dates.now, calendar: dates.calendar)
+            picker.locksFixtureHover = true
             picker.hoveredDay = dates.date(4)
             return window(width: 440, height: 200) {
                 RangePicker(dates: dates, picker: picker, context: context)

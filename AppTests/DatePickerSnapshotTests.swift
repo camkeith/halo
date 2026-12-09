@@ -67,6 +67,7 @@
             #expect(grid.rows.filter { $0.contains(where: \.isInPeriod) }.count == occupiedRows)
             #expect(picker.mode == .date)
             #expect(picker.showsFixtureGridFocus == (focusDay != nil))
+            #expect(picker.locksFixtureHover == (hoverDay != nil))
             let shownDays = grid.grid.days.filter(\.isInPeriod)
             #expect(shownDays.filter { grid.position(of: $0.date) == .selected }.map(\.dayNumber) == [9])
             #expect(shownDays.filter { grid.isHovered($0.date) }.map(\.dayNumber) == hoverDay.map { [$0] } ?? [])
@@ -118,6 +119,7 @@
                 #expect(picker.gridModel.position(of: dates.date(9)) == .selected)
                 #expect(picker.gridModel.isHovered(dates.date(12)))
                 #expect(picker.hoveredChip == .day(.tomorrow))
+                #expect(picker.locksFixtureHover)
             } else {
                 typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.RangePicker>
                 let host = try #require(window.contentView as? NSHostingView<Root>)
@@ -130,6 +132,7 @@
                 #expect(picker.gridModel.position(of: dates.date(4)) == .inRange)
                 #expect(picker.gridModel.isHovered(dates.date(4)))
                 #expect(picker.hoveredChip == nil)
+                #expect(picker.locksFixtureHover)
             }
         }
 
