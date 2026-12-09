@@ -128,6 +128,40 @@ import Testing
         #expect(harness.queries.withLock { $0 } == 1)
     }
 
+    @Test func aCalendarReplyCannotCrossIntoTheNextMicUse() async throws {
+        let harness = Harness()
+        let (queries, requests) = AsyncStream.makeStream(of: CheckedContinuation<Bool, Never>.self)
+        var replies = queries.makeAsyncIterator()
+        let detector = CallDetector(
+            source: harness.list, ownPID: 1, headphones: { false },
+            linkedEventInProgress: { await withCheckedContinuation { requests.yield($0) } },
+            appName: { _ in "Call App" }, now: { harness.time.withLock { $0 } },
+            wait: { _ in try? await Task.sleep(for: .seconds(86_400)) })
+        let running = FakeProcessList.process("com.example.calls", pid: 90, input: true)
+        harness.list.set([running])
+        await detector.refresh()
+        harness.at(5)
+        let first = Task { await detector.refresh() }
+        let firstReply = try #require(await replies.next())
+
+        harness.list.set([])
+        await detector.refresh()
+        harness.at(6)
+        harness.list.set([running])
+        await detector.refresh()
+        harness.at(11)
+        let second = Task { await detector.refresh() }
+        let secondReply = try #require(await replies.next())
+
+        firstReply.resume(returning: true)
+        await first.value
+        #expect(await detector.activity.candidates.isEmpty)
+
+        secondReply.resume(returning: false)
+        await second.value
+        #expect(await detector.activity.candidates.isEmpty)
+    }
+
     @Test func unknownAppWithNoLinkedEvent() async {
         let harness = Harness(linked: false)
         let detector = harness.detector()

@@ -78,8 +78,13 @@ public actor CallDetector {
     }
 
     private enum CalendarCheck {
-        case pending
+        case pending(UUID)
         case done(linked: Bool)
+
+        func isPending(_ request: UUID) -> Bool {
+            guard case .pending(let current) = self else { return false }
+            return current == request
+        }
     }
 
     private let source: any AudioProcessWatcher
@@ -159,15 +164,20 @@ public actor CallDetector {
             process.runsInput && Self.knownApp(for: process.bundleID) == nil && calendar[process.pid] == nil
                 && time - (inputSince[process.pid] ?? time) >= Self.candidateSeconds
         }
-        for process in due { calendar[process.pid] = .pending }
         publish(at: time)
         scheduleWake(at: time)
+        guard !due.isEmpty else { return }
 
+        let request = UUID()
+        for process in due { calendar[process.pid] = .pending(request) }
         for process in due {
+            guard calendar[process.pid]?.isPending(request) == true else { continue }
             let linked = await linkedEventInProgress()
-            if case .pending = calendar[process.pid] { calendar[process.pid] = .done(linked: linked) }
+            if calendar[process.pid]?.isPending(request) == true {
+                calendar[process.pid] = .done(linked: linked)
+            }
         }
-        if !due.isEmpty { publish(at: now()) }
+        publish(at: now())
     }
 
     private func publish(at time: Double) {

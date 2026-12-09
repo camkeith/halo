@@ -306,6 +306,8 @@ Develop integration review of 2026-12-08 (after the add-personalization merge an
 
 ## Records
 
+- 2026-12-09 (task 7.1 regression): a pending calendar reply belongs to the input run that requested it. If the app stops and restarts its microphone input, the old reply cannot publish a candidate or overwrite the new check. The fake-process regression failed on both assertions before the fix; `CallDetectorTests` passed three times after it.
+
 - 2026-12-08 (desk review fix, tasks 4.7 and 10.6): Meeting Trash and Restore now support Undo and Redo. The library window owns the Delete Meeting undo action, so closing the page does not discard it. Undo uses the original Trash timestamp and does not change audio, text or retention windows. Undo cannot put a recording or paused meeting in Trash, and purge still makes the change unavailable.
 
 - 2026-12-07 (proposal): FluidAudio latest release v0.18.5 (2026-11-29); Silero VAD and LocalVQE pins and hashes as above, from the HF API and three small file downloads (530 KB) into the session scratchpad.
