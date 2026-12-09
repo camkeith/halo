@@ -1141,6 +1141,58 @@ class ReleaseInputTests(unittest.TestCase):
         self.stage = Path(temporary.name)
         self.commit = "a" * 40
 
+    def run_plan(self, *, tag="v0.1.0", build="9", commit=None, watermark="8", mode="fixture", ledger=None):
+        return subprocess.run(
+            ["make", "--no-print-directory", "release-plan", f"MODE={mode}",
+             f"TAG={tag}", f"BUILD={build}", f"COMMIT={commit if commit is not None else self.commit}",
+             f"RELEASE_LEDGER={self.stage / 'candidate ledger.db' if ledger is None else ledger}",
+             f"PUBLISHED_WATERMARK={watermark}"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+
+    def test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs(self):
+        from contextlib import closing
+        import sqlite3
+
+        first = self.run_plan()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads(first.stdout), {
+            "mode": "fixture", "promotable": False, "tag": "v0.1.0", "build": "9", "commit": self.commit,
+            "bundle_settings": {"MARKETING_VERSION": "0.1.0", "CURRENT_PROJECT_VERSION": "9"},
+            "appcast": {"shortVersionString": "0.1.0", "version": "9"},
+        })
+        retry = self.run_plan(watermark="10")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(retry.stdout, first.stdout)
+        with closing(sqlite3.connect(self.stage / "candidate ledger.db")) as db:
+            self.assertEqual(db.execute("SELECT tag, build, sha FROM reservations").fetchall(),
+                             [("v0.1.0", "9", self.commit)])
+
+    def test_plan_refuses_retag_and_stale_build_without_emitting_candidate(self):
+        first = self.run_plan()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        for kwargs, message in (({"commit": "b" * 40}, "already reserved"),
+                                ({"tag": "v0.1.1", "build": "9"}, "watermark"),
+                                ({"tag": "v0.1.1", "build": "10", "watermark": "10"}, "watermark")):
+            with self.subTest(kwargs=kwargs):
+                result = self.run_plan(**kwargs)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+        next_plan = self.run_plan(tag="v0.1.1", build="10", watermark="9")
+        self.assertEqual(next_plan.returncode, 0, next_plan.stderr)
+
+    def test_plan_requires_fixture_mode_and_explicit_ledger_and_watermark(self):
+        for kwargs, message in (({"mode": "authorized"}, "only fixture mode"),
+                                ({"ledger": ""}, "RELEASE_LEDGER is required"),
+                                ({"watermark": ""}, "invalid published build watermark")):
+            with self.subTest(kwargs=kwargs):
+                result = self.run_plan(**kwargs)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(list(self.stage.iterdir()), [])
+
     def test_rejects_malformed_release_inputs(self):
         from release_inputs import ReleaseInputs
 

@@ -164,6 +164,9 @@ SUITES = {
         "test_release_fixtures.PromotionTests.test_requires_explicit_generation_and_canonical_watermark",
     ),
     "inputs": (
+        "test_release_fixtures.ReleaseInputTests.test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs",
+        "test_release_fixtures.ReleaseInputTests.test_plan_refuses_retag_and_stale_build_without_emitting_candidate",
+        "test_release_fixtures.ReleaseInputTests.test_plan_requires_fixture_mode_and_explicit_ledger_and_watermark",
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",
         "test_release_fixtures.ReleaseInputTests.test_rejects_retags_and_stale_counters",

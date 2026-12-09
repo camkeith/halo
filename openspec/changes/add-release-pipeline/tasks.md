@@ -12,7 +12,7 @@ This ledger describes future work, not completed runs. `release-*` targets, sele
   - Warm the cache before the offline run: `make release-stage-pins` fetches or re-verifies the four public archives. The normal XcodeGen install and `make resolve SCHEME=Distribution` still supply the extracted tool and SwiftPM cache. `make release-fixtures SUITE=stage-pins` checks staging without network; it does not replace the offline build.
   - The unsigned fixture disables nested SwiftPM manifest and macro sandboxes because they cannot run inside the outer network-denying sandbox. Revisit these overrides for the signed lane. The authorized and promotion modes fail closed pending 7.1 and 7.2.
 - [x] 1.4 Check tag syntax, immutable version/build reservation, matching bundle metadata, build watermark and source/artifact receipts. Verify: `make release-fixtures SUITE=inputs` rejects malformed tags, stale counters, retags and mismatched receipts, and reuses the reservation for an exact retry.
-  - Task 3.4 calls the source/artifact binding checks. The reservation and appcast build checks still await their release-lane callers.
+  - Fixture planning: `make release-plan MODE=fixture RELEASE_LEDGER=<local SQLite path> PUBLISHED_WATERMARK=<fixture build or 0> TAG=<tag> BUILD=<build> COMMIT=<sha>` reuses an exact reservation and prints matching bundle build settings and appcast version fields as non-promotable JSON. `SUITE=inputs` exercises this Make entry. No live ledger or watermark is consulted, and no build, feed or publication runs. Task 3.4 calls the source/artifact binding checks; task 3.5 checks the appcast build in fixture readback.
 
 ## 2. Shipping storage and peer admission (P0)
 

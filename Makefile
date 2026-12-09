@@ -33,7 +33,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
-	release-promote release-feed-draft
+	release-promote release-feed-draft release-plan
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -155,6 +155,10 @@ release-promote:
 # Assemble an unsigned local fixture draft, never the production appcast.
 release-feed-draft:
 	@$(PYTHON) -I -B Scripts/release_feed.py
+
+# Reserve and print a local non-promotable candidate plan only.
+release-plan:
+	@$(PYTHON) -I -B Scripts/release_plan.py
 
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.
