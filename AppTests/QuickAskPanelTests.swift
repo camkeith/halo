@@ -1,0 +1,126 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import Testing
+
+@testable import Halo
+
+@Suite(.serialized) @MainActor struct QuickAskPanelTests {
+    @Test func hiddenDraftReopensAndMovesToHaloWithoutMovingTheBottomEdge() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let file = fixture.support.appending(path: "plan.txt")
+        try Data("Synthetic plan".utf8).write(to: file)
+        let runner = AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, chooseFiles: { _ in [file] })
+        let mainSession = AskSession(store: fixture.store, runner: runner)
+        var presented = 0
+        var handedOff: String?
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in presented += 1 },
+            openInHalo: { chatID, draft in
+                guard mainSession.adoptDraft(draft) else { return false }
+                handedOff = chatID
+                return true
+            })
+        let panel = controller.panel
+        defer { controller.hide() }
+        controller.summon()
+        #expect(presented == 1)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.canBecomeKey && !panel.canBecomeMain && !panel.hidesOnDeactivate)
+        let first = try await field(in: panel)
+        let bottom = CGFloat(303)
+        #expect(panel.frame.minY == bottom)
+        #expect(panel.frame.width == 640)
+        let emptyHeight = panel.frame.height
+        first.insertText("What did we plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await session.attachFiles(in: panel)
+        try await wait(in: panel) { panel.frame.height > emptyHeight }
+        let firstCard = try #require(session.draftFiles.first?.id)
+        #expect(panel.frame.minY == bottom)
+        first.keyDown(with: key("\u{1B}", code: 53, in: panel))
+        #expect(!controller.isPresented)
+        controller.summon()
+        #expect(presented == 2)
+        #expect(try await field(in: panel) === first)
+        #expect(first.string == "What did we plan?")
+        #expect(session.draftFiles.map(\.id) == [firstCard])
+        #expect(panel.frame.minY == bottom)
+        first.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let chat = try #require(session.transcript?.thread)
+        #expect(chat.selectedPath().first?.text == "What did we plan?")
+        #expect(chat.selectedPath().first?.attachments.map(\.name) == ["plan.txt"])
+        #expect(panel.frame.minY == bottom)
+        #expect(panel.frame.height > emptyHeight)
+        #expect(panel.frame.maxY <= 968)
+        #expect(try await field(in: panel) === first)
+        first.insertText("Keep this draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await session.attachFiles(in: panel)
+        session.updateScope("chats")
+        let draftCard = try #require(session.draftFiles.first?.id)
+        #expect(draftCard != firstCard)
+        mainSession.draft = "Independent draft"
+        #expect(panel.performKeyEquivalent(with: key("j", code: 38, flags: .command, in: panel)))
+        #expect(controller.isPresented)
+        #expect(handedOff == nil)
+        #expect(mainSession.draft == "Independent draft")
+        #expect(session.draftFiles.map(\.id) == [draftCard])
+        mainSession.draft = ""
+        #expect(panel.performKeyEquivalent(with: key("j", code: 38, flags: .command, in: panel)))
+        #expect(handedOff == chat.id)
+        #expect(!controller.isPresented)
+        #expect(mainSession.draft == "Keep this draft")
+        #expect(mainSession.draftFiles.map(\.id) == [draftCard])
+        #expect(mainSession.scope.kinds == [.dictations])
+        controller.summon()
+        try await wait(in: panel) { first.string.isEmpty && session.transcript == nil }
+        #expect(session.draftFiles.isEmpty)
+        #expect(panel.frame.minY == bottom)
+    }
+
+    private func key(
+        _ text: String, code: UInt16, flags: NSEvent.ModifierFlags = [], in window: NSWindow
+    ) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    }
+
+    private func field(in window: NSWindow) async throws -> AskComposerTextView {
+        func find(_ view: NSView) -> AskComposerTextView? {
+            (view as? AskComposerTextView) ?? view.subviews.lazy.compactMap { find($0) }.first
+        }
+        let root = try #require(window.contentView)
+        try await wait(in: window) { find(root) != nil }
+        return try #require(find(root))
+    }
+
+    private func wait(
+        in window: NSWindow, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        repeat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < deadline
+        try #require(condition(), sourceLocation: sourceLocation)
+    }
+
+    private actor SearchOnlyService: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            Issue.record("Search-only Quick Ask called the language model")
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+}

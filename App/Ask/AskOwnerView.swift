@@ -92,44 +92,12 @@ struct AskOwnerView: View {
     }
 
     private func composer(_ appearance: AskAppearance) -> some View {
-        let scope = session.scope
-        let modelID = session.modelID
-        let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
-        let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
-        return AskComposerView(
-            text: $session.draft,
-            state: AskComposerState(
-                placeholder: scope.placeholder(short: false), shortPlaceholder: scope.placeholder(short: true),
-                notice: session.notice.map { .init(text: $0) },
-                cards: chatID == nil ? session.draftFiles.map(AskViewInputs.draftCard) : [],
-                lookIn: AskViewInputs.lookIn(scope),
-                model: .init(
-                    label: model, family: model, tooltip: model,
-                    items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
-                sendSlot: activeChat == nil ? .send : .stop,
-                canSend: chatID == nil && session.canSend,
-                micTooltip: "Dictate (hold \(library.state.dictationKeyName))",
-                appearance: appearance),
-            actions: AskComposerActions(
-                returnPressed: send, send: send,
-                stop: {
-                    guard let activeChat else { return }
-                    Task { await session.stopReply(in: activeChat) }
-                },
-                attach: {
-                    guard chatID == nil, let window = field.window else { return }
-                    Task { await session.attachFiles(in: window) }
-                },
-                toggleLookIn: { id in
-                    session.updateScope(id)
-                    return AskViewInputs.lookIn(session.scope).menu
-                },
-                chooseModel: { session.chooseModel($0) },
-                getModel: { session.openModels?() },
-                card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
-            isLongPaste: { _ in false }, fieldHandle: field
+        let id = chatID
+        return AskSessionComposer(
+            session: session, field: field, chatID: id, appearance: appearance,
+            dictationKey: library.state.dictationKeyName, showsThreadDraft: session.showsHandedOffDraft,
+            send: send
         )
-
         .task {
             await Task.yield()
             if !Task.isCancelled { field.focus() }
@@ -153,7 +121,66 @@ struct AskOwnerView: View {
     }
 }
 
-private struct AskThreadSurface: NSViewRepresentable {
+struct AskSessionComposer: View {
+    @Bindable var session: AskSession
+    let field: AskComposerFieldHandle
+    let chatID: String?
+    let appearance: AskAppearance
+    let dictationKey: String
+    var host: AskComposerState.Host = .main
+    var showsThreadDraft = false
+    var placeholder: String?
+    var escape: @MainActor () -> Void = {}
+    var openInHalo: (@MainActor () -> Void)?
+    let send: @MainActor () -> Void
+
+    var body: some View {
+        let scope = session.scope
+        let modelID = session.modelID
+        let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
+        let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
+        let showsFiles = chatID == nil || showsThreadDraft
+        return AskComposerView(
+            text: $session.draft,
+            state: AskComposerState(
+                host: host, placeholder: placeholder ?? scope.placeholder(short: false),
+                shortPlaceholder: placeholder ?? scope.placeholder(short: true),
+                notice: session.notice.map { .init(text: $0) },
+                cards: showsFiles ? session.draftFiles.map(AskViewInputs.draftCard) : [],
+                lookIn: AskViewInputs.lookIn(scope),
+                model: .init(
+                    label: model, family: model, tooltip: model,
+                    items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
+                sendSlot: activeChat == nil ? .send : .stop,
+                canSend: chatID == nil && session.canSend,
+                micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
+                showsOpenInHalo: chatID == nil && openInHalo != nil,
+                appearance: appearance),
+            actions: AskComposerActions(
+                returnPressed: send, send: send,
+                stop: {
+                    guard let activeChat else { return }
+                    Task { await session.stopReply(in: activeChat) }
+                },
+                escape: escape,
+                attach: {
+                    guard showsFiles, let window = field.window else { return }
+                    Task { await session.attachFiles(in: window) }
+                },
+                toggleLookIn: { id in
+                    session.updateScope(id)
+                    return AskViewInputs.lookIn(session.scope).menu
+                },
+                chooseModel: { session.chooseModel($0) },
+                getModel: { session.openModels?() },
+                openInHalo: { openInHalo?() },
+                card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
+            isLongPaste: { _ in false }, fieldHandle: field
+        )
+    }
+}
+
+struct AskThreadSurface: NSViewRepresentable {
     let rows: [AskThreadRow]
     let appearance: AskAppearance
     let inset: CGFloat

@@ -27,7 +27,14 @@ import Observation
         let file: AskAttachmentReader.File
     }
 
+    struct Draft {
+        let text: String
+        let files: [DraftFile]
+        let scope: AskScope
+    }
+
     private(set) var draftFiles: [DraftFile] = []
+    private(set) var showsHandedOffDraft = false
     private(set) var isAttaching = false
     private(set) var isSending = false
     private(set) var notice: String?
@@ -82,6 +89,34 @@ import Observation
     var canSend: Bool {
         !isSending && !isAttaching
             && (!draftFiles.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
+
+    var draftForHandoff: Draft { Draft(text: draft, files: draftFiles, scope: scope) }
+
+    /// Do not replace an independent draft already in the receiving window.
+    func adoptDraft(_ incoming: Draft) -> Bool {
+        guard canMoveDraft, draft.isEmpty, draftFiles.isEmpty else { return false }
+        draft = incoming.text
+        draftFiles = incoming.files
+        scope = incoming.scope
+        showsHandedOffDraft = true
+        return true
+    }
+
+    func reportHandoffUnavailable() {
+        notice = "Finish your draft in Halo before moving this chat."
+    }
+
+    func clearAfterHandoff() {
+        chatRead = UUID()
+        draft = ""
+        draftFiles = []
+        scope.everything()
+        transcript = nil
+        preview = nil
+        notice = nil
     }
 
     private static func openPanel(_ window: NSWindow) async -> [URL] {
@@ -300,6 +335,7 @@ import Observation
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now)
             if draft == text { draft = "" }
             draftFiles.removeAll()
+            showsHandedOffDraft = false
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil

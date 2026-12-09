@@ -18,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var languageModels: LanguageModelCoordinator?
     private(set) var askRunner: AskRunner?
     private var askSession: AskSession?
+    #if DEBUG
+        private var quickAsk: QuickAskController?
+    #endif
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -246,7 +249,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
+        #if DEBUG
+            installQuickAskPreview(store)
+        #endif
     }
+
+    #if DEBUG
+        /// Explicit preview only. Do not register a shortcut or change the shipping library registry.
+        private func installQuickAskPreview(_ store: LocalStore) {
+            guard ProcessInfo.processInfo.arguments.contains("-HaloQuickAskPreview"),
+                quickAsk == nil, let askRunner
+            else { return }
+            let session = AskSession(store: store, runner: askRunner)
+            quickAsk = QuickAskController(
+                session: session,
+                visibleFrame: {
+                    let point = NSEvent.mouseLocation
+                    return (NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main)?.visibleFrame
+                },
+                dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName ?? "Fn" },
+                openInHalo: { [weak self] chatID, draft in
+                    guard let self, self.askSession?.adoptDraft(draft) == true else { return false }
+                    libraryModel.state.ownedSections.insert(.ask)
+                    libraryModel.state.select(.section(.ask))
+                    libraryModel.state.lens.query = ""
+                    if let chatID { libraryModel.state.open(.item(.chat, chatID)) }
+                    showMainWindow()
+                    return true
+                })
+            statusItemController?.menu.installQuickAskPreview { [weak self] in self?.quickAsk?.summon() }
+        }
+    #endif
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(

@@ -173,6 +173,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
+        #if DEBUG
+            private var openQuickAskPreview: (() -> Void)?
+
+            func installQuickAskPreview(_ open: @escaping () -> Void) {
+                guard openQuickAskPreview == nil else { return }
+                openQuickAskPreview = open
+                let item = NSMenuItem(title: "Ask Halo…", action: #selector(showQuickAskPreview), keyEquivalent: "")
+                item.target = self
+                menu.insertItem(item, at: menu.index(of: openItem) + 1)
+            }
+
+            @objc private func showQuickAskPreview() { openQuickAskPreview?() }
+        #endif
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true

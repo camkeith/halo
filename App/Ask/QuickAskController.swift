@@ -1,0 +1,159 @@
+import AppKit
+import HaloUI
+import Observation
+import SwiftUI
+
+@Observable final class QuickAskController {
+    private(set) var chatID: String?
+    private(set) var isPresented = false
+    private(set) var summons = 0
+    private var placement: QuickAskPlacement?
+    private(set) var composerHeight: CGFloat = 0
+    let panel = QuickAskPanel()
+    let field = AskComposerFieldHandle()
+    let session: AskSession
+    let dictationKey: () -> String
+    private let visibleFrame: () -> CGRect?
+    private let present: (QuickAskPanel) -> Void
+    private let handoff: (String?, AskSession.Draft) -> Bool
+
+    init(
+        session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
+        present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        openInHalo: @escaping (String?, AskSession.Draft) -> Bool
+    ) {
+        self.session = session
+        self.visibleFrame = visibleFrame
+        self.dictationKey = dictationKey
+        self.present = present
+        handoff = openInHalo
+        panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
+        panel.onHide = { [weak self] in self?.hide() }
+        let hosting = NSHostingView(rootView: QuickAskContent(controller: self, session: session))
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+    }
+
+    func summon() {
+        if isPresented, panel.isKeyWindow {
+            hide()
+            return
+        }
+        guard let frame = visibleFrame(), !frame.isEmpty else { return }
+        placement = QuickAskPlacement(visibleFrame: frame)
+        summons += 1
+        isPresented = true
+        applyFrame()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        present(panel)
+        field.focus()
+    }
+
+    func hide() {
+        guard isPresented else { return }
+        isPresented = false
+        panel.orderOut(nil)
+    }
+
+    func openInHalo() {
+        guard isPresented, panel.attachedSheet == nil, session.canMoveDraft else { return }
+        // Order out before activating the other host. Restore this panel if that host cannot accept the draft.
+        hide()
+        guard handoff(chatID, session.draftForHandoff) else {
+            session.reportHandoffUnavailable()
+            isPresented = true
+            present(panel)
+            field.focus()
+            return
+        }
+        chatID = nil
+        session.clearAfterHandoff()
+    }
+
+    func send() {
+        guard isPresented, chatID == nil else { return }
+        Task {
+            await session.sendFirst { id in
+                chatID = id
+                applyFrame()
+            }
+        }
+    }
+
+    func measureComposer(_ height: CGFloat) {
+        guard height > 0, height != composerHeight else { return }
+        composerHeight = height
+        applyFrame()
+    }
+
+    private func applyFrame() {
+        guard let placement else { return }
+        let height = max(1, composerHeight) + (chatID == nil ? 0 : 340)
+        let frame = placement.frame(height: height.rounded(.up))
+        guard frame != panel.frame else { return }
+        panel.setFrame(frame, display: true)
+    }
+}
+
+private struct QuickAskContent: View {
+    // The controller owns the panel, which owns this view. Keep the reference weak.
+    weak var controller: QuickAskController?
+    let session: AskSession
+
+    var body: some View {
+        if let controller {
+            let id = controller.chatID
+            let appearance = AskAppearance.system
+            ZStack(alignment: .bottom) {
+                if let id {
+                    VStack(spacing: 0) {
+                        header(controller, title: session.transcript?.thread.title ?? "Quick Ask")
+                        AskThreadSurface(
+                            rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
+                                AskViewInputs.rows(
+                                    $0, session: session, appearance: appearance, canChangeVersion: false,
+                                    moveToTrash: nil)
+                            } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
+                    }
+                    .background(HaloTokens.Color.ground.color)
+                    .clipShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.composer))
+                    .padding(.bottom, controller.composerHeight)
+                }
+                AskSessionComposer(
+                    session: session, field: controller.field, chatID: id, appearance: appearance,
+                    dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
+                    placeholder: controller.summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil,
+                    escape: { [weak controller] in controller?.hide() },
+                    openInHalo: { [weak controller] in controller?.openInHalo() },
+                    send: { [weak controller] in controller?.send() }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak controller] height in
+                    controller?.measureComposer(height)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(nil, value: id)
+            .transaction { $0.animation = nil }
+            .task(id: id) {
+                if let id { await session.watchChat(id) }
+            }
+        }
+    }
+
+    private func header(_ controller: QuickAskController, title: String) -> some View {
+        HStack {
+            Button("Close", systemImage: "xmark") { [weak controller] in controller?.hide() }
+                .labelStyle(.iconOnly)
+                .help("Close (⌘W)")
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Open in Halo", systemImage: "arrow.up.right") { [weak controller] in controller?.openInHalo() }
+                .labelStyle(.iconOnly)
+                .help("Open in Halo (⌘J)")
+        }
+        .padding(HaloTokens.Spacing.md)
+    }
+}
