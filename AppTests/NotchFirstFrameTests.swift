@@ -72,6 +72,7 @@ import Testing
 
     private func makeHost(
         _ canvas: ContentCanvas, clock: @escaping @MainActor () -> TimeInterval = { CACurrentMediaTime() },
+        surface: HaloSurface = .island, signpost: (@MainActor (StaticString) -> (@MainActor () -> Void))? = nil,
         stall: @escaping @MainActor () -> Void
     ) -> IslandHost {
         let pointer = NotchTestPointer()
@@ -85,13 +86,14 @@ import Testing
         deps.monitors = pointer.monitors
         deps.clock = clock
         deps.popUpMenuOnScreen = { false }
+        if let signpost { deps.signpost = signpost }
         deps.flush = {
             CATransaction.flush()
             stall()
         }
         let host = IslandHost(deps)
         var snapshot = IslandHost.Snapshot()
-        snapshot.surface = .island
+        snapshot.surface = surface
         snapshot.metrics = metrics
         host.update(snapshot)
         return host
@@ -119,6 +121,93 @@ import Testing
         FirstFrame(
             elapsed: start.duration(to: .now), shape: canvas.lastContent?.shape, leading: canvas.lastContent?.leading,
             hullPath: canvas.content.hull.hull.path, markDrawn: markDrawn(canvas))
+    }
+
+    @Test func hotkeySignpostEndsAfterTheFirstWingFrameFlushes() {
+        let canvas = ContentCanvas(metrics: metrics)
+        var events: [String] = []
+        let host = makeHost(
+            canvas,
+            signpost: { name in
+                events.append("begin \(name)")
+                #expect(!canvas.isShown)
+                return { events.append("end \(name)") }
+            },
+            stall: {
+                #expect(canvas.lastContent?.shape == .compactCapture(hovered: false))
+                events.append("flush")
+            })
+
+        host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+
+        #expect(events == ["begin notchFirstFrame", "flush", "end notchFirstFrame"])
+    }
+
+    @Test(arguments: ["floating bar", "no metrics", "locked", "presenting", "user hidden", "microphone blocked"])
+    func hotkeyWithoutAWingFrameEmitsNoSignpost(reason: String) {
+        let canvas = ContentCanvas(metrics: metrics)
+        var names: [String] = []
+        let host = makeHost(
+            canvas, surface: reason == "floating bar" ? .floatingBar : .island,
+            signpost: { name in
+                names.append("\(name)")
+                return {}
+            }, stall: {})
+        var snapshot = host.snapshot
+        switch reason {
+        case "no metrics": snapshot.metrics = nil
+        case "locked": snapshot.locked = true
+        case "presenting": snapshot.hide = .hiddenWhilePresenting
+        case "user hidden": snapshot.hide = .hiddenUntilNextLaunch
+        default: break
+        }
+        host.update(snapshot)
+
+        host.hotkey(modelCold: false, microphoneReady: reason != "microphone blocked", appName: "Notes")
+
+        #expect(names.isEmpty)
+    }
+
+    @Test func dialAndRecentSignpostsEndAtTheirFirstFlushedFrames() throws {
+        let canvas = ContentCanvas(metrics: metrics)
+        var events: [String] = []
+        let host = makeHost(
+            canvas,
+            signpost: { name in
+                events.append("begin \(name)")
+                return {
+                    events.append("end \(name)")
+                    if case .dial(let body)? = canvas.lastContent?.body {
+                        #expect(body.shelf.map(\.id) == ("\(name)" == "notchHubOpen" ? ["earlier"] : []))
+                    } else {
+                        Issue.record("missing committed dial at the end of \(name)")
+                    }
+                }
+            },
+            stall: { events.append("flush") })
+        var snapshot = host.snapshot
+        snapshot.settings.showRecentDictations = true
+        host.update(snapshot)
+        host.setShelf([
+            NotchShelfRow(
+                id: "earlier", time: "13:41", app: "Notes", duration: 4, preview: "Earlier", outcome: .inserted)
+        ])
+
+        let housing = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+        guard case .dial(let dial)? = canvas.lastContent?.body else {
+            Issue.record("housing click did not open the dial")
+            return
+        }
+        let recent = try #require(dial.slots[4])
+        try #require(recent.id == .recent)
+        host.perform(recent.action)
+        try #require(canvas.lastContent?.shape == .hub(rows: 1, withText: false))
+        host.perform(recent.action)
+        #expect(canvas.lastContent?.shape == .dial(withText: false))
+
+        #expect(
+            events == ["begin notchOpen", "flush", "end notchOpen", "begin notchHubOpen", "flush", "end notchHubOpen"])
     }
 
     @Test func fromRestTheFirstWingFrameIsCommittedBeforeTheStall() throws {

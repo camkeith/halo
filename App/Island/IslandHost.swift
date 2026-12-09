@@ -123,7 +123,11 @@ struct NotchEnvironment: Equatable {
         var flush: @MainActor () -> Void = { CATransaction.flush() }
         /// A level-101 pop-up menu is on screen; read for pointer intent, never on the dictation hotkey path.
         var popUpMenuOnScreen: @MainActor () -> Bool = { IslandHost.popUpMenuOnScreen() }
-        var signposter = HaloLog.signposter
+        var signpost: @MainActor (StaticString) -> (@MainActor () -> Void) = { name in
+            let signposter = HaloLog.signposter
+            let interval = signposter.beginInterval(name, id: signposter.makeSignpostID())
+            return { signposter.endInterval(name, interval) }
+        }
         /// A dial control (`StatusItemController.Actions` behind it).
         var perform: @MainActor (DialAction) -> Void = { _ in }
         /// A secondary click on the black, or on the housing at rest: the status menu at the notch.
@@ -265,10 +269,9 @@ struct NotchEnvironment: Equatable {
     /// wing frame (hull keyframes and the mark's state) is committed and flushed before capture starts. Reads no
     /// window list and no accessibility attribute.
     func hotkey(modelCold: Bool, microphoneReady: Bool, appName: String?, surface: HaloSurface? = nil) {
-        let signpost = deps.signposter.beginInterval("notchFirstFrame", id: deps.signposter.makeSignpostID())
-        defer { deps.signposter.endInterval("notchFirstFrame", signpost) }
-        let now = deps.clock()
         if let surface { snapshot.surface = surface }
+        let endSignpost = microphoneReady && hotkeyShowsWings ? deps.signpost("notchFirstFrame") : nil
+        let now = deps.clock()
         deps.notices.hotkeyDown()
         hover.dismiss(at: now)
         captureHovered = false
@@ -283,6 +286,15 @@ struct NotchEnvironment: Equatable {
         }
         render(cause: .hotkey)
         deps.flush()
+        endSignpost?()
+    }
+
+    private var hotkeyShowsWings: Bool {
+        #if DEBUG
+            if held { return false }
+        #endif
+        // The hotkey retracts the current notice, so its surface is not the new frame's surface.
+        return selectedSurface == .island && snapshot.hide == .shown && !snapshot.locked
     }
 
     /// Posts a Halo notice through `NoticeCenter` (D16), which redraws.
@@ -939,10 +951,9 @@ struct NotchEnvironment: Equatable {
                     || (hover.phase == .open
                         && dialInputs(now: deps.date().timeIntervalSinceReferenceDate).recentAvailable)
             else { return }
-            let signpost = deps.signposter.beginInterval("notchHubOpen", id: deps.signposter.makeSignpostID())
+            let opening = hover.phase == .open
             hover.recentClicked(at: now)
-            render(cause: .pointer)
-            deps.signposter.endInterval("notchHubOpen", signpost)
+            render(cause: .pointer, openingRecent: opening)
             return
         case .showPendingNotice:
             deps.notices.showStatusFigure()
@@ -1048,7 +1059,7 @@ struct NotchEnvironment: Equatable {
         case state, pointer, hotkey, landing
     }
 
-    private func render(cause: Cause = .state) {
+    private func render(cause: Cause = .state, openingRecent: Bool = false) {
         #if DEBUG
             if held && !snapshot.locked { return }
             held = false
@@ -1104,18 +1115,24 @@ struct NotchEnvironment: Equatable {
             retractToCompact(canvas, from: outgoing, to: shape, now: now, cause: cause)
             return
         }
+        let from = committed
+        let open = shape.isExpanded && from?.isExpanded != true
+        let endSignpost: (@MainActor () -> Void)?
+        if openingRecent, case .hub(let rows, _) = shape, rows > 0, from != shape {
+            endSignpost = deps.signpost("notchHubOpen")
+        } else if open, cause == .pointer, notchNotice == nil {
+            endSignpost = deps.signpost("notchOpen")
+        } else {
+            endSignpost = nil
+        }
         var content = contentState(shape: shape, metrics: metrics, now: now)
         content.animatesBodyEntrance = shape.isExpanded
-        guard shape != committed || content != committedContent else { return }
-        let from = committed
+        guard shape != from || content != committedContent else { return }
         // A compact destination is logical during the fade, but its content and hit path are not installed yet.
         let shapeChanged = from != shape || committedContent?.metrics != metrics
         let target = NotchLayout.target(shape, metrics: metrics)
         let spring = shapeChanged ? springFor(from: from ?? .rest, to: shape, cause: cause) : nil
-        let open = shape.isExpanded && from?.isExpanded != true
-        let signpost =
-            open && cause == .pointer
-            ? deps.signposter.beginInterval("notchOpen", id: deps.signposter.makeSignpostID()) : nil
+
         updateClickGate(from: from, to: shape, content: content, now: now)
         if shapeChanged {
             settleTask?.cancel()
@@ -1123,7 +1140,10 @@ struct NotchEnvironment: Equatable {
         }
         canvas.sensorActive = false
         canvas.commit(content, target: target, spring: spring, at: now)
-        if let signpost { deps.signposter.endInterval("notchOpen", signpost) }
+        if let endSignpost {
+            deps.flush()
+            endSignpost()
+        }
         if open, cause == .pointer { hapticForHoverOpen(shape, now: now) }
         if from != shape {
             let byPointer = cause == .pointer
