@@ -35,6 +35,7 @@ final class HourglassMarkView: NSView {
     private var heldFill: CGFloat = 0
     /// The last loudness sample the link drew. The stopped floor is never stored here.
     private var sampledFill: CGFloat?
+    // The internal layers below are exposed for LiveMarkTests.
     let host = CALayer()
     /// Ribbon geometry that turns. The fill mask is not in this layer.
     let turn = CALayer()
