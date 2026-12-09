@@ -26,10 +26,11 @@ public struct AskDraftAttachment: Sendable {
 
     public init(
         data: Data, kind: String, uti: String? = nil, extractedText: String? = nil, pageCount: Int? = nil,
-        lineCount: Int? = nil, thumbnail: Data? = nil
+        lineCount: Int? = nil, thumbnail: Data? = nil, retainingFileAt fileURL: URL? = nil
     ) {
         self.hash = Self.hex(SHA256.hash(data: data))
-        self.content = .data(data)
+        // The store verifies these same bytes by count and hash if a draft retains only its source URL.
+        self.content = fileURL.map(Content.file) ?? .data(data)
         self.byteCount = data.count
         self.kind = kind
         self.uti = uti
