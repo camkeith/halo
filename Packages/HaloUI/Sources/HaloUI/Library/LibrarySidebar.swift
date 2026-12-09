@@ -6,6 +6,7 @@ import SwiftUI
 struct LibrarySidebar: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    let accessory: AnyView?
 
     @State private var foldersExpanded = true
     @State private var tagsExpanded = true
@@ -31,6 +32,7 @@ struct LibrarySidebar: View {
                     }
                 }
             }
+            if let accessory { accessory }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {

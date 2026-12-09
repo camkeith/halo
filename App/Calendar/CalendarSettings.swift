@@ -52,8 +52,22 @@ nonisolated struct CalendarSettingsStore: Sendable {
         static let timeZoneSupport = "calendar.timeZoneSupport"
         static let displayZone = "calendar.displayZone"
         static let showDeclined = "calendar.showDeclined"
+        static let hiddenCalendars = "calendar.hiddenCalendars"
         static let hiddenHaloKinds = "calendar.hiddenHaloKinds"
         static let hourHeight = "calendar.hourHeight"
+    }
+
+    func loadHiddenCalendars() -> Set<HiddenCalendar> {
+        guard let data = defaults.data(forKey: Key.hiddenCalendars) else { return [] }
+        return (try? PropertyListDecoder().decode(Set<HiddenCalendar>.self, from: data)) ?? []
+    }
+
+    func saveHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
+        if hidden.isEmpty {
+            defaults.removeObject(forKey: Key.hiddenCalendars)
+        } else if let data = try? PropertyListEncoder().encode(hidden) {
+            defaults.set(data, forKey: Key.hiddenCalendars)
+        }
     }
 
     func load() -> CalendarSettings {

@@ -54,6 +54,7 @@ import SwiftUI
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now
+        model.setHiddenCalendars(settingsStore.loadHiddenCalendars())
         popovers.goToWeekEvent = { [weak self] event in self?.goToMovedWeekEvent(event) }
         updateTodayInterval()
         let ticks = clock.ticks()
@@ -122,6 +123,11 @@ import SwiftUI
         settingsStore.save(next)
         updateTodayInterval()
         updateDayLedgerDisplay()
+    }
+
+    func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
+        model.setHiddenCalendars(hidden)
+        settingsStore.saveHiddenCalendars(hidden)
     }
 
     private func updateTodayInterval() {

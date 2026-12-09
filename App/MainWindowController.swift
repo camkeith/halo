@@ -25,7 +25,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         if dictations != nil || calendar != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         let window = Self.makeHosting(
             MainWindowHost(
-                model: model, actions: model.makeActions(),
+                model: model, actions: model.makeActions(), calendar: calendar,
                 ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, calendar: calendar)))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
@@ -198,10 +198,16 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 private struct MainWindowHost: View {
     @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
+    let calendar: CalendarSection?
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
+        MainWindowView(state: $model.state, actions: actions, sidebarAccessory: sidebarAccessory, ownerView: ownerView)
+    }
+
+    private var sidebarAccessory: AnyView? {
+        guard model.state.destination == .section(.calendar), let calendar else { return nil }
+        return AnyView(CalendarListView(section: calendar, inSidebar: true))
     }
 }
 
