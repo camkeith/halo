@@ -17,7 +17,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private let dictations: DictationsModel?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
+    init(model: LibraryWindowModel, dictations: DictationsModel? = nil, savesWindowFrame: Bool = false) {
         self.model = model
         self.dictations = dictations
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
@@ -27,7 +27,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
                 ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
-        window.setFrameAutosaveName("HaloMainWindow")
+        if savesWindowFrame { window.setFrameAutosaveName("HaloMainWindow") }
         self.window = window
         super.init()
         window.delegate = self

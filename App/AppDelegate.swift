@@ -822,7 +822,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
         let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
+            mainWindowController
+            ?? MainWindowController(
+                model: libraryModel, dictations: dictations,
+                savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
         mainWindowController = controller
         controller.show()
         NSApp.activate()

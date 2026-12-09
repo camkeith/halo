@@ -62,6 +62,17 @@ import Testing
         #expect(delegate.libraryModel.state.destination == .section(.home))
     }
 
+    @Test func libraryFixtureAndTestHostDoNotUseTheSavedWindowFrame() throws {
+        let delegate = try #require(NSApp.delegate as? AppDelegate)
+        let host = try #require(delegate.mainWindowController)
+        #expect(host.window.frameAutosaveName.isEmpty)
+
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        defer { controller.window.close() }
+        #expect(controller.window.frameAutosaveName.isEmpty)
+    }
+
     @Test func customLensRangeCancelsAppliesAndReturnsFocus() async throws {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: .shipping)
@@ -70,7 +81,6 @@ import Testing
         let controller = MainWindowController(model: model)
         let window = controller.window
         defer { window.close() }
-        window.setFrameAutosaveName("")
         try await PickerRig.activate(window)
         let content = try #require(window.contentView)
         let table = try #require(collectionTable(in: window))
