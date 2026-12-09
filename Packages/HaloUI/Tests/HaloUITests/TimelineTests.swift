@@ -183,6 +183,29 @@ import Testing
                 == .libraryEmpty)
     }
 
+    @Test func filteredEmptyNamesADayTouchedForLessThanASecond() throws {
+        let calendar = LibraryTestSupport.calendar("America/Sao_Paulo")
+        let start = try #require(calendar.date(from: DateComponents(year: 2018, month: 11, day: 4)))
+        let midnight = try #require(calendar.date(from: DateComponents(year: 2018, month: 11, day: 5)))
+        #expect(calendar.component(.hour, from: start) == 1)
+        let snapshot = LibrarySnapshot(dictations: [dictation("older", start.addingTimeInterval(-1), "Older")])
+        let home = state(.home, snapshot)
+        let exact = DateInterval(start: start, end: midnight)
+        let overrun = DateInterval(start: start, end: midnight.addingTimeInterval(0.25))
+
+        guard
+            case .filteredEmpty(let exactEmpty) = home.content(
+                lens: Lens(range: exact), kinds: [.dictation], calendar: calendar, now: midnight),
+            case .filteredEmpty(let overrunEmpty) = home.content(
+                lens: Lens(range: overrun), kinds: [.dictation], calendar: calendar, now: midnight)
+        else {
+            Issue.record("expected both ranges to exclude the older dictation")
+            return
+        }
+        #expect(exactEmpty.sentence == "Nothing on Sunday, November 4.")
+        #expect(overrunEmpty.sentence == "Nothing from November 4 to 5.")
+    }
+
     @Test func sortByCreatedAscendingPutsTheOldestFirst() {
         let snapshot = LibrarySnapshot(dictations: [
             dictation("a", local(2026, 12, 4, 6), "Newest"),

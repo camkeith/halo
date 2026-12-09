@@ -92,7 +92,7 @@ public enum LibraryFormat {
     /// January 2, 2027" in en_US; "from 1 to 7 December" and "from 30 November to 6 December" in en_GB.
     public static func rangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
         let first = calendar.startOfDay(for: range.start)
-        let last = calendar.startOfDay(for: max(range.start, range.end.addingTimeInterval(-1)))
+        let last = calendar.lastCivilDay(of: range)
         if first == last { return "on " + dayPhrase(first, calendar: calendar, now: now) }
         let firstYear = calendar.component(.year, from: first)
         let lastYear = calendar.component(.year, from: last)
