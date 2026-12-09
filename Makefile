@@ -32,7 +32,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
-	release-stage-pins release-app-notary release-dmg release-verify
+	release-stage-pins release-app-notary release-dmg release-verify release-acceptance
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -138,6 +138,10 @@ release-preflight release-offline:
 # Owner-authorized packaging of a signed export only. No publication.
 release-app-notary release-dmg release-verify:
 	@$(PYTHON) -I -B Scripts/release_package.py $@
+
+# Explicit acceptance selectors; live drivers require separate authorization and setup.
+release-acceptance:
+	@$(PYTHON) -I -B Scripts/release_acceptance.py
 
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.

@@ -94,6 +94,13 @@ SUITES = {
         "test_release_fixtures.PackageTests.test_mounted_readback_mismatch_prevents_receipt",
         "test_release_fixtures.PackageTests.test_verify_rejects_changed_dmg_without_renotarizing",
     ),
+    "acceptance": (
+        "test_release_fixtures.AcceptanceTests.test_dispatches_each_case_to_its_own_stub",
+        "test_release_fixtures.AcceptanceTests.test_rejects_unknown_case_even_if_a_driver_is_registered",
+        "test_release_fixtures.AcceptanceTests.test_missing_prerequisite_stops_before_driver_runs",
+        "test_release_fixtures.AcceptanceTests.test_rejects_incomplete_failed_and_cross_case_receipts",
+        "test_release_fixtures.AcceptanceTests.test_make_entry_point_refuses_live_cases_and_unknown_selectors",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",

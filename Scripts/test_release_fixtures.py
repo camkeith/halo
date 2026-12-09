@@ -866,6 +866,87 @@ class PackageTests(unittest.TestCase):
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
 
+class AcceptanceTests(unittest.TestCase):
+    checks = {
+        "offline-feasibility": ("feed-quiescence", "enclosure-quiescence", "restart-policy"),
+        "accessibility": ("approved-controls", "offline-disabled-state"),
+        "protected-storage": ("storage-protections", "backup-restore", "key-recovery", "peer-admission"),
+        "install": ("clean-subject", "quarantined-offline-launch", "service-model-loads", "permissions-update"),
+        "updates": ("offline-egress", "producer-receipts", "staging-upgrade", "signed-feed-rejections",
+                    "trust-rotation", "production-bytes"),
+        "performance": ("launch", "idle-cpu", "first-relocation"),
+    }
+
+    def receipt(self, case):
+        return {"schema": 1, "case": case, "status": "passed",
+                "checks": dict.fromkeys(self.checks[case], "passed")}
+
+    def test_dispatches_each_case_to_its_own_stub(self):
+        from release_acceptance import Driver, run_acceptance
+
+        calls = []
+
+        def run(case):
+            calls.append(case)
+            return self.receipt(case)
+
+        drivers = {case: Driver(lambda: (), lambda case=case: run(case)) for case in self.checks}
+        for case in self.checks:
+            with self.subTest(case=case):
+                self.assertEqual(run_acceptance(case, drivers), self.receipt(case))
+        self.assertEqual(calls, list(self.checks))
+
+    def test_rejects_unknown_case_even_if_a_driver_is_registered(self):
+        from release_acceptance import Driver, run_acceptance
+
+        def unexpected():
+            self.fail("unknown cases must not reach a driver")
+
+        with self.assertRaisesRegex(ValueError, "unknown acceptance case"):
+            run_acceptance("unknown", {"unknown": Driver(unexpected, unexpected)})
+
+    def test_missing_prerequisite_stops_before_driver_runs(self):
+        from release_acceptance import Driver, run_acceptance
+
+        def unexpected():
+            self.fail("missing prerequisites must prevent the acceptance run")
+
+        driver = Driver(lambda: ("clean subject",), unexpected)
+        with self.assertRaisesRegex(ValueError, "missing prerequisites: clean subject"):
+            run_acceptance("install", {"install": driver})
+
+    def test_rejects_incomplete_failed_and_cross_case_receipts(self):
+        from release_acceptance import Driver, run_acceptance
+
+        for case, checks in self.checks.items():
+            for check in checks:
+                receipt = self.receipt(case)
+                del receipt["checks"][check]
+                with self.subTest(case=case, missing=check), self.assertRaisesRegex(ValueError, "incomplete receipt"):
+                    run_acceptance(case, {case: Driver(lambda: (), lambda: receipt)})
+        for receipt in (
+            None,
+            self.receipt("updates"),
+            {**self.receipt("install"), "schema": True},
+            {**self.receipt("install"), "status": "skipped"},
+            {**self.receipt("install"), "checks": {**self.receipt("install")["checks"], "clean-subject": "failed"}},
+        ):
+            with self.subTest(receipt=receipt), self.assertRaisesRegex(ValueError, "incomplete receipt"):
+                run_acceptance("install", {"install": Driver(lambda: (), lambda: receipt)})
+
+    def test_make_entry_point_refuses_live_cases_and_unknown_selectors(self):
+        for case, message in (
+            *((case, "no live driver registered") for case in self.checks),
+            ("unknown", "unknown acceptance case"),
+            ("", "unknown acceptance case"),
+        ):
+            with self.subTest(case=case):
+                result = subprocess.run(["make", "release-acceptance", f"CASE={case}"], cwd=ROOT,
+                                        capture_output=True, text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+
 class ReleaseInputTests(unittest.TestCase):
     def setUp(self):
         fixtures = ROOT / "build"
