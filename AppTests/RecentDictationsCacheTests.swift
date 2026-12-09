@@ -16,18 +16,31 @@ import Testing
     final class CountingStore: RecentDictationsStore {
         let summaries: Mutex<[DictationSummary]>
         let reads = Mutex(0)
+        private let afterListRead: @Sendable (Int) async -> Void
+        private let beforeLookup: @Sendable () async throws -> Void
 
-        init(_ summaries: [DictationSummary]) {
+        init(
+            _ summaries: [DictationSummary], afterListRead: @escaping @Sendable (Int) async -> Void = { _ in },
+            beforeLookup: @escaping @Sendable () async throws -> Void = {}
+        ) {
             self.summaries = Mutex(summaries)
+            self.afterListRead = afterListRead
+            self.beforeLookup = beforeLookup
         }
 
         func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
-            reads.withLock { $0 += 1 }
-            return summaries.withLock { Array($0.prefix(limit)) }
+            let count = reads.withLock {
+                $0 += 1
+                return $0
+            }
+            let snapshot = summaries.withLock { Array($0.prefix(limit)) }
+            await afterListRead(count)
+            return snapshot
         }
 
         func dictationSummary(id: String) async throws -> DictationSummary? {
             reads.withLock { $0 += 1 }
+            try await beforeLookup()
             return summaries.withLock { list in list.first { $0.id == id } }
         }
     }
@@ -78,6 +91,76 @@ import Testing
     }
 
     // MARK: Refresh and reads
+
+    @Test(arguments: [false, true])
+    func aLateShelfReadCannotReplaceNewerRowsOrRepopulateAfterDetach(detach: Bool) async {
+        let started = RetryGate()
+        let release = RetryGate()
+        let store = CountingStore(
+            [Self.summary("old", .inserted)],
+            afterListRead: { count in
+                guard count == 1 else { return }
+                await started.open()
+                await release.wait()
+            })
+        let cache = RecentDictationsCache(lastSession: { nil })
+        var published: [[String]] = []
+        cache.onRows = { published.append($0.map(\.id)) }
+
+        let old = Task { await cache.attach(store) }
+        await started.wait()
+        store.summaries.withLock { $0 = [Self.summary("new", .copied)] }
+        await cache.apply(.changed(id: "new"))
+        #expect(cache.rows.map(\.id) == ["new"])
+        if detach { await cache.attach(nil) }
+
+        await release.open()
+        await old.value
+        #expect(cache.rows.map(\.id) == (detach ? [] : ["new"]))
+        #expect(published == (detach ? [["new"], []] : [["new"]]))
+    }
+
+    @Test func anOldLibrarysMissingLookupCannotDeleteTheReplacementLibrarysLastDictation() async {
+        let session = UUID()
+        let started = RetryGate()
+        let release = RetryGate()
+        let oldStore = CountingStore(
+            [],
+            beforeLookup: {
+                await started.open()
+                await release.wait()
+            })
+        let replacement = CountingStore([Self.summary(DictationHistory.key(session), .inserted)])
+        let cache = RecentDictationsCache(lastSession: { session })
+        var deleted: [UUID] = []
+        cache.onLastDeleted = { deleted.append($0) }
+        await cache.attach(oldStore)
+
+        let reload = Task { await cache.apply(.reloaded) }
+        await started.wait()
+        await cache.attach(replacement)
+        await release.open()
+        await reload.value
+
+        #expect(deleted.isEmpty)
+        #expect(cache.rows.map(\.id) == [DictationHistory.key(session)])
+    }
+
+    @Test func aLookupErrorDoesNotDeleteTheLastDictationOrPreventTheShelfRefresh() async {
+        struct LookupFailure: Error {}
+        let session = UUID()
+        let store = CountingStore([], beforeLookup: { throw LookupFailure() })
+        let cache = RecentDictationsCache(lastSession: { session })
+        var deleted: [UUID] = []
+        cache.onLastDeleted = { deleted.append($0) }
+        await cache.attach(store)
+        store.summaries.withLock { $0 = [Self.summary("recent", .inserted)] }
+
+        await cache.apply(.reloaded)
+
+        #expect(deleted.isEmpty)
+        #expect(cache.rows.map(\.id) == ["recent"])
+    }
 
     @Test func aHistoryChangeRefreshesAndOpeningTheHubReadsNothing() async throws {
         let store = CountingStore([Self.summary("b", .inserted), Self.summary("a", .inserted, minutesAgo: 2)])
