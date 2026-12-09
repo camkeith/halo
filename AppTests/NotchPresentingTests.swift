@@ -142,6 +142,90 @@ import Testing
         FloatingBarFrame.panelFrame(around: CGRect(origin: .zero, size: content)).size
     }
 
+    @Test func floatingCaptureKeepsItsDisplayThroughResizeAndDisplayLoss() throws {
+        let displays = try BarDisplays()
+        let fixture = BarFixture(displays: displays)
+        defer { fixture.stop() }
+        fixture.host.setStatusItemHidden(true)
+        fixture.beginCapture()
+        let panel = try fixture.visiblePanel()
+        #expect(panel.frame.midX == displays.first.usableFrame.midX)
+        let captureSize = panel.frame.size
+
+        displays.pointAtSecond()
+        fixture.setPresenting(true)
+        #expect(panel.frame.size != captureSize)
+        #expect(panel.frame.midX == displays.first.usableFrame.midX)
+
+        displays.removeFirst()
+        #expect(panel.frame.midX == displays.second.usableFrame.midX)
+        displays.restoreFirst()
+        fixture.setPresenting(false)
+        #expect(panel.frame.midX == displays.second.usableFrame.midX)
+        #expect(panel.frame.size == captureSize)
+    }
+
+    @Test func floatingNoticeKeepsItsDisplayThroughUpdatesAndReselectsForANewCard() throws {
+        let displays = try BarDisplays()
+        let fixture = BarFixture(displays: displays)
+        defer { fixture.stop() }
+        var notice = NoticeCatalog.b1()
+        fixture.host.post(notice)
+        let panel = try fixture.visiblePanel()
+        #expect(panel.frame.midX == displays.first.usableFrame.midX)
+        let noticeSize = panel.frame.size
+
+        displays.pointAtSecond()
+        notice.title = "Synthetic microphone is currently unavailable for the selected input device."
+        notice.detail = "Choose another synthetic input device and try dictating again."
+        fixture.host.post(notice)
+        #expect(panel.frame.size.height > noticeSize.height)
+        #expect(panel.frame.midX == displays.first.usableFrame.midX)
+
+        displays.removeFirst()
+        #expect(panel.frame.midX == displays.second.usableFrame.midX)
+        displays.restoreFirst()
+        notice.detail = nil
+        fixture.host.post(notice)
+        #expect(panel.frame.midX == displays.second.usableFrame.midX)
+
+        fixture.notices.close()
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        #expect(try fixture.visiblePanel() === panel)
+        #expect(panel.frame.midX == displays.first.usableFrame.midX)
+    }
+
+    @MainActor private final class BarDisplays {
+        let first: FloatingBarPanel.Display
+        let second: FloatingBarPanel.Display
+        var screens: [FloatingBarPanel.Display]
+        var pointer: CGPoint
+
+        init() throws {
+            let usable = try #require(NSScreen.main?.visibleFrame)
+            let halves = usable.divided(atDistance: (usable.width / 2).rounded(.down), from: .minXEdge)
+            first = .init(id: 1, frame: halves.slice, usableFrame: halves.slice)
+            second = .init(id: 2, frame: halves.remainder, usableFrame: halves.remainder)
+            screens = [first, second]
+            pointer = CGPoint(x: first.frame.midX, y: first.frame.midY)
+        }
+
+        func pointAtSecond() {
+            pointer = CGPoint(x: second.frame.midX, y: second.frame.midY)
+        }
+
+        func removeFirst() {
+            screens = [second]
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        }
+
+        func restoreFirst() {
+            screens = [first, second]
+            pointer = CGPoint(x: first.frame.midX, y: first.frame.midY)
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        }
+    }
+
     @Test(arguments: [true, false]) func noticeStaysOnItsOriginalSurfaceUntilTheNextDictation(onNotch: Bool) throws {
         let fixture = BarFixture()
         defer { fixture.stop() }
@@ -245,7 +329,7 @@ import Testing
         var visibilityAtPresentingAnnouncement: Bool?
         var sizeAtPresentingAnnouncement: CGSize?
 
-        init(noticeClock: TestClock? = nil) {
+        init(noticeClock: TestClock? = nil, displays: BarDisplays? = nil) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
             let accessibility = LiveAccessibilityClient()
@@ -282,7 +366,13 @@ import Testing
                 deps.sleep = { try await noticeClock.sleep(for: $0) }
             }
             notices = NoticeCenter(deps)
-            bar = FloatingBarController(dictation: dictation, notices: notices)
+            if let displays {
+                bar = FloatingBarController(
+                    dictation: dictation, notices: notices,
+                    displays: { displays.screens }, pointer: { displays.pointer })
+            } else {
+                bar = FloatingBarController(dictation: dictation, notices: notices)
+            }
             notices.bar = bar
             let canvas = canvas
             var island = IslandHost.Dependencies(

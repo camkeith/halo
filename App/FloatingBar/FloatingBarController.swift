@@ -90,30 +90,50 @@ enum FloatingBarStateMap {
 /// `DictationController` speaks the state and `NoticeCenter` the notices.
 @MainActor final class FloatingBarController {
     private let dictation: DictationController
+    private let displays: () -> [FloatingBarPanel.Display]
+    private let pointer: () -> CGPoint
     /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
     private let notices: NoticeCenter
     /// The notice `NoticeCenter` shows on the bar, nil when none.
     private var notice: HaloNotice?
+    private var captureSession: UUID?
+    private var captureDisplay: UInt32?
+    private var noticeDisplay: UInt32?
     private var model = FloatingBarModel.hidden
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var displayObserver: NSObjectProtocol?
 
-    init(dictation: DictationController, notices: NoticeCenter) {
+    init(
+        dictation: DictationController, notices: NoticeCenter,
+        displays: @escaping () -> [FloatingBarPanel.Display] = { FloatingBarPanel.Display.live() },
+        pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }
+    ) {
         self.dictation = dictation
         self.notices = notices
+        self.displays = displays
+        self.pointer = pointer
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.sync() }
         }
+        displayObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPlacement() }
+        }
     }
 
     deinit {
         if let reduceMotionObserver {
             NotificationCenter.default.removeObserver(reduceMotionObserver)
+        }
+        if let displayObserver {
+            NotificationCenter.default.removeObserver(displayObserver)
         }
     }
 
@@ -144,11 +164,21 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
+        let state = dictation.state
+        switch state {
+        case .inserted:
+            break  // Ready is the final frame of the same capture.
+        default:
+            let session = FloatingBarStateMap.sessionID(state)
+            if captureSession != session {
+                captureSession = session
+                captureDisplay = nil
+            }
+        }
         if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
             hideImmediately()
             return
         }
-        let state = dictation.state
         let input = FloatingBarStateMap.input(
             state, presentation: presentation, notice: notice,
             levelDBFS: dictation.level,
@@ -220,7 +250,7 @@ enum FloatingBarStateMap {
                 else { return }
                 self.notices.act(on: notice)
             })
-        panel.place(model: model)
+        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
         } else {
@@ -229,6 +259,25 @@ enum FloatingBarStateMap {
         panel.trackNotice(model.notice) { [weak self] hovering, notice in
             self?.notices.setFloatingHover(hovering, for: notice)
         }
+    }
+
+    private func refreshPlacement() {
+        guard let panel, panel.isVisible, !panel.isDismissing, model.kind != .hidden else { return }
+        panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
+    }
+
+    private func usableFrame(forNotice: Bool) -> CGRect {
+        let displays = displays()
+        let selectedID = forNotice ? noticeDisplay : captureDisplay
+        if let selectedID, let screen = displays.first(where: { $0.id == selectedID }) {
+            return screen.usableFrame
+        }
+        let pointer = pointer()
+        guard let screen = displays.first(where: { $0.frame.contains(pointer) }) ?? displays.first else {
+            return CGRect(x: 0, y: 80, width: 800, height: 600)
+        }
+        if forNotice { noticeDisplay = screen.id } else { captureDisplay = screen.id }
+        return screen.usableFrame
     }
 
     /// The writing hold freezes `model.fill`. Record the live level on the first finalizing sample,
@@ -260,8 +309,29 @@ enum FloatingBarStateMap {
 
 /// The non-activating panel. Clicks on its buttons work; it does not take key focus from the app being dictated into.
 @MainActor final class FloatingBarPanel: NSPanel {
+    struct Display {
+        var id: UInt32
+        var frame: CGRect
+        var usableFrame: CGRect
+
+        @MainActor static func live() -> [Self] {
+            var screens = NSScreen.screens
+            if let main = NSScreen.main, let index = screens.firstIndex(of: main) {
+                screens.insert(screens.remove(at: index), at: 0)
+            }
+            return screens.compactMap { screen in
+                guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                else { return nil }
+                var usable = screen.visibleFrame
+                let top = screen.frame.maxY - screen.safeAreaInsets.top
+                usable.size.height = min(usable.height, top - usable.minY)
+                return .init(id: id.uint32Value, frame: screen.frame, usableFrame: usable)
+            }
+        }
+    }
+
     private let hosting: FirstMouseHostingView<FloatingBarView>
-    private var placedSize: CGSize = .zero
+    private var placedFrame: CGRect?
     /// Bumped by present and dismiss. The fade completion orders out only when it is still current.
     private var presentation = 0
     fileprivate var isDismissing = false
@@ -301,14 +371,12 @@ enum FloatingBarStateMap {
         hosting.rootView = FloatingBarView(model: model, level: level, pause: pause, hide: hide, open: open)
     }
 
-    /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the
-    /// state's size changes. A later loudness change does not move it.
-    func place(model: FloatingBarModel) {
-        let size = model.size
-        guard size != placedSize || !isVisible else { return }
-        placedSize = size
-        let bar = FloatingBarFrame.frame(usable: usableFrame(), size: size, avoiding: nil)
+    /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.
+    func place(model: FloatingBarModel, usableFrame: CGRect) {
+        let bar = FloatingBarFrame.frame(usable: usableFrame, size: model.size, avoiding: nil)
         let frame = FloatingBarFrame.panelFrame(around: bar)
+        guard frame != placedFrame || !isVisible else { return }
+        placedFrame = frame
         setFrame(frame, display: true)
     }
 
@@ -340,7 +408,7 @@ enum FloatingBarStateMap {
         isDismissing = true
         presentation += 1
         let token = presentation
-        placedSize = .zero
+        placedFrame = nil
         let duration = reduceMotion ? FloatingBarMotion.reduceMotion : HaloTokens.Motion.land
         animateAlpha(
             to: 0, duration: duration,
@@ -397,19 +465,6 @@ enum FloatingBarStateMap {
         } completionHandler: {
             completion?()
         }
-    }
-
-    private func usableFrame() -> CGRect {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-        guard let screen else { return CGRect(x: 0, y: 80, width: 800, height: 600) }
-        var usable = screen.visibleFrame
-        let topLimit = screen.frame.maxY - screen.safeAreaInsets.top
-        if usable.maxY > topLimit {
-            let cut = usable.maxY - topLimit
-            usable.size.height -= cut
-        }
-        return usable
     }
 }
 
@@ -499,6 +554,7 @@ private final class NoticeHoverTracker: NSResponder {
 extension FloatingBarController: NoticeBarSink {
     func setNotice(_ notice: HaloNotice?) {
         guard self.notice != notice else { return }
+        if self.notice?.key != notice?.key { noticeDisplay = nil }
         self.notice = notice
         sync()
     }
