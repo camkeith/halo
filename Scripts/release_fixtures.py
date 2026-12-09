@@ -134,6 +134,14 @@ SUITES = {
         "test_release_fixtures.PublishedTests.test_requires_both_approvals_before_using_readback",
         "test_release_fixtures.PublishedTests.test_refuses_live_readback_without_authorized_provider",
     ),
+    "promotion": (
+        "test_release_fixtures.PromotionTests.test_fresh_approved_candidate_passes_read_only_admission",
+        "test_release_fixtures.PromotionTests.test_refuses_pr_nightly_unprotected_and_unapproved_entries",
+        "test_release_fixtures.PromotionTests.test_refuses_changed_commit_or_candidate_bytes",
+        "test_release_fixtures.PromotionTests.test_refuses_stale_generation_or_watermark_and_nonincreasing_build",
+        "test_release_fixtures.PromotionTests.test_refuses_live_promotion_even_with_complete_fixture",
+        "test_release_fixtures.PromotionTests.test_requires_explicit_generation_and_canonical_watermark",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",

@@ -1302,3 +1302,77 @@ class PublishedTests(ApprovalFixture):
 
     def test_refuses_live_readback_without_authorized_provider(self):
         self.assert_refused("trusted live published readback is not registered", readback="")
+
+
+class PromotionTests(ApprovalFixture):
+    def setUp(self):
+        super().setUp()
+        self.entry = {"event": "workflow_dispatch", "protected_tag": True, "environment_approved": True,
+                      "tag": "v0.1.0", "commit": "a" * 40,
+                      "expected": {"generation": None, "build_watermark": "0"}}
+        self.write("promotion-request.json", self.entry)
+        self.write("promotion-live.json", self.entry["expected"])
+
+    def run_promotion(self, mode="fixture"):
+        return subprocess.run(["make", "release-promote", f"MODE={mode}", f"RELEASE_DIR={self.stage}"],
+                              cwd=ROOT, capture_output=True, text=True)
+
+    def assert_refused(self, reason, **kwargs):
+        result = self.run_promotion(**kwargs)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(reason, result.stderr)
+
+    def test_fresh_approved_candidate_passes_read_only_admission(self):
+        for state in (self.entry["expected"], {"generation": "existing-feed", "build_watermark": "6"}):
+            with self.subTest(state=state):
+                self.write("promotion-request.json", {**self.entry, "expected": state})
+                self.write("promotion-live.json", state)
+                before = {p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}
+                result = self.run_promotion()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("promotion admission fixture only; nothing published", result.stdout)
+                self.assertEqual({p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}, before)
+
+    def test_refuses_pr_nightly_unprotected_and_unapproved_entries(self):
+        for changes in ({"event": "pull_request"}, {"event": "schedule"}, {"protected_tag": False},
+                        {"environment_approved": False}, {"environment_approved": 1}):
+            with self.subTest(changes=changes):
+                self.write("promotion-request.json", {**self.entry, **changes})
+                self.assert_refused("protected stable-tag dispatch with environment approval")
+
+    def test_refuses_changed_commit_or_candidate_bytes(self):
+        self.write("promotion-request.json", {**self.entry, "commit": "f" * 40})
+        self.assert_refused("dispatch tag or commit differs from the approval")
+        self.write("promotion-request.json", self.entry)
+        for name in ("Halo.dmg", "appcast.xml"):
+            with self.subTest(name=name):
+                path = self.stage / name
+                original = path.read_bytes()
+                path.write_bytes(b"X" + original[1:])
+                self.assert_refused("artifact receipt does not match")
+                path.write_bytes(original)
+        (self.stage / "qa-approval.json").unlink()
+        self.assert_refused("qa-approval.json")
+
+    def test_refuses_stale_generation_or_watermark_and_nonincreasing_build(self):
+        for state in ({"generation": "new-feed", "build_watermark": "0"},
+                      {"generation": None, "build_watermark": "6"}):
+            with self.subTest(state=state):
+                self.write("promotion-live.json", state)
+                self.assert_refused("live generation or build watermark changed")
+        for watermark in ("7", "10"):
+            with self.subTest(watermark=watermark):
+                state = {"generation": "new-feed", "build_watermark": watermark}
+                self.write("promotion-request.json", {**self.entry, "expected": state})
+                self.write("promotion-live.json", state)
+                self.assert_refused("candidate build must exceed the live watermark")
+
+    def test_refuses_live_promotion_even_with_complete_fixture(self):
+        self.assert_refused("trusted live promotion is not registered", mode="")
+
+    def test_requires_explicit_generation_and_canonical_watermark(self):
+        for invalid in ({"build_watermark": "0"}, {"generation": None, "build_watermark": "00"},
+                        {"generation": "", "build_watermark": "0"}):
+            with self.subTest(invalid=invalid):
+                self.write("promotion-live.json", invalid)
+                self.assert_refused("invalid promotion state")
