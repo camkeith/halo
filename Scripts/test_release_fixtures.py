@@ -1705,6 +1705,67 @@ class PromotionTests(ApprovalFixture):
         self.assertEqual(store.state(), (generation, "6"))
         self.assertEqual(store.feed, b"winner feed")
 
+    def test_bad_feed_readback_restores_prior_bytes_without_lowering_watermark(self):
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        class BadFeedReadback(FixturePromotionStore):
+            fail_read = False
+
+            def read_feed(self):
+                if self.fail_read:
+                    raise OSError("fixture readback unavailable")
+                actual = super().read_feed()
+                return b"X" + actual[1:]
+
+        for prior, watermark, fail_read in ((None, "0", True), (b"prior feed bytes\n", "6", False)):
+            with self.subTest(prior=prior):
+                generation = None if prior is None else "prior-generation"
+                state = {"generation": generation, "build_watermark": watermark}
+                self.write("promotion-request.json", {**self.entry, "expected": state})
+                store = BadFeedReadback(generation, watermark, prior)
+                store.fail_read = fail_read
+                with self.assertRaisesRegex(ValueError, "feed readback"):
+                    promote_fixture(self.stage, store)
+                restored_generation, high_water = store.state()
+                self.assertEqual(high_water, "7")
+                if prior is None:
+                    self.assertIsNone(restored_generation)
+                else:
+                    self.assertIsNotNone(restored_generation)
+                    self.assertNotEqual(restored_generation, generation)
+                self.assertEqual(store.feed, prior)
+                self.assertEqual(store.read_asset("v0.1.0"), (self.stage / "Halo.dmg").read_bytes())
+                self.write("promotion-request.json", {**self.entry, "expected": {
+                    "generation": restored_generation, "build_watermark": high_water,
+                }})
+                with self.assertRaisesRegex(ValueError, "candidate build must exceed"):
+                    promote_fixture(self.stage, store)
+
+    def test_failed_feed_readback_does_not_undo_newer_generation(self):
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        class SupersededStore(FixturePromotionStore):
+            def read_feed(self):
+                # Inject drift at the readback boundary, as an external store could observe.
+                self.winner = self.compare_and_swap_feed(self.state(), "8", b"newer feed")
+                return b"different served bytes"
+
+        store = SupersededStore(None, "0")
+        with self.assertRaisesRegex(ValueError, "rollback refused.*generation or build watermark changed"):
+            promote_fixture(self.stage, store)
+        self.assertEqual(store.state(), (store.winner, "8"))
+        self.assertEqual(store.feed, b"newer feed")
+
+    def test_existing_generation_requires_prior_feed_snapshot_for_transaction(self):
+        state = {"generation": "old-feed", "build_watermark": "6"}
+        self.write("promotion-request.json", {**self.entry, "expected": state})
+        self.write("promotion-live.json", state)
+        self.assert_refused("promotion-live-appcast.xml", mode="fixture-transaction")
+        (self.stage / "promotion-live-appcast.xml").write_bytes(b"prior feed bytes")
+        result = self.run_promotion(mode="fixture-transaction")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("fixture transaction verified", result.stdout)
+
     def test_requires_explicit_generation_and_canonical_watermark(self):
         for invalid in ({"build_watermark": "0"}, {"generation": None, "build_watermark": "00"},
                         {"generation": "", "build_watermark": "0"}):

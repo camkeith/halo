@@ -73,12 +73,23 @@ class FixturePromotionStore:
     def read_asset(self, tag):
         return self._assets[tag]
 
+    def read_feed(self):
+        return self.feed
+
     def compare_and_swap_feed(self, expected, build, feed):
         check_state(expected, self.state(), build)
         generation = uuid4().hex
         self.feed = feed
         self._state = (generation, build)
         return generation
+
+    def restore_feed(self, owned_state, prior_feed):
+        if self.state() != owned_state:
+            raise ValueError("feed rollback refused: live generation or build watermark changed")
+        # Restoring bytes is a new generation, not a rewind of the build counter.
+        generation = None if prior_feed is None else uuid4().hex
+        self.feed = prior_feed
+        self._state = (generation, owned_state[1])
 
 
 def promote_fixture(directory, store):
@@ -92,11 +103,22 @@ def promote_fixture(directory, store):
         raise ValueError("artifact receipt does not match the candidate")
     with store.locked():
         check_state(expected, store.state(), inputs.build)
+        # Retain the seeded verified bytes, not the potentially faulty served readback.
+        prior_feed = store.feed
+        if (expected[0] is None) != (prior_feed is None):
+            raise ValueError("prior feed bytes do not match live feed presence")
         store.create_asset(inputs.tag, dmg)
         served = store.read_asset(inputs.tag)
         if len(served) != len(dmg) or hashlib.sha256(served).hexdigest() != approved.dmg_sha256:
             raise ValueError("asset readback length or digest does not match the candidate")
-        return store.compare_and_swap_feed(expected, inputs.build, feed)
+        generation = store.compare_and_swap_feed(expected, inputs.build, feed)
+        try:
+            if store.read_feed() != feed:
+                raise ValueError("feed readback does not match the candidate")
+        except (OSError, ValueError) as error:
+            store.restore_feed((generation, inputs.build), prior_feed)
+            raise ValueError("feed readback failed; prior feed restored") from error
+        return generation
 
 
 def main():
@@ -113,7 +135,9 @@ def main():
             check_state(expected, fixture_live_state(candidate), approved.source.inputs.build)
             result = "promotion admission fixture only; nothing published"
         else:
-            store = FixturePromotionStore(*fixture_live_state(candidate))
+            generation, watermark = fixture_live_state(candidate)
+            prior_feed = None if generation is None else (candidate / "promotion-live-appcast.xml").read_bytes()
+            store = FixturePromotionStore(generation, watermark, prior_feed)
             promote_fixture(candidate, store)
             result = "fixture transaction verified; nothing published remotely"
     except (KeyError, TypeError, AttributeError):

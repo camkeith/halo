@@ -170,6 +170,9 @@ SUITES = {
         "test_release_fixtures.PromotionTests.test_bad_asset_readback_leaves_old_feed_and_allows_exact_retry",
         "test_release_fixtures.PromotionTests.test_compares_state_after_entering_promotion_lock",
         "test_release_fixtures.PromotionTests.test_feed_compare_and_swap_refuses_a_changed_generation",
+        "test_release_fixtures.PromotionTests.test_bad_feed_readback_restores_prior_bytes_without_lowering_watermark",
+        "test_release_fixtures.PromotionTests.test_failed_feed_readback_does_not_undo_newer_generation",
+        "test_release_fixtures.PromotionTests.test_existing_generation_requires_prior_feed_snapshot_for_transaction",
     ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs",
