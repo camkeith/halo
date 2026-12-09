@@ -1,11 +1,116 @@
 import AppKit
 import HaloCore
+import HaloUI
+import SwiftUI
 import Synchronization
 import Testing
 
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarPopoverLiveTests {
+    @Test(arguments: [9, 10]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
+        _ = NSApplication.shared
+        let harness = CalendarModelHarness(events: [fixture()])
+        try #require(await harness.drawn(["review"]))
+        let model = harness.model
+        let key = CalendarModelHarness.key("review")
+        harness.setAccessibility(reduceMotion: true)
+        model.scrollAnchor.minute = 8 * 60
+        var settings = CalendarSettings()
+        settings.hourHeight = 60
+        let popovers = CalendarPopoverCoordinator()
+        let host = NSHostingView(
+            rootView: CalendarDayWeekView(
+                model: model, settings: settings, calendar: .current, now: FakeCalendar.date(9, 11),
+                isFocused: true, popovers: popovers))
+        let screen = try #require(NSScreen.main).visibleFrame
+        let window = NSWindow(
+            contentRect: NSRect(x: screen.midX - 448, y: screen.midY - 310, width: 896, height: 540),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = try #require(window.contentView)
+        host.sizingOptions = []
+        host.frame = root.bounds
+        host.autoresizingMask = [.width, .height]
+        root.addSubview(host)
+        window.orderFront(nil)
+        defer {
+            popovers.dismissEventImmediately()
+            window.close()
+        }
+        try #require(await eventually { findStrip(in: host)?.contentSize.width ?? 0 > 800 })
+        harness.setAccessibility(reduceMotion: true, increaseContrast: true)
+        let laidOut = await eventually {
+            host.layoutSubtreeIfNeeded()
+            return findStrip(in: host)?.documentView?.bounds.width ?? 0 > 800
+        }
+        try #require(laidOut, "The Week hours document must fill the viewport before measuring the blocks.")
+        let strip = try #require(findStrip(in: host))
+        let document = try #require(strip.documentView)
+        strip.contentView.scroll(to: NSPoint(x: 0, y: 8 * 60))
+        strip.reflectScrolledClipView(strip.contentView)
+        let y = strip.contentView.bounds.minY
+        let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
+        let point = document.convert(NSPoint(x: x, y: document.isFlipped ? 630 : document.bounds.height - 630), to: nil)
+        let block = try #require(blockAnchor(in: document, at: point))
+        model.selection = .event(key)
+        popovers.openWeekEvent(try #require(model.occurrences[key]), in: model, calendar: .current, at: block)
+        try #require(await eventually { model.openPopover == .event(key) })
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let original = child.frame
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+
+        let gate = DetailGate()
+        var released = false
+        defer { if !released { gate.release.signal() } }
+        harness.backend.counters.withLock { $0.afterNextEventSnapshot = { gate.hold() } }
+        let start = FakeCalendar.date(day, 11)
+        harness.database.update(itemID: "review") {
+            $0.fields.start = start
+            $0.fields.end = FakeCalendar.date(day, 12)
+            $0.participants.attendees = [FakeCalendar.person("New guest", email: "new@example.com")]
+        }
+        harness.refetch()
+        try #require(await eventually { gate.entered.withLock { $0 } })
+        #expect(child.isVisible && child.frame == original)
+        #expect(guests(in: model) == ["First guest"])
+        gate.release.signal()
+        released = true
+
+        try #require(await eventually { model.occurrences[key]?.start == start })
+        let followed = await eventually {
+            host.layoutSubtreeIfNeeded()
+            let newX = x + CGFloat(day - 9) * strip.configuration.columnWidth
+            let newPoint = document.convert(
+                NSPoint(x: newX, y: document.isFlipped ? 690 : document.bounds.height - 690), to: nil)
+            guard let newBlock = blockAnchor(in: document, at: newPoint) else { return false }
+            let frame = window.convertToScreen(newBlock.convert(newBlock.bounds, to: nil))
+            // The arrow can be on either side, depending on the screen edge.
+            let gap = min(abs(child.frame.minX - frame.maxX), abs(child.frame.maxX - frame.minX))
+            return window.childWindows?.first(where: \.isVisible) === child
+                && child.frame.minY < original.minY - 40 && gap < 35
+        }
+        #expect(followed, "Native child frame: \(original) to \(child.frame); visible: \(child.isVisible)")
+        #expect(model.openPopover == .event(key))
+        #expect(model.weekPopoverEvent(for: key, in: .current)?.start == start)
+        #expect(await eventually { guests(in: model) == ["New guest"] })
+        #expect(strip.contentView.bounds.minY == y)
+    }
+
+    private func findStrip(in view: NSView) -> DayStripScrollView? {
+        if let strip = view as? DayStripScrollView { return strip }
+        return view.subviews.lazy.compactMap { findStrip(in: $0) }.first
+    }
+
+    private func blockAnchor(in view: NSView, at point: NSPoint) -> NSView? {
+        if type(of: view) == NSView.self, view.subviews.isEmpty, view.bounds.height == 60,
+            view.bounds.intersection(view.visibleRect).contains(view.convert(point, from: nil))
+        {
+            return view
+        }
+        return view.subviews.lazy.compactMap { blockAnchor(in: $0, at: point) }.first
+    }
+
     @Test func syncReplacesVisibleDetailsAndRevocationKeepsThePopoverWithoutPrivateRows() async throws {
         let harness = CalendarModelHarness(events: [fixture()])
         try #require(await harness.drawn(["review"]))

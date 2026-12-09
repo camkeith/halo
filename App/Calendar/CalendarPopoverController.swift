@@ -17,12 +17,7 @@ import SwiftUI
     {
         guard !popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return false }
         let width: CGFloat = 320
-        let placement = PopoverPlacement(
-            anchor: isGridItem ? .gridItem(anchor.bounds) : .block(segments: [anchor.bounds], clicked: 0),
-            visibleRect: anchor.visibleRect,
-            leadingInset: 0, topInset: 0, isFlipped: anchor.isFlipped,
-            viewOnScreen: window.convertToScreen(anchor.convert(anchor.bounds, to: nil)),
-            screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: width)
+        let placement = placement(for: anchor, in: window, width: width, isGridItem: isGridItem)
         let host = NSHostingController(
             rootView: content.frame(width: width).frame(maxHeight: max(1, placement.maxHeight)))
         host.sizingOptions = []
@@ -52,6 +47,24 @@ import SwiftUI
         popover.close()
     }
 
+    func reposition(beside anchor: NSView) {
+        guard popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return }
+        let placement = placement(for: anchor, in: window, width: popover.contentSize.width, isGridItem: false)
+        popover.show(
+            relativeTo: placement.rect, of: anchor, preferredEdge: placement.edge.rectEdge(flipped: anchor.isFlipped))
+    }
+
+    private func placement(for anchor: NSView, in window: NSWindow, width: CGFloat, isGridItem: Bool)
+        -> PopoverPlacement
+    {
+        PopoverPlacement(
+            anchor: isGridItem ? .gridItem(anchor.bounds) : .block(segments: [anchor.bounds], clicked: 0),
+            visibleRect: anchor.visibleRect,
+            leadingInset: 0, topInset: 0, isFlipped: anchor.isFlipped,
+            viewOnScreen: window.convertToScreen(anchor.convert(anchor.bounds, to: nil)),
+            screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: width)
+    }
+
     func popoverDidClose(_ notification: Notification) { finishClose() }
 
     func popoverShouldDetach(_ popover: NSPopover) -> Bool { false }
@@ -76,6 +89,8 @@ import SwiftUI
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
+    private weak var eventPositioning: NSView?
+    private var eventSpan: DateInterval?
     private var overflowShown = false
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -88,14 +103,15 @@ import SwiftUI
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         let target = CalendarObjectKey.event(event.key)
+        let visible = anchor.bounds.intersection(anchor.visibleRect)
         guard model.period.view == .week, model.service.access == .fullAccess, model.openPopover != target,
             model.occurrences[event.key] != nil,
-            let root = anchor.window?.contentView, !anchor.visibleRect.isEmpty
+            let root = anchor.window?.contentView, !visible.isEmpty
         else { return }
         datePicker?.closeGoToDate()
         presenter.close(immediately: true)
         // The grid drops its block when access is revoked. Keep the popover attached to the window, not that block.
-        let positioning = PositioningView(frame: anchor.convert(anchor.visibleRect, to: root))
+        let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
         let content = CalendarEventPopoverView(
             model: model, source: .week(event.key), calendar: calendar, router: router
@@ -107,14 +123,36 @@ import SwiftUI
             onClose: { [weak self, weak model] in
                 positioning.removeFromSuperview()
                 self?.eventAnchor = nil
+                self?.eventPositioning = nil
+                self?.eventSpan = nil
                 if model?.openPopover == target { model?.openPopover = nil }
             })
         {
             eventAnchor = anchor
+            eventPositioning = positioning
+            eventSpan = span(of: event)
             model.openPopover = target
         } else {
             positioning.removeFromSuperview()
         }
+    }
+
+    func followWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
+        let span = span(of: event)
+        let visible = anchor.bounds.intersection(anchor.visibleRect)
+        guard let positioning = eventPositioning, let root = positioning.superview,
+            let window = anchor.window, window === root.window, !visible.isEmpty,
+            let current = model.weekPopoverEvent(for: event.key, in: calendar),
+            self.span(of: current) == span, eventSpan != span
+        else { return }
+        eventAnchor = anchor
+        eventSpan = span
+        positioning.frame = anchor.convert(visible, to: root)
+        presenter.reposition(beside: positioning)
+    }
+
+    private func span(of event: CalendarOccurrence) -> DateInterval {
+        DateInterval(start: event.start, end: max(event.start, event.end))
     }
 
     func toggleGoToDate(
@@ -177,7 +215,7 @@ import SwiftUI
     }
 
     func dismissEventImmediately() {
-        if eventAnchor != nil { presenter.close(immediately: true) }
+        if eventPositioning != nil { presenter.close(immediately: true) }
     }
 }
 
@@ -255,10 +293,32 @@ struct CalendarTimedEventInteraction: ViewModifier {
             .onChange(of: model.openPopover == target) { _, shown in
                 if !shown { popovers.dismissEvent(at: anchor.view) }
             }
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: { _ in
+                followMove()
+            }
+            .onChange(of: event.start) { followMove() }
+            .onChange(of: event.end) { followMove() }
             .onDisappear {
                 // Revocation removes the block, but its open popover must show the access-lost state.
-                if model.service.access == .fullAccess { popovers.dismissEvent(at: anchor.view) }
+                guard model.service.access == .fullAccess else { return }
+                if let moved = model.weekPopoverEvent(for: event.key, in: calendar),
+                    moved.start != event.start || moved.end != event.end
+                {
+                    return
+                }
+                popovers.dismissEvent(at: anchor.view)
             }
+    }
+
+    private func followMove() {
+        guard model.openPopover == .event(event.key) else { return }
+        // Let the replacement anchor finish mounting and lay out before reading its visible rect.
+        Task { @MainActor in
+            guard let view = anchor.view else { return }
+            popovers.followWeekEvent(event, in: model, calendar: calendar, at: view)
+        }
     }
 
     private func activate(_ target: CalendarObjectKey) {
