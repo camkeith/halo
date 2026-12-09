@@ -356,6 +356,85 @@ import Testing
         #expect(rig.host.committed?.isExpanded == true)
     }
 
+    @Test func staleNormalWindowCannotEnableDwellInTheNewEnvironment() {
+        var screen = IslandFullScreenState()
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.update { screen.apply(to: &$0) }
+        #expect(rig.host.snapshot.clickOnly)
+
+        let normal = screen.beginProbe()
+        let acceptedNormal = screen.accept(.normalWindow, generation: normal)
+        #expect(acceptedNormal)
+        rig.update { screen.apply(to: &$0) }
+        #expect(!rig.host.snapshot.clickOnly)
+        rig.update {
+            $0.metrics?.visibleFrame = rig.metrics.frame
+            screen.apply(to: &$0)
+        }
+        #expect(rig.host.snapshot.clickOnly, "a normal window cannot override an auto-hiding menu bar")
+        rig.update {
+            $0.metrics = rig.metrics
+            screen.apply(to: &$0)
+        }
+
+        let stale = screen.beginProbe()
+        screen.invalidate()
+        rig.update { screen.apply(to: &$0) }
+        let current = screen.beginProbe()
+        let acceptedStale = screen.accept(.normalWindow, generation: stale)
+        #expect(!acceptedStale)
+        rig.update { screen.apply(to: &$0) }
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.reachedSensor()
+        clock.now += 0.06
+        rig.host.hoverTick(at: clock.now)
+        clock.now += 0.4
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.host.committed == .aware(notice: false))
+
+        let acceptedFullScreen = screen.accept(.attributeTrue, generation: current)
+        #expect(acceptedFullScreen)
+        rig.update { screen.apply(to: &$0) }
+        #expect(rig.host.snapshot.fullScreen)
+        #expect(rig.host.snapshot.clickOnly)
+        rig.host.showControls()
+        #expect(rig.host.committed?.isExpanded == true)
+    }
+
+    @Test func clickOnlyEnvironmentKeepsAwareVisibleWithoutOpeningOnDwell() {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.update {
+            $0.clickOnly = true
+            $0.reduceMotion = false
+        }
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.reachedSensor()
+        clock.now += 0.06
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.host.committed == .aware(notice: false))
+        #expect(rig.canvas.commits.last?.content.lowerEdge == true)
+        clock.now += 0.5
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.host.committed == .aware(notice: false))
+        rig.host.pointer(.leftDown, rig.pointer.provider())
+        #expect(rig.host.committed?.isExpanded == true)
+    }
+
+    @Test func compactHoverOnTheHousingLineShowsAnEdgeWithMotionOn() {
+        let rig = NotchRig(clock: { 10 })
+        rig.update {
+            $0.metrics?.visibleFrame = rig.metrics.frame
+            $0.reduceMotion = false
+        }
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        #expect(rig.canvas.commits.last?.content.lowerEdge == false)
+        rig.pointer.send(.moved, to: rig.global(x: 0, y: rig.metrics.h / 2))
+        #expect(rig.host.committed == .compactCapture(hovered: true))
+        #expect(rig.canvas.commits.last?.content.lowerEdge == true)
+    }
+
     @Test func anExternalMenuBlocksNewClickAndShortcutReveals() {
         let rig = NotchRig(popUpMenuOnScreen: { true })
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)

@@ -4,6 +4,35 @@ import HaloCore
 import HaloPlatform
 import HaloUI
 
+/// A full-screen observation belongs to one probe in the current app and Space.
+struct IslandFullScreenState {
+    private var fact: IslandFullScreenFact?
+    private var generation = 0
+
+    mutating func invalidate() {
+        generation += 1
+        fact = nil
+    }
+
+    mutating func beginProbe() -> Int {
+        invalidate()
+        return generation
+    }
+
+    mutating func accept(_ result: IslandFullScreenFact, generation: Int) -> Bool {
+        guard generation == self.generation else { return false }
+        fact = result
+        return true
+    }
+
+    func apply(to snapshot: inout IslandHost.Snapshot) {
+        // An unknown fact restricts hover, without asserting that the app is in full screen.
+        snapshot.fullScreen = fact == .attributeTrue || fact == .attributeMissing(fullWidth: true)
+        snapshot.clickOnly = IslandFullScreen.clickOnly(
+            fact ?? .timeout, menuBarAutoHides: snapshot.metrics.map { $0.m < $0.h } ?? false)
+    }
+}
+
 /// Lock, system sleep and display sleep are independent. A wake is not an unlock.
 @MainActor final class IslandScreenAvailability {
     private enum Gate: Hashable, Sendable { case lock, systemSleep, displaySleep }
@@ -68,14 +97,13 @@ import HaloUI
     private var applyGate = IslandSettingsApply()
     private var surface: HaloSurface = .floatingBar
     private var screenAvailability: IslandScreenAvailability?
-    private var fullScreen = false
+    private var fullScreen = IslandFullScreenState()
     private var statusItemHidden = false
     private var hallmark: NotchContentState.Hallmark?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var signalsTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
-    private var probeGeneration = 0
     private let axReader = AXReader()
     private var started = false
 
@@ -216,9 +244,7 @@ import HaloUI
         snapshot.surface = surface
         snapshot.metrics = builtInMetrics()
         snapshot.locked = screenAvailability?.suppressed ?? false
-        snapshot.fullScreen = fullScreen
-        let autoHides = snapshot.metrics.map { $0.m < $0.h } ?? false
-        snapshot.clickOnly = fullScreen || autoHides
+        fullScreen.apply(to: &snapshot)
         snapshot.settings = applyGate.live
         snapshot.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         snapshot.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -311,8 +337,12 @@ import HaloUI
         let workspace = NSWorkspace.shared.notificationCenter
         screenAvailability = IslandScreenAvailability(
             workspace: workspace, session: DistributedNotificationCenter.default()
-        ) { [weak host] suppressed in
-            host?.setScreenSuppressed(suppressed)
+        ) { [weak self] suppressed in
+            guard let self else { return }
+            self.fullScreen.invalidate()
+            if suppressed { self.host.setScreenSuppressed(true) }
+            self.applyFullScreen()
+            if !suppressed { self.host.setScreenSuppressed(false) }
         }
         let entries: [(NotificationCenter, Notification.Name)] = [
             (workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
@@ -339,9 +369,16 @@ import HaloUI
             guard let window, window === sources.status?.buttonWindow else { return }
             refreshScreens()
         case NSWorkspace.didActivateApplicationNotification.rawValue:
+            fullScreen.invalidate()
+            applyFullScreen()
             gaps.refresh(metrics: builtInMetrics())
             host.frontmostChanged()
             return
+        case NSWorkspace.activeSpaceDidChangeNotification.rawValue,
+            NSApplication.didChangeScreenParametersNotification.rawValue:
+            fullScreen.invalidate()
+            applyFullScreen()
+            refreshScreens()
         default:
             refreshScreens()
         }
@@ -363,8 +400,8 @@ import HaloUI
 
     /// The pointer reached the sensor: whether the frontmost app is full screen, read off the main thread.
     private func probeFullScreen() {
-        probeGeneration += 1
-        let generation = probeGeneration
+        let generation = fullScreen.beginProbe()
+        applyFullScreen()
         guard let frame = builtInScreen()?.frame else { return }
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let reader = axReader
@@ -372,17 +409,25 @@ import HaloUI
             let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
                 IslandFullScreenProbe.fact(pid: pid, screen: frame)
             }
-            guard let self, generation == self.probeGeneration else { return }
+            guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                self.builtInScreen()?.frame == frame
+            else { return }
             let fact: IslandFullScreenFact
             switch outcome {
             case .value(let value): fact = value
             case .unknown: fact = .timeout
             }
-            let full = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
-            guard full != self.fullScreen else { return }
-            self.fullScreen = full
-            self.push()
+            guard self.fullScreen.accept(fact, generation: generation) else { return }
+            self.applyFullScreen()
         }
+    }
+
+    private func applyFullScreen() {
+        let old = host.snapshot
+        var snapshot = old
+        fullScreen.apply(to: &snapshot)
+        guard snapshot.clickOnly != old.clickOnly || snapshot.fullScreen != old.fullScreen else { return }
+        host.update(snapshot)
     }
 
     private func currentSurface() -> HaloSurface {
@@ -390,9 +435,9 @@ import HaloUI
         let selector = SurfaceSelector(
             preference: preference, modelIdentifier: Self.modelIdentifier(), longRunningCaptureActive: false)
         let builtIn = builtInMetrics()
-        let pointer = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        let pointer = builtIn.flatMap { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) ? $0 : nil }
         return selector.surface(
-            pointerMetrics: pointer.flatMap { NotchMetrics.live($0) }, builtInMetrics: builtIn,
+            pointerMetrics: pointer, builtInMetrics: builtIn,
             clamshell: ClamshellState.read() == .closed)
     }
 
@@ -402,7 +447,8 @@ import HaloUI
             guard NotchMetrics.live(screen) != nil,
                 let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
             else { return false }
-            return CGDisplayIsInMirrorSet(CGDirectDisplayID(number.uint32Value)) == 0
+            let display = CGDirectDisplayID(number.uint32Value)
+            return CGDisplayIsBuiltin(display) != 0 && CGDisplayIsInMirrorSet(display) == 0
         }
     }
 

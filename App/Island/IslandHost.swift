@@ -81,7 +81,7 @@ struct NotchEnvironment: Equatable {
         var surface: HaloSurface = .floatingBar
         var metrics: NotchMetrics?
         var locked = false
-        /// Open on click only: full screen, unknown, an auto-hiding menu bar, or "Open the notch: On click".
+        /// Environment requires click or shortcut: full screen, unknown, or an auto-hiding menu bar.
         var clickOnly = false
         var fullScreen = false
         var settings = IslandSettings.defaults
@@ -1395,21 +1395,23 @@ struct NotchEnvironment: Equatable {
         }
     }
 
-    /// The hull's 1 pt lower edge (D10, report 17 §6.1, §6.2): Aware on a black band (T = H) or under Increase
-    /// Contrast; the compact hover acknowledgement under Reduce Motion, so the acknowledgement never relies on
-    /// motion alone.
+    /// The hull's 1 pt lower edge (D10): Aware in click-only environments or under Increase Contrast, and the
+    /// compact hover acknowledgement at the housing line or under Reduce Motion.
     private func lowerEdge(_ shape: NotchShapeState, metrics: NotchMetrics) -> Bool {
         Self.lowerEdge(
-            shape, metrics: metrics, increaseContrast: snapshot.increaseContrast, reduceMotion: snapshot.reduceMotion)
+            shape, metrics: metrics, clickOnly: snapshot.clickOnly, increaseContrast: snapshot.increaseContrast,
+            reduceMotion: snapshot.reduceMotion)
     }
 
     static func lowerEdge(
-        _ shape: NotchShapeState, metrics: NotchMetrics, increaseContrast: Bool, reduceMotion: Bool
+        _ shape: NotchShapeState, metrics: NotchMetrics, clickOnly: Bool = false, increaseContrast: Bool,
+        reduceMotion: Bool
     ) -> Bool {
+        let atHousingLine = metrics.t - metrics.h < 0.5
         switch shape {
-        case .aware: increaseContrast || metrics.t - metrics.h < 0.5
-        case .compactCapture(hovered: true), .compactNotice(hovered: true): reduceMotion
-        default: false
+        case .aware: return clickOnly || increaseContrast || atHousingLine
+        case .compactCapture(hovered: true), .compactNotice(hovered: true): return reduceMotion || atHousingLine
+        default: return false
         }
     }
 
