@@ -102,16 +102,40 @@ import Testing
         #expect(queue.visible == nil)
     }
 
-    @Test func duringCaptureOnlyAP0Shows() {
+    @Test func duringCaptureOnlyAHotkeyBlockerShows() throws {
         var queue = restingQueue()
         queue.hotkeyDown(at: 10)
         queue.post(C.h1(), at: 10.1)
         queue.post(C.m2(modelID: "a", modelName: "A"), at: 10.2)
         queue.post(C.d12(), at: 10.3)
+        let ordinary = C.b1()
+        queue.post(ordinary, at: 10.4)
         #expect(queue.visible == nil)
-        queue.post(C.b2(device: "USB Mic"), at: 10.4)
-        #expect(queue.visible?.notice.row == .b2)
+        #expect(queue.takeAnnouncements().isEmpty)
+
+        var machine = IslandMachine()
+        let blocker = try #require(
+            machine.handle(.hotkey(modelCold: false, microphoneReady: false, appName: nil)).notice)
+        queue.post(blocker, at: 10.5)
+        #expect(queue.visible?.notice.row == .b1)
         #expect(queue.visible?.form == .expanded)
+        #expect(queue.takeAnnouncements() == [blocker.announce])
+    }
+
+    @Test func anOrdinaryP0WaitsUntilCaptureEnds() {
+        var queue = restingQueue { $0.dictationActive = true }
+        let notice = C.b2(device: "USB Mic")
+        queue.post(notice, at: 10)
+        queue.tick(at: 11)
+        #expect(queue.visible == nil)
+        #expect(queue.nextDeadline == nil)
+        #expect(queue.menuLine(at: 11) == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
+
+        queue.update(with(queue) { $0.dictationActive = false }, at: 12)
+        #expect(queue.visible?.notice == notice)
+        #expect(queue.visible?.form == .expanded)
+        #expect(queue.takeAnnouncements() == [notice.announce])
     }
 
     @Test func aP1ShowsAtOnceAfterWritingAndP2WaitsForQuiet() {

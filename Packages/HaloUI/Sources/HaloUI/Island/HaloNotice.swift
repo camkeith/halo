@@ -124,6 +124,8 @@ public struct HaloNotice: Sendable, Equatable {
     public var action: Action?
     /// The source of an outcome action, attached by the app when the dictation settles.
     public var sourceSessionID: UUID?
+    /// True only for a blocker emitted directly in response to the dictation hotkey.
+    var fromHotkey = false
     /// Seconds at the Standard setting of "Keep notices on screen".
     public var life: TimeInterval
     public var home: Home

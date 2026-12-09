@@ -359,7 +359,7 @@ public struct NoticeQueue: Sendable {
             if tier == .p2 && !conditions.attentionNotices { return .route }
             if tier == .p3 && !conditions.backgroundNotices { return .route }
         }
-        if conditions.dictationActive && tier != .p0 { return .wait }
+        if conditions.dictationActive && !(tier == .p0 && notice.fromHotkey) { return .wait }
         if tier >= .p2 && (conditions.fullScreen || (conditions.dialOpen && !fromStatusFigure)) { return .wait }
         return .draw
     }

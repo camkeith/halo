@@ -94,7 +94,7 @@ import Testing
         let missing = blocked.handle(.hotkey(modelCold: false, microphoneReady: false, appName: nil))
         #expect(missing.capture == .rest)
         #expect(missing.leading == 0)
-        #expect(missing.notice == NoticeCatalog.b1())
+        #expect(missing.notice?.row == .b1)
         #expect(blocked.handle(.ended).capture == .rest)
 
         var cancel = listening()

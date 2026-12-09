@@ -144,7 +144,9 @@ public struct IslandMachine: Sendable, Equatable {
         case .hotkey(let cold, let mic, let name):
             if !mic {
                 var step = current(token: .none)
-                step.notice = NoticeCatalog.b1()
+                var notice = NoticeCatalog.b1()
+                notice.fromHotkey = true
+                step.notice = notice
                 return step
             }
             appName = name
