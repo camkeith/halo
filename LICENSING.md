@@ -48,9 +48,15 @@ Components from other projects keep their own licenses. Models are downloaded on
 | FluidAudio | 0.18.5 (`84f3724a`) | HaloSpeech.xpc | Apache-2.0 | `LICENSE` in [FluidInference/FluidAudio](https://github.com/FluidInference/FluidAudio) |
 | mlx-swift | 0.31.4 (`dc43e62d`) | HaloLLM.xpc | MIT | `LICENSE` in [ml-explore/mlx-swift](https://github.com/ml-explore/mlx-swift) |
 | Swift Numerics | 1.1.1 (`0c0290ff`) | HaloLLM.xpc (through mlx-swift) | Apache-2.0 | `LICENSE.txt` in [apple/swift-numerics](https://github.com/apple/swift-numerics) |
-| swift-huggingface | 1.0.1 (`84ced3d4`) | Halo.app | Apache-2.0 | `LICENSE` in [huggingface/swift-huggingface](https://github.com/huggingface/swift-huggingface) |
-| EventSource | 1.6.1 (`c3c9534a`) | Halo.app (through swift-huggingface) | MIT | `LICENSE.md` in [mattt/EventSource](https://github.com/mattt/EventSource) |
-| swift-crypto | 4.5.2 (`da9d28d6`) | Halo.app (through swift-huggingface) | Apache-2.0 | `LICENSE.txt` in [apple/swift-crypto](https://github.com/apple/swift-crypto) |
+| mlx-swift-lm | 3.31.4 (`bd4b7434`) | HaloLLM.xpc | MIT | `LICENSE` in [ml-explore/mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) |
+| swift-transformers | 1.4.0 (`402a8a11`) | HaloLLM.xpc (Tokenizers and its Hub dependency) | Apache-2.0 | `LICENSE` in [huggingface/swift-transformers](https://github.com/huggingface/swift-transformers) |
+| swift-jinja | 3.2.1 (`3104efda`) | HaloLLM.xpc | Apache-2.0 | `LICENSE` in [huggingface/swift-jinja](https://github.com/huggingface/swift-jinja) |
+| swift-collections | 1.7.7 (`1fafba02`) | HaloLLM.xpc (through swift-transformers and swift-jinja) | Apache-2.0 | `LICENSE.txt` in [apple/swift-collections](https://github.com/apple/swift-collections) |
+| yyjson | 0.13.0 (`64475360`) | HaloLLM.xpc (through swift-transformers) | MIT | `LICENSE` in [ibireme/yyjson](https://github.com/ibireme/yyjson) |
+| swift-syntax | 603.0.2 (`79e4b74a`) | build only (macro dependency of mlx-swift-lm) | Apache-2.0 | `LICENSE.txt` in [swiftlang/swift-syntax](https://github.com/swiftlang/swift-syntax) |
+| swift-huggingface | 1.0.1 (`84ced3d4`) | Halo.app and HaloLLM.xpc (linked through Hub, not used for downloads by the service) | Apache-2.0 | `LICENSE` in [huggingface/swift-huggingface](https://github.com/huggingface/swift-huggingface) |
+| EventSource | 1.6.1 (`c3c9534a`) | Halo.app and HaloLLM.xpc (through swift-huggingface) | MIT | `LICENSE.md` in [mattt/EventSource](https://github.com/mattt/EventSource) |
+| swift-crypto | 4.5.2 (`da9d28d6`) | Halo.app and HaloLLM.xpc (through swift-huggingface) | Apache-2.0 | `LICENSE.txt` in [apple/swift-crypto](https://github.com/apple/swift-crypto) |
 | swift-asn1 | 1.7.6 (`811e7af3`) | not linked (resolved only for swift-crypto's `CryptoExtras`, which Halo does not use) | Apache-2.0 | `LICENSE.txt` in [apple/swift-asn1](https://github.com/apple/swift-asn1) |
 | KeyboardShortcuts | 3.1.0 (`772133d9`) | Halo.app | MIT | `license` in [sindresorhus/KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) |
 | GRDB (vendored fork) | v7.12.1 (`ba709ef3`) | Halo.app | MIT | [Packages/HaloData/Vendor/GRDB/LICENSE](Packages/HaloData/Vendor/GRDB/LICENSE) |
@@ -60,6 +66,10 @@ Components from other projects keep their own licenses. Models are downloaded on
 | Parakeet Ultra (Core ML) | `FluidInference/parakeet-ultra-coreml@95eaa59a` | downloaded | CC-BY-4.0 | the model card on Hugging Face |
 | Parakeet TDT 0.6B v2 (Core ML) | `FluidInference/parakeet-tdt-0.6b-v2-coreml@ee09c569` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
 | S1-mini Q4_K_M | `superwhisper/s1-mini-GGUF@34add00a` | downloaded | Apache-2.0 with an additional naming term ("S1-mini" by "Superwhisper") | `LICENSE` and `NOTICE`, downloaded with the weights |
+| Parakeet CTC 110M (Core ML) | `FluidInference/parakeet-ctc-110m-coreml@accdafd8` | downloaded (optional) | CC-BY-4.0 | the model card on Hugging Face |
+| Qwen3.5-4B | `mlx-community/Qwen3.5-4B-MLX-4bit@32f3e8ec` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
+| Qwen3.5-9B | `mlx-community/Qwen3.5-9B-4bit@8b2b98c0` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
+| Qwen3.6-35B-A3B | `mlx-community/Qwen3.6-35B-A3B-4bit@38740b84` | downloaded (optional) | Apache-2.0 | the model card on Hugging Face |
 | Website: astro 7.4.13, @astrojs/react 7.1.9, @astrojs/markdown-remark 7.3.10, @astrojs/check 0.9.12, motion 14.14.0, react 19.3.1, react-dom 19.3.1, @types/react 19.3.3, @types/react-dom 19.3.0 | `website/package-lock.json` | React and Motion ship in the site's interactive demonstrations; the rest is build only | MIT | each package's `LICENSE` in `website/node_modules/` |
 | Website: typescript 6.0.3 | `website/package-lock.json` | build only | Apache-2.0 | `website/node_modules/typescript/LICENSE.txt` |
 
@@ -67,7 +77,7 @@ The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.
 
 Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) and one consolidated set of third-party notices come with the release pipeline change.
 
-Apple's frameworks that Halo uses, such as `SpeechTranscriber` and Core ML, are part of macOS. mlx-swift-lm (MIT), swift-transformers (Apache-2.0) and swift-jinja (Apache-2.0) are planned for the local language model work but are not dependencies yet; each gets a row here with the change that adds it.
+Apple's frameworks that Halo uses, such as `SpeechTranscriber` and Core ML, are part of macOS.
 
 ## Not legal advice
 
