@@ -861,6 +861,7 @@ enum AskStore {
         case "dictation": query = "SELECT 1 FROM dictation WHERE id = ?"
         case "note": query = "SELECT 1 FROM note WHERE id = ?"
         case "meeting": query = "SELECT 1 FROM meeting WHERE id = ?"
+        case "chat": query = "SELECT 1 FROM ask_conversation WHERE id = ?"
         default: return source
         }
         // Check within the terminal write transaction: a purge may have run before this source had a row.
@@ -917,6 +918,14 @@ enum AskStore {
     static func purge(_ db: Database, conversationIDs: [String]) throws -> [String] {
         for id in conversationIDs {
             try db.execute(sql: "DELETE FROM ask_conversation WHERE id = ?", arguments: [id])
+            // Other chats can cite the owner's words in this chat. Keep the citation, not its copied content.
+            try db.execute(
+                sql: """
+                    UPDATE ask_source
+                    SET excerpt = NULL, title = NULL, span_start = NULL, span_end = NULL, item_date = NULL,
+                        excerpt_removed = 1
+                    WHERE kind = 'chat' AND item_id = ?
+                    """, arguments: [id])
         }
         let orphans = try String.fetchAll(
             db,

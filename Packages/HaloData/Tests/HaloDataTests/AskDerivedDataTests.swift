@@ -54,6 +54,57 @@ import Testing
         }
     }
 
+    enum ChatPurge: CaseIterable {
+        case deleteNow, emptyTrash, retention
+    }
+
+    @Test(arguments: ChatPurge.allCases)
+    func purgingACitedChatRemovesSavedAndInFlightExcerpts(_ purge: ChatPurge) async throws {
+        try await withAskStore { store, fixture in
+            let old = askEpoch.addingTimeInterval(-31 * 86_400)
+            let cited = try await askChat(store, text: "old chat", at: old)
+            let neighbor = try await askChat(store, text: "neighboring chat")
+            let items = [("chat", cited.id), ("chat", neighbor.id)]
+            let dependent = try await citingChat(store, items: items)
+            let original = try await sources(store, dependent)
+            try #require(original.count == 2)
+            #expect(original.allSatisfy { !$0.excerptRemoved && $0.excerpt != nil })
+
+            let pending = AskThread.start(text: "another question", lookIn: askScope(), at: askEpoch)
+            let version = try #require(pending.selectedPath().first)
+            try await store.createConversation(id: pending.id, firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            switch purge {
+            case .deleteNow:
+                try await store.deleteConversationNow(id: cited.id)
+            case .emptyTrash:
+                try await store.trashConversation(id: cited.id, at: askEpoch)
+                #expect(try await sources(store, dependent) == original)
+                try await store.emptyTrash()
+            case .retention:
+                #expect(try await store.applyAskRetention(keepDays: 30, at: askEpoch) == 1)
+            }
+            #expect(try await store.conversation(id: cited.id) == nil)
+
+            let removed = AskSourceRecord(number: 1, kind: "chat", itemID: cited.id, excerptRemoved: true)
+            let expected = [removed, original[1]]
+            var rechecked = try await store.observeAskSources(original).makeAsyncIterator()
+            #expect(try await rechecked.next() == expected)
+            try await store.finishReply(
+                id: reply, state: .done, text: "A reply [1, 2].", modelID: nil, durationMs: 5, sources: original,
+                at: askEpoch)
+
+            await store.close()
+            let reopened = fixture.store()
+            try await reopened.open()
+            #expect(try await sources(reopened, dependent) == expected)
+            #expect(try await sources(reopened, pending) == expected)
+            let savedAnswer = try await reopened.conversation(id: dependent.id)?.selectedPath().first?.reply?.text
+            #expect(savedAnswer == "You said it [1].")
+            await reopened.close()
+        }
+    }
+
     @Test func anExpiredDictationAndADeletedMeetingRemoveTheirExcerpts() async throws {
         try await withAskStore { store, _ in
             let dictation = try await store.insertDictation(
