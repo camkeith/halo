@@ -204,6 +204,22 @@ nonisolated struct CalendarSyncClock: Sendable {
         }
     }
 
+    /// Search needs titles and dates, not detailed event fields. Its wider fetch never enters the grid caches.
+    func searchEvents(in interval: DateInterval) async -> CalendarFetch? {
+        guard !Task.isCancelled, isVisible, access == .fullAccess else { return nil }
+        let epoch = eventDataEpoch
+        do {
+            let result = try await store.fetch(interval, hidden: hidden, depth: .light)
+            guard !Task.isCancelled, isVisible, epoch == eventDataEpoch else { return nil }
+            return result
+        } catch let denied as CalendarReadNotAuthorized {
+            if epoch == eventDataEpoch { _ = apply(denied.check) }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
     private func readPresentedEvent<Value>(
         fallback: Value, read: (CalendarStore) async throws(CalendarReadNotAuthorized) -> Value
     ) async -> Value {

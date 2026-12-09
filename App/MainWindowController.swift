@@ -204,7 +204,14 @@ private struct MainWindowHost: View {
     var body: some View {
         MainWindowView(
             state: $model.state, actions: actions, sidebarAccessory: sidebarAccessory,
-            sidebarFooterAccessory: sidebarFooterAccessory, ownerView: ownerView)
+            sidebarFooterAccessory: sidebarFooterAccessory, submitSearch: submitSearch, ownerView: ownerView)
+    }
+
+    private func submitSearch() {
+        guard model.state.destination == .section(.calendar), model.state.path.isEmpty,
+            calendar?.openSearchResult(query: model.state.lens.query) == true
+        else { return }
+        model.state.lens.query = ""
     }
 
     private var sidebarAccessory: AnyView? {

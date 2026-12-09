@@ -30,7 +30,13 @@ enum LibraryOwnerViews {
                 guard let dictations, let actions else { return nil }
                 return AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
             case .section(.calendar):
-                return calendar.map { AnyView(CalendarSectionView(section: $0)) }
+                return calendar.map {
+                    AnyView(
+                        CalendarSectionView(
+                            section: $0,
+                            query: Binding(
+                                get: { library.state.lens.query }, set: { library.state.lens.query = $0 })))
+                }
             default:
                 return nil
             }

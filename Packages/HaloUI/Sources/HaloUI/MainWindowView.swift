@@ -14,6 +14,7 @@ public struct MainWindowView: View {
     private let actions: LibraryActions
     private let sidebarAccessory: AnyView?
     private let sidebarFooterAccessory: AnyView?
+    private let submitSearch: () -> Void
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var searchPresented = false
@@ -23,12 +24,14 @@ public struct MainWindowView: View {
     public init(
         state: Binding<LibraryWindowState>, actions: LibraryActions = .none,
         sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
+        submitSearch: @escaping () -> Void = {},
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
         self.actions = actions
         self.sidebarAccessory = sidebarAccessory
         self.sidebarFooterAccessory = sidebarFooterAccessory
+        self.submitSearch = submitSearch
         self.ownerView = ownerView
     }
 
@@ -69,6 +72,7 @@ public struct MainWindowView: View {
         }
         .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
+        .onSubmit(of: .search, submitSearch)
         .onChange(of: state.focusSearchRequest) {
             searchPresented = true
             searchFocused = true

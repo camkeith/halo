@@ -177,6 +177,15 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     var sourcedKinds: Set<CalendarHaloKind> { Set(haloSources.map(\.kind)) }
 
+    func searchHaloItems(in interval: DateInterval, kinds: Set<CalendarHaloKind>) async -> [CalendarHaloItem] {
+        var items: [CalendarHaloItem] = []
+        for source in haloSources where kinds.contains(source.kind) {
+            guard !Task.isCancelled else { return [] }
+            items += (try? await source.items(in: interval)) ?? []
+        }
+        return items
+    }
+
     func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
         guard hidden != service.hidden else { return }
         service.setHidden(hidden)

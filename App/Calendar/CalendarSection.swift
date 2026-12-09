@@ -38,6 +38,9 @@ import SwiftUI
     @ObservationIgnored private var windowVisible = false
     private var dismissedAccessPrompt = false
     private(set) var requestingCalendarAccess = false
+    private(set) var searchSnapshot: CalendarSearchSnapshot?
+    var selectedSearchResult: CalendarObjectKey?
+    private var searching = false
 
     init(
         model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
@@ -115,7 +118,8 @@ import SwiftUI
 
     private func updateDayLedgerDisplay() {
         model.setDayLedgerDisplay(
-            calendar: sectionShown && windowVisible ? calendar : nil, showDeclined: settings.showDeclined)
+            calendar: sectionShown && windowVisible && !searching ? calendar : nil,
+            showDeclined: settings.showDeclined)
     }
 
     func update(_ change: (inout CalendarSettings) -> Void) {
@@ -237,6 +241,69 @@ import SwiftUI
     }
 
     func dismissHiddenList() { hiddenListRows = nil }
+
+    // MARK: Search
+
+    var searchScope: CalendarSearchScope? {
+        let day = calendar.startOfDay(for: now)
+        guard let start = calendar.date(byAdding: .year, value: -1, to: day),
+            let end = calendar.date(byAdding: .year, value: 1, to: day)
+        else { return nil }
+        let service = model.service
+        return CalendarSearchScope(
+            interval: DateInterval(start: start, end: end), calendar: calendar, access: service.access,
+            visible: service.isVisible, hidden: model.hiddenCalendars, kinds: settings.haloKinds,
+            generation: max(service.cache.latestGeneration ?? 0, service.yearCache.latestGeneration ?? 0))
+    }
+
+    func loadSearch(_ scope: CalendarSearchScope) async {
+        guard scope.visible else {
+            searchSnapshot = nil
+            return
+        }
+        let halo = await model.searchHaloItems(in: scope.interval, kinds: scope.kinds)
+        let interval = CalendarTimeRules.fetchInterval(for: scope.interval, in: scope.calendar)
+        let fetch = await model.service.searchEvents(in: interval)
+        guard !Task.isCancelled, searchScope == scope else { return }
+        searchSnapshot = CalendarSearchSnapshot(scope: scope, fetch: fetch, halo: halo)
+    }
+
+    func beginSearch() {
+        searching = true
+        updateDayLedgerDisplay()
+        model.openPopover = nil
+        popovers.dismissOverflow()
+    }
+
+    func closeSearch() {
+        searchSnapshot = nil
+        selectedSearchResult = nil
+        searching = false
+        updateDayLedgerDisplay()
+    }
+
+    func searchRows(query: String) -> [CalendarSearchRow]? {
+        guard let searchSnapshot, searchSnapshot.scope == searchScope else { return nil }
+        return searchSnapshot.rows(matching: query)
+    }
+
+    func searchGroups(query: String) -> [CalendarSearchGroup]? {
+        guard let rows = searchRows(query: query) else { return nil }
+        let calendar = self.calendar
+        let groups = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.start) }
+        return groups.keys.sorted().map { CalendarSearchGroup(day: $0, rows: groups[$0] ?? []) }
+    }
+
+    func openSearchResult(query: String) -> Bool {
+        guard let rows = searchRows(query: query),
+            let row = rows.first(where: { $0.id == selectedSearchResult }) ?? rows.first
+        else { return false }
+        openDay(row.start)
+        model.selection = row.id
+        let parts = calendar.dateComponents([.hour, .minute], from: row.start)
+        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 30))
+        return true
+    }
 
     /// The zone the grid shows.
     var displayZone: TimeZone { calendar.timeZone }
@@ -439,12 +506,28 @@ nonisolated struct CalendarScrollRequest: Equatable, Sendable {
 /// The Calendar section root (D2): Day and Week on the day strip, Month and Year.
 struct CalendarSectionView: View {
     @Bindable var section: CalendarSection
+    @Binding var query: String
+
+    init(section: CalendarSection, query: Binding<String> = .constant("")) {
+        self.section = section
+        _query = query
+    }
 
     var body: some View {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(spacing: 0) {
             CalendarSectionHeader(section: section)
             accessBanner
-            content
+            if search.isEmpty {
+                content
+            } else {
+                CalendarSearchResultsView(section: section, query: search) { query = "" }
+                    .task(id: section.searchScope) {
+                        if let scope = section.searchScope { await section.loadSearch(scope) }
+                    }
+                    .onAppear { section.beginSearch() }
+                    .onDisappear { section.closeSearch() }
+            }
         }
         .onAppear { section.setVisible(true) }
         .onDisappear { section.setVisible(false) }
@@ -536,6 +619,120 @@ struct CalendarSectionView: View {
         case .year:
             CalendarYearView(section: section)
         }
+    }
+}
+
+struct CalendarSearchScope: Equatable {
+    let interval: DateInterval
+    let calendar: Calendar
+    let access: CalendarAccessState
+    let visible: Bool
+    let hidden: Set<HiddenCalendar>
+    let kinds: Set<CalendarHaloKind>
+    let generation: Int
+}
+
+struct CalendarSearchRow: Identifiable {
+    let id: CalendarObjectKey
+    let start: Date
+    let title: String
+    var isAllDay = false
+    var calendarName: String?
+    var color: CalendarColor?
+}
+
+struct CalendarSearchGroup: Identifiable {
+    let day: Date
+    let rows: [CalendarSearchRow]
+    var id: Date { day }
+}
+
+struct CalendarSearchSnapshot {
+    let scope: CalendarSearchScope
+    private let rows: [CalendarSearchRow]
+
+    init(scope: CalendarSearchScope, fetch: CalendarFetch?, halo: [CalendarHaloItem]) {
+        self.scope = scope
+        let names = Dictionary(uniqueKeysWithValues: (fetch?.calendars ?? []).map { ($0.id, $0.title) })
+        let events = (fetch?.occurrences ?? [])
+            .map { CalendarWeekGrid.project($0, to: scope.calendar.timeZone) }
+            .filter { scope.interval.start <= $0.start && $0.start < scope.interval.end }
+            .map {
+                CalendarSearchRow(
+                    id: .event($0.key), start: $0.start, title: $0.title.isEmpty ? "New Event" : $0.title,
+                    isAllDay: $0.isAllDay, calendarName: names[$0.calendarID], color: $0.color)
+            }
+        let items = halo.filter { scope.interval.start <= $0.start && $0.start < scope.interval.end }.map {
+            CalendarSearchRow(id: .halo($0.kind, $0.id), start: $0.start, title: $0.title)
+        }
+        var seen = Set<CalendarObjectKey>()
+        rows = (events + items).sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+            .filter { seen.insert($0.id).inserted }
+    }
+
+    func rows(matching query: String) -> [CalendarSearchRow] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        return rows.filter {
+            $0.title.localizedStandardContains(text) || $0.calendarName?.localizedStandardContains(text) == true
+        }
+    }
+}
+
+private struct CalendarSearchResultsView: View {
+    @Bindable var section: CalendarSection
+    let query: String
+    let clear: () -> Void
+
+    var body: some View {
+        let groups = section.searchGroups(query: query)
+        List(selection: $section.selectedSearchResult) {
+            if let groups, groups.isEmpty { Text("No matching calendar items.") }
+            ForEach(groups ?? []) { group in
+                dayGroup(group, calendar: section.calendar)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(HaloTokens.Color.ground.color)
+        .onKeyPress(.return) {
+            guard section.openSearchResult(query: query) else { return .ignored }
+            clear()
+            return .handled
+        }
+        .onExitCommand(perform: clear)
+        .onChange(of: query) { section.selectedSearchResult = nil }
+    }
+
+    private func dayGroup(_ group: CalendarSearchGroup, calendar: Calendar) -> some View {
+        var style = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day().year()
+        style.timeZone = calendar.timeZone
+        return Section {
+            ForEach(group.rows) { row in result(row, calendar: calendar).tag(row.id) }
+        } header: {
+            Text(group.day.formatted(style))
+        }
+    }
+
+    private func result(_ row: CalendarSearchRow, calendar: Calendar) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            if let color = row.color {
+                CalendarSwatchDot(swatch: CalendarBlockContent.swatch(color))
+            } else if case .halo(let kind, _) = row.id {
+                Image(systemName: kind == .dictation ? "waveform" : "mic")
+                    .accessibilityHidden(true)
+            }
+            Text(row.isAllDay ? "All day" : CalendarTimeText.time(row.start, calendar: calendar))
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            Text(row.title)
+                .haloTextStyle(HaloTokens.Typography.callout)
+            Spacer()
+            if let name = row.calendarName {
+                Text(name).foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

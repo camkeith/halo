@@ -246,7 +246,9 @@ final class LibraryWindowModel {
         searchTask?.cancel()
         searchGeneration += 1
         let generation = searchGeneration
-        guard state.isSearching else {
+        guard state.isSearching,
+            !(state.destination == .section(.calendar) && state.ownedSections.contains(.calendar))
+        else {
             if state.search != nil { state.search = nil }
             return
         }
