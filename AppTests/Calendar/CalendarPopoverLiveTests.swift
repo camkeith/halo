@@ -163,6 +163,100 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func aWeekPopoverFollowsOnlyAUniqueResyncedOccurrence(repeating: Bool) async throws {
+        _ = NSApplication.shared
+        let start = FakeCalendar.date(9, 10)
+        let oldKey = eventKey(at: start, repeating: repeating)
+        let newKey = OccurrenceKey(itemID: "resynced", instance: oldKey.instance)
+        let fixture = CalendarSectionHarness(
+            events: [fixture(repeating: repeating)],
+            configure: {
+                $0.firstWeekday = 2
+                $0.hourHeight = 64
+            })
+        let section = fixture.section
+        let harness = fixture.model
+        let model = harness.model
+        fixture.clock.now = FakeCalendar.date(9, 9)
+        try #require(await harness.drawn(["review"]))
+        harness.setAccessibility(reduceMotion: true)
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        let screen = try #require(NSScreen.main).visibleFrame
+        let window = NSWindow(
+            contentRect: NSRect(x: screen.midX - 448, y: screen.midY - 310, width: 896, height: 540),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = try #require(window.contentView)
+        host.sizingOptions = []
+        host.frame = root.bounds
+        host.autoresizingMask = [.width, .height]
+        root.addSubview(host)
+        window.orderFront(nil)
+        section.setWindowVisible(true)
+        defer {
+            section.popovers.dismissEventImmediately()
+            window.close()
+        }
+        try #require(await eventually { findStrip(in: host)?.contentSize.width ?? 0 > 800 })
+        harness.setAccessibility(reduceMotion: true, increaseContrast: true)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return findStrip(in: host)?.documentView?.bounds.width ?? 0 > 800
+            })
+        let strip = try #require(findStrip(in: host))
+        let document = try #require(strip.documentView)
+        strip.contentView.scroll(to: NSPoint(x: 0, y: 8 * 64))
+        strip.reflectScrolledClipView(strip.contentView)
+        let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
+        let anchor = try #require(blockAnchor(in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
+        model.selection = .event(oldKey)
+        section.popovers.openWeekEvent(
+            try #require(model.occurrences[oldKey]), in: model, calendar: section.calendar, at: anchor)
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let body = try #require(child.contentView)
+        let projection = CalendarEventPopoverView(model: model, source: .week(oldKey), calendar: section.calendar) {}
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+
+        let link = try #require(URL(string: "https://zoom.us/j/1234"))
+        harness.database.update(itemID: "review") {
+            $0.fields.itemID = "resynced"
+            $0.fields.title = "Resynced review"
+            $0.fields.url = link
+            $0.participants.attendees = [FakeCalendar.person("New guest", email: "new@example.com")]
+        }
+        harness.database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields("duplicate", start: start, repeats: repeating, externalID: "ext-review")),
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "other-date", start: FakeCalendar.date(10, 10), repeats: repeating, externalID: "ext-review")))
+        let lookups = { harness.backend.counters.withLock { $0.fetches.filter { $0.calendarIDs == nil }.count } }
+        let before = lookups()
+        harness.refetch()
+        try #require(await eventually { model.occurrences[oldKey] == nil && lookups() > before })
+        await model.service.store.storeDidChange()
+        await Task.yield()
+        #expect(model.openPopover == .event(oldKey))
+        #expect(projection.currentEvent?.title == "Original review")
+        #expect(model.deletedWeekEvent == nil)
+        #expect(fixture.router.performed.isEmpty)
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+
+        harness.database.remove(itemID: "duplicate")
+        harness.refetch()
+        try #require(await eventually { model.openPopover == .event(newKey) }, "Follow the uniquely resolved key.")
+        #expect(model.selection == .event(newKey))
+        #expect(projection.currentEvent?.title == "Resynced review")
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        try #require(await eventually { guests(in: model) == ["New guest"] })
+        #expect(model.presentedEventDetail?.key == newKey)
+        try #require(await eventually { findButton("Copy Link", in: body) != nil })
+        try #require(findButton("Copy Link", in: body)).performClick(nil)
+        #expect(await eventually { fixture.router.performed == [.copyLink(link)] })
+    }
+
     @Test func verticalWeekScrollReanchorsTheSameEventPopover() async throws {
         _ = NSApplication.shared
         let fixture = CalendarSectionHarness(

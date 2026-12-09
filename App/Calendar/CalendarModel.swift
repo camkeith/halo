@@ -345,28 +345,24 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
                 guard !Task.isCancelled else { return }
                 let result = await service.resolve(previous, presentation: presentation)
                 guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
-                if result == .deleted {
+                switch result {
+                case .deleted:
                     resolvedWeekMove = nil
                     deletedWeekEvent = next
                     await weekEventRouter?.perform(.forgetRecordIntent(next))
-                    return
-                }
-                guard case .moved(let moved) = result else { return }
-                if moved.key != next {
-                    guard next.instance != .single, moved.key.instance != .single,
-                        moved.key.itemID == next.itemID, moved.externalID == previous.externalID
-                    else { return }
-                }
-                if service.hiddenCalendarIDs.contains(moved.calendarID) {
-                    openPopover = nil
-                    return
-                }
-                if resolvedWeekMove != moved { resolvedWeekMove = moved }
-                if moved.key != next {
-                    if selection == .event(next) { selection = .event(moved.key) }
-                    lastWeekEvent = moved
-                    popoverTarget = .event(moved.key)
-                    readPresentedEvent()
+                case .present(let current), .readOnly(let current):
+                    if current.key != next { followResolvedWeekEvent(current, replacing: next) }
+                case .moved(let current):
+                    // Resolve either found the unique external-ID and date match, or refreshed an existing
+                    // object. Only a move of the same series can change the date part of the key.
+                    if current.key.instance != next.instance {
+                        guard next.instance != .single, current.key.instance != .single,
+                            current.key.itemID == next.itemID, current.externalID == previous.externalID
+                        else { return }
+                    }
+                    followResolvedWeekEvent(current, replacing: next)
+                case .accessLost, .unresolved:
+                    break
                 }
             }
             return
@@ -382,6 +378,21 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             // A failed refresh is not proof that the event was deleted. Keep the rows that are already visible.
             if let detail, detail.key == next, detail != presentedEventDetail { presentedEventDetail = detail }
         }
+    }
+
+    private func followResolvedWeekEvent(_ event: CalendarOccurrence, replacing key: OccurrenceKey) {
+        if service.hiddenCalendarIDs.contains(event.calendarID) {
+            openPopover = nil
+            return
+        }
+        if resolvedWeekMove != event { resolvedWeekMove = event }
+        guard event.key != key else { return }
+        // Keep the native child and the store's held presentation. A new key invalidates the private rows
+        // and any pending action captured from the old key.
+        if selection == .event(key) { selection = .event(event.key) }
+        lastWeekEvent = event
+        popoverTarget = .event(event.key)
+        readPresentedEvent()
     }
 
     /// A selection whose object left the range clears with no announcement, unless its popover is open (D10, D14).

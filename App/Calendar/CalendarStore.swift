@@ -221,6 +221,8 @@ actor CalendarStore {
         guard last.refresh() else { return .deleted }
         try requireReadAccess()
         let record = sameDayOccurrence(of: occurrence, fetchZone: fetchZone) ?? last
+        // A replacement local ID must pass the unique external-ID lookup above, not just refresh().
+        guard record.fields.itemID == occurrence.key.itemID else { return .unresolved }
         held[presentation] = record
         return .moved(map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts))
     }
@@ -322,8 +324,12 @@ actor CalendarStore {
         if byKey.count > 1 { throw AmbiguousOccurrence() }
         guard let externalID = occurrence.externalID else { return nil }
         let byExternal = records.filter { record in
-            record.fields.externalID == externalID
-                && CalendarEventMapper.key(record.fields, fetchZone: fetchZone).instance == key.instance
+            let fields = record.fields
+            guard fields.externalID == externalID,
+                CalendarEventMapper.key(fields, fetchZone: fetchZone).instance == key.instance
+            else { return false }
+            // A single event's local key intentionally has no date. The external ID alone is not enough.
+            return key.instance != .single || fields.start == occurrence.occurrenceDate
         }
         if byExternal.count > 1 { throw AmbiguousOccurrence() }
         return byExternal.first
