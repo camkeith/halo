@@ -419,6 +419,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         let center = NotificationCenter.default
         let names: [(NotificationCenter, Notification.Name)] = [
             (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange), (center, .NSSystemClockDidChange),
+            (center, NSLocale.currentLocaleDidChangeNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
         ]
         observers = names.map { center, name in

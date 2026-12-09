@@ -148,6 +148,56 @@ import Testing
         #expect(request.state.applyValue != nil)
     }
 
+    @Test(arguments: [false, true]) func localeChangeRefreshesAnOpenPickerWithoutReplacingItsDraft(
+        isEditingTime: Bool
+    ) async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        var us = request.state.calendar
+        us.firstWeekday = 1
+        var gb = us
+        gb.locale = Locale(identifier: "en_GB")
+        gb.firstWeekday = 2
+        let now = request.state.now
+        let selected = try #require(us.date(bySettingHour: 15, minute: 30, second: 0, of: now))
+        let calendar = Mutex(us)
+        request.state = DatePickerState(mode: .dateAndTime, value: selected, now: now, calendar: us)
+        request.context = DatePickerContext(
+            now: { now }, calendar: { calendar.withLock { $0 } }, increaseContrast: { false }, reduceMotion: { true })
+        let shown = PopoverShowCapture(presenter: request.presenter)
+        defer { shown.stop() }
+        request.open()
+        try await waitFor("the native popover is shown") { shown.popover?.isShown == true }
+        let controller = try #require(shown.popover?.contentViewController as? DatePickerHostingController)
+        let pickerWindow = try #require(controller.view.window)
+        let frame = pickerWindow.frame
+        let draft = controller.rootView.box
+        try #require(draft.state.timeText == "3:30 PM")
+        try #require(draft.state.gridModel.weekdayInitials.first == "S")
+        if isEditingTime { draft.state.timeText = "15:07" }
+        let candidate = draft.state.applyValue
+
+        calendar.withLock { $0 = gb }
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+
+        #expect(draft.state.timeText == (isEditingTime ? "15:07" : "15:30"))
+        #expect(draft.state.gridModel.weekdayInitials == ["M", "T", "W", "T", "F", "S", "S"])
+        #expect(draft.state.applyValue == candidate)
+        #expect(request.state == draft.state)
+        #expect(controller.view.window === pickerWindow)
+        #expect(pickerWindow.frame == frame)
+        #expect(shown.popover?.isShown == true)
+    }
+
     @Test func reduceMotionControlsTheNativePopoverAtShowAndWhileOpen() async throws {
         _ = NSApplication.shared
         let window = PickerKeyWindow(
