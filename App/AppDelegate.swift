@@ -133,16 +133,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let llmClient = LLMServiceClient.embedded()
-        if let localStore {
-            let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
-            let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
-            askRunner = runner
-            askSession = AskSession(store: localStore, runner: runner)
-        }
         let llm = LanguageModelCoordinator(
             client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
             defaults: .standard)
         languageModels = llm
+        if let localStore {
+            let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+            let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
+            askRunner = runner
+            askSession = AskSession(store: localStore, runner: runner) { [weak llm] in
+                guard let id = llm?.mainModelID, ModelRegistry.languageModels.contains(where: { $0.id == id })
+                else { return nil }
+                return AskRunner.Model(id: id, contextTokens: FitEstimator.agentContext)
+            }
+        }
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)

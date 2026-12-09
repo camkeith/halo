@@ -59,6 +59,7 @@ actor AskRunner {
     private let retriever: AskRetriever
     private var admission: AskAdmission<String>
     private var runs: [String: Run] = [:]
+    private var observers: [String: [UUID: AsyncStream<Preview?>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var recovery: Task<Int, Error>?
 
@@ -94,6 +95,26 @@ actor AskRunner {
     }
 
     func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
+
+    /// A nil update means the visible chat can read its terminal reply from the store.
+    func previews(in chatID: String) -> AsyncStream<Preview?> {
+        let id = UUID()
+        let (stream, sink) = AsyncStream<Preview?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        sink.onTermination = { [weak self] _ in Task { await self?.removeObserver(id, chatID: chatID) } }
+        observers[chatID, default: [:]][id] = sink
+        sink.yield(preview(in: chatID))
+        return stream
+    }
+
+    private func removeObserver(_ id: UUID, chatID: String) {
+        observers[chatID]?[id] = nil
+        if observers[chatID]?.isEmpty == true { observers[chatID] = nil }
+    }
+
+    private func publishPreview(in chatID: String) {
+        guard let sinks = observers[chatID] else { return }
+        for sink in sinks.values { sink.yield(preview(in: chatID)) }
+    }
 
     func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
 
@@ -186,6 +207,7 @@ actor AskRunner {
             let suppressFollowUp = runs[chatID]?.suppressFollowUp == true
             runs[chatID] = nil
             admission.finish(chatID)
+            publishPreview(in: chatID)
             if let followUp, !suppressFollowUp {
                 let versionID = followUp.version.id
                 runs[chatID] = Run(versionID: versionID, model: followUp.model, preview: Preview(versionID: versionID))
@@ -264,11 +286,13 @@ actor AskRunner {
                 case .ready(let messages, let passageNumbers, _):
                     allowedSources = result.sources.filter { passageNumbers.contains($0.number) }
                     runs[chatID]?.preview.sources = allowedSources
+                    publishPreview(in: chatID)
                     try Task.checkCancellation()
                     try await store.updateReplyText(id: replyID, text: "")
                     try Task.checkCancellation()
-                    let request = LLMRequest(
+                    var request = LLMRequest(
                         id: run.requestID, role: .agent, messages: messages, maxTokens: AskPrompt.replyTokens)
+                    request.expectedModelID = model.id
                     let output = try await stream(request, chatID: chatID, replyID: replyID)
                     if output.finish == .cancelled {
                         failure = .serviceQuit
@@ -319,7 +343,7 @@ actor AskRunner {
                 AskLogLine.run(
                     state: state, passages: evidence.passages, items: evidence.items,
                     firstTokenMilliseconds: firstToken, milliseconds: elapsed,
-                    model: modelID == run.model?.id ? modelID : nil))
+                    model: ModelRegistry.languageModels.first { $0.id == modelID }?.id))
             return true
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
@@ -353,6 +377,7 @@ actor AskRunner {
             case .text(let delta): runs[chatID]?.preview.text += delta
             case .replaceText(let text): runs[chatID]?.preview.text = text
             }
+            publishPreview(in: chatID)
         }
         flush.cancel()
         await flush.value

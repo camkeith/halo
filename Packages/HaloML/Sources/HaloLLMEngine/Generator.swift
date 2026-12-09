@@ -97,6 +97,7 @@ public struct Generator: Sendable {
     public var yieldIfPreempted: @Sendable (GenerationProgress) async throws -> Bool
     public var now: @Sendable () -> ContinuousClock.Instant
     public var thermalState: @Sendable () -> ProcessInfo.ThermalState
+    var generationDiagnostic: (@Sendable (String) -> Void)? = nil
 
     public init(
         gate: GPUGate, yieldIfPreempted: @escaping @Sendable (GenerationProgress) async throws -> Bool = { _ in false },
@@ -114,7 +115,7 @@ public struct Generator: Sendable {
     /// before this returns, cancelled or not.
     public func run(
         runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
-        isolation: isolated (any Actor)? = #isolation
+        privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
     ) async throws -> GenerationOutput {
         var output = GenerationOutput()
         output.promptTokens = prompt.count
@@ -127,6 +128,14 @@ public struct Generator: Sendable {
         let start = now()
         let signposter = HaloLog.signposter
         let role = parameters.role.rawValue
+        func step<T>(tokens: Int, _ run: () throws -> T) rethrows -> T {
+            guard !privateDiagnostics else { return try run() }
+            let interval = signposter.beginInterval(
+                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=\(tokens)")
+            generationDiagnostic?("llmStep role=\(role) tokens=\(tokens)")
+            defer { signposter.endInterval("llmStep", interval) }
+            return try run()
+        }
         var sizer = StepSizer(seedMsPerToken: parameters.seedMsPerToken)
         var thermal = thermalState()
 
@@ -138,10 +147,7 @@ public struct Generator: Sendable {
             guard await boundary(&output, phase: .prefill, send: send) else { return output }
             let count = min(parameters.stepTokens ?? sizer.nextTokens(), body.count - position)
             let stepStart = now()
-            let interval = signposter.beginInterval(
-                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=\(count)")
-            try runner.prefill(body[position..<(position + count)])
-            signposter.endInterval("llmStep", interval)
+            try step(tokens: count) { try runner.prefill(body[position..<(position + count)]) }
             let seconds = (now() - stepStart).seconds
             output.prefillSeconds += seconds
             output.prefillSteps.append(count)
@@ -158,15 +164,15 @@ public struct Generator: Sendable {
         while output.tokens.count < parameters.maxTokens {
             guard await boundary(&output, phase: .writing, send: send) else { return output }
             let stepStart = now()
-            let interval = signposter.beginInterval(
-                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=1")
-            let next = try runner.decode(after: token)
-            signposter.endInterval("llmStep", interval)
+            let next = try step(tokens: 1) { try runner.decode(after: token) }
             output.decodeSeconds += (now() - stepStart).seconds
             output.progress.decodeSteps += 1
             if output.tokens.isEmpty && !parameters.stopTokens.contains(next) {
                 output.timeToFirstTokenMilliseconds = (now() - start).milliseconds
-                signposter.emitEvent("llmFirstToken", "role=\(role, privacy: .public)")
+                if !privateDiagnostics {
+                    generationDiagnostic?("llmFirstToken role=\(role)")
+                    signposter.emitEvent("llmFirstToken", "role=\(role, privacy: .public)")
+                }
             }
             if parameters.stopTokens.contains(next) {
                 output.finish = .stop

@@ -71,6 +71,115 @@ import Testing
         #expect(window.firstResponder === composer)
     }
 
+    @Test func heldReplyShowsEvidenceThenStreamsAndReopensWithItsCitation() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let quote = "We promised Dev the deck."
+        let item = try await fixture.store.insertDictation(
+            rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
+        let service = HeldService()
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, resolveModel: { HeldService.model })
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        try #require(window.makeFirstResponder(composer))
+        composer.insertText("What did we promise Dev?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForAsk { library.state.path.last != nil }
+        guard case .item(.chat, let id)? = library.state.path.last else {
+            Issue.record("Send did not push a chat over Ask")
+            return
+        }
+        // The fake cannot send text until the test observes a real native source card.
+        try await waitForAsk {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).contains { $0.toolTip?.contains(quote) == true }
+        }
+        #expect(try await fixture.store.conversation(id: id)?.selectedPath().first?.reply?.text == "")
+        try await waitForStore { await service.isHeld }
+        #expect(await service.role == .agent)
+        #expect(await service.request?.expectedModelID == HeldService.model.id)
+        await service.emit("The deck")
+        try await waitForAsk { session.preview?.text == "The deck" }
+        try await waitForStore {
+            (try? await fixture.store.conversation(id: id)?.selectedPath().first?.reply?.text) == "The deck"
+        }
+        #expect(try await fixture.store.conversation(id: id)?.selectedPath().first?.reply?.state == .writing)
+        let final = "The deck [1]."
+        await service.finish(final)
+        try await waitForAsk { session.transcript?.thread.selectedPath().first?.reply?.state == .done }
+        controller.perform(.back)
+        try await waitForAsk {
+            content.layoutSubtreeIfNeeded()
+            return !allViews(in: content).contains { $0.toolTip?.contains(quote) == true }
+        }
+        library.state.open(.item(.chat, id))
+        try await waitForAsk {
+            content.layoutSubtreeIfNeeded()
+            // One control is the source card; the other is the inline citation anchor.
+            return allViews(in: content).filter { $0.toolTip?.contains(quote) == true }.count == 2
+        }
+        let version = try #require(try await fixture.store.conversation(id: id)?.selectedPath().first)
+        let reply = version.reply
+        #expect(reply?.text == final)
+        #expect(reply?.modelID == HeldService.model.id)
+        let details = try await fixture.store.replyDetails(conversationID: id)[version.id]
+        #expect(details?.sources.map(\.itemID) == [item])
+        #expect(details?.sources.map(\.number) == [1])
+    }
+
+    private actor HeldService: AskStreamingService {
+        static let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        var role: ModelRole?
+        private(set) var request: LLMRequest?
+        private var handler: (@Sendable (LLMStreamEvent) -> Void)?
+        private var final: String?
+        var isHeld: Bool { handler != nil && final == nil }
+
+        func streamAsk(_ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            role = generation.role
+            request = generation
+            handler = onEvent
+            let deadline = ContinuousClock.now + .seconds(10)
+            while final == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            guard let final else { throw LLMServiceError.cancelled }
+            return LLMResult(text: final, finish: .length, stats: LLMStats(modelID: Self.model.id))
+        }
+
+        func emit(_ text: String) {
+            guard let request else { return }
+            handler?(LLMStreamEvent(requestID: request.id, sequence: 1, kind: .text(text)))
+        }
+
+        func finish(_ text: String) { final = text }
+        func cancel(requestID: UUID) async { final = "" }
+    }
+
+    private func waitForStore(
+        _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(4)
+        while !(await condition()), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let ready = await condition()
+        try #require(ready, sourceLocation: sourceLocation)
+    }
+
     private func waitForAsk(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(4)

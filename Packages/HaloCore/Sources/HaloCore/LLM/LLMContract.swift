@@ -38,6 +38,8 @@ public struct LLMRequest: Codable, Hashable, Sendable {
     public var messages: [LLMMessage]
     public var maxTokens: Int
     public var temperature: Double
+    /// If supplied, do not render or generate against any other model.
+    public var expectedModelID: ModelSpec.ID? = nil
 
     public init(id: UUID = UUID(), role: ModelRole, messages: [LLMMessage], maxTokens: Int, temperature: Double = 0) {
         self.id = id

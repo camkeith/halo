@@ -39,6 +39,7 @@ public actor ModelManager {
         public var sleep: @Sendable (Duration) async throws -> Void
         public var exit: @Sendable (Int32) -> Void
         public var thermalState: @Sendable () -> ProcessInfo.ThermalState
+        var generationDiagnostic: (@Sendable (String) -> Void)? = nil
 
         public init(
             loader: any ModelLoading, verifier: ServiceVerifier, memory: any MemoryProbe,
@@ -341,20 +342,22 @@ public actor ModelManager {
     /// Generates one reply. Cancellation (by `cancel`, an unload, critical pressure or the caller) returns finish
     /// `.cancelled`. `events`, when set, gets the phase changes and the text as it is written (add-ask D4).
     public func generate(
-        _ request: LLMRequest, events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
+        _ request: LLMRequest, privateDiagnostics: Bool = false,
+        events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         try await generate(
             request,
             render: { tokenizer in
                 try tokenizer.render(
                     request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
-            }, events: events)
+            }, privateDiagnostics: privateDiagnostics, events: events)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
     /// tool schemas and tool turns this way; the contract's requests render their messages without tools.
     func generate(
         _ request: LLMRequest, render: @escaping @Sendable (any ChatTemplateTokenizer) throws -> [Int],
+        privateDiagnostics: Bool = false,
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         switch request.role {
@@ -363,7 +366,8 @@ public actor ModelManager {
         }
         do {
             return try await runJob(id: request.id) { [self] in
-                try await generateHoldingToken(request, render: render, events: events)
+                try await generateHoldingToken(
+                    request, render: render, privateDiagnostics: privateDiagnostics, events: events)
             }
         } catch is CancellationError {
             return .cancelled(modelID: selection?.id ?? "")
@@ -376,6 +380,7 @@ public actor ModelManager {
 
     private func generateHoldingToken(
         _ request: LLMRequest, render: (any ChatTemplateTokenizer) throws -> [Int],
+        privateDiagnostics: Bool,
         events: (@Sendable (LLMStreamEvent.Kind) -> Void)?
     ) async throws -> LLMResult {
         let interactive = request.role.isInteractive
@@ -387,7 +392,23 @@ public actor ModelManager {
             release(request.id)
         }
         let loadStart = env.now()
+        if let expected = request.expectedModelID {
+            if request.role == .agent, let second {
+                guard second.spec.id == expected else { throw LLMServiceError.loadFailed("model changed") }
+            } else if let selected = main?.spec.id ?? selection?.id {
+                guard selected == expected else { throw LLMServiceError.loadFailed("model changed") }
+            } else if request.role == .agent,
+                let spec = ModelRegistry.languageModels.first(where: { $0.id == expected })
+            {
+                selection = spec
+            } else {
+                throw LLMServiceError.loadFailed("no matching model")
+            }
+        }
         let (target, loaded) = try await model(for: request.role) { events?(.phase(.loading(fraction: 0))) }
+        if let expected = request.expectedModelID, target.spec.id != expected {
+            throw LLMServiceError.loadFailed("model changed")
+        }
         let loadMilliseconds = loaded ? (env.now() - loadStart).milliseconds : 0
         jobs[request.id]?.epoch = target.epoch
         let prompt = try render(target.model.tokenizer)
@@ -413,7 +434,7 @@ public actor ModelManager {
         }
         let output = try await generator(jobID: request.id, background: !interactive).run(
             runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
-            stream: stream)
+            stream: stream, privateDiagnostics: privateDiagnostics)
         if prompt.count > MemoryPolicy.clearCacheAbovePromptTokens { env.mlx.clearCache() }
         noteActivity(on: target)
 
@@ -423,20 +444,27 @@ public actor ModelManager {
             timeToFirstTokenMilliseconds: output.timeToFirstTokenMilliseconds,
             prefillTokensPerSecond: output.prefillTokensPerSecond, decodeTokensPerSecond: output.decodeTokensPerSecond,
             peakBytes: env.mlx.peakBytes(), preemptions: output.preemptions, guardWaits: output.guardWaits)
-        HaloLog.llm.notice(
-            "llm generate model=\(target.spec.id, privacy: .public) role=\(request.role.rawValue, privacy: .public) finish=\(output.finish.rawValue, privacy: .public) promptTokens=\(prompt.count) generatedTokens=\(output.tokens.count) ttftMs=\(stats.timeToFirstTokenMilliseconds) preemptions=\(output.preemptions) guardWaits=\(output.guardWaits)"
-        )
+        if !privateDiagnostics {
+            let line =
+                "llm generate model=\(target.spec.id) role=\(request.role.rawValue) finish=\(output.finish.rawValue) "
+                + "promptTokens=\(prompt.count) generatedTokens=\(output.tokens.count) "
+                + "ttftMs=\(stats.timeToFirstTokenMilliseconds) preemptions=\(output.preemptions) guardWaits=\(output.guardWaits)"
+            env.generationDiagnostic?(line)
+            HaloLog.llm.notice("\(line, privacy: .public)")
+        }
         if output.finish == .cancelled { throw CancellationError() }
         let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
         return LLMResult(text: text, finish: output.finish, stats: stats)
     }
 
     private func generator(jobID: UUID, background: Bool) -> Generator {
-        Generator(
+        var generator = Generator(
             gate: env.gate,
             yieldIfPreempted: { [weak self] progress in
                 try await self?.yieldIfPreempted(jobID: jobID, background: background, progress: progress) ?? false
             }, now: env.now, thermalState: env.thermalState)
+        generator.generationDiagnostic = env.generationDiagnostic
+        return generator
     }
 
     /// The model a role runs on: `agent` uses a second model when one is active; everything else the main slot,

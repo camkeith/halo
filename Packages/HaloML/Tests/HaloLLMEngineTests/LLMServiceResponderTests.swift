@@ -68,6 +68,34 @@ import Testing
         #expect(result.text.hasPrefix(text.joined()))
     }
 
+    @Test func askStreamDoesNotLogGenerationTokenCounts() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B, loadNow: true)) != .selected)
+
+        var request = LLMRequest(role: .agent, messages: userMessage("Synthetic private Ask words"), maxTokens: 4)
+        request.expectedModelID = spec4B.id
+        let result = try await client.generateStreaming(request) { _ in }
+        #expect(result.stats.generatedTokens > 0)
+        _ = try await client.generate(
+            LLMRequest(role: .rewrite, messages: userMessage("Ordinary control"), maxTokens: 4))
+
+        let lines = harness.generationDiagnostics.all
+        #expect(lines.contains { $0.contains("role=rewrite") && $0.contains("generatedTokens=") })
+        #expect(lines.contains { $0.hasPrefix("llmStep role=rewrite") })
+        #expect(lines.contains("llmFirstToken role=rewrite"))
+        #expect(!lines.contains { $0.contains("role=agent") })
+        #expect(!lines.contains { $0.contains("Synthetic private Ask words") || $0.contains("OK") })
+    }
+
+    @Test func boundAskRequestDoesNotUseASelectedDifferentModel() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B)) == .selected)
+        var request = LLMRequest(role: .agent, messages: userMessage("Bound Ask request"), maxTokens: 4)
+        request.expectedModelID = HardwareModelTiers.qwen9B
+        await #expect(throws: LLMServiceError.loadFailed("model changed")) {
+            try await self.client.generateStreaming(request) { _ in }
+        }
+        #expect(harness.loader.loads.withLock { $0 }.isEmpty)
+    }
+
     @Test func embeddingsReplyUnsupportedRole() async throws {
         await #expect(throws: LLMServiceError.unsupportedRole) {
             try await self.client.generate(

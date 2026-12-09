@@ -30,7 +30,7 @@ struct AskOwnerView: View {
                 if let id {
                     AskThreadSurface(
                         rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }
-                            .map { AskViewInputs.rows($0, appearance: appearance) } ?? [],
+                            .map { AskViewInputs.rows($0, preview: session.preview, appearance: appearance) } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field)
                 }
                 composer(appearance)
@@ -47,7 +47,7 @@ struct AskOwnerView: View {
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .task(id: id) {
             if let id {
-                await session.showChat(id)
+                await session.watchChat(id)
             } else {
                 await session.refreshRecent()
             }
@@ -80,12 +80,13 @@ struct AskOwnerView: View {
 
     private func composer(_ appearance: AskAppearance) -> some View {
         let scope = session.scope
+        let model = session.modelID ?? "Search only"
         return AskComposerView(
             text: $session.draft,
             state: AskComposerState(
                 placeholder: scope.placeholder(short: false), shortPlaceholder: scope.placeholder(short: true),
                 notice: session.notice.map { .init(text: $0) }, lookIn: AskViewInputs.lookIn(scope),
-                model: .init(label: "Search only", family: "Search only", tooltip: "Search only", items: []),
+                model: .init(label: model, family: model, tooltip: model, items: []),
                 canSend: chatID == nil && session.canSend,
                 micTooltip: "Dictate (hold \(library.state.dictationKeyName))",
                 appearance: appearance),
