@@ -10,13 +10,19 @@ struct DictationControllerInProcessTests {
     /// The composer's focus flag and the words its field received.
     @MainActor final class FakeComposer {
         static let halo = FrontmostApp(pid: 900, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
+        let id = UUID()
         var focused = true
+        var acceptsInsertion = true
         private(set) var words: [String] = []
 
         var provider: @MainActor () -> InProcessTarget? {
             { [weak self] in
                 guard let self, focused else { return nil }
-                return InProcessTarget(app: Self.halo) { [weak self] text in self?.words.append(text) }
+                return InProcessTarget(id: id, app: Self.halo) { [weak self] text in
+                    guard let self, acceptsInsertion else { return false }
+                    words.append(text)
+                    return true
+                }
             }
         }
     }
@@ -109,6 +115,65 @@ struct DictationControllerInProcessTests {
         #expect(await rig.waitForListening())
         #expect(atPaint == [.composer, .system])
         #expect(controller.presenter == .system)
+    }
+
+    @Test(arguments: [false, true])
+    func focusMovingDuringCleanupDoesNotInsertIntoEitherField(replacementFocused: Bool) async throws {
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        defer { rig.cleanup.releaseHung() }
+        controller.startListening()
+        await dictate()
+        try #require(await eventually { rig.cleanup.hungCount == 1 })
+
+        let replacement = FakeComposer()
+        composer.focused = false
+        controller.inProcessTarget = replacementFocused ? replacement.provider : composer.provider
+        rig.cleanup.releaseHung()
+
+        #expect(await eventually { controller.lastOutcome != nil })
+        #expect(controller.lastOutcome == .failed(.notInserted(.focusChanged, appName: "Halo")))
+        #expect(controller.lastTranscript?.rawText == "um hello there")
+        #expect(controller.insertionTiming.insertedText.isEmpty)
+        #expect(composer.words.isEmpty)
+        #expect(replacement.words.isEmpty)
+        expectNoSystemInsertion()
+    }
+
+    @Test func aFieldThatDeclinesInsertionDoesNotReportSuccess() async {
+        composer.acceptsInsertion = false
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { controller.lastOutcome != nil })
+        #expect(controller.lastOutcome == .failed(.notInserted(.focusChanged, appName: "Halo")))
+        #expect(controller.insertionTiming.insertedText.isEmpty)
+        #expect(composer.words.isEmpty)
+        expectNoSystemInsertion()
+    }
+
+    @Test func queuedPasteLastDoesNotUseAComposerThatLostFocus() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        composer.focused = false
+        rig.ax.hold()
+        defer { rig.ax.release() }
+        controller.pasteLast()
+        try #require(await eventually { rig.ax.targetReads == 1 })
+
+        composer.focused = true
+        controller.pasteLast()
+        composer.focused = false
+        let replacement = FakeComposer()
+        controller.inProcessTarget = replacement.provider
+        controller.pasteLast(asSpoken: true)
+        rig.ax.release()
+
+        // The last paste acknowledges that both of its predecessors finished.
+        #expect(await eventually { replacement.words == ["hello there"] })
+        #expect(composer.words == ["hello there"])
+        #expect(rig.ax.targetReads == 1)
+        #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
     @Test func noProviderTargetRunsTheSystemPath() async {

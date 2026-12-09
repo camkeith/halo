@@ -3,12 +3,15 @@ import Foundation
 /// A text field inside Halo that takes dictation directly: the Ask composer (add-ask D13). Its words go to `insert`,
 /// with no AX read, no pasteboard read or write and no key post.
 public struct InProcessTarget: Sendable {
+    /// Stable for the same field and window across provider reads. A different draft target needs a different ID.
+    public let id: UUID
     /// Halo itself, for history, cleanup routing and the inserted state.
-    public var app: FrontmostApp
-    /// Inserts the words at the field's selection (`insertText`).
-    public var insert: @MainActor @Sendable (String) -> Void
+    public let app: FrontmostApp
+    /// Inserts at the field's selection (`insertText`) and returns true only if the field accepted the words.
+    public let insert: @MainActor @Sendable (String) -> Bool
 
-    public init(app: FrontmostApp, insert: @escaping @MainActor @Sendable (String) -> Void) {
+    public init(id: UUID, app: FrontmostApp, insert: @escaping @MainActor @Sendable (String) -> Bool) {
+        self.id = id
         self.app = app
         self.insert = insert
     }

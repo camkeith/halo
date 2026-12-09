@@ -609,9 +609,10 @@ public struct InputEnvironment: Sendable, Equatable {
         let previous = insertionTail
         // Halo's own field first, before any await (add-ask D13): no AX read, no pasteboard.
         if let composer = inProcessTarget?() {
-            insertionTail = Task {
+            insertionTail = Task { [weak self] in
                 await previous?.value
-                composer.insert(text)
+                guard let current = self?.inProcessTarget?(), current.id == composer.id else { return }
+                _ = current.insert(text)
             }
             return
         }
@@ -1173,16 +1174,20 @@ public struct InputEnvironment: Sendable, Equatable {
                     if let holding {
                         outcome = .failed(.notInserted(holding, appName: startApp?.name))
                     } else if let composer {
-                        // A locked session that began in another app's text field keeps D7's focus rule.
-                        if session.mode != .pushToTalk, session.composer == nil, start?.hasTextField == true {
-                            outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
-                        } else {
+                        let lockedInOtherApp =
+                            session.mode != .pushToTalk && session.composer == nil && start?.hasTextField == true
+                        // Cleanup can suspend. Recheck the focused field synchronously before writing to it.
+                        let dispatchTime = mach_absolute_time()
+                        if !lockedInOtherApp, (session.composer?.id ?? composer.id) == composer.id,
+                            let current = inProcessTarget?(), current.id == composer.id, current.insert(text)
+                        {
                             session.appName = composer.app.name
-                            insertionTiming.pasteDispatchHostTime = mach_absolute_time()
+                            insertionTiming.pasteDispatchHostTime = dispatchTime
                             insertionTiming.insertedText = text
-                            composer.insert(text)
                             outcome = .inserted(.verified)
                             landed(session, outcome: outcome)
+                        } else {
+                            outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name ?? composer.app.name))
                         }
                     } else if let now {
                         if session.mode != .pushToTalk,
