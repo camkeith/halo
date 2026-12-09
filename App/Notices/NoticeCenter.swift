@@ -67,6 +67,8 @@ import QuartzCore
     private(set) var queue: NoticeQueue
     /// The notch renderer redraws after a change the center made on its own (a post, a timer, the bar's action).
     var onChange: (@MainActor () -> Void)?
+    /// A new notice samples the current preference and pointer, independently of the last capture.
+    var selectSurface: (@MainActor () -> NoticeQueue.Surface)?
     weak var bar: (any NoticeBarSink)?
     weak var status: (any NotchStatusSink)?
     /// Halo's status item is parked behind the housing (D7 (4)).
@@ -99,9 +101,9 @@ import QuartzCore
     // MARK: Inputs
 
     /// Posts one notice. `redraw` false when the notch renderer posts from inside its own frame and draws next.
-    func post(_ notice: HaloNotice, redraw: Bool = true) {
+    func post(_ notice: HaloNotice, redraw: Bool = true, surface: NoticeQueue.Surface? = nil) {
         refreshWindows()
-        queue.post(notice, at: deps.clock())
+        queue.post(notice, at: deps.clock(), surface: surface ?? selectSurface?())
         if redraw { changed() } else { sync() }
     }
 
@@ -128,7 +130,7 @@ import QuartzCore
     /// A dictation ended in Ready on the notch: T1, once ever (D16).
     func readyOnNotch(redraw: Bool = true) {
         guard !queue.tipShown, let chord = deps.tipChord() else { return }
-        post(NoticeCatalog.t1(chord: chord), redraw: redraw)
+        post(NoticeCatalog.t1(chord: chord), redraw: redraw, surface: .notch)
     }
 
     /// H1 to H4 for problems new since the last report (every problem at launch), only while `needsAttention`.
@@ -174,7 +176,8 @@ import QuartzCore
         let now = deps.clock()
         refreshWindows()
         for key in diff.resolved { queue.resolve(key: key, at: now) }
-        for notice in diff.posts { queue.post(notice, at: now) }
+        let surface = diff.posts.isEmpty ? nil : selectSurface?()
+        for notice in diff.posts { queue.post(notice, at: now, surface: surface) }
         changed()
     }
 

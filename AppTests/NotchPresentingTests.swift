@@ -42,6 +42,77 @@ import Testing
         #expect(!panel.isVisible && panel.ignoresMouseEvents)
     }
 
+    @Test(arguments: [true, false]) func noticeStaysOnItsOriginalSurfaceUntilTheNextDictation(onNotch: Bool) throws {
+        let fixture = BarFixture()
+        defer { fixture.stop() }
+        let original: HaloSurface = onNotch ? .island : .floatingBar
+        let next: HaloSurface = onNotch ? .floatingBar : .island
+        fixture.selectSurface(original)
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        let shown = try #require(fixture.notices.queue.visible)
+        let panel = onNotch ? nil : try fixture.visiblePanel()
+        #expect(fixture.canvas.isShown == onNotch)
+
+        fixture.selectSurface(next)
+        #expect(fixture.notices.queue.visible == shown)
+        #expect(fixture.canvas.isShown == onNotch)
+        #expect(fixture.hasVisibleBar == !onNotch)
+        if let panel { #expect(try fixture.visiblePanel() === panel) }
+
+        fixture.canvas.afterCommit = { [weak fixture] in
+            #expect(fixture?.hasVisibleBar == false)
+        }
+        fixture.beginCapture()
+        #expect(fixture.notices.queue.visible == nil)
+        #expect(fixture.canvas.isShown == !onNotch)
+        #expect(fixture.hasVisibleBar == onNotch)
+        #expect(fixture.bar.presentation == (onNotch ? .shows : .yieldsToIsland))
+    }
+
+    @Test func noticeAndCaptureCanEachSampleANewSurfaceBeforeTheNextSnapshot() throws {
+        let fixture = BarFixture()
+        defer { fixture.stop() }
+        fixture.selectSurface(.island)
+        fixture.notices.selectSurface = { .floatingBar }
+
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        #expect(fixture.notices.queue.visible?.surface == .floatingBar)
+        #expect(!fixture.canvas.isShown)
+        let panel = try fixture.visiblePanel()
+
+        fixture.selectSurface(.floatingBar)
+        fixture.beginCapture(surface: .island)
+        #expect(fixture.notices.queue.visible == nil)
+        #expect(fixture.canvas.isShown && !panel.isVisible)
+    }
+
+    @Test func losingTheNotchDisplayMovesTheNoticeAndResumesItsTimer() throws {
+        let fixture = BarFixture()
+        defer { fixture.stop() }
+        fixture.selectSurface(.island)
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        fixture.notices.setHovering(true)
+        let shown = try #require(fixture.notices.queue.visible)
+        #expect(shown.pausedRemaining != nil)
+        #expect(fixture.canvas.isShown)
+        #expect(!fixture.hasVisibleBar)
+        #expect(fixture.pointer.installed == 1)
+
+        var snapshot = fixture.host.snapshot
+        snapshot.metrics = nil
+        fixture.host.update(snapshot)
+        #expect(!fixture.canvas.isShown)
+        #expect(fixture.pointer.installed == 0)
+        let moved = try #require(fixture.notices.queue.visible)
+        #expect(moved.notice == shown.notice && moved.shownAt == shown.shownAt)
+        #expect(moved.surface == .floatingBar && moved.deadline != nil && moved.pausedRemaining == nil)
+        #expect(try fixture.visiblePanel().isVisible)
+
+        fixture.selectSurface(.island)
+        #expect(!fixture.canvas.isShown && fixture.hasVisibleBar)
+        #expect(fixture.notices.queue.visible == moved)
+    }
+
     @Test func presentingReplacesTheVisibleCaptureWithOnlyTheHiddenItemIndicator() throws {
         let fixture = BarFixture()
         defer { fixture.stop() }
@@ -67,6 +138,8 @@ import Testing
         let host: IslandHost
         let notices: NoticeCenter
         let dictation: DictationController
+        let canvas = FakeNotchCanvas()
+        let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
         private weak var panel: FloatingBarPanel?
         var visibilityAtPresentingAnnouncement: Bool?
@@ -103,7 +176,12 @@ import Testing
             notices = NoticeCenter(deps)
             bar = FloatingBarController(dictation: dictation, notices: notices)
             notices.bar = bar
-            host = IslandHost(.init(makeCanvas: { _, _ in FakeNotchCanvas() }, bar: bar, status: nil, notices: notices))
+            let canvas = canvas
+            var island = IslandHost.Dependencies(
+                makeCanvas: { _, _ in canvas }, bar: bar, status: nil, notices: notices)
+            island.pointer = pointer.provider
+            island.monitors = pointer.monitors
+            host = IslandHost(island)
             host.update(IslandHost.Snapshot())
             announcement.record = { [weak self] text in
                 guard let self, text == IslandHost.presentingOn else { return }
@@ -112,13 +190,27 @@ import Testing
             }
         }
 
+        private var visibleBar: FloatingBarPanel? {
+            NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first { $0.isVisible }
+        }
+
+        var hasVisibleBar: Bool { visibleBar != nil }
+
         func visiblePanel() throws -> FloatingBarPanel {
-            let visible = try #require(NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first { $0.isVisible })
+            let visible = try #require(visibleBar)
             panel = visible
             return visible
         }
 
-        func beginCapture() {
+        func selectSurface(_ surface: HaloSurface) {
+            var snapshot = host.snapshot
+            snapshot.metrics = .thisMac
+            snapshot.surface = surface
+            host.update(snapshot)
+        }
+
+        func beginCapture(surface: HaloSurface? = nil) {
+            host.hotkey(modelCold: false, microphoneReady: true, appName: nil, surface: surface)
             dictation.startFromMenu()
             var snapshot = host.snapshot
             snapshot.state = dictation.state

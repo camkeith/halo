@@ -96,6 +96,8 @@ struct IslandFullScreenState {
     private let sources: Sources
     private var applyGate = IslandSettingsApply()
     private var surface: HaloSurface = .floatingBar
+    private var availableMetrics: NotchMetrics?
+    private let modelIdentifier = IslandLiveLink.modelIdentifier()
     private var screenAvailability: IslandScreenAvailability?
     private var fullScreen = IslandFullScreenState()
     private var statusItemHidden = false
@@ -158,6 +160,9 @@ struct IslandFullScreenState {
         started = true
         let controller = sources.controller
         controller.beforeCapturePaint = { [weak self] in self?.hotkey() }
+        sources.notices.selectSurface = { [weak self] in
+            self?.currentSurface() == .island ? .notch : .floatingBar
+        }
         signalsTask = Task { @MainActor [weak self] in
             for await signal in controller.signals() {
                 guard let self else { return }
@@ -168,8 +173,8 @@ struct IslandFullScreenState {
             }
         }
         observeNotifications()
-        observe()
         refreshScreens()
+        observe()
         #if DEBUG
             holdFixture()
         #endif
@@ -192,8 +197,10 @@ struct IslandFullScreenState {
     private func hotkey() {
         let controller = sources.controller
         let microphoneReady = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        surface = currentSurface()
         host.hotkey(
-            modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName)
+            modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName,
+            surface: surface)
     }
 
     private var speechReady: Bool {
@@ -242,7 +249,7 @@ struct IslandFullScreenState {
         snapshot.state = controller.state
         snapshot.hide = controller.hideState
         snapshot.surface = surface
-        snapshot.metrics = builtInMetrics()
+        snapshot.metrics = availableMetrics
         snapshot.locked = screenAvailability?.suppressed ?? false
         fullScreen.apply(to: &snapshot)
         snapshot.settings = applyGate.live
@@ -387,7 +394,8 @@ struct IslandFullScreenState {
 
     /// Screen parameters, wake, Space or the status item moved: metrics, placement and gaps.
     private func refreshScreens() {
-        let metrics = builtInMetrics()
+        let metrics = ClamshellState.read() == .closed ? nil : builtInMetrics()
+        availableMetrics = metrics
         let hidden = StatusItemPlacement.isHidden(itemFrame: sources.status?.buttonWindow?.frame, metrics: metrics)
         if hidden != statusItemHidden {
             statusItemHidden = hidden
@@ -431,14 +439,12 @@ struct IslandFullScreenState {
     }
 
     private func currentSurface() -> HaloSurface {
-        let preference = applyGate.live.showHaloIn
+        let preference = HaloSurfacePreference(rawValue: sources.settings.showHaloIn) ?? .automatic
         let selector = SurfaceSelector(
-            preference: preference, modelIdentifier: Self.modelIdentifier(), longRunningCaptureActive: false)
-        let builtIn = builtInMetrics()
+            preference: preference, modelIdentifier: modelIdentifier)
+        let builtIn = availableMetrics
         let pointer = builtIn.flatMap { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) ? $0 : nil }
-        return selector.surface(
-            pointerMetrics: pointer, builtInMetrics: builtIn,
-            clamshell: ClamshellState.read() == .closed)
+        return selector.surface(pointerMetrics: pointer, builtInMetrics: builtIn, clamshell: false)
     }
 
     /// The notched built-in screen, unless it mirrors another display (mirroring goes to the bar, D3).

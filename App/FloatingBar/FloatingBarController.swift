@@ -130,11 +130,11 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
-        if presentation == .screenUnavailable || presentation == .presenting {
+        if presentation == .screenUnavailable || presentation == .presenting || presentation == .yieldsToIsland {
             hideImmediately()
             return
         }
-        if presentation == .yieldsToIsland || presentation == .hidden {
+        if presentation == .hidden {
             present(FloatingBarModel.hidden)
             return
         }

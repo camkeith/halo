@@ -223,6 +223,10 @@ struct NotchEnvironment: Equatable {
             hover.dismiss(at: deps.clock())
             hideAll()
         }
+        if next.metrics == nil && old.metrics != nil && !next.locked {
+            hover.dismiss(at: deps.clock())
+            hideAll()
+        }
         if next.metrics != old.metrics, let metrics = next.metrics {
             captureHovered = false
             canvas?.update(metrics: metrics)
@@ -249,17 +253,18 @@ struct NotchEnvironment: Equatable {
     /// The dictation key went down (the hotkey path, D11): the queue retracts, the hover gate closes, and the first
     /// wing frame (hull keyframes and the mark's state) is committed and flushed before capture starts. Reads no
     /// window list and no accessibility attribute.
-    func hotkey(modelCold: Bool, microphoneReady: Bool, appName: String?) {
+    func hotkey(modelCold: Bool, microphoneReady: Bool, appName: String?, surface: HaloSurface? = nil) {
         let signpost = deps.signposter.beginInterval("notchFirstFrame", id: deps.signposter.makeSignpostID())
         defer { deps.signposter.endInterval("notchFirstFrame", signpost) }
         let now = deps.clock()
+        if let surface { snapshot.surface = surface }
         deps.notices.hotkeyDown()
         hover.dismiss(at: now)
         captureHovered = false
         openedByClick = false
         readyTask?.cancel()
         let step = machine.handle(.hotkey(modelCold: modelCold, microphoneReady: microphoneReady, appName: appName))
-        if let notice = step.notice { deps.notices.post(notice, redraw: false) }
+        if let notice = step.notice { deps.notices.post(notice, redraw: false, surface: selectedNoticeSurface) }
         if step.capture == .warming || step.capture == .listening {
             stepWing(.listening(labeled: false))
             armFocus()
@@ -298,9 +303,21 @@ struct NotchEnvironment: Equatable {
 
     // MARK: Environment
 
+    private var selectedSurface: HaloSurface { snapshot.metrics == nil ? .floatingBar : snapshot.surface }
+
+    private var selectedNoticeSurface: NoticeQueue.Surface {
+        selectedSurface == .island ? .notch : .floatingBar
+    }
+
     var environment: NotchEnvironment {
-        NotchEnvironment(
-            surface: snapshot.metrics == nil ? .floatingBar : snapshot.surface, hide: snapshot.hide,
+        let drawnSurface: HaloSurface =
+            switch queue.visible?.surface {
+            case .notch: snapshot.metrics == nil ? .floatingBar : .island
+            case .floatingBar: .floatingBar
+            case nil: selectedSurface
+            }
+        return NotchEnvironment(
+            surface: drawnSurface, hide: snapshot.hide,
             locked: snapshot.locked, statusItemHidden: statusItemHidden, capturing: Self.capturing(snapshot.state))
     }
 
@@ -358,7 +375,8 @@ struct NotchEnvironment: Equatable {
         conditions.hidden = env.hiddenByUser && !c1Showing
         conditions.fullScreen = snapshot.fullScreen
         conditions.dialOpen = hover.phase == .open || hover.phase == .hub
-        conditions.surface = env.surface == .island ? .notch : .floatingBar
+        conditions.surface = selectedNoticeSurface
+        conditions.notchAvailable = snapshot.metrics != nil
         snapshot.settings.apply(to: &conditions)
         deps.notices.apply(conditions)
     }
@@ -1001,14 +1019,15 @@ struct NotchEnvironment: Equatable {
         syncConditions()
         syncPinned(at: now)
         let env = environment
-        deps.bar?.setPresentation(env.bar)
         deps.status?.setPresentingBadge(env.presenting)
         guard env.notchDraws, let metrics = snapshot.metrics else {
             presentingHintOpen = false
             hideAll()
+            deps.bar?.setPresentation(env.bar)
             syncNoticeHover(inside: false)
             return
         }
+        deps.bar?.setPresentation(env.bar)
         let canvas = self.canvas ?? makeCanvas(metrics)
         canvas.sensorActive = env.sensorOn && committed == nil
         let shape = shapeState(env: env, metrics: metrics)
@@ -1153,7 +1172,7 @@ struct NotchEnvironment: Equatable {
         canvas?.sensorActive = false
         committed = nil
         committedContent = nil
-        if let metrics = snapshot.metrics { hitTester?.setShape(nil, bands: [], metrics: metrics) }
+        hitTester?.setShape(nil, bands: [], metrics: snapshot.metrics ?? .thisMac)
     }
 
     /// How long a shape change takes to settle: the spring's duration with a margin, or Reduce Motion's `wind`

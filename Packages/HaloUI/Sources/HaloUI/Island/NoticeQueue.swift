@@ -47,6 +47,8 @@ public struct NoticeQueue: Sendable {
         public var keepOnScreen: KeepOnScreen = .standard
         /// The surface a notice posted now is drawn on for its whole life.
         public var surface: Surface = .notch
+        /// The built-in screen can disappear independently of the chosen surface.
+        public var notchAvailable = true
 
         public init() {}
     }
@@ -121,7 +123,7 @@ public struct NoticeQueue: Sendable {
 
     // MARK: Inputs
 
-    public mutating func post(_ notice: HaloNotice, at time: TimeInterval) {
+    public mutating func post(_ notice: HaloNotice, at time: TimeInterval, surface: Surface? = nil) {
         if notice.row == .t1 && tipShown { return }
         if conditions.shownByHaloWindow.contains(notice.key) { return }
         unresolved.removeAll { $0.key == notice.key }
@@ -130,7 +132,7 @@ public struct NoticeQueue: Sendable {
             unresolved.append(notice)
             if countedP2[notice.key] == notice { return }
         }
-        let entry = Entry(notice: notice, surface: conditions.surface, returnShow: false)
+        let entry = Entry(notice: notice, surface: surface ?? conditions.surface, returnShow: false)
         if var shown = visible, shown.notice.key == notice.key {
             if gate(notice, fromStatusFigure: shown.openedFromStatusFigure) == .draw {
                 shown.notice = notice
@@ -178,7 +180,10 @@ public struct NoticeQueue: Sendable {
         if let shown = visible {
             switch gate(shown.notice, fromStatusFigure: shown.openedFromStatusFigure) {
             case .draw:
-                break
+                if shown.surface == .notch && !new.notchAvailable {
+                    visible?.surface = .floatingBar
+                    setHovering(false, at: time)
+                }
             case .wait:
                 visible = nil
                 retract(shown, at: time)
@@ -418,7 +423,8 @@ public struct NoticeQueue: Sendable {
         let notice = entry.notice
         let form = form ?? (notice.tier <= .p1 ? .expanded : .compact)
         visible = Shown(
-            notice: notice, form: notice.neverExpands ? .compact : form, surface: entry.surface, shownAt: time,
+            notice: notice, form: notice.neverExpands ? .compact : form,
+            surface: conditions.notchAvailable ? entry.surface : .floatingBar, shownAt: time,
             deadline: deadline(for: notice, form: form, from: time), pausedRemaining: nil, interacted: false,
             returnShow: entry.returnShow, openedFromStatusFigure: fromStatusFigure)
         if notice.row == .t1 { tipShown = true }
