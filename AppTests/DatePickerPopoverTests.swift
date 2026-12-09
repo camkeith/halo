@@ -55,6 +55,17 @@ import Testing
         #expect(rig.editedText == "tomorrow")
     }
 
+    @Test func clickTargetsTheNativeDateFieldAnchor() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        let reported = try rig.point("start")
+        let anchors = allViews(in: rig.hosting).filter {
+            String(describing: type(of: $0)) == "DatePickerAnchorView"
+        }
+        let native = try #require(anchors.map { $0.convert($0.bounds, to: nil) }.max { $0.midY < $1.midY })
+        #expect(native.contains(reported), "click \(reported), native Start anchor \(native)")
+    }
+
     @Test func clickThenTypingPreviewsTheDay() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -1016,6 +1027,7 @@ struct PickerHostView: View {
                 .reportFrame("outside", host)
                 .padding(24)
         }
+        .coordinateSpace(name: PickerCoordinates.host)
     }
 }
 
@@ -1037,6 +1049,7 @@ struct EdgeHostView: View {
             .reportFrame("edge", host)
             .padding(8)
             .frame(width: size.width, height: size.height, alignment: alignment)
+            .coordinateSpace(name: PickerCoordinates.host)
     }
 }
 
@@ -1051,13 +1064,19 @@ struct NestedHostView: View {
         }
         .padding(32)
         .frame(width: 280, height: 120, alignment: .topLeading)
+        .coordinateSpace(name: PickerCoordinates.host)
     }
+}
+
+private enum PickerCoordinates {
+    static let host = "picker-test-host"
 }
 
 extension View {
     fileprivate func reportFrame(_ key: String, _ host: PickerHost) -> some View {
+        // Report positions relative to the hosting view. SwiftUI's global origin can include a title-bar offset.
         onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .global)
+            $0.frame(in: .named(PickerCoordinates.host))
         } action: {
             host.frames[key] = $0
         }
