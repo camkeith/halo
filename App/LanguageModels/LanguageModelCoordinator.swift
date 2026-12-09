@@ -297,6 +297,15 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         return ModelRegistry.languageModels.filter { installed.contains($0.id) && checks[$0.id]?.passed == true }
     }
 
+    var hasNoAskModelFiles: Bool {
+        ModelRegistry.languageModels.allSatisfy { spec in
+            switch installs.readiness[spec.id] {
+            case .missing, .none: true
+            default: false
+            }
+        }
+    }
+
     func askModel(preferred: ModelSpec.ID?) -> AskRunner.Model? {
         let qualified = qualifiedAskModels.map(\.id)
         if let id = [preferred, mainModelID].compactMap({ $0 }).first(where: qualified.contains) ?? qualified.first {

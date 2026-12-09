@@ -10,7 +10,7 @@ import Testing
 @testable import Halo
 
 /// A file source that counts requests and never answers one, so no byte leaves the test.
-private final class CountingFileSource: ModelFileSource {
+final class CountingFileSource: ModelFileSource {
     let requests = Mutex(0)
 
     var count: Int { requests.withLock { $0 } }
@@ -24,7 +24,7 @@ private final class CountingFileSource: ModelFileSource {
 }
 
 /// A service that is never reached: opening the sheet must not launch `HaloLLM.xpc` either.
-private final class UnusedService: LanguageModelService {
+final class UnusedService: LanguageModelService {
     var hasLiveConnection: Bool { false }
     func status() async throws -> LLMServiceStatus { throw LLMServiceError.cancelled }
     func activate(_ activation: ActivateRequest) async throws -> SwitchOutcome { .refused(.cancelled) }

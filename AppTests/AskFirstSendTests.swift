@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloModels
 import HaloUI
 import SwiftUI
 import Testing
@@ -71,6 +72,87 @@ import Testing
     private func starterButton(in content: NSView, label: String) -> NSButton? {
         content.layoutSubtreeIfNeeded()
         return allViews(in: content).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+    }
+}
+
+@Suite @MainActor struct AskSettingsTests {
+    @Test func getModelSelectsTierRow() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let quote = "We promised Dev the deck."
+        let item = try await fixture.store.insertDictation(
+            rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
+        let service = AskFirstSendTests.RecordingService()
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let modelRoot = URL(filePath: NSTemporaryDirectory()).appending(path: "ask-models-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: modelRoot) }
+        let fileSource = CountingFileSource()
+        let modelStore = ModelStore(root: modelRoot, source: fileSource, availableCapacity: { _ in Int64.max })
+        let resources = ResourceCoordinator(store: modelStore, models: [])
+        let models = LanguageModelCoordinator(
+            client: UnusedService(), installs: resources,
+            probes: LanguageModelCoordinatorTests().probes(memory: 32 * HardwareModelTiers.gibibyte),
+            defaults: LibraryTestStore.defaults())
+        let settingsWorld = SettingsWindowTests.FakeWorld()
+        var sources = SettingsWindowTests.sources(settingsWorld)
+        sources.languageModels = models
+        sources.coordinator = resources
+        let settings = SettingsWindowController(sources: sources)
+        defer { settings.window?.close() }
+        var modelIDs: [ModelSpec.ID] = []
+        let session = AskSession(
+            store: fixture.store, runner: runner, languageModels: models,
+            openModels: { id in
+                modelIDs.append(id)
+                settings.show(tab: "Models", selectingModel: id)
+            })
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func views() -> [NSView] {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content)
+        }
+        try await AskFirstSendTests.waitForAsk { views().contains { $0 is AskComposerTextView } }
+        let composer = try #require(views().compactMap { $0 as? AskComposerTextView }.first)
+        try #require(window.makeFirstResponder(composer))
+        let question = "What did we promise Dev?"
+        composer.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await AskFirstSendTests.waitForAsk {
+            session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly
+                && views().contains { $0.toolTip?.contains(quote) == true }
+        }
+        func getModel() -> NSButton? {
+            views().compactMap { $0 as? NSButton }.first { $0.title == "Get Model…" }
+        }
+        #expect(settings.window == nil)
+        #expect(modelIDs.isEmpty)
+        let button = try #require(getModel(), "The search-only thread offers Get Model in its composer")
+        button.performClick(nil)
+        #expect(modelIDs == [HardwareModelTiers.qwen9B])
+        let tabs = try #require(settings.window?.contentViewController as? NSTabViewController)
+        #expect(tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == "Models")
+        #expect(settings.selectedLanguageModel == HardwareModelTiers.qwen9B)
+        let input = LanguageModelFacts.live(models, resources: resources).input
+        let displayed = LanguageModelsViewState.make(input, selectedID: settings.selectedLanguageModel)
+        #expect(displayed.rows.map(\.id) == [HardwareModelTiers.qwen9B])
+        #expect(displayed.rows.first?.actions == [.download])
+        #expect(displayed.showsLeavesMac)
+        #expect(settingsWorld.downloads.isEmpty)
+        #expect(resources.readiness[HardwareModelTiers.qwen9B] == .missing)
+        #expect(fileSource.count == 0)
+        let transcript = try #require(session.transcript)
+        let version = try #require(transcript.thread.selectedPath().first)
+        #expect(version.text == question)
+        #expect(transcript.replies[version.id]?.sources.map(\.itemID) == [item])
+        #expect(await service.requests == 0)
     }
 }
 

@@ -8,6 +8,7 @@ struct LanguageModelsSection: View {
 
     let state: LanguageModelsViewState
     let actions: LanguageModelsActions
+    let selectedID: String?
     @Binding var removing: LanguageModelsViewState.Row?
     @Binding var showsCatalog: Bool
 
@@ -18,7 +19,10 @@ struct LanguageModelsSection: View {
                     PickRowView(pick: pick, actions: actions)
                 }
                 ForEach(state.rows) { row in
-                    LanguageModelRowView(row: row, actions: actions, removing: $removing)
+                    LanguageModelRowView(
+                        row: row, actions: actions, selected: row.id == selectedID, removing: $removing
+                    )
+                    .id(row.id)
                 }
             } header: {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
@@ -62,11 +66,15 @@ struct LanguageModelsSection: View {
 private struct LanguageModelRowView: View {
     let row: LanguageModelsViewState.Row
     let actions: LanguageModelsActions
+    let selected: Bool
     @Binding var removing: LanguageModelsViewState.Row?
     @State private var switching = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+            if selected {
+                SettingsLine(text: LanguageModelsViewState.pickRecommendation)
+            }
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                 Text(row.name)
                     .haloTextStyle(HaloTokens.Typography.monoCode)
@@ -109,12 +117,18 @@ private struct LanguageModelRowView: View {
         }
         .padding(.vertical, HaloTokens.Spacing.xxs)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityActions {
             ForEach(row.actions, id: \.self) { action in
                 Button(action.title) { perform(action) }
             }
         }
+    }
+
+    private var accessibilityLabel: String {
+        guard selected else { return row.accessibilityLabel }
+        return "\(row.accessibilityLabel), \(LanguageModelsViewState.pickRecommendation)"
     }
 
     @ViewBuilder private func button(_ action: LanguageModelsViewState.Action) -> some View {

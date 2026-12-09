@@ -144,6 +144,7 @@
             ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
             ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
             ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            ("settings-models-ask-get-model", { S.askGetModelWindow() }),
             // Scrolled to Best for this Mac, below the two installed rows.
             ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
             ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),

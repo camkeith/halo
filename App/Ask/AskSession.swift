@@ -16,7 +16,7 @@ import Observation
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let defaults: UserDefaults?
-    @ObservationIgnored let openModels: (() -> Void)?
+    @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
     private var preferredModelID: ModelSpec.ID?
     private static let modelKey = "ask.model"
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
@@ -61,7 +61,7 @@ import Observation
         store: LocalStore, runner: AskRunner,
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults? = nil,
-        openModels: (() -> Void)? = nil,
+        openModels: ((ModelSpec.ID) -> Void)? = nil,
         writeReplyToPasteboard: ((String) -> Bool)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
@@ -97,6 +97,17 @@ import Observation
 
     var modelID: String? { modelForNextReply()?.id }
     var qualifiedModels: [ModelSpec] { languageModels?.qualifiedAskModels ?? [] }
+
+    private var tierModelID: ModelSpec.ID {
+        languageModels?.tierDefaultID ?? HardwareModelTiers.recommend(memoryBytes: 0).assistantModelID
+    }
+
+    var missingModelRecommendation: String? {
+        guard openModels != nil, modelID == nil, languageModels?.hasNoAskModelFiles != false else { return nil }
+        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.name
+    }
+
+    func getModel() { openModels?(tierModelID) }
 
     func chooseModel(_ id: ModelSpec.ID) {
         guard let model = qualifiedModels.first(where: { $0.id == id }) else { return }

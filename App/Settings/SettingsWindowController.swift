@@ -181,7 +181,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward and, when `tab` names a pane, selects it.
-    func show(tab label: String?) {
+    func show(tab label: String?, selectingModel: ModelSpec.ID? = nil) {
+        live.selectedLanguageModel = selectingModel
         let window = window ?? makeLiveWindow()
         if let label, let tabs = window.contentViewController as? NSTabViewController,
             let index = tabs.tabViewItems.firstIndex(where: { $0.label == label })
@@ -191,6 +192,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    var selectedLanguageModel: ModelSpec.ID? { live.selectedLanguageModel }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         undoManager
@@ -224,6 +227,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         isKey = false
+        live.selectedLanguageModel = nil
         updateMeter()
         speechTask?.cancel()
         speechTask = nil
@@ -492,6 +496,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    var selectedLanguageModel: ModelSpec.ID?
 }
 
 private struct GeneralHost: View {
@@ -596,7 +601,8 @@ private struct ModelsHost: View {
             languageModels: sources.languageModels.map {
                 LanguageModelFacts.live($0, resources: sources.coordinator).input
             },
-            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator)
+            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
+            selectedLanguageModel: live.selectedLanguageModel
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }

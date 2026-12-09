@@ -255,14 +255,13 @@ struct AskSessionComposer: View {
         let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
         let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
         let showsFiles = chatID == nil || showsThreadDraft
+        let notice = composerNotice()
         return AskComposerView(
             text: $session.draft,
             state: AskComposerState(
                 host: host, placeholder: placeholder ?? scope.placeholder(short: false),
                 shortPlaceholder: placeholder ?? scope.placeholder(short: true),
-                notice: undoQueuedRemoval != nil
-                    ? .init(text: "Queued message removed.", actionTitle: "Undo")
-                    : session.notice.map { .init(text: $0) },
+                notice: notice,
                 cards: showsFiles ? session.draftFiles.map(AskViewInputs.draftCard) : [],
                 lookIn: AskViewInputs.lookIn(scope),
                 model: .init(
@@ -289,12 +288,21 @@ struct AskSessionComposer: View {
                     return AskViewInputs.lookIn(session.scope).menu
                 },
                 chooseModel: { session.chooseModel($0) },
-                getModel: { session.openModels?() },
-                noticeAction: { undoQueuedRemoval?() },
+                getModel: session.getModel,
+                noticeAction: undoQueuedRemoval ?? session.getModel,
                 openInHalo: { openInHalo?() },
                 card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
             isLongPaste: { _ in false }, fieldHandle: field
         )
+    }
+
+    private func composerNotice() -> AskComposerState.Notice? {
+        if undoQueuedRemoval != nil { return .init(text: "Queued message removed.", actionTitle: "Undo") }
+        if let notice = session.notice { return .init(text: notice) }
+        guard host == .main, let recommendation = session.missingModelRecommendation else { return nil }
+        return .init(
+            text: "Ask can search now. Answers need a language model; \(recommendation) fits this Mac.",
+            actionTitle: "Get Model…")
     }
 }
 

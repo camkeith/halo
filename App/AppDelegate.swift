@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 libraryModel.askRunner = runner
                 askSession = AskSession(
                     store: localStore, runner: runner, languageModels: llm, defaults: .standard,
-                    openModels: { [weak self] in self?.showSettings(tab: "Models") })
+                    openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
                 NSApp.mainMenu = MainMenu.make(registry: libraryModel.state.registry)
             }
         #endif
@@ -778,12 +778,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: "About")
     }
 
-    private func showSettings(tab: String) {
+    private func showSettings(tab: String, selectingModel: ModelSpec.ID? = nil) {
         guard let healthMonitor, let dictation, let speechClient else { return }
         let controller =
             settingsWindowController ?? makeSettings(monitor: healthMonitor, dictation: dictation, speech: speechClient)
         settingsWindowController = controller
-        controller.show(tab: tab)
+        controller.show(tab: tab, selectingModel: selectingModel)
     }
 
     /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).
