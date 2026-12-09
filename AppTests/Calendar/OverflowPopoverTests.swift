@@ -23,6 +23,9 @@ import Testing
             clock: FakeCalendarClock(now: day), router: CalendarFixtureRouter(),
             datePicker: SystemCalendarDatePickerProvider())
         section.show(view, containing: day)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
         let period = harness.model.period
         let window = NSWindow(
             contentRect: NSRect(x: 160, y: 150, width: 850, height: 690), styleMask: [.titled], backing: .buffered,
@@ -72,6 +75,24 @@ import Testing
             width: more.frame.width, height: more.frame.height)
         let blockOnScreen = window.convertToScreen(host.convert(block, to: nil))
         #expect(child.frame.insetBy(dx: -24, dy: -24).intersects(blockOnScreen))
+        if view == .day {
+            // The list starts on the first (longest) event. Down then Return chooses the second.
+            try sendKey("\u{f701}", code: 125, to: child)
+            try sendKey("\r", code: 36, to: child)
+            let expected = CalendarModelHarness.key("overlap12")
+            #expect(await eventually { harness.model.dayLedgerEvent?.key == expected && !child.isVisible })
+            #expect(harness.model.period == period)
+            #expect(harness.model.openPopover == nil)
+        }
+    }
+
+    private func sendKey(_ characters: String, code: UInt16, to window: NSWindow) throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        NSApplication.shared.sendEvent(event)
     }
 
     @Test func monthMoreOpensAChildPopoverWithoutLeavingMonth() async throws {

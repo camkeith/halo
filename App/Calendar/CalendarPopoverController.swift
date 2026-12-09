@@ -226,8 +226,20 @@ import SwiftUI
                 go()
             }
         }
+        let period = model.period
+        let choose: ((OccurrenceKey) -> Void)? =
+            period.view == .day
+            ? { [weak self] key in
+                guard let self, self.overflowShown, model.period == period,
+                    model.service.access == .fullAccess, let event = model.occurrences[key],
+                    CalendarOccurrenceCache.overlaps(
+                        CalendarWeekGrid.project(event, to: calendar.timeZone), period.interval)
+                else { return }
+                model.selection = .event(key)
+                self.dismissOverflow()
+            } : nil
         let content = CalendarOverflowView(
-            day: day, keys: keys, span: span, model: model, calendar: calendar, openDay: navigate
+            day: day, keys: keys, span: span, model: model, calendar: calendar, openDay: navigate, choose: choose
         ) { [weak self] in
             self?.dismissOverflow()
         }
@@ -297,7 +309,21 @@ private struct CalendarOverflowView: View {
     let model: CalendarModel
     let calendar: Calendar
     let openDay: (() -> Void)?
+    let choose: ((OccurrenceKey) -> Void)?
     let close: () -> Void
+    @State private var selected: OccurrenceKey?
+    @FocusState private var listFocused: Bool
+
+    private var events: [CalendarOccurrence] {
+        guard model.service.access == .fullAccess else { return [] }
+        return keys.compactMap { model.occurrences[$0] }.map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+    }
+
+    private var selection: OccurrenceKey? {
+        if let selected, events.contains(where: { $0.key == selected }) { return selected }
+        return events.first?.key
+    }
+
     var body: some View {
         let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.wide).month(.wide).day()
@@ -311,21 +337,56 @@ private struct CalendarOverflowView: View {
                 .buttonStyle(CalendarPlainLinkStyle())
                 .accessibilityHint(day.formatted(dateStyle))
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                    if model.service.access == .fullAccess {
-                        ForEach(keys, id: \.self) { key in
-                            if let event = model.occurrences[key] {
-                                row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                        ForEach(events, id: \.key) { event in
+                            if let choose {
+                                Button {
+                                    choose(event.key)
+                                } label: {
+                                    row(event)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(selection == event.key ? HaloTokens.Color.selection.color : .clear)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .focusable(false)
+                                .accessibilityAddTraits(selection == event.key ? .isSelected : [])
+                                .id(event.key)
+                            } else {
+                                row(event)
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusable(choose != nil)
+                .focused($listFocused)
+                .onAppear { if choose != nil { listFocused = true } }
+                .onKeyPress(.upArrow) { move(-1, proxy: proxy) }
+                .onKeyPress(.downArrow) { move(1, proxy: proxy) }
+                .onKeyPress(.return) {
+                    guard let choose, let selection else { return .ignored }
+                    choose(selection)
+                    return .handled
+                }
             }
         }
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
+    }
+
+    private func move(_ step: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
+        let visibleKeys = events.map(\.key)
+        guard choose != nil, let selection, let index = visibleKeys.firstIndex(of: selection) else { return .ignored }
+        let next = index + step
+        if visibleKeys.indices.contains(next) {
+            let key = visibleKeys[next]
+            selected = key
+            proxy.scrollTo(key)
+        }
+        return .handled
     }
 
     private func row(_ event: CalendarOccurrence) -> some View {
