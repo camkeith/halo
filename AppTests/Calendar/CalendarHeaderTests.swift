@@ -195,7 +195,8 @@ import Testing
         model.openPopover = selection
         let before = section.scrollRequest.id
         section.today()
-        #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: before + 1))
+        #expect(section.scrollRequest.minute == 10 * 60)
+        #expect(section.scrollRequest.id == before + 1)
         #expect(model.period.interval == CalendarModelHarness.week)
         #expect(model.selection == nil)
         #expect(model.openPopover == nil)
@@ -220,7 +221,60 @@ import Testing
         section.today()
 
         #expect(harness.model.model.period.interval.contains(section.now))
-        #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: 1))
+        #expect(section.scrollRequest.minute == 10 * 60)
+        #expect(section.scrollRequest.id == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func todayRetargetsAnUnsettledWeek(todayAlreadyOffscreen: Bool) async throws {
+        _ = NSApplication.shared
+        let harness = CalendarSectionHarness { $0.firstWeekday = 2 }
+        let section = harness.section
+        let model = section.model
+        let today = section.calendar.startOfDay(for: section.now)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+        model.scrollAnchor.minute = 6 * 60
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return self.strip(in: host)?.documentView?.frame.height == section.settings.hourHeight * 24
+                    && model.service.access == .fullAccess && model.service.cache.loadedEnd(from: today) != nil
+            })
+        let strip = try #require(self.strip(in: host))
+        let originalOffset = strip.offset
+        let column = strip.configuration.columnWidth
+        let initialY = strip.contentView.bounds.minY
+        let todayY = 10 * section.settings.hourHeight
+        try #require(initialY < todayY)
+
+        strip.handle(DayStripScrollSample(dx: -column, dy: 0, phase: .began, time: 0))
+        if todayAlreadyOffscreen {
+            strip.handle(DayStripScrollSample(dx: -3 * column, dy: 0, phase: .changed, time: 0.05))
+        } else {
+            // The release velocity sends this spring past today before the next display frame.
+            strip.handle(DayStripScrollSample(dx: -0.5 * column, dy: 0, phase: .changed, time: 0.01))
+        }
+        strip.handle(DayStripScrollSample(dx: 0, dy: 0, phase: .ended, time: 0.06))
+        let awayTarget = try #require(strip.settleTarget)
+        try #require(awayTarget >= originalOffset + 3 * column - 0.001)
+        try #require(section.visibleDays.contains(today) != todayAlreadyOffscreen)
+        try #require(model.period.interval == CalendarModelHarness.week)
+
+        section.today()
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return abs(strip.contentView.bounds.minY - todayY) < 0.001
+            })
+        strip.finishSpring()
+        #expect(abs(strip.offset - originalOffset) < 0.001)
+        #expect(section.visibleDays.contains(today))
+        #expect(model.period.interval == CalendarModelHarness.week)
+        #expect(abs(strip.contentView.bounds.minY - todayY) < 0.001)
     }
 
     @Test(arguments: [14, 15])
@@ -430,6 +484,12 @@ import Testing
     }
 
     // MARK: Helpers
+
+    private func strip(in view: NSView) -> DayStripScrollView? {
+        if let strip = view as? DayStripScrollView { return strip }
+        for child in view.subviews { if let strip = strip(in: child) { return strip } }
+        return nil
+    }
 
     private func show(_ view: some View, width: CGFloat, height: CGFloat = 80) -> (NSWindow, String) {
         let window = NSWindow(

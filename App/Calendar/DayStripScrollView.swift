@@ -238,8 +238,13 @@ final class DayStripScrollView: NSScrollView {
     func move(byColumns columns: Int) {
         guard columns != 0 else { return }
         let base = settleTarget ?? snapped(offset)
+        move(to: base + CGFloat(columns) * configuration.columnWidth)
+    }
+
+    /// An explicit destination replaces any user flick, independently of its snap unit and loaded-range clamp.
+    func move(to target: CGFloat) {
         if !isMoving || isUserMoving { beginMoving(userInput: false) }
-        settle(to: base + CGFloat(columns) * configuration.columnWidth, velocity: 0)
+        settle(to: target, velocity: 0)
     }
 
     /// Puts the strip at `newOffset` at once, with no motion (a rebase, a jump beyond the prefetch, a layout change).

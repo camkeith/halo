@@ -228,23 +228,26 @@ import SwiftUI
     /// Today (review M11): always enabled. Return to today's period, then bring the current hours into view
     /// in Day and Week without selecting an event.
     func today() {
-        if !model.period.interval.contains(now) { goToToday() }
         let view = model.period.view
         if view == .day || view == .week {
+            let todayIsVisible = visibleDays.contains { calendar.isDate($0, inSameDayAs: now) }
+            if !todayIsVisible || !model.period.interval.contains(now) { goToToday() }
             model.openPopover = nil
             model.selection = nil
-            scrollNearNow()
+            scrollNearNow(stripPeriod: model.period)
+        } else if !model.period.interval.contains(now) {
+            goToToday()
         }
     }
 
-    private func scrollNearNow() {
+    private func scrollNearNow(stripPeriod: CalendarPeriod? = nil) {
         let parts = calendar.dateComponents([.hour, .minute], from: now)
-        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60))
+        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60), stripPeriod: stripPeriod)
     }
 
-    private func requestScroll(to minute: Int) {
+    private func requestScroll(to minute: Int, stripPeriod: CalendarPeriod? = nil) {
         model.scrollAnchor.minute = minute
-        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
+        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1, stripPeriod: stripPeriod)
     }
 
     /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
@@ -378,6 +381,8 @@ import SwiftUI
 nonisolated struct CalendarScrollRequest: Equatable, Sendable {
     var minute: Int
     var id: Int
+    /// Today owns the horizontal destination as well, even if a swipe settles before the next view update.
+    var stripPeriod: CalendarPeriod? = nil
 }
 
 /// The Calendar section root (D2): Day and Week on the day strip, Month and Year.

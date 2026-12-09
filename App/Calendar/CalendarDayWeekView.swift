@@ -179,7 +179,10 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             let size = NSSize(width: max(1, view.contentSize.width), height: hourHeight * 24)
             if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         }
-        coordinator.follow(period: model.period, strip: strip, layoutChanged: layoutChanged)
+        let todayPeriod = coordinator.pendingTodayPeriod(for: scrollRequest)
+        coordinator.follow(
+            period: todayPeriod ?? model.period, strip: strip, layoutChanged: layoutChanged,
+            retargeting: todayPeriod != nil)
         coordinator.hourHeight = hourHeight
         coordinator.applyScrollAnchor(model.scrollAnchor, request: scrollRequest)
     }
@@ -236,7 +239,9 @@ struct CalendarStripRepresentable: NSViewRepresentable {
 
         /// Puts the strip on the model's period: at once the first time, on a layout change or beyond the prefetch;
         /// else along the strip.
-        func follow(period: CalendarPeriod, strip: CalendarStripState, layoutChanged: Bool) {
+        func follow(
+            period: CalendarPeriod, strip: CalendarStripState, layoutChanged: Bool, retargeting: Bool = false
+        ) {
             guard let view else { return }
             let start = period.interval.start
             let needsRebase = !strip.window.contains(start)
@@ -246,7 +251,8 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             }
             let column = strip.window.column(of: start)
             let target = CGFloat(column) * strip.columnWidth
-            defer { shownPeriod = period }
+            // Until a programmatic return settles, the model may still describe the last user settle.
+            defer { shownPeriod = retargeting ? model?.period ?? period : period }
             if needsRebase {
                 view.jump(to: target)
                 strip.offset = target
@@ -260,10 +266,12 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 lastColumn = column
                 return
             }
-            guard shownPeriod != period, !view.isMoving || view.settleTarget != target else { return }
-            let current = Int(((view.settleTarget ?? view.offset) / strip.columnWidth).rounded())
+            guard retargeting || shownPeriod != period else { return }
+            if !retargeting && view.isMoving && view.settleTarget == target { return }
+            let reference = retargeting ? view.offset : view.settleTarget ?? view.offset
+            let current = Int((reference / strip.columnWidth).rounded())
             let distance = column - current
-            guard distance != 0 else { return }
+            guard distance != 0 || (retargeting && view.isMoving) else { return }
             let currentDay = strip.window.date(atColumn: current)
             let targetDay = strip.window.date(atColumn: column)
             let dayDistance = calendar.dateComponents([.day], from: currentDay, to: targetDay).day ?? distance
@@ -271,6 +279,9 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 view.jump(to: target)
                 strip.offset = target
                 strip.fades += 1
+                if retargeting && model?.period != period { settled(strip: strip) }
+            } else if retargeting {
+                view.move(to: target)
             } else {
                 view.move(byColumns: distance)
             }
@@ -304,7 +315,15 @@ struct CalendarStripRepresentable: NSViewRepresentable {
                 of: (column..<(column + periodColumns)).map { strip.window.date(atColumn: $0) }, calendar: calendar)
         }
 
-        /// Scrolls the hours to the anchor's minute when first shown, then to each new request's minute (Today).
+        /// A mounted strip consumes Today's destination once, without replaying it on a later remount.
+        func pendingTodayPeriod(for request: CalendarScrollRequest) -> CalendarPeriod? {
+            guard applied != nil, applied != request, request.stripPeriod?.view == model?.period.view else {
+                return nil
+            }
+            return request.stripPeriod
+        }
+
+        /// Scrolls the hours to the anchor's minute when first shown, then to each new request's minute.
         func applyScrollAnchor(_ anchor: CalendarScrollAnchor, request: CalendarScrollRequest) {
             guard let view, applied != request else { return }
             let minute = applied == nil ? anchor.minute : request.minute
