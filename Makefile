@@ -148,7 +148,7 @@ release-acceptance:
 release-verify-approval:
 	@$(PYTHON) -I -B Scripts/release_approval.py
 
-# Synthetic promotion admission only. This target never publishes.
+# Synthetic admission or in-memory promotion rehearsal. No remote publication.
 release-promote:
 	@$(PYTHON) -I -B Scripts/release_promotion.py
 

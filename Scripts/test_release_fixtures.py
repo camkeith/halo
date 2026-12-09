@@ -1622,6 +1622,89 @@ class PromotionTests(ApprovalFixture):
     def test_refuses_live_promotion_even_with_complete_fixture(self):
         self.assert_refused("trusted live promotion is not registered", mode="")
 
+    def test_runs_local_promotion_transaction_without_changing_fixture_files(self):
+        before = {p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}
+        result = self.run_promotion(mode="fixture-transaction")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("fixture transaction verified; nothing published remotely", result.stdout)
+        self.assertEqual({p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}, before)
+
+    def test_promotes_bound_asset_before_feed_and_keeps_same_tag_immutable(self):
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        store = FixturePromotionStore(None, "0")
+        generation = promote_fixture(self.stage, store)
+        self.assertIsNotNone(generation)
+        self.assertEqual(store.state(), (generation, "7"))
+        self.assertEqual(store.read_asset("v0.1.0"), (self.stage / "Halo.dmg").read_bytes())
+        self.assertEqual(store.feed, (self.stage / "appcast.xml").read_bytes())
+
+        conflict = FixturePromotionStore(None, "0")
+        conflict.create_asset("v0.1.0", b"previous same-tag artifact")
+        with self.assertRaisesRegex(ValueError, "same-tag asset"):
+            promote_fixture(self.stage, conflict)
+        self.assertEqual(conflict.read_asset("v0.1.0"), b"previous same-tag artifact")
+        self.assertEqual(conflict.state(), (None, "0"))
+        self.assertIsNone(conflict.feed)
+
+    def test_bad_asset_readback_leaves_old_feed_and_allows_exact_retry(self):
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        class BadReadback(FixturePromotionStore):
+            replacement = None
+
+            def read_asset(self, tag):
+                actual = super().read_asset(tag)
+                return actual if self.replacement is None else self.replacement
+
+        state = {"generation": "old-feed", "build_watermark": "6"}
+        self.write("promotion-request.json", {**self.entry, "expected": state})
+        self.write("promotion-live.json", state)
+        dmg = (self.stage / "Halo.dmg").read_bytes()
+        store = BadReadback("old-feed", "6", b"prior feed bytes")
+        for bad in (dmg[:-1], b"X" + dmg[1:]):
+            with self.subTest(bad=bad):
+                store.replacement = bad
+                with self.assertRaisesRegex(ValueError, "asset readback"):
+                    promote_fixture(self.stage, store)
+                self.assertEqual(store.state(), ("old-feed", "6"))
+                self.assertEqual(store.feed, b"prior feed bytes")
+        store.replacement = None
+        self.assertEqual(store.read_asset("v0.1.0"), dmg)
+        generation = promote_fixture(self.stage, store)
+        self.assertEqual(store.state(), (generation, "7"))
+        self.assertEqual(store.feed, (self.stage / "appcast.xml").read_bytes())
+
+    def test_compares_state_after_entering_promotion_lock(self):
+        from contextlib import contextmanager
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        class RacingStore(FixturePromotionStore):
+            @contextmanager
+            def locked(self):
+                with super().locked():
+                    self.compare_and_swap_feed((None, "0"), "6", b"winner feed")
+                    yield
+
+        store = RacingStore(None, "0")
+        with self.assertRaisesRegex(ValueError, "live generation or build watermark changed"):
+            promote_fixture(self.stage, store)
+        self.assertEqual(store.state()[1], "6")
+        self.assertEqual(store.feed, b"winner feed")
+        with self.assertRaises(KeyError):
+            store.read_asset("v0.1.0")
+
+    def test_feed_compare_and_swap_refuses_a_changed_generation(self):
+        from release_promotion import FixturePromotionStore
+
+        store = FixturePromotionStore(None, "0")
+        with store.locked():
+            generation = store.compare_and_swap_feed((None, "0"), "6", b"winner feed")
+            with self.assertRaisesRegex(ValueError, "live generation or build watermark changed"):
+                store.compare_and_swap_feed((None, "0"), "7", b"stale feed")
+        self.assertEqual(store.state(), (generation, "6"))
+        self.assertEqual(store.feed, b"winner feed")
+
     def test_requires_explicit_generation_and_canonical_watermark(self):
         for invalid in ({"build_watermark": "0"}, {"generation": None, "build_watermark": "00"},
                         {"generation": "", "build_watermark": "0"}):

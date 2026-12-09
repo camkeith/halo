@@ -1,10 +1,13 @@
-"""Read-only promotion admission against synthetic evidence. No publisher."""
+"""Synthetic promotion admission and transaction rehearsal. No remote publisher."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+from threading import Lock
+from uuid import uuid4
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,7 +27,7 @@ def promotion_state(data):
     return generation, watermark
 
 
-def check_fixture(directory):
+def fixture_candidate(directory):
     request, _ = read_object(directory / "promotion-request.json", json.loads)
     if (request.get("event") != "workflow_dispatch" or request.get("protected_tag") is not True
             or request.get("environment_approved") is not True):
@@ -33,28 +36,93 @@ def check_fixture(directory):
     inputs = approved.source.inputs
     if (request.get("tag"), request.get("commit")) != (inputs.tag, inputs.commit):
         raise ValueError("dispatch tag or commit differs from the approval")
-    live = promotion_state(read_object(directory / "promotion-live.json", json.loads)[0])
-    if promotion_state(request.get("expected")) != live:
+    return approved, promotion_state(request.get("expected"))
+
+
+def fixture_live_state(directory):
+    return promotion_state(read_object(directory / "promotion-live.json", json.loads)[0])
+
+
+def check_state(expected, live, build):
+    if expected != live:
         raise ValueError("live generation or build watermark changed")
-    if build_order(inputs.build) <= build_order(live[1]):
+    if build_order(build) <= build_order(live[1]):
         raise ValueError("candidate build must exceed the live watermark")
+
+
+class FixturePromotionStore:
+    """Process-local stand-in. Mutate only under locked(), except fixture setup."""
+
+    def __init__(self, generation, watermark, feed=None):
+        self._lock = Lock()
+        self._state = (generation, watermark)
+        self._assets = {}
+        self.feed = feed
+
+    def locked(self):
+        return self._lock
+
+    def state(self):
+        return self._state
+
+    def create_asset(self, tag, data):
+        # An exact retry can reuse the existing bytes but never rewrite them.
+        if self._assets.setdefault(tag, data) != data:
+            raise ValueError("same-tag asset already exists with different bytes")
+
+    def read_asset(self, tag):
+        return self._assets[tag]
+
+    def compare_and_swap_feed(self, expected, build, feed):
+        check_state(expected, self.state(), build)
+        generation = uuid4().hex
+        self.feed = feed
+        self._state = (generation, build)
+        return generation
+
+
+def promote_fixture(directory, store):
+    approved, expected = fixture_candidate(directory)
+    inputs = approved.source.inputs
+    dmg = (directory / "Halo.dmg").read_bytes()
+    feed = (directory / "appcast.xml").read_bytes()
+    # Verify the very bytes handed to the in-memory store, not earlier reads.
+    if (hashlib.sha256(dmg).hexdigest() != approved.dmg_sha256
+            or hashlib.sha256(feed).hexdigest() != approved.feed_sha256):
+        raise ValueError("artifact receipt does not match the candidate")
+    with store.locked():
+        check_state(expected, store.state(), inputs.build)
+        store.create_asset(inputs.tag, dmg)
+        served = store.read_asset(inputs.tag)
+        if len(served) != len(dmg) or hashlib.sha256(served).hexdigest() != approved.dmg_sha256:
+            raise ValueError("asset readback length or digest does not match the candidate")
+        return store.compare_and_swap_feed(expected, inputs.build, feed)
 
 
 def main():
     try:
-        if os.environ.get("MODE") != "fixture":
+        mode = os.environ.get("MODE")
+        if mode not in ("fixture", "fixture-transaction"):
             raise ValueError("trusted live promotion is not registered")
         directory = os.environ.get("RELEASE_DIR")
         if not directory:
             raise ValueError("RELEASE_DIR is required")
-        check_fixture(Path(directory))
+        candidate = Path(directory)
+        if mode == "fixture":
+            approved, expected = fixture_candidate(candidate)
+            check_state(expected, fixture_live_state(candidate), approved.source.inputs.build)
+            result = "promotion admission fixture only; nothing published"
+        else:
+            store = FixturePromotionStore(*fixture_live_state(candidate))
+            promote_fixture(candidate, store)
+            result = "fixture transaction verified; nothing published remotely"
     except (KeyError, TypeError, AttributeError):
         print("release-promote: malformed candidate input", file=sys.stderr)
         return 1
     except (OSError, ValueError) as error:
         print(f"release-promote: {error}", file=sys.stderr)
         return 1
-    print("ok release-promote: promotion admission fixture only; nothing published")
+    print(f"ok release-promote: {result}")
     return 0
 
 

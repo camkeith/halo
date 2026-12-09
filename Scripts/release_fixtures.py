@@ -165,6 +165,11 @@ SUITES = {
         "test_release_fixtures.PromotionTests.test_refuses_stale_generation_or_watermark_and_nonincreasing_build",
         "test_release_fixtures.PromotionTests.test_refuses_live_promotion_even_with_complete_fixture",
         "test_release_fixtures.PromotionTests.test_requires_explicit_generation_and_canonical_watermark",
+        "test_release_fixtures.PromotionTests.test_runs_local_promotion_transaction_without_changing_fixture_files",
+        "test_release_fixtures.PromotionTests.test_promotes_bound_asset_before_feed_and_keeps_same_tag_immutable",
+        "test_release_fixtures.PromotionTests.test_bad_asset_readback_leaves_old_feed_and_allows_exact_retry",
+        "test_release_fixtures.PromotionTests.test_compares_state_after_entering_promotion_lock",
+        "test_release_fixtures.PromotionTests.test_feed_compare_and_swap_refuses_a_changed_generation",
     ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs",
