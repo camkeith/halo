@@ -261,6 +261,8 @@ actor AskRunner {
         var modelID: String?
         var firstToken: Int?
         var finalText: String?
+        var sourceWatch: Task<Void, Never>?
+        defer { sourceWatch?.cancel() }
         do {
             let attachments = try await chunks(for: version)
             let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
@@ -271,7 +273,6 @@ actor AskRunner {
                 now: version.sentAt, calendar: calendar)
             evidence = result.evidence
             runs[chatID]?.preview.evidenceLine = result.evidenceLine
-            runs[chatID]?.preview.sources = result.sources
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
             if let model = run.model {
                 let system = AskPrompt.systemText(
@@ -285,8 +286,24 @@ actor AskRunner {
                     failure = .tooLong
                 case .ready(let messages, let passageNumbers, _):
                     allowedSources = result.sources.filter { passageNumbers.contains($0.number) }
-                    runs[chatID]?.preview.sources = allowedSources
+                    let observation = try await store.observeAskSources(allowedSources)
+                    var updates = observation.makeAsyncIterator()
+                    guard let initialSources = try await updates.next() else { throw CancellationError() }
+                    runs[chatID]?.preview.sources = initialSources
                     publishPreview(in: chatID)
+                    sourceWatch = Task {
+                        do {
+                            while let sources = try await updates.next(), !Task.isCancelled {
+                                runs[chatID]?.preview.sources = sources
+                                publishPreview(in: chatID)
+                            }
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            runs[chatID]?.preview.sources = []
+                            publishPreview(in: chatID)
+                        }
+                    }
+
                     try Task.checkCancellation()
                     try await store.updateReplyText(id: replyID, text: "")
                     try Task.checkCancellation()

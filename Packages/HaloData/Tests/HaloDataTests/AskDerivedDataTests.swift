@@ -82,4 +82,58 @@ import Testing
             #expect(source.excerpt == nil)
         }
     }
+
+    @Test(.timeLimit(.minutes(1))) func finishingAReplyCannotRestoreSourcesPurgedDuringInference() async throws {
+        try await withAskStore { store, _ in
+            let dictation = try await store.insertDictation(
+                rawText: "short lived", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let meeting = try await store.insertMeeting(title: "Standup", createdAt: askEpoch)
+            let note = try await store.insertNote(title: "Plan", body: "cited words", createdAt: askEpoch)
+            let survivor = try await store.insertDictation(
+                rawText: "other words", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let thread = AskThread.start(text: "what did I say", lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            try await store.updateReplyText(id: reply, text: "Partial")
+            let items = [("dictation", dictation), ("meeting", meeting), ("note", note), ("dictation", survivor)]
+            let inFlight = items.enumerated().map { index, item in
+                AskSourceRecord(
+                    number: index + 1, kind: item.0, itemID: item.1, spanStart: 0, spanEnd: 5,
+                    excerpt: "cited words \(index)", title: "Source \(index)", itemDate: askEpoch)
+            }
+            var live = try await store.observeAskSources(inFlight).makeAsyncIterator()
+            #expect(try await live.next() == inFlight)
+            try await store.deleteDictation(id: dictation)
+            let updated = try #require(try await live.next())
+            #expect(updated.first?.excerptRemoved == true)
+            #expect(updated.first?.excerpt == nil)
+            #expect(updated.first?.title == nil)
+            #expect(Array(updated.dropFirst()) == Array(inFlight.dropFirst()))
+            try await store.deleteNoteNow(id: note)
+            try await store.withWrite { db in
+                try db.execute(sql: "DELETE FROM meeting WHERE id = ?", arguments: [meeting])
+            }
+
+            try await store.finishReply(
+                id: reply, state: .done, text: "You said it [1, 2, 3, 4].", modelID: nil, durationMs: 5,
+                sources: inFlight, at: askEpoch)
+            let saved = try await sources(store, thread)
+            #expect(saved.map(\.itemID) == inFlight.map(\.itemID))
+            #expect(saved.map(\.number) == [1, 2, 3, 4])
+            #expect(saved.prefix(3).allSatisfy { $0.excerptRemoved && $0.excerpt == nil && $0.title == nil })
+            #expect(saved.last == inFlight.last)
+
+            var snapshots = try await store.observeAskConversation(id: thread.id).makeAsyncIterator()
+            let before = try #require(try await snapshots.next() ?? nil)
+            #expect(before.replies[version.id]?.sources == saved)
+            try await store.deleteDictation(id: survivor)
+            let after = try #require(try await snapshots.next() ?? nil)
+            #expect(after.thread == before.thread)
+            let revised = try #require(after.replies[version.id]?.sources)
+            #expect(revised.last?.excerptRemoved == true)
+            #expect(revised.last?.excerpt == nil)
+            #expect(Array(revised.dropLast()) == Array(saved.dropLast()))
+        }
+    }
 }

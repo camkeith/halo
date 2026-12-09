@@ -153,6 +153,11 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let sources: [AskSourceRecord]
 }
 
+public struct AskConversationSnapshot: Equatable, Sendable {
+    public let thread: AskThread
+    public let replies: [String: AskReplyDetails]
+}
+
 /// What `trashRows()` lists.
 public enum TrashKind: String, Equatable, Sendable {
     case note

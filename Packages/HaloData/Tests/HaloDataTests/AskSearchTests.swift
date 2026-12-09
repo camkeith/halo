@@ -61,7 +61,9 @@ import Testing
             try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
             let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
             try await store.updateReplyText(id: reply, text: "originalword so far")
-            let source = AskSourceRecord(number: 1, kind: "dictation", itemID: "original-source", excerpt: "original")
+            let dictation = try await store.insertDictation(
+                rawText: "original", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let source = AskSourceRecord(number: 1, kind: "dictation", itemID: dictation, excerpt: "original")
             let finishTime = askEpoch.addingTimeInterval(1)
             try await store.finishReply(
                 id: reply, state: state, text: "originalword saved", modelID: "original-model", durationMs: 1_000,

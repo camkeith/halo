@@ -234,7 +234,7 @@ extension LocalStore {
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
                 try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
                 for source in sources {
-                    try AskStore.insertSource(db, replyID: id, source)
+                    try AskStore.insertSource(db, replyID: id, AskStore.checkedSource(db, source))
                 }
                 try db.execute(
                     sql: """
@@ -278,6 +278,33 @@ extension LocalStore {
     public func replyDetails(conversationID: String) async throws -> [String: AskReplyDetails] {
         try await exclusive {
             try await self.read { db in try AskStore.details(db, conversationID: conversationID) }
+        }
+    }
+
+    /// Observe whether the sources held by a running reply still exist, including the initial snapshot.
+    public func observeAskSources(_ sources: [AskSourceRecord]) throws -> AsyncThrowingStream<[AskSourceRecord], Error>
+    {
+        try observeAsk { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+    }
+
+    /// Read the thread and its source cards from the same snapshot, then follow committed changes.
+    public func observeAskConversation(id: String) throws -> AsyncThrowingStream<AskConversationSnapshot?, Error> {
+        try observeAsk { db in
+            guard let thread = try AskStore.thread(db, id: id) else { return nil }
+            return AskConversationSnapshot(thread: thread, replies: try AskStore.details(db, conversationID: id))
+        }
+    }
+
+    private func observeAsk<Value: Equatable & Sendable>(
+        _ fetch: @escaping @Sendable (Database) throws -> Value
+    ) throws -> AsyncThrowingStream<Value, Error> {
+        guard let pool else { throw StoreError.notOpen }
+        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
+            let observation = ValueObservation.tracking(fetch).removeDuplicates().start(
+                in: pool, scheduling: .task,
+                onError: { sink.finish(throwing: $0) },
+                onChange: { sink.yield($0) })
+            sink.onTermination = { _ in observation.cancel() }
         }
     }
 
@@ -799,6 +826,19 @@ enum AskStore {
             if db.changesCount == 0 { duplicates.append(blob.relativePath) }
         }
         return duplicates
+    }
+
+    static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
+        let query: String
+        switch source.kind {
+        case "dictation": query = "SELECT 1 FROM dictation WHERE id = ?"
+        case "note": query = "SELECT 1 FROM note WHERE id = ?"
+        case "meeting": query = "SELECT 1 FROM meeting WHERE id = ?"
+        default: return source
+        }
+        // Check within the terminal write transaction: a purge may have run before this source had a row.
+        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) != nil { return source }
+        return AskSourceRecord(number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
     }
 
     static func insertSource(_ db: Database, replyID: String, _ source: AskSourceRecord) throws {

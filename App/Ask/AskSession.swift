@@ -48,26 +48,47 @@ import Observation
         let read = UUID()
         chatRead = read
         preview = nil
-        let updates = await runner.previews(in: id)
-        await readChat(id, read: read)
-        for await update in updates {
-            guard !Task.isCancelled, chatRead == read else { return }
-            if let update {
-                preview = update
-            } else {
-                await readChat(id, read: read)
-                if !Task.isCancelled, chatRead == read { preview = nil }
+        defer {
+            if chatRead == read {
+                transcript = nil
+                preview = nil
             }
         }
+        async let saved: Void = watchSavedConversation(id, read: read)
+        let updates = await runner.previews(in: id)
+        for await update in updates {
+            guard !Task.isCancelled, chatRead == read else { return }
+            // Retain the last preview until the atomic terminal snapshot replaces it in the view.
+            if let update,
+                transcript?.thread.selectedPath().contains(where: {
+                    $0.id == update.versionID && $0.reply?.state.isFinal == true
+                }) != true
+            {
+                preview = update
+            }
+        }
+        _ = await saved
     }
 
-    private func readChat(_ id: String, read: UUID) async {
+    private func watchSavedConversation(_ id: String, read: UUID) async {
         do {
-            guard let thread = try await store.conversation(id: id) else { throw StoreError.invalidChat }
-            let replies = try await store.replyDetails(conversationID: id)
-            if !Task.isCancelled, chatRead == read { transcript = Transcript(thread: thread, replies: replies) }
+            let snapshots = try await store.observeAskConversation(id: id)
+            for try await snapshot in snapshots {
+                guard !Task.isCancelled, chatRead == read else { return }
+                guard let snapshot else { throw StoreError.invalidChat }
+                transcript = Transcript(thread: snapshot.thread, replies: snapshot.replies)
+                if snapshot.thread.selectedPath().contains(where: {
+                    $0.id == preview?.versionID && $0.reply?.state.isFinal == true
+                }) {
+                    preview = nil
+                }
+            }
         } catch {
-            if !Task.isCancelled, chatRead == read { notice = "Ask can’t open your library right now." }
+            if !Task.isCancelled, chatRead == read {
+                transcript = nil
+                preview = nil
+                notice = "Ask can’t open your library right now."
+            }
         }
     }
 

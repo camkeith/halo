@@ -71,12 +71,19 @@ import Testing
         #expect(window.firstResponder === composer)
     }
 
-    @Test func heldReplyShowsEvidenceThenStreamsAndReopensWithItsCitation() async throws {
+    @Test(arguments: [false, true])
+    func heldReplyShowsEvidenceThenStreamsAndReopensWithItsCitation(purge: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let quote = "We promised Dev the deck."
         let item = try await fixture.store.insertDictation(
             rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
+        let survivingQuote = "We promised Dev the slides."
+        let survivor =
+            purge
+            ? try await fixture.store.insertDictation(
+                rawText: survivingQuote, cleanedText: nil, bundleID: nil, createdAt: .now)
+            : nil
         let service = HeldService()
         let library = LibraryWindowModel(
             store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
@@ -118,7 +125,25 @@ import Testing
             (try? await fixture.store.conversation(id: id)?.selectedPath().first?.reply?.text) == "The deck"
         }
         #expect(try await fixture.store.conversation(id: id)?.selectedPath().first?.reply?.state == .writing)
-        let final = "The deck [1]."
+        let sources = try #require(session.preview?.sources)
+        let original = try #require(sources.first { $0.itemID == item })
+        var final = "There was a promise [\(original.number)]."
+        let surviving = sources.first { $0.itemID == survivor }
+        if purge {
+            let surviving = try #require(surviving)
+            final += " There was another [\(surviving.number)]."
+            try await fixture.store.deleteDictation(id: item)
+            // Record a failure without throwing so the terminal write is also exercised in the red test.
+            let redactedWhileHeld = try await askIsReady {
+                content.layoutSubtreeIfNeeded()
+                let tips = allViews(in: content).compactMap(\.toolTip)
+                return !tips.contains { $0.contains(quote) }
+                    && tips.contains { $0.contains("This source was deleted.") }
+                    && tips.contains { $0.contains(survivingQuote) }
+            }
+            #expect(redactedWhileHeld)
+            #expect(await service.isHeld)
+        }
         await service.finish(final)
         try await waitForAsk { session.transcript?.thread.selectedPath().first?.reply?.state == .done }
         controller.perform(.back)
@@ -127,18 +152,35 @@ import Testing
             return !allViews(in: content).contains { $0.toolTip?.contains(quote) == true }
         }
         library.state.open(.item(.chat, id))
-        try await waitForAsk {
-            content.layoutSubtreeIfNeeded()
-            // One control is the source card; the other is the inline citation anchor.
-            return allViews(in: content).filter { $0.toolTip?.contains(quote) == true }.count == 2
+        if !purge {
+            try await waitForAsk {
+                content.layoutSubtreeIfNeeded()
+                // One control is the source card; the other is the inline citation anchor.
+                return allViews(in: content).filter { $0.toolTip?.contains(quote) == true }.count == 2
+            }
         }
         let version = try #require(try await fixture.store.conversation(id: id)?.selectedPath().first)
         let reply = version.reply
         #expect(reply?.text == final)
         #expect(reply?.modelID == HeldService.model.id)
         let details = try await fixture.store.replyDetails(conversationID: id)[version.id]
-        #expect(details?.sources.map(\.itemID) == [item])
-        #expect(details?.sources.map(\.number) == [1])
+        if purge {
+            let persisted = try #require(details?.sources.first { $0.itemID == item })
+            #expect(persisted.excerptRemoved)
+            #expect(persisted.excerpt == nil)
+            #expect(persisted.title == nil)
+            #expect(details?.sources.first { $0.itemID == survivor } == surviving)
+            try await waitForAsk {
+                content.layoutSubtreeIfNeeded()
+                let tips = allViews(in: content).compactMap(\.toolTip)
+                return !tips.contains { $0.contains(quote) }
+                    && tips.filter { $0.contains("This source was deleted.") }.count == 2
+                    && tips.filter { $0.contains(survivingQuote) }.count == 2
+            }
+        } else {
+            #expect(details?.sources.map(\.itemID) == [item])
+            #expect(details?.sources.map(\.number) == [1])
+        }
     }
 
     private actor HeldService: AskStreamingService {
@@ -181,10 +223,15 @@ import Testing
     }
 
     private func waitForAsk(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let ready = try await askIsReady(condition)
+        try #require(ready, sourceLocation: sourceLocation)
+    }
+
+    private func askIsReady(_ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(4)
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(condition(), sourceLocation: sourceLocation)
+        return condition()
     }
 
     private actor RecordingService: AskStreamingService {
