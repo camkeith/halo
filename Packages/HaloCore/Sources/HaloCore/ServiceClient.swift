@@ -50,7 +50,7 @@ public actor ServiceClient {
         let connection = XPCConnection.open(
             kind: kind, endpoint: endpoint, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloServiceXPC.self),
-            interruptionHandler: { @Sendable in
+            interruptionHandler: { @Sendable _ in
                 HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")
             },
             invalidated: { @Sendable [weak self] id in

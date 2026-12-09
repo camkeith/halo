@@ -138,22 +138,37 @@ public actor SpeechServiceClient {
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
+    private func connectionInterrupted(_ id: ObjectIdentifier) {
+        guard let connection, ObjectIdentifier(connection) == id else { return }
+        connectionInterrupted()
+    }
+
     /// Whether the held connection has an interruption handler; tests read it.
     var hasInterruptionHandler: Bool { connection?.interruptionHandler != nil }
 
     private func request<Reply: SpeechJSONMessage & Sendable>(
         _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Reply {
-        try await XPCConnection.call(
-            on: activeConnection(), authenticated: peerSigning != nil, as: (any HaloSpeechServiceXPC).self
-        ) { service, finish in
-            send(service) { @Sendable data in
-                do {
-                    finish(.success(try Reply(jsonData: data)))
-                } catch {
-                    finish(.failure(.badReply(description: String(describing: error))))
+        let active = activeConnection()
+        do {
+            return try await XPCConnection.call(
+                on: active, authenticated: peerSigning != nil, as: (any HaloSpeechServiceXPC).self
+            ) { service, finish in
+                send(service) { @Sendable data in
+                    do {
+                        finish(.success(try Reply(jsonData: data)))
+                    } catch {
+                        finish(.failure(.badReply(description: String(describing: error))))
+                    }
                 }
             }
+        } catch let error as ServiceClientError {
+            if case .connectionFailed = error {
+                // A rejected peer can fail the call without promptly delivering invalidation.
+                connectionInvalidated(ObjectIdentifier(active))
+                active.invalidate()
+            }
+            throw error
         }
     }
 
@@ -167,7 +182,7 @@ public actor SpeechServiceClient {
         let connection = XPCConnection.open(
             kind: .speech, endpoint: endpoint, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+            interruptionHandler: { @Sendable [weak self] id in Task { await self?.connectionInterrupted(id) } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })

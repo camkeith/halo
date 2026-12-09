@@ -103,8 +103,8 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
             #expect(
                 try await SpeechServiceClient(endpoint: listener.endpoint).prepare() == RecordingSpeechResponder.status)
         }
+        let client = SpeechServiceClient(endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
         for _ in 0..<2 {
-            let client = SpeechServiceClient(endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
             let error = await #expect(throws: ServiceClientError.self) {
                 try await client.prepare()
             }
@@ -113,6 +113,8 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
                 return
             }
             #expect((description == "xpc_transport") == checkOnClient)
+            let stillHoldsConnection = await client.hasInterruptionHandler
+            try #require(!stillHoldsConnection, "retry must not reuse the rejected connection")
         }
         // The outbound requirement authenticates replies; the inbound one must also stop delivery.
         if !checkOnClient { #expect(responder.record.withLock { $0.prepares } == 0) }

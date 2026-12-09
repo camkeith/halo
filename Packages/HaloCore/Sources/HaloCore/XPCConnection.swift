@@ -10,7 +10,7 @@ enum XPCConnection {
         endpoint: NSXPCListenerEndpoint?,
         peerSigning: PeerSigningPolicy?,
         interface: NSXPCInterface,
-        interruptionHandler: @escaping @Sendable () -> Void,
+        interruptionHandler: @escaping @Sendable (ObjectIdentifier) -> Void,
         invalidated: @escaping @Sendable (ObjectIdentifier) -> Void
     ) -> NSXPCConnection {
         let connection =
@@ -25,7 +25,7 @@ enum XPCConnection {
         }
         connection.remoteObjectInterface = interface
         let id = ObjectIdentifier(connection)
-        connection.interruptionHandler = interruptionHandler
+        connection.interruptionHandler = { @Sendable in interruptionHandler(id) }
         connection.invalidationHandler = { @Sendable in
             HaloLog.xpc.notice("connection invalidated service=\(kind.rawValue, privacy: .public)")
             invalidated(id)

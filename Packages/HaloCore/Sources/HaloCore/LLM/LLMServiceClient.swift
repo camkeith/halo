@@ -166,7 +166,7 @@ public actor LLMServiceClient {
         let connection = XPCConnection.open(
             kind: .llm, endpoint: endpoint, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+            interruptionHandler: { @Sendable [weak self] _ in Task { await self?.connectionInterrupted() } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
