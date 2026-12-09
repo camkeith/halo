@@ -9,7 +9,7 @@ import Testing
 @testable import Halo
 
 /// The status item's dictation items and button (add-dictation design.md D11, D14), built from fixed values and a
-/// fixed `ShortcutLookup`, so no test touches KeyboardShortcuts or the status bar.
+/// fixed `ShortcutLookup`. Notice tests drive the real menu without opening it or requesting permissions.
 @Suite @MainActor struct StatusItemTests {
     typealias Content = StatusItemController.Content
     typealias Dictation = StatusItemController.Dictation
@@ -32,7 +32,7 @@ import Testing
             start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
         menu.update(
             layout: .make(attention: attention, onboardingComplete: true), onboardingComplete: true,
-            content: Content.make(dictation, now: now), shortcuts: shortcuts)
+            content: Content.make(dictation), shortcuts: shortcuts)
         menu.menu.update()
         return menu
     }
@@ -44,6 +44,10 @@ import Testing
 
     static let tail = ["-", "Open Halo", "Settings…", "Diagnostics…", "-", "Quit Halo"]
 
+    @MainActor private final class Clock {
+        var now: TimeInterval = 10
+    }
+
     @Test func idle() {
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
         #expect(
@@ -51,7 +55,7 @@ import Testing
                 == [
                     "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
-        let content = Content.make(Dictation(), now: Self.now)
+        let content = Content.make(Dictation())
         #expect(content.imageName == "halo-menubar-18")
         #expect(content.accessibilityLabel == "Halo")
     }
@@ -64,7 +68,7 @@ import Testing
                     "Insert Now", "Pause Dictation", "Cancel Dictation", "Paste Last Transcript",
                     "Copy Last Transcript", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
-        let content = Content.make(dictation, now: Self.now)
+        let content = Content.make(dictation)
         #expect(content.imageName == "halo-menubar-listening-18")
         #expect(content.accessibilityLabel == "Halo, listening")
     }
@@ -72,7 +76,7 @@ import Testing
     @Test func paused() {
         let dictation = Dictation(state: .paused(.toggle, sessionID: Self.session), speech: Self.ultraReady)
         #expect(Self.titles(Self.menu(dictation)).prefix(3) == ["Insert Now", "Resume Dictation", "Cancel Dictation"])
-        let content = Content.make(dictation, now: Self.now)
+        let content = Content.make(dictation)
         #expect(content.imageName == "halo-menubar-18")
         #expect(content.accessibilityLabel == "Halo, paused")
     }
@@ -80,57 +84,90 @@ import Testing
     @Test func pushToTalkListeningOffersNoPause() {
         let dictation = Dictation(state: .listening(.pushToTalk, sessionID: Self.session))
         #expect(Self.titles(Self.menu(dictation)).prefix(2) == ["Insert Now", "Cancel Dictation"])
-        #expect(Content.make(dictation, now: Self.now).imageName == "halo-menubar-listening-18")
+        #expect(Content.make(dictation).imageName == "halo-menubar-listening-18")
     }
 
-    @Test func copiedNoticeLastsTwoMinutes() {
-        let outcome = DictationOutcome.failed(.copiedInstead(.couldNotType, appName: "Notes"))
-        let young = Dictation(
-            lastOutcome: outcome, lastOutcomeDate: Self.now.addingTimeInterval(-119), transcript: Self.transcript)
-        let menu = Self.menu(young)
-        #expect(Self.titles(menu).prefix(2) == ["Start Dictation", "Copied. Press ⌘V to paste."])
-        #expect(!menu.noticeItem.isEnabled)
-        let old = Dictation(
-            lastOutcome: outcome, lastOutcomeDate: Self.now.addingTimeInterval(-121), transcript: Self.transcript)
-        #expect(Self.titles(Self.menu(old)).prefix(2) == ["Start Dictation", "Paste Last Transcript"])
+    @Test func heardNothingOffersItsCatalogActionAfterClosing() throws {
+        let clock = Clock()
+        var calls = 0
+        var deps = NoticeCenter.Dependencies()
+        deps.clock = { clock.now }
+        deps.announce = { _ in }
+        deps.defaults = NotchRig.scratchDefaults()
+        deps.effects.chooseMicrophone = { calls += 1 }
+        let center = NoticeCenter(deps)
+        let status = Self.statusController()
+        center.status = status
+        center.dictationEnded(.failed(.nothingHeard), sessionID: Self.session, context: .init())
+        center.close()
+
+        let menu = status.preparedMenu()
+        menu.update()
+        #expect(status.menu.noticeItem.title == "Halo heard nothing. Check the microphone.")
+        let action = try #require(menu.items.first { $0.title == "Choose a microphone" && !$0.isHidden })
+        #expect(action.isEnabled)
+        menu.performActionForItem(at: menu.index(of: action))
+        #expect(calls == 1)
+
+        clock.now = 130
+        menu.performActionForItem(at: menu.index(of: action))
+        #expect(calls == 1)
+        center.apply(center.queue.conditions)
+        status.update(dictation: .init(state: .failed(.nothingHeard)))
+        #expect(status.menu.noticeItem.isHidden && action.isHidden)
     }
 
-    @Test func keptCancelShowsItsNotice() {
+    @Test func buriedStatusItemRoutesDictationAndAttentionThroughTheMenu() {
+        var dictations: [String?] = []
+        var pasted = 0
+        var diagnostics = 0
+        var main = 0
+        var deps = NoticeCenter.Dependencies()
+        deps.clock = { 10 }
+        deps.announce = { _ in }
+        deps.defaults = NotchRig.scratchDefaults()
+        deps.effects.openDictations = { dictations.append($0) }
+        deps.effects.pasteLast = { _ in pasted += 1 }
+        let center = NoticeCenter(deps)
+        let status = Self.statusController(openWindow: { main += 1 }, openDiagnostics: { diagnostics += 1 })
+        center.status = status
+        status.update(attention: true, onboardingComplete: true)
+        center.post(NoticeCatalog.h1())
+        center.dictationEnded(
+            .failed(.copiedInstead(.couldNotType, appName: "Notes")), sessionID: Self.session,
+            context: .init(saved: true))
+        center.close()
+        center.statusItemHidden = true
+
+        let menu = status.preparedMenu()
+        menu.update()
+        #expect(dictations.isEmpty && main == 0)
+        #expect(status.menu.noticeItem.isEnabled)
+        menu.performActionForItem(at: menu.index(of: status.menu.noticeItem))
+        menu.performActionForItem(at: menu.index(of: status.menu.leadItem))
+        #expect(dictations == [DictationHistory.key(Self.session)])
+        #expect(pasted == 0 && main == 1 && diagnostics == 0)
+
+        center.statusItemHidden = false
+        menu.performActionForItem(at: menu.index(of: status.menu.leadItem))
+        #expect(main == 1 && diagnostics == 1)
+    }
+
+    private static func statusController(
+        openWindow: @escaping () -> Void = {}, openDiagnostics: @escaping () -> Void = {}
+    ) -> StatusItemController {
+        let status = StatusItemController(
+            openWindow: openWindow, openOnboarding: {}, openDiagnostics: openDiagnostics, menuWillShow: {})
+        status.attach(.init(start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {}), shortcuts: .fixed())
+        return status
+    }
+
+    @Test func keptCancelCanStillBePasted() {
         var kept = Self.transcript
         kept.cancelled = true
-        let dictation = Dictation(lastOutcome: .cancelled, lastOutcomeDate: Self.now, transcript: kept)
-        #expect(
-            Content.make(dictation, now: Self.now).notice
-                == "Cancelled. Use Paste Last Transcript to insert it anyway.")
-        let plain = Dictation(lastOutcome: .cancelled, lastOutcomeDate: Self.now, transcript: nil)
-        #expect(Content.make(plain, now: Self.now).notice == nil)
-    }
-
-    @Test func noticesFollowTheCopy() {
-        let cases: [(DictationOutcome, String?)] = [
-            (.failed(.copiedInstead(.noTextField, appName: nil)), "No text field. Copied. Press ⌘V to paste."),
-            (.failed(.copiedInstead(.typingOff, appName: nil)), "Copied. Press ⌘V to paste."),
-            (.failed(.copiedInstead(.appNotAllowed, appName: nil)), "Copied. Press ⌘V to paste."),
-            (
-                .failed(.notInserted(.focusChanged, appName: "Notes")),
-                "Not inserted: you switched apps. Use Paste Last Transcript."
-            ),
-            (
-                .failed(.notInserted(.pausedTooLong, appName: nil)),
-                "Paused too long, so not inserted. Use Paste Last Transcript."
-            ),
-            (.failed(.notInserted(.interrupted, appName: nil)), "Interrupted by sleep. Use Paste Last Transcript."),
-            (.failed(.notInserted(.secureField, appName: nil)), "Not typed into a password field."),
-            (.failed(.microphoneUnavailable), "Microphone unavailable."),
-            (.failed(.noSpeechEngine), "The speech model isn't ready yet."),
-            (.failed(.transcriptionFailed), "Couldn't transcribe that."),
-            (.failed(.nothingHeard), nil),
-            (.inserted(.verified), nil),
-            (.discarded, nil),
-        ]
-        for (outcome, notice) in cases {
-            #expect(Content.notice(outcome, keptCancel: false) == notice)
-        }
+        let menu = Self.menu(Dictation(transcript: kept))
+        #expect(menu.pasteItem.isEnabled)
+        #expect(menu.noticeItem.isHidden)
     }
 
     @Test func nothingStoredDisablesPasteAndCopy() {
@@ -199,11 +236,11 @@ import Testing
     }
 
     @Test func engineLine() {
-        let ready = Content.make(Dictation(speech: Self.ultraReady), now: Self.now)
+        let ready = Content.make(Dictation(speech: Self.ultraReady))
         #expect(ready.engineLine == "Parakeet Ultra · On this Mac")
-        #expect(Content.make(Dictation(), now: Self.now).engineLine == "Speech model not ready")
+        #expect(Content.make(Dictation()).engineLine == "Speech model not ready")
         let loading = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [])
-        #expect(Content.make(Dictation(speech: loading), now: Self.now).engineLine == "Speech model not ready")
+        #expect(Content.make(Dictation(speech: loading)).engineLine == "Speech model not ready")
     }
 
     @Test func chordsComeFromTheLookup() {
@@ -248,10 +285,6 @@ import Testing
     @Test func noTextFieldSaysWhereTheWordsWentForEachKeepSetting() {
         let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: nil))
         for keep in [true, false] {
-            let dictation = Dictation(lastOutcome: outcome, lastOutcomeDate: Self.now, keepsDictations: keep)
-            #expect(
-                Content.make(dictation, now: Self.now).notice
-                    == (keep ? "No text field. Saved to Dictations." : "No text field. Copied. Press ⌘V to paste."))
             #expect(
                 NoticeMapping.notice(for: outcome, context: .init(saved: keep))
                     == (keep ? NoticeCatalog.d2() : NoticeCatalog.d3()))

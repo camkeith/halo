@@ -210,6 +210,22 @@ import Testing
 
     // MARK: Deadlines
 
+    @Test func heardNothingKeepsAMenuDeadlineAfterTheSurfaceCloses() {
+        var queue = restingQueue()
+        let notice = C.d12()
+        queue.post(notice, at: 10)
+        queue.tick(at: 16)
+        #expect(queue.visible == nil)
+        #expect(queue.menuLine(at: 135.999) == notice)
+        #expect(queue.statusFigure(at: 135.999) == notice)
+        #expect(queue.nextDeadline == 136)
+
+        queue.tick(at: 136)
+        #expect(queue.menuLine(at: 136) == nil)
+        #expect(queue.statusFigure(at: 136) == nil)
+        #expect(queue.nextDeadline == nil)
+    }
+
     @Test(arguments: [\NoticeQueue.Conditions.dialOpen, \.fullScreen, \.locked, \.dictationActive])
     func aStateBlockedNoticeDoesNotArmATimer(gate: WritableKeyPath<NoticeQueue.Conditions, Bool> & Sendable) {
         var queue = restingQueue { $0[keyPath: gate] = true }

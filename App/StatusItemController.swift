@@ -32,8 +32,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// The dictation facts the status item shows (D11), as values.
     struct Dictation: Equatable {
         var state: DictationState = .idle
-        var lastOutcome: DictationOutcome?
-        var lastOutcomeDate: Date?
         var transcript: LastTranscript?
         /// The latest speech service status; nil until it answers.
         var speech: SpeechServiceStatus?
@@ -41,17 +39,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// The newest recovered dictation while the recovered flag is set (add-dictation-history D4); nil hides
         /// "Recovered Dictations".
         var recoveredID: String?
-        /// Whether a dictation is kept in Dictations now (history on and the library open), which words the
-        /// no-field notice (add-dictation-history D13).
-        var keepsDictations = false
     }
 
     /// What the button and the dictation items show, from `Dictation` (D11, D14).
     struct Content: Equatable {
         static let plainImage = "halo-menubar-18"
         static let listeningImage = "halo-menubar-listening-18"
-        /// How long the last outcome's notice stays in the menu.
-        static let noticeAge: TimeInterval = 120
 
         var imageName = plainImage
         var accessibilityLabel = "Halo"
@@ -66,15 +59,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         /// "Pause Dictation" or "Resume Dictation" for a locked session; nil hides the item.
         var pauseTitle: String?
-        /// The last outcome's notice line; nil hides it.
-        var notice: String?
         /// Paste and Copy Last Transcript are enabled.
         var hasTranscript = false
         var engineLine = "Speech model not ready"
         /// The dictation "Recovered Dictations" selects; nil hides the item.
         var recoveredID: String?
 
-        static func make(_ dictation: Dictation, now: Date) -> Content {
+        static func make(_ dictation: Dictation) -> Content {
             var content = Content()
             switch dictation.state {
             case .listening(let mode, _):
@@ -92,39 +83,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 content.cancellable = true
             case .idle, .inserted, .failed: break
             }
-            if let date = dictation.lastOutcomeDate, now.timeIntervalSince(date) < noticeAge,
-                let outcome = dictation.lastOutcome
-            {
-                content.notice = notice(
-                    outcome, keptCancel: dictation.transcript?.cancelled == true, saved: dictation.keepsDictations)
-            }
+
             content.hasTranscript = dictation.transcript != nil
             content.recoveredID = dictation.recoveredID
             if let engine = dictation.speech?.engine(for: dictation.language) {
                 content.engineLine = "\(engine.displayName) · On this Mac"
             }
             return content
-        }
-
-        /// The notice for a failure, or for a cancel that kept its transcript (D14); nil for the rest.
-        static func notice(_ outcome: DictationOutcome, keptCancel: Bool, saved: Bool = false) -> String? {
-            switch outcome {
-            case .inserted, .discarded: nil
-            case .cancelled: keptCancel ? "Cancelled. Use Paste Last Transcript to insert it anyway." : nil
-            case .failed(.copiedInstead(.noTextField, let app)):
-                NoticeMapping.line(
-                    NoticeMapping.notice(for: .copiedInstead(.noTextField, appName: app), context: .init(saved: saved)))
-            case .failed(.copiedInstead): "Copied. Press ⌘V to paste."
-            case .failed(.notInserted(.focusChanged, _)): "Not inserted: you switched apps. Use Paste Last Transcript."
-            case .failed(.notInserted(.pausedTooLong, _)):
-                "Paused too long, so not inserted. Use Paste Last Transcript."
-            case .failed(.notInserted(.interrupted, _)): "Interrupted by sleep. Use Paste Last Transcript."
-            case .failed(.notInserted(.secureField, _)): "Not typed into a password field."
-            case .failed(.microphoneUnavailable): "Microphone unavailable."
-            case .failed(.noSpeechEngine): "The speech model isn't ready yet."
-            case .failed(.transcriptionFailed): "Couldn't transcribe that."
-            case .failed(.nothingHeard): nil
-            }
         }
     }
 
@@ -169,8 +134,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             title: "Recovered Dictations", action: #selector(openRecoveredDictations), keyEquivalent: "")
         let dictationItem = NSMenuItem(title: "", action: #selector(startOrStop), keyEquivalent: "")
         let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
-        /// Disabled text: no action.
         let noticeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        private let noticeActionItem = NSMenuItem(title: "", action: #selector(actOnNotice(_:)), keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
         /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
@@ -211,6 +176,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openDiagnostics: () -> Void = {}
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
+        private weak var noticeCenter: NoticeCenter?
+        private var menuNotice: HaloNotice?
+        private var noticeFallback: StatusItemPlacement.Fallback?
         private var onboardingComplete = true
         private var content = Content()
         /// The two separators around the notch's tools, hidden with them.
@@ -221,8 +189,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         override init() {
             super.init()
+            noticeItem.isHidden = true
+            noticeActionItem.isHidden = true
             let dictationItems = [
-                dictationItem, pauseItem, cancelItem, noticeItem, pasteItem, pasteSpokenItem, copyItem,
+                dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
+                copyItem,
                 copySpokenItem, aiEditItem,
             ]
             let toolItems = [
@@ -273,8 +244,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.title = content.pauseTitle ?? ""
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
             cancelItem.isHidden = !dictation || !content.cancellable
-            noticeItem.title = content.notice ?? ""
-            noticeItem.isHidden = !dictation || content.notice == nil
+
             for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem] { item.isHidden = !dictation }
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
@@ -297,6 +267,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             engineItem.title = content.engineLine
             engineItem.isHidden = !dictation
             refreshTools()
+        }
+
+        func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) {
+            noticeCenter = center
+            let fallback = notice.flatMap { center.homeFallback(for: $0) }
+            guard menuNotice != notice || noticeFallback != fallback else { return }
+            menuNotice = notice
+            noticeFallback = fallback
+            noticeItem.title = notice.map(NoticeMapping.line) ?? ""
+            noticeItem.isHidden = notice == nil
+            noticeItem.action = fallback == nil ? nil : #selector(openNoticeHome(_:))
+            noticeItem.target = fallback == nil ? nil : self
+            noticeItem.isEnabled = fallback != nil
+            noticeItem.representedObject = notice
+            noticeActionItem.title = notice?.action?.verb ?? ""
+            noticeActionItem.isHidden = notice?.action == nil
+            noticeActionItem.representedObject = notice
         }
 
         /// The notch's rows from `tools` (D21): submenus are built only when the menu opens (`withSubmenus`), so no
@@ -347,8 +334,26 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             }
         }
 
-        /// Finish Setting Up Halo… opens onboarding; Halo Needs Attention opens Diagnostics.
-        @objc private func openLead() { onboardingComplete ? openDiagnostics() : openOnboarding() }
+        /// A buried status item's attention home is the main window. Onboarding still takes precedence.
+        @objc private func openLead() {
+            if !onboardingComplete {
+                openOnboarding()
+            } else if noticeCenter?.statusItemHidden == true {
+                openWindow()
+            } else {
+                openDiagnostics()
+            }
+        }
+
+        @objc private func openNoticeHome(_ item: NSMenuItem) {
+            guard let notice = item.representedObject as? HaloNotice else { return }
+            noticeCenter?.actOnMenuLine(notice, openHome: true)
+        }
+
+        @objc private func actOnNotice(_ item: NSMenuItem) {
+            guard let notice = item.representedObject as? HaloNotice else { return }
+            noticeCenter?.actOnMenuLine(notice, openHome: false)
+        }
 
         @objc private func startOrStop() { content.sessionActive ? actions?.insertNow() : actions?.start() }
 
@@ -388,8 +393,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var imageName: String?
     /// Hide While Presenting is on: the image carries the `eye.slash` badge (improve-notch-island D8).
     private var presenting = false
-    /// The island's notice line for a notice that was not drawn; it wins over the last outcome's line.
-    private var islandNoticeLine: String?
 
     /// `menuWillShow` runs before the menu opens, so the caller can check health and call `update`.
     init(
@@ -432,8 +435,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
-    func update(dictation: Dictation, now: Date = Date()) {
-        content = Content.make(dictation, now: now)
+    func update(dictation: Dictation) {
+        content = Content.make(dictation)
         render()
     }
 
@@ -453,9 +456,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func render() {
-        var shown = content
-        if let islandNoticeLine { shown.notice = islandNoticeLine }
-        menu.update(layout: layout, onboardingComplete: onboardingComplete, content: shown, shortcuts: shortcuts)
+        menu.update(layout: layout, onboardingComplete: onboardingComplete, content: content, shortcuts: shortcuts)
         guard let button = statusItem.button else { return }
         button.setAccessibilityLabel(
             presenting ? "\(content.accessibilityLabel), hidden while presenting" : content.accessibilityLabel)
@@ -511,9 +512,7 @@ extension StatusItemController: NotchStatusSink {
         render()
     }
 
-    func setNoticeLine(_ line: String?) {
-        guard islandNoticeLine != line else { return }
-        islandNoticeLine = line
-        render()
+    func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) {
+        menu.setNoticeLine(notice, center: center)
     }
 }

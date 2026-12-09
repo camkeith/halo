@@ -25,6 +25,7 @@ import QuartzCore
         var openModels: @MainActor () -> Void = {}
         /// Dictations, on that dictation when given; activates Halo.
         var openDictations: @MainActor (String?) -> Void = { _ in }
+        var openMainWindow: @MainActor () -> Void = {}
         var restartSpeech: @MainActor () -> Void = {}
         var downloadModel: @MainActor (ModelSpec.ID) -> Void = { _ in }
         var quitAndReopen: @MainActor () -> Void = {}
@@ -67,7 +68,9 @@ import QuartzCore
     weak var bar: (any NoticeBarSink)?
     weak var status: (any NotchStatusSink)?
     /// Halo's status item is parked behind the housing (D7 (4)).
-    var statusItemHidden = false
+    var statusItemHidden = false {
+        didSet { if oldValue != statusItemHidden { syncStatusLine() } }
+    }
 
     private var deps: Dependencies
     private var noticeTask: Task<Void, Never>?
@@ -78,6 +81,7 @@ import QuartzCore
     private var barNotice: HaloNotice?
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
     private var latestSession: UUID?
+    private var savedSession: UUID?
     private var failedSession: UUID?
     private var recoveredID: String?
     private var health: NoticeMapping.Health?
@@ -108,16 +112,14 @@ import QuartzCore
     /// A dictation settled: its outcome's row, if any (D1 to D12, B1, B2, B4, B5).
     func dictationEnded(_ outcome: DictationOutcome, sessionID: UUID, context: NoticeMapping.Context) {
         latestSession = sessionID
+        savedSession = context.saved ? sessionID : nil
         failedSession = outcome == .failed(.transcriptionFailed) ? sessionID : nil
         queue.retireDictationActions(except: sessionID, at: deps.clock())
         guard var notice = NoticeMapping.notice(for: outcome, context: context) else {
             changed()
             return
         }
-        switch notice.action?.effect {
-        case .pasteLast, .openLastDictation, .retryTranscription: notice.sourceSessionID = sessionID
-        default: break
-        }
+        notice.sourceSessionID = sessionID
         post(notice)
     }
 
@@ -284,6 +286,22 @@ import QuartzCore
         StatusItemPlacement.fallback(for: notice, statusItemHidden: statusItemHidden)
     }
 
+    /// More can carry a copied menu item. Revalidate the exact notice and its lifetime at dispatch.
+    func actOnMenuLine(_ notice: HaloNotice, openHome: Bool) {
+        guard queue.menuLine(at: deps.clock()) == notice else { return }
+        if openHome {
+            switch homeFallback(for: notice) {
+            case .dictations:
+                let id = notice.sourceSessionID.flatMap { $0 == savedSession ? DictationHistory.key($0) : nil }
+                deps.effects.openDictations(id)
+            case .mainWindow: deps.effects.openMainWindow()
+            case nil: break
+            }
+        } else {
+            act(on: notice)
+        }
+    }
+
     // MARK: Output
 
     private func refreshWindows() {
@@ -309,12 +327,16 @@ import QuartzCore
             barNotice = forBar
             bar?.setNotice(forBar)
         }
-        status?.setNoticeLine(queue.menuLine(at: now).map(NoticeMapping.line))
+        syncStatusLine()
         if queue.tipShown, !deps.defaults.bool(forKey: Self.tipShownKey) {
             deps.defaults.set(true, forKey: Self.tipShownKey)
         }
         armTimer(now: now)
         armIdlePoll()
+    }
+
+    private func syncStatusLine() {
+        status?.setNoticeLine(queue.menuLine(at: deps.clock()), center: self)
     }
 
     private func armTimer(now: TimeInterval) {

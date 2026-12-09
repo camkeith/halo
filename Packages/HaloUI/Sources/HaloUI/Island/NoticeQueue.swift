@@ -192,6 +192,8 @@ public struct NoticeQueue: Sendable {
     /// The renderer's timer. `idleSeconds` is the time since the user's last input, polled only while
     /// `needsIdlePolling` is true.
     public mutating func tick(at time: TimeInterval, idleSeconds: TimeInterval = 0) {
+        if let menu, time >= menu.until { self.menu = nil }
+        if let unseen, time >= unseen.until { self.unseen = nil }
         if !awaitingReturn.isEmpty && !conditions.locked {
             let returned = awaitingReturn.filter { idleSeconds < time - $0.since }
             if !returned.isEmpty {
@@ -323,7 +325,7 @@ public struct NoticeQueue: Sendable {
     /// The next time `tick` can expire or promote a notice. State-blocked entries wait for input,
     /// not a timer. A notice that must wait for the visible one uses that notice's expiry, if any.
     public var nextDeadline: TimeInterval? {
-        var times: [TimeInterval] = []
+        var times = [menu?.until, unseen?.until].compactMap { $0 }
         if let deadline = visible?.deadline { times.append(deadline) }
         for entry in pending {
             let notice = entry.notice

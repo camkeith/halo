@@ -34,7 +34,7 @@ import os
     /// Hide While Presenting's visible state: the template image with an `eye.slash` badge.
     func setPresentingBadge(_ on: Bool)
     /// The notice line for a notice that was not drawn (presenting, hidden, routed), kept 120 s.
-    func setNoticeLine(_ line: String?)
+    func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter)
 }
 
 extension FloatingBarController: NotchBarSink {}

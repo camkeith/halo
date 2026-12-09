@@ -49,7 +49,7 @@ import Testing
     var badged = false
     var noticeLine: String?
     func setPresentingBadge(_ on: Bool) { badged = on }
-    func setNoticeLine(_ line: String?) { noticeLine = line }
+    func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) { noticeLine = notice.map(NoticeMapping.line) }
 }
 
 /// A fixed pointer the tests move by hand, and monitors that are only counted.

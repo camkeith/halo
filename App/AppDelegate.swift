@@ -759,6 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effects.openPane = { $0.open() }
         effects.openModels = { [weak self] in self?.showSettings(tab: "Models") }
         effects.openDictations = { [weak self] id in self?.openDictations(selecting: id) }
+        effects.openMainWindow = { [weak self] in self?.showMainWindow() }
         effects.restartSpeech = { [weak self] in self?.restartSpeech() }
         effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }
         effects.quitAndReopen = { Relaunch.quitAndReopen() }
@@ -869,11 +870,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(
-                state: controller.state, lastOutcome: controller.lastOutcome,
-                lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
+                state: controller.state, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
-                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
     }
 
     /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so

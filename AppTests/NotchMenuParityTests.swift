@@ -69,7 +69,7 @@ import Testing
         menu.tools = tools.tools
         menu.update(
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
-            content: StatusItemController.Content.make(dictation, now: Date()), shortcuts: chords)
+            content: StatusItemController.Content.make(dictation), shortcuts: chords)
         menu.refreshTools(withSubmenus: true)
         return menu
     }
