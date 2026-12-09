@@ -324,6 +324,95 @@ import Testing
         var open = false
         var now = 10.0
         var track: () -> Void = {}
+        var reads = 0
+    }
+
+    @Test func hoverChecksMenusAtIntentBoundariesRatherThanOnEveryMoveOrTick() {
+        let menu = MenuProbe()
+        let rig = NotchRig(
+            clock: { menu.now },
+            popUpMenuOnScreen: {
+                menu.reads += 1
+                return menu.open
+            })
+        let target = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.pointer.location = target
+        rig.host.reachedSensor()
+        for i in 1...4 {
+            menu.now = 10 + Double(i) * 0.01
+            rig.host.pointer(.moved, rig.pointer.provider())
+            rig.host.hoverTick(at: menu.now)
+        }
+        #expect(menu.reads == 1)
+        menu.now = 10.06
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed == .aware(notice: false))
+        #expect(menu.reads == 2)
+        menu.open = true
+        menu.now = 10.31
+        rig.host.hoverTick(at: menu.now)
+        #expect(menu.reads == 3)
+        #expect(rig.host.committed == nil, "a popup at commit time must retract Aware, not open the dial")
+    }
+
+    @Test func settledHubDoesNotScheduleHoverWork() async throws {
+        let menu = MenuProbe()
+        let rig = NotchRig(
+            clock: { menu.now },
+            popUpMenuOnScreen: {
+                menu.reads += 1
+                return menu.open
+            })
+        rig.update {
+            $0.settings.showRecentDictations = true
+            $0.historyOn = true
+        }
+        rig.host.setShelf([
+            NotchShelfRow(
+                id: "earlier", time: "13:41", app: "Notes", duration: 4, preview: "Fixture", outcome: .inserted)
+        ])
+        let target = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.pointer.location = target
+        rig.host.pointer(.leftDown, rig.pointer.provider())
+        rig.host.perform(.toggleRecent)
+        guard case .hub? = rig.host.committed else {
+            Issue.record("Recent did not open the hub")
+            return
+        }
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.restCost.scheduledTimers == 0 }
+        let reads = menu.reads
+        rig.pointer.send(.moved, to: target)
+        #expect(menu.reads == reads)
+        #expect(rig.host.restCost.scheduledTimers == 0)
+        rig.pointer.send(.leftDown, to: rig.global(x: 400, y: 400))
+        #expect(rig.host.committed?.isExpanded != true)
+    }
+
+    @Test func topEdgeExitNeedsTwoSpacedOutsideSamples() {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.pointer(.leftDown, rig.pointer.provider())
+        rig.pointer.send(.moved, to: rig.global(x: 400, y: 1))
+        clock.now = 10.081
+        rig.host.hoverTick(at: clock.now)
+        clock.now = 10.111
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.host.committed?.isExpanded == true)
+        clock.now = 10.162
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.host.committed?.isExpanded != true)
+    }
+
+    @Test func oneMotionSchedulesTheDwellAndOneExitSchedulesTheClose() async throws {
+        let rig = NotchRig()
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.host.reachedSensor()
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.committed?.isExpanded == true }
+
+        rig.pointer.send(.moved, to: rig.global(x: 400, y: 400))
+        #expect(rig.host.committed?.isExpanded == true)
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.committed == nil }
     }
 
     @Test func aMenuAppearingDuringStationaryDwellRetractsAware() {

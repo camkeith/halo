@@ -173,6 +173,7 @@ struct NotchEnvironment: Equatable {
     private var gateTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     private var hoverTask: Task<Void, Never>?
+    private var hoverWake: TimeInterval?
     private var elapsedTask: Task<Void, Never>?
     private var elapsedStartedAt: TimeInterval?
     private var elapsedBeforeSegment: TimeInterval = 0
@@ -532,48 +533,50 @@ struct NotchEnvironment: Equatable {
     // MARK: Pointer
 
     /// A pointer event from the sensor (at rest) or the monitors (a shape shows).
-    func pointer(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer) {
+    func pointer(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region hit: HoverGate.Region? = nil) {
         guard !snapshot.locked, !trackingNotchMenu else { return }
         let now = deps.clock()
+        defer { scheduleHover(at: now) }
+        let region = hit ?? region(of: pointer.location)
         switch kind {
         case .leftDown:
-            click(pointer, at: now)
+            click(pointer, region: region, at: now)
             return
         case .rightDown:
-            if region(of: pointer.location) == .target { deps.secondaryClick(pointer.location) }
+            if region == .target { deps.secondaryClick(pointer.location) }
             return
         case .moved, .dragged:
             break
         }
         if case .compactCapture = committed {
-            updateCaptureHover(kind, pointer, at: now)
+            updateCaptureHover(kind, pointer, region: region, at: now)
             return
         }
         guard let metrics = snapshot.metrics else { return }
         let before = hover.phase
-        let region = region(of: pointer.location)
         let y = metrics.top - pointer.location.y
-        let checkMenu = region == .target || hover.phase != .rest || hover.menuGuardActive
+        let entering =
+            before == .rest && !hover.armed && !hover.menuGuardActive
+            && region == .target && pointer.buttons == 0
         let sample = HoverGate.Sample(
             time: now, location: CGPoint(x: pointer.location.x, y: y), region: region,
-            pressedButtons: pointer.buttons, menuOpen: checkMenu && deps.popUpMenuOnScreen(),
-            yBelowNotch: y - metrics.h)
-        hover.pointerMoved(sample)
+            pressedButtons: pointer.buttons, menuOpen: entering && deps.popUpMenuOnScreen())
+        advanceHover(from: before, at: now, point: pointer.location, menuChecked: entering) {
+            $0.pointerMoved(sample)
+        }
         hovered = control(at: pointer.location)
         hoveredRow = row(at: pointer.location)
         syncNoticeHover(inside: region == .target, moved: true)
-        armHoverTicks()
         hoverChanged(from: before, at: now)
     }
 
     /// Capture uses an entry/exit latch, not the dial's dwell. Growth is visual only outside the base target.
-    private func updateCaptureHover(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, at now: TimeInterval) {
-        let inside = hitTester?.retainsCaptureHover(at: pointer.location) == true
-        if !inside, hover.menuGuardActive, let metrics = snapshot.metrics,
-            metrics.top - pointer.location.y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts
-        {
-            refreshMenuGuard(at: now, point: pointer.location)
-        }
+    private func updateCaptureHover(
+        _ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region: HoverGate.Region, at now: TimeInterval
+    ) {
+        let inside =
+            region == .target
+            || (captureHovered && hitTester?.retainsCaptureHover(at: pointer.location) == true)
         guard inside != captureHovered else { return }
         if inside {
             guard kind == .moved, pointer.buttons == 0, menuAllowsReveal(at: now, point: pointer.location) else {
@@ -618,17 +621,14 @@ struct NotchEnvironment: Equatable {
     private func region(of point: CGPoint) -> HoverGate.Region {
         guard let metrics = snapshot.metrics else { return .outside }
         if let hitTester, committed != nil, committed != .rest {
-            if hitTester.contains(point) { return .target }
-            if hitTester.inBand(point) { return .coveredBand }
-            return hitTester.inKeepZone(point) ? .keepZone : .outside
+            return hitTester.region(at: point)
         }
         let housing = metrics.housing
         if housing.contains(point) { return .target }
         return housing.insetBy(dx: -10, dy: -10).contains(point) ? .keepZone : .outside
     }
 
-    private func click(_ pointer: NotchPointer, at now: TimeInterval) {
-        let region = region(of: pointer.location)
+    private func click(_ pointer: NotchPointer, region: HoverGate.Region, at now: TimeInterval) {
         if region == .target || hover.phase != .rest {
             guard menuAllowsReveal(at: now, point: pointer.location) else { return }
         }
@@ -657,8 +657,8 @@ struct NotchEnvironment: Equatable {
         let before = hover.phase
         refreshMenuGuard(at: now, point: point)
         guard !hover.menuGuardActive else {
-            armHoverTicks()
             hoverChanged(from: before, at: now)
+            scheduleHover(at: now)
             return false
         }
         return true
@@ -724,44 +724,61 @@ struct NotchEnvironment: Equatable {
         }
     }
 
-    /// Ticks the hover gate while the pointer may be still over the notch or an exit grace runs.
-    private func armHoverTicks() {
-        guard hoverTask == nil, needsHoverTicks else { return }
-        hoverTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(30))
-                guard let self, !Task.isCancelled else { return }
-                self.hoverTick(at: self.deps.clock())
-                if !self.needsHoverTicks {
-                    self.hoverTask = nil
-                    return
-                }
-            }
+    /// Commit a prospective reveal only after a fresh menu check, including stationary dwell.
+    private func advanceHover(
+        from before: HoverGate.Phase, at now: TimeInterval, point: CGPoint, menuChecked: Bool = false,
+        _ step: (inout HoverGate) -> Void
+    ) {
+        step(&hover)
+        if !menuChecked, hover.phase != before, hover.phase == .aware || hover.phase == .open {
+            refreshMenuGuard(at: now, point: point)
         }
     }
 
-    private var needsHoverTicks: Bool {
-        environment.notchShowsCapture && (hover.armed || hover.phase != .rest || hover.menuGuardActive)
+    /// Sleep to the next decision. The hidden sensor cannot observe the menu reset line, so only
+    /// that latched state needs a fallback wake when there is no shape to monitor.
+    private func scheduleHover(at now: TimeInterval) {
+        let deadline: TimeInterval? =
+            if !environment.notchShowsCapture || trackingNotchMenu {
+                nil
+            } else if hover.menuGuardActive {
+                hoverWake ?? (now + 0.12)
+            } else {
+                hover.nextDeadline(at: now)
+            }
+        guard deadline != hoverWake else { return }
+        hoverTask?.cancel()
+        hoverTask = nil
+        hoverWake = deadline
+        guard let deadline else { return }
+        hoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, deadline - now) + 0.001))
+            guard let self, !Task.isCancelled else { return }
+            self.hoverTask = nil
+            self.hoverWake = nil
+            self.hoverTick(at: self.deps.clock())
+        }
     }
 
     /// One tick with no pointer event.
     func hoverTick(at now: TimeInterval) {
-        guard needsHoverTicks, !trackingNotchMenu, let metrics = snapshot.metrics else { return }
+        defer { scheduleHover(at: now) }
+        guard environment.notchShowsCapture, !trackingNotchMenu, let metrics = snapshot.metrics else { return }
         let before = hover.phase
-        let point = deps.pointer().location
+        let pointer = deps.pointer()
+        let point = pointer.location
         let y = metrics.top - point.y
-        // Sample a pending dwell even while the pointer is still. After retraction the sensor cannot see
-        // motion below the housing, so watch for the reset line without reading windows above it.
-        let pendingDwell = hover.armed && (before == .rest || before == .aware)
-        let belowResetLine = y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts
-        if pendingDwell || (hover.menuGuardActive && belowResetLine) {
-            refreshMenuGuard(at: now, point: point)
+        if hover.menuGuardActive {
+            if y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts { refreshMenuGuard(at: now, point: point) }
+        } else if hover.armed, before == .rest || before == .aware, pointer.buttons != 0 {
+            hover.dismiss(at: now)
+        } else {
+            advanceHover(from: before, at: now, point: point) { $0.tick(at: now) }
         }
-        hover.tick(at: now)
         if notchNotice?.pausedRemaining != nil {
             syncNoticeHover(inside: hitTester?.contains(point) == true)
         }
-        if hover.phase == .open || hover.phase == .hub, y <= HaloTokens.Island.gateTopEdgeRetentionPts {
+        if before == .open || before == .hub, let deadline = hover.nextDeadline(at: now), now >= deadline {
             hover.pollTopEdge(outside: hitTester?.inKeepZone(point) != true, at: now)
         }
         hoverChanged(from: before, at: now)
@@ -985,6 +1002,7 @@ struct NotchEnvironment: Equatable {
         #endif
         syncPinned()
         let now = deps.clock()
+        defer { scheduleHover(at: now) }
         syncConditions()
         let env = environment
         deps.bar?.setPresentation(env.bar)
@@ -1083,7 +1101,7 @@ struct NotchEnvironment: Equatable {
         let canvas = deps.makeCanvas(metrics, actions)
         self.canvas = canvas
         let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
-        tester.onEvent = { [weak self] event in self?.pointer(event.kind, event.pointer) }
+        tester.onEvent = { [weak self] event, region in self?.pointer(event.kind, event.pointer, region: region) }
         hitTester = tester
         Self.logMetrics(metrics)
         return canvas

@@ -71,7 +71,7 @@ struct NotchPointer: Equatable {
     private var bands: [CGRect] = []
     private var metrics: NotchMetrics?
     /// Forwards every monitored event to the renderer, after the hit test ran for it.
-    var onEvent: (@MainActor (Event) -> Void)?
+    var onEvent: (@MainActor (Event, HoverGate.Region) -> Void)?
 
     init(
         target: NotchMouseTarget?, pointer: @escaping @MainActor () -> NotchPointer = { .live() },
@@ -158,9 +158,16 @@ struct NotchPointer: Equatable {
         return CGPoint(x: global.x - metrics.cx, y: metrics.top - global.y)
     }
 
+    func region(at point: CGPoint) -> HoverGate.Region {
+        if contains(point) { return .target }
+        if inBand(point) { return .coveredBand }
+        return inKeepZone(point) ? .keepZone : .outside
+    }
+
     private func handle(_ event: Event) {
-        apply(contains(event.pointer.location))
-        onEvent?(event)
+        let region = region(at: event.pointer.location)
+        apply(region == .target)
+        onEvent?(event, region)
     }
 
     private func apply(_ inside: Bool) {

@@ -333,6 +333,7 @@ import Testing
         var gate = HoverGate()
         gate.click(at: 0)
         #expect(gate.phase == .open)
+        move(&gate, at: 0, y: 1, region: .outside)
         gate.pollTopEdge(outside: true, at: 0.08)
         #expect(gate.phase == .open)
         gate.pollTopEdge(outside: true, at: 0.16)

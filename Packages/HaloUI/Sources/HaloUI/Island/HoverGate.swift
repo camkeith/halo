@@ -81,6 +81,7 @@ public struct HoverGate: Sendable {
     private var leftKeepAt: TimeInterval?
     private var restSlowSince: TimeInterval?
     private var topEdgeOutsideCount: Int
+    private var lastTopEdgeSample: TimeInterval?
     private var recentMoves: [(t: TimeInterval, p: CGPoint)]
     private var lastLocation: CGPoint
     private var buttonDown: Bool
@@ -115,6 +116,35 @@ public struct HoverGate: Sendable {
     /// A notice's countdown pauses while an armed pointer is over the notch; a parked one does not pause it.
     public var pausesNoticeCountdown: Bool { armedAt != nil }
 
+    /// The next timed decision, if any. A settled dial or hub relies on motion and clicks, not polling.
+    public func nextDeadline(at time: TimeInterval) -> TimeInterval? {
+        let motionExpires = (recentMoves.last?.t ?? time) + Island.gateSweepWindowMs / 1000 + 0.001
+        switch phase {
+        case .rest:
+            guard let armedAt, content != .expandedNotice, !blocked else { return nil }
+            let earliest = armedAt + Island.gatePeekDwellMs / 1000
+            let continuous = armedAt + Island.gatePeekContinuousMs / 1000
+            if isSweep(at: time) { return max(earliest, motionExpires) }
+            if speedEMA() >= Island.gatePeekSpeedEmaPts { return min(continuous, max(earliest, motionExpires)) }
+            return earliest
+        case .aware:
+            if let leftKeepAt { return leftKeepAt + Island.peekExitGraceMs / 1000 }
+            guard !clickOnly, !blocked, let armedAt else { return nil }
+            let dwell = max(cooldownUntil, armedAt + Island.gateOpenDwellMs / 1000)
+            guard content == .none, let awareAt else { return dwell }
+            guard let restSlowSince else { return min(dwell, motionExpires) }
+            let rest = max(
+                awareAt + Island.gateOpenRestAfterPeekMs / 1000, restSlowSince + Island.gateOpenRestMs / 1000)
+            return min(dwell, max(cooldownUntil, rest))
+        case .open, .hub:
+            guard !pinned, !buttonDown, let leftKeepAt else { return nil }
+            if lastLocation.y <= Island.gateTopEdgeRetentionPts {
+                return (lastTopEdgeSample ?? leftKeepAt) + Island.gateTopEdgePollMs / 1000
+            }
+            return leftKeepAt + Island.openExitGraceMs / 1000
+        }
+    }
+
     /// A notice's countdown resumes with at least 1 s left after the pointer leaves (report 17 §3.5).
     public static func resumedNoticeRemaining(_ remaining: TimeInterval) -> TimeInterval { max(remaining, 1) }
 
@@ -140,9 +170,15 @@ public struct HoverGate: Sendable {
         lastLocation = sample.location
         buttonDown = sample.pressedButtons != 0
 
+        if sample.location.y > Island.gateTopEdgeRetentionPts || buttonDown {
+            topEdgeOutsideCount = 0
+            lastTopEdgeSample = nil
+        }
+
         if sample.region == .target || sample.region == .keepZone {
             leftKeepAt = nil
             topEdgeOutsideCount = 0
+            lastTopEdgeSample = nil
             if sample.region == .target, armedAt == nil { armedAt = sample.time }
         } else {
             armedAt = nil
@@ -206,12 +242,18 @@ public struct HoverGate: Sendable {
 
     /// Top-edge retention poll (80 ms): an unpinned view closes only after two consecutive outside samples.
     public mutating func pollTopEdge(outside: Bool, at time: TimeInterval) {
-        guard phase == .open || phase == .hub, !pinned else { return }
+        guard phase == .open || phase == .hub, !pinned, !buttonDown, let leftKeepAt,
+            lastLocation.y <= Island.gateTopEdgeRetentionPts,
+            time >= (lastTopEdgeSample ?? leftKeepAt) + Island.gateTopEdgePollMs / 1000
+        else { return }
         if outside {
+            lastTopEdgeSample = time
             topEdgeOutsideCount += 1
             if topEdgeOutsideCount >= 2 { close(at: time, byPointer: true) }
         } else {
+            self.leftKeepAt = nil
             topEdgeOutsideCount = 0
+            lastTopEdgeSample = nil
         }
     }
 
@@ -276,6 +318,7 @@ public struct HoverGate: Sendable {
         self.pinned = pinned
         leftKeepAt = nil
         topEdgeOutsideCount = 0
+        lastTopEdgeSample = nil
     }
 
     /// Closes to rest. A pointer-driven close of the dial or hub starts the 400 ms hover cooldown; every
@@ -286,8 +329,10 @@ public struct HoverGate: Sendable {
         pinned = false
         armedAt = nil
         awareAt = nil
+        leftKeepAt = nil
         restSlowSince = nil
         topEdgeOutsideCount = 0
+        lastTopEdgeSample = nil
     }
 
     private mutating func pruneMoves(at time: TimeInterval) {
