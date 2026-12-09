@@ -313,6 +313,23 @@ import Testing
         }
     }
 
+    @Test func openingAChatRejectsAnInvalidCreationTimestamp() async throws {
+        try await withAskStore { store, _ in
+            let chat = try await askChat(store, text: "question")
+            #expect(try await store.conversation(id: chat.id)?.createdAt == askEpoch)
+
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: "UPDATE ask_conversation SET created_at = ? WHERE id = ?",
+                    arguments: ["not a date", chat.id])
+            }
+
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.conversation(id: chat.id)
+            }
+        }
+    }
+
     @Test func recentChatsListActivityAndTheLatestReplyState() async throws {
         try await withAskStore { store, _ in
             let old = try await askChat(store, text: "old", at: askEpoch)

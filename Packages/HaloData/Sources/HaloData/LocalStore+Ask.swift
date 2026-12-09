@@ -872,6 +872,7 @@ enum AskStore {
                 db, sql: "SELECT title, created_at FROM ask_conversation WHERE id = ?", arguments: [id])
         else { return nil }
         let created: String = chat["created_at"]
+        guard let createdAt = StoreTime.date(from: created) else { throw StoreError.invalidChat }
         var links: [String: [AskAttachmentRef]] = [:]
         for row in try Row.fetchAll(
             db,
@@ -949,8 +950,7 @@ enum AskStore {
                     id: turnID, parentVersionID: row["parent_version_id"], createdAt: createdAt, versions: own,
                     selectedVersionID: selected[turnID] ?? first.id))
         }
-        return AskThread(
-            id: id, title: chat["title"], createdAt: StoreTime.date(from: created) ?? .distantPast, turns: turns)
+        return AskThread(id: id, title: chat["title"], createdAt: createdAt, turns: turns)
     }
 
     static func details(_ db: Database, conversationID: String) throws -> [String: AskReplyDetails] {
