@@ -85,6 +85,8 @@ public struct AskMessageRow: View {
     /// A binding is present only while editing this version. Card and Look in changes also belong to that draft.
     let editing: Binding<String>?
     let canSend: Bool
+    let canAddFiles: Bool
+    let canEdit: Bool
     let appearance: AskAppearance
     let cards: AskCardActions
     let toggleLookIn: (String) -> LookInMenuInput?
@@ -96,12 +98,14 @@ public struct AskMessageRow: View {
 
     public init(
         message: AskMessageInput, editing: Binding<String>? = nil, canSend: Bool,
-        appearance: AskAppearance, cards: AskCardActions,
+        canAddFiles: Bool = true, canEdit: Bool = true, appearance: AskAppearance, cards: AskCardActions,
         toggleLookIn: @escaping (String) -> LookInMenuInput?, perform: @escaping (AskMessageAction) -> Void
     ) {
         self.message = message
         self.editing = editing
         self.canSend = canSend
+        self.canAddFiles = canAddFiles
+        self.canEdit = canEdit
         self.appearance = appearance
         self.cards = cards
         self.toggleLookIn = toggleLookIn
@@ -133,7 +137,7 @@ public struct AskMessageRow: View {
                                 .onSubmit { if canSend { perform(.send) } }
                                 .onExitCommand { perform(.cancel) }
                             HStack {
-                                Button("Add Files…") { perform(.addFiles) }
+                                if canAddFiles { Button("Add Files…") { perform(.addFiles) } }
                                 Button(message.lookIn.label) {
                                     if let view = anchor.view {
                                         LookInMenu(input: message.lookIn.menu, onToggle: toggleLookIn).popUp(
@@ -167,10 +171,9 @@ public struct AskMessageRow: View {
                 } else if editing == nil {
                     HStack {
                         AskRowActionStrip(
-                            items: [
-                                .init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark"),
-                                .init(name: "Edit", symbol: "pencil"),
-                            ], revealed: hover || focus, appearance: appearance
+                            items: [.init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark")]
+                                + (canEdit ? [.init(name: "Edit", symbol: "pencil")] : []),
+                            revealed: hover || focus, appearance: appearance
                         ) { name in
                             if name == "Copy" { copy() } else { perform(.edit) }
                         }
@@ -198,7 +201,7 @@ public struct AskMessageRow: View {
     @ViewBuilder private var rowActions: some View {
         if editing == nil && !message.queued {
             Button("Copy") { copy() }
-            Button("Edit") { perform(.edit) }
+            if canEdit { Button("Edit") { perform(.edit) } }
             if message.ordinal > 1 { Button("Previous version") { perform(.previous) } }
             if message.ordinal < message.count { Button("Next version") { perform(.next) } }
         }

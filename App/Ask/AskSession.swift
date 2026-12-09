@@ -30,6 +30,17 @@ import Observation
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
     private(set) var scope = AskScope(shipped: [.dictations, .chats])
+    private(set) var edit: MessageEdit?
+    private(set) var isChangingVersion = false
+    @ObservationIgnored private var isRevealingSearch = false
+
+    struct MessageEdit {
+        let id = UUID()
+        let versionID: String
+        var text: String
+        var lookIn: AskScope
+        var cards: [Int]
+    }
 
     init(
         store: LocalStore, runner: AskRunner,
@@ -79,6 +90,10 @@ import Observation
     }
 
     func updateScope(_ id: String) {
+        Self.toggleScope(id, in: &scope)
+    }
+
+    private static func toggleScope(_ id: String, in scope: inout AskScope) {
         if id == "everything" {
             scope.everything()
         } else if let kind = AskScope.Kind(rawValue: id) {
@@ -93,10 +108,13 @@ import Observation
     func watchChat(_ id: String, revealing versionID: String? = nil) async {
         let read = UUID()
         chatRead = read
+        edit = nil
+        isRevealingSearch = versionID != nil
         if transcript?.thread.id != id || versionID != nil { transcript = nil }
         preview = nil
         defer {
             if chatRead == read {
+                edit = nil
                 transcript = nil
                 preview = nil
             }
@@ -150,6 +168,94 @@ import Observation
         {
             thread.select(versionID: id)
             next = turn.parentVersionID
+        }
+    }
+
+    func beginEdit(_ version: AskVersion) {
+        guard !isChangingVersion, !isRevealingSearch, visibleVersion(version.id) != nil else { return }
+        edit = MessageEdit(
+            versionID: version.id, text: version.text, lookIn: version.lookIn, cards: Array(version.attachments.indices)
+        )
+    }
+
+    func changeEdit(_ id: UUID, _ change: (inout MessageEdit) -> Void) {
+        guard !isChangingVersion, var draft = edit, draft.id == id else { return }
+        change(&draft)
+        edit = draft
+    }
+
+    func toggleEditScope(_ id: UUID, kind: String) -> AskScope? {
+        changeEdit(id) { Self.toggleScope(kind, in: &$0.lookIn) }
+        return edit?.id == id ? edit?.lookIn : nil
+    }
+
+    func removeEditCard(_ id: UUID, index: Int) {
+        changeEdit(id) { $0.cards.removeAll { $0 == index } }
+    }
+
+    func cancelEdit(_ id: UUID) {
+        guard !isChangingVersion, edit?.id == id else { return }
+        edit = nil
+    }
+
+    func sendEdit(_ id: UUID) async {
+        guard let edit, edit.id == id, var thread = transcript?.thread,
+            let original = visibleVersion(edit.versionID),
+            !edit.cards.isEmpty || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        let refs = edit.cards.map { original.attachments[$0] }
+        guard
+            let fork = thread.edit(
+                versionID: original.id, text: edit.text, attachments: refs, lookIn: edit.lookIn, at: .now)
+        else {
+            cancelEdit(id)
+            return
+        }
+        await saveFork(fork, from: original.id, closingEdit: id)
+    }
+
+    func retry(_ versionID: String) async {
+        guard edit == nil, var thread = transcript?.thread, let fork = thread.retry(versionID: versionID, at: .now)
+        else { return }
+        await saveFork(fork, from: versionID)
+    }
+
+    private func saveFork(_ fork: AskVersion, from versionID: String, closingEdit: UUID? = nil) async {
+        let model = resolveModel()
+        await changeVersion(of: versionID) { [self] chatID in
+            try await store.addVersion(turnID: fork.turnID, version: fork, attachments: [], select: true)
+            if edit?.id == closingEdit { edit = nil }
+            try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model)
+        }
+    }
+
+    func stepVersion(_ versionID: String, by delta: Int) async {
+        guard edit == nil, let turn = transcript?.thread.turns.first(where: { $0.selectedVersionID == versionID }),
+            let index = turn.versions.firstIndex(where: { $0.id == versionID }),
+            turn.versions.indices.contains(index + delta)
+        else { return }
+        let destination = turn.versions[index + delta].id
+        await changeVersion(of: versionID) { [self] _ in try await store.selectVersion(id: destination) }
+    }
+
+    private func visibleVersion(_ id: String) -> AskVersion? {
+        transcript?.thread.selectedPath().first { $0.id == id }
+    }
+
+    private func changeVersion(of versionID: String, work: (String) async throws -> Void) async {
+        guard !isChangingVersion, !isRevealingSearch, let chatID = transcript?.thread.id,
+            visibleVersion(versionID) != nil
+        else { return }
+        let read = chatRead
+        isChangingVersion = true
+        notice = nil
+        defer { isChangingVersion = false }
+        await runner.stop(chatID: chatID)
+        guard chatRead == read, visibleVersion(versionID) != nil else { return }
+        do {
+            try await work(chatID)
+        } catch {
+            if chatRead == read { notice = "Ask can’t open your library right now." }
         }
     }
 

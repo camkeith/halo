@@ -44,9 +44,13 @@ enum AskViewInputs {
             menu: .init(sections: [[all], kinds]))
     }
 
-    static func message(_ transcript: AskSession.Transcript, version: AskVersion, now: Date) -> AskMessageInput {
-        let cards = version.attachments.enumerated().compactMap { index, ref in
-            transcript.blobs[ref.blobHash].map { blob in
+    static func message(
+        _ transcript: AskSession.Transcript, version: AskVersion, now: Date, edit: AskSession.MessageEdit? = nil,
+        count: Int = 1
+    ) -> AskMessageInput {
+        let cards = (edit?.cards ?? Array(version.attachments.indices)).compactMap { index in
+            let ref = version.attachments[index]
+            return transcript.blobs[ref.blobHash].map { blob in
                 card(
                     id: String(index), name: ref.name, kind: blob.kind, pages: blob.pageCount,
                     lines: blob.lineCount, thumbnail: blob.thumbnail)
@@ -54,22 +58,57 @@ enum AskViewInputs {
         }
         let format = AskTimeFormat()
         return AskMessageInput(
-            text: version.text, cards: cards, lookIn: lookIn(version.lookIn),
-            time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt))
+            text: edit?.text ?? version.text, cards: cards, lookIn: lookIn(edit?.lookIn ?? version.lookIn),
+            time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt),
+            ordinal: version.ordinal, count: count)
     }
 
     static func rows(
-        _ transcript: AskSession.Transcript, preview: AskRunner.Preview?, appearance: AskAppearance
+        _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
+        let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
         let format = AskTimeFormat()
         let now = Date.now
+        let preview = session.preview
+        let edit = session.edit
+        let changing = session.isChangingVersion
         return versions.flatMap { version -> [AskThreadRow] in
-            let message = message(transcript, version: version, now: now)
+            let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
+            let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
+            let message = message(transcript, version: version, now: now, edit: draft, count: count)
             let owner = AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "You") {
                 AskMessageRow(
-                    message: message, canSend: false, appearance: appearance, cards: AskCardActions(),
-                    toggleLookIn: { _ in nil }, perform: { _ in })
+                    message: message,
+                    editing: draft.map { draft in
+                        Binding(
+                            get: { session.edit?.id == draft.id ? session.edit?.text ?? draft.text : draft.text },
+                            set: { text in session.changeEdit(draft.id) { $0.text = text } })
+                    },
+                    canSend: !changing
+                        && (draft.map {
+                            !$0.cards.isEmpty || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        } ?? false),
+                    canAddFiles: false, canEdit: canChangeVersion && edit == nil,
+                    appearance: appearance,
+                    cards: AskCardActions(remove: { card in
+                        guard let draft, let index = Int(card) else { return }
+                        session.removeEditCard(draft.id, index: index)
+                    }),
+                    toggleLookIn: { kind in
+                        guard let draft else { return nil }
+                        return session.toggleEditScope(draft.id, kind: kind).map { lookIn($0).menu }
+                    },
+                    perform: { action in
+                        switch action {
+                        case .edit: session.beginEdit(version)
+                        case .cancel: if let draft { session.cancelEdit(draft.id) }
+                        case .send: if let draft { Task { await session.sendEdit(draft.id) } }
+                        case .previous: Task { await session.stepVersion(version.id, by: -1) }
+                        case .next: Task { await session.stepVersion(version.id, by: 1) }
+                        default: break
+                        }
+                    })
             }
             let reply = version.reply
             let details = transcript.replies[version.id]
@@ -114,13 +153,19 @@ enum AskViewInputs {
                 workLine: line, evidence: [], time: format.time(date, now: now),
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
-                readAloudAvailable: false)
+                readAloudAvailable: false, ordinal: version.ordinal, count: count,
+                retryAvailable: canChangeVersion && edit == nil && result != .working)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", finished: result != .working
             ) {
                 AskReplyView(
-                    reply: input, appearance: appearance, recover: { _ in }, perform: { _ in },
-                    selectVersion: { _ in }, citation: { _, _ in })
+                    reply: input, appearance: appearance, recover: { _ in },
+                    perform: { action in
+                        if action == .retry { Task { await session.retry(version.id) } }
+                    },
+                    selectVersion: { delta in
+                        Task { await session.stepVersion(version.id, by: delta) }
+                    }, citation: { _, _ in })
             }
             return [owner, answer]
         }

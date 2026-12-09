@@ -36,7 +36,11 @@ struct AskOwnerView: View {
                 if let id {
                     AskThreadSurface(
                         rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }
-                            .map { AskViewInputs.rows($0, preview: session.preview, appearance: appearance) } ?? [],
+                            .map {
+                                AskViewInputs.rows(
+                                    $0, session: session, appearance: appearance,
+                                    canChangeVersion: target?.versionID == nil)
+                            } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)
                 }

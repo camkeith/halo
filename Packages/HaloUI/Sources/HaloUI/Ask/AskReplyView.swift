@@ -99,6 +99,7 @@ public struct AskReplyInput {
     public var last: Bool
     public var readAloudAvailable: Bool
     public var reading: Bool
+    public var retryAvailable: Bool
     public var ordinal: Int
     public var count: Int
 
@@ -107,7 +108,7 @@ public struct AskReplyInput {
         result: AskReplyResult,
         workLine: String, evidence: [String], time: String, timeTooltip: String, spokenText: String,
         spokenValue: String, last: Bool, readAloudAvailable: Bool, reading: Bool = false,
-        ordinal: Int = 1, count: Int = 1
+        ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true
     ) {
         self.versionID = versionID
         self.completed = completed
@@ -125,10 +126,12 @@ public struct AskReplyInput {
         self.reading = reading
         self.ordinal = ordinal
         self.count = count
+        self.retryAvailable = retryAvailable
     }
 
     var actions: [AskReplyAction] {
-        [.copy, .retry] + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
+        [.copy] + (retryAvailable ? [.retry] : [])
+            + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
     }
     var timeLabel: String { result == .stopped ? "Stopped \(time)" : time }
     var visibleHallmark: String? { last ? result.provenance : nil }
