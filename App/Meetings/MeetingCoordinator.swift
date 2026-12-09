@@ -691,7 +691,8 @@ enum MeetingStartSource: Sendable, Equatable {
         let onSpeakers = live.route == .speakers
         let id = live.id
         let drafts = placed.map {
-            MeetingSegmentDraft(startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text)
+            MeetingSegmentDraft(
+                startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
         }
         write { store in
             try await store.insertLiveSegments(

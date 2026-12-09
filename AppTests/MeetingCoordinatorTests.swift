@@ -756,6 +756,30 @@ import Testing
 
     // MARK: Final pass
 
+    @Test func aFailedFinalPassPreservesTheGateFlagOnLiveCaptions() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.route = .speakers
+        rig.speech.script { state in
+            state.live[.me] = [
+                2: [
+                    LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 400, text: "before gate"),
+                    LiveTranscriptSegment(
+                        startMilliseconds: 400, endMilliseconds: 800, text: "after gate", gated: true),
+                ]
+            ]
+            state.repass[.me] = .failure(
+                MeetingPassFailure(error: .engineFailed(description: "crashed"), stoppedMilliseconds: 1_000))
+        }
+        let id = try await startCall(rig)
+        await rig.tick(4)
+        await stopAndSettle(rig, id)
+        #expect(try await rig.meeting(id)?.state == .failed)
+        let segments = try await rig.temporary.store.meetingSegments(id: id)
+        #expect(segments.map(\.pass) == [.live, .live])
+        #expect(segments.map(\.gated) == [false, true])
+    }
+
     @Test func aFailedFinalPassKeepsLiveTextAndRetrySucceeds() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }
