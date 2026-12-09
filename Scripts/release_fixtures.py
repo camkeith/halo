@@ -101,6 +101,16 @@ SUITES = {
         "test_release_fixtures.AcceptanceTests.test_rejects_incomplete_failed_and_cross_case_receipts",
         "test_release_fixtures.AcceptanceTests.test_make_entry_point_refuses_live_cases_and_unknown_selectors",
     ),
+    "approval": (
+        "test_release_fixtures.ApprovalTests.test_complete_candidate_checks_both_gates_without_writes",
+        "test_release_fixtures.ApprovalTests.test_selectors_do_not_substitute_for_full_verification",
+        "test_release_fixtures.ApprovalTests.test_missing_or_replaced_evidence_is_refused",
+        "test_release_fixtures.ApprovalTests.test_rejects_receipt_for_different_candidate_even_with_matching_evidence_digest",
+        "test_release_fixtures.ApprovalTests.test_rejects_approval_for_different_source",
+        "test_release_fixtures.ApprovalTests.test_rejects_changed_candidate_bytes_or_embedded_trust",
+        "test_release_fixtures.ApprovalTests.test_rejects_mismatched_mounted_legal_hashes",
+        "test_release_fixtures.ApprovalTests.test_synthetic_receipts_do_not_pass_as_live_approval",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",

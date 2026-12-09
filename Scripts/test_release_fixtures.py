@@ -1046,3 +1046,115 @@ class ReleaseInputTests(unittest.TestCase):
             with self.subTest(artifact=artifact.name), self.assertRaisesRegex(ValueError, "artifact receipt"):
                 check_receipts(source, feed_url, public_key, dmg, feed, source, expected)
             artifact.write_bytes(original)
+
+
+class ApprovalTests(unittest.TestCase):
+    def setUp(self):
+        fixtures = ROOT / "build"
+        fixtures.mkdir(exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(dir=fixtures)
+        self.addCleanup(temporary.cleanup)
+        self.stage = Path(temporary.name)
+        source = {"inputs": {"tag": "v0.1.0", "build": "7", "commit": "a" * 40},
+                  "lock_sha256": "b" * 64, "xcode": "fixture-xcode", "metal": "fixture-metal"}
+        self.write("source-receipt.json", source)
+        self.plist = self.stage / "Halo.app/Contents/Info.plist"
+        self.info = {"CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "7",
+                     "SUFeedURL": "https://example.invalid/appcast.xml", "SUPublicEDKey": "fixture-ed-key"}
+        for path in (self.plist, self.plist.parent / "XPCServices/HaloSpeech.xpc/Contents/Info.plist",
+                     self.plist.parent / "XPCServices/HaloLLM.xpc/Contents/Info.plist"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(plistlib.dumps(self.info))
+        for name in ("Halo.dmg", "appcast.xml"):
+            (self.stage / name).write_bytes(f"synthetic {name}".encode())
+        self.binding = {"source": source, "feed_url": self.info["SUFeedURL"],
+                        "public_key": self.info["SUPublicEDKey"],
+                        "dmg_sha256": hashlib.sha256((self.stage / "Halo.dmg").read_bytes()).hexdigest(),
+                        "feed_sha256": hashlib.sha256((self.stage / "appcast.xml").read_bytes()).hexdigest()}
+        hashes = {"privacy.md": "c" * 64, "terms.md": "d" * 64}
+        self.write_gate("legal", legal_hashes={"canonical": hashes, "mounted": hashes})
+        self.write_gate("qa")
+
+    def write(self, name, payload):
+        path = self.stage / name
+        path.write_text(json.dumps(payload))
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def write_gate(self, gate, **extra):
+        evidence = self.write(f"{gate}-evidence.json", {
+            "schema": 1, "gate": gate, "status": "passed", "binding": self.binding, **extra,
+        })
+        self.write(f"{gate}-approval.json", {
+            "schema": 1, "gate": gate, "status": "approved", "binding": self.binding,
+            "evidence_sha256": evidence,
+        })
+
+    def run_gate(self, gate="", mode="fixture"):
+        return subprocess.run(["make", "release-verify-approval", f"RELEASE_DIR={self.stage}",
+                               f"MODE={mode}", f"GATE={gate}"], cwd=ROOT, capture_output=True, text=True)
+
+    def assert_refused(self, result, reason):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(reason, result.stderr)
+
+    def test_complete_candidate_checks_both_gates_without_writes(self):
+        before = {p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("full fixture verified; no release authorization", result.stdout)
+        self.assertEqual({p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}, before)
+
+    def test_selectors_do_not_substitute_for_full_verification(self):
+        for gate, other in (("legal", "qa"), ("qa", "legal")):
+            with self.subTest(gate=gate):
+                approval = self.stage / f"{other}-approval.json"
+                original = approval.read_bytes()
+                approval.unlink()
+                result = self.run_gate(gate)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"{gate} fixture verified", result.stdout)
+                self.assert_refused(self.run_gate(), f"{other}-approval.json")
+                approval.write_bytes(original)
+        self.assert_refused(self.run_gate("unknown"), "unknown approval gate")
+
+    def test_missing_or_replaced_evidence_is_refused(self):
+        path = self.stage / "qa-evidence.json"
+        original = path.read_bytes()
+        path.unlink()
+        self.assert_refused(self.run_gate("qa"), path.name)
+        path.write_bytes(original + b"\n")
+        self.assert_refused(self.run_gate("qa"), "evidence digest")
+
+    def test_rejects_receipt_for_different_candidate_even_with_matching_evidence_digest(self):
+        self.binding = {**self.binding, "feed_sha256": "e" * 64}
+        self.write_gate("qa")
+        self.assert_refused(self.run_gate("qa"), "artifact receipt does not match")
+
+    def test_rejects_approval_for_different_source(self):
+        path = self.stage / "qa-approval.json"
+        approval = json.loads(path.read_bytes())
+        approval["binding"]["source"]["inputs"]["commit"] = "e" * 40
+        self.write(path.name, approval)
+        self.assert_refused(self.run_gate("qa"), "source receipt does not match")
+
+    def test_rejects_changed_candidate_bytes_or_embedded_trust(self):
+        for name in ("Halo.dmg", "appcast.xml"):
+            with self.subTest(artifact=name):
+                path = self.stage / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"changed")
+                self.assert_refused(self.run_gate(), "artifact receipt does not match")
+                path.write_bytes(original)
+        for key, changed in (("SUFeedURL", "https://example.invalid/other.xml"),
+                             ("SUPublicEDKey", "other-key")):
+            with self.subTest(key=key):
+                self.plist.write_bytes(plistlib.dumps({**self.info, key: changed}))
+                self.assert_refused(self.run_gate(), "artifact receipt does not match")
+
+    def test_rejects_mismatched_mounted_legal_hashes(self):
+        self.write_gate("legal", legal_hashes={"canonical": {"privacy.md": "a" * 64, "terms.md": "b" * 64},
+                                               "mounted": {"privacy.md": "a" * 64, "terms.md": "c" * 64}})
+        self.assert_refused(self.run_gate("legal"), "legal hashes do not match")
+
+    def test_synthetic_receipts_do_not_pass_as_live_approval(self):
+        self.assert_refused(self.run_gate(mode=""), "trusted live approval inputs are not registered")
