@@ -519,6 +519,15 @@ class OfflinePreflightTests(unittest.TestCase):
         self.assertIs(type(staged_info["SUSignedFeedFailureExpirationInterval"]), int)
         self.assertEqual(staged_info["SUSignedFeedFailureExpirationInterval"], 0)
 
+    def test_verify_cache_rejects_malformed_workspace_state(self):
+        from unittest.mock import patch
+        import release_preflight
+
+        (self.stage / "workspace-state.json").write_text('{"object": []}')
+        with patch.object(release_preflight, "CACHE", self.stage):
+            with self.assertRaisesRegex(ValueError, "corrupt SwiftPM workspace cache"):
+                release_preflight.verify_cache(b'{"pins": []}')
+
     def test_missing_cache(self):
         from release_preflight import verified_asset
 

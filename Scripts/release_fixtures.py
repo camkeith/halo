@@ -70,6 +70,7 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_symlinked_root",
         "test_release_fixtures.OfflinePreflightTests.test_offline_entry_points_deny_network_before_reading_source",
         "test_release_fixtures.OfflinePreflightTests.test_offline_updater_is_present_only_in_the_staged_info",
+        "test_release_fixtures.OfflinePreflightTests.test_verify_cache_rejects_malformed_workspace_state",
         "test_release_fixtures.OfflinePreflightTests.test_missing_cache",
         "test_release_fixtures.OfflinePreflightTests.test_corrupt_cache",
         "test_release_fixtures.OfflinePreflightTests.test_changed_lock",

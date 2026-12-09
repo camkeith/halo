@@ -98,8 +98,13 @@ def verify_extracted(archive, prefix, parent):
 def verify_cache(lock_bytes):
     if not (CACHE / "workspace-state.json").is_file():
         raise ValueError("missing SwiftPM workspace cache; warm with make resolve SCHEME=Distribution")
-    workspace = json.loads((CACHE / "workspace-state.json").read_bytes())["object"]
-    checkouts = {dep["packageRef"]["identity"]: dep for dep in workspace["dependencies"]}
+    try:
+        workspace = json.loads((CACHE / "workspace-state.json").read_bytes())["object"]
+        checkouts = {dep["packageRef"]["identity"]: dep for dep in workspace["dependencies"]}
+        artifacts = {artifact["packageRef"]["identity"]: artifact for artifact in workspace["artifacts"]}
+        prebuilts = workspace["prebuilts"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError("corrupt SwiftPM workspace cache; warm with make resolve SCHEME=Distribution") from error
     for pin in json.loads(lock_bytes)["pins"]:
         identity = pin["identity"]
         state = checkouts.get(identity)
@@ -113,8 +118,7 @@ def verify_cache(lock_bytes):
                 or output("git", "--no-optional-locks", "status", "--porcelain", "--ignored",
                           "--untracked-files=all", cwd=path)):
             raise ValueError(f"corrupt or dirty checkout: {identity}")
-    artifacts = {artifact["packageRef"]["identity"]: artifact for artifact in workspace["artifacts"]}
-    if artifacts.keys() != ARTIFACTS.keys() or workspace["prebuilts"]:
+    if artifacts.keys() != ARTIFACTS.keys() or prebuilts:
         raise ValueError("unexpected or missing SwiftPM binary inputs; review the staged input inventory")
     for identity, (asset, checksum, name) in ARTIFACTS.items():
         archive = STAGED / asset
