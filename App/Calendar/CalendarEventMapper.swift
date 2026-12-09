@@ -41,7 +41,7 @@ nonisolated enum CalendarEventMapper {
     /// none); the notes are used only to find the call link and are not kept (review E8).
     static func occurrence(
         _ fields: EventKitEventFields, calendar: CalendarInfo?, participants: EventKitParticipants?, notes: String?,
-        fetchZone: TimeZone
+        fetchZone: TimeZone, seriesStart: Date? = nil
     ) -> CalendarOccurrence {
         let repeats = fields.hasRecurrenceRules || fields.isDetached
         let organizerIsSomeoneElse = participants?.organizer.map { !$0.isCurrentUser } ?? false
@@ -50,7 +50,7 @@ nonisolated enum CalendarEventMapper {
         return CalendarOccurrence(
             key: key(fields, fetchZone: fetchZone),
             occurrenceDate: repeats ? (fields.occurrenceDate ?? fields.start) : fields.start,
-            externalID: fields.externalID, calendarID: fields.calendarID,
+            seriesStart: seriesStart, externalID: fields.externalID, calendarID: fields.calendarID,
             color: calendar?.color ?? CalendarColor(light: neutral, dark: neutral), title: fields.title,
             start: fields.start, end: end(fields, fetchZone: fetchZone), isAllDay: fields.isAllDay,
             timeZone: fields.isAllDay ? nil : fields.timeZone, location: fields.location, url: fields.url,

@@ -127,7 +127,7 @@ actor CalendarStore {
             guard let records = try? backend.events(in: interval, calendarIDs: calendarIDs) else {
                 throw CalendarFetchFailed()
             }
-            occurrences = records.map { map($0, depth: depth, fetchZone: fetchZone) }.sorted { $0.start < $1.start }
+            occurrences = mapRecords(records, depth: depth, fetchZone: fetchZone)
         }
         let elapsed = ContinuousClock.now - started
         let line = CalendarLogLine.fetch(
@@ -143,7 +143,7 @@ actor CalendarStore {
         refreshCalendarsIfStale()
         let fetchZone = TimeZone.current
         let records = (try? backend.events(in: interval, calendarIDs: nil)) ?? []
-        return records.map { map($0, depth: .full, fetchZone: fetchZone) }.sorted { $0.start < $1.start }
+        return mapRecords(records, depth: .full, fetchZone: fetchZone)
     }
 
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
@@ -167,9 +167,10 @@ actor CalendarStore {
     /// else the refreshed object itself.
     func resolve(_ occurrence: CalendarOccurrence) -> PopoverResolve {
         let fetchZone = TimeZone.current
+        var seriesStarts: [SeriesIdentity: Date?] = [:]
         if let record = locate(occurrence, fetchZone: fetchZone) {
             held[occurrence.key] = record
-            let now = map(record, depth: .full, fetchZone: fetchZone)
+            let now = map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts)
             if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
             if now.isReadOnly && !occurrence.isReadOnly { return .readOnly(now) }
             return .present(now)
@@ -180,8 +181,8 @@ actor CalendarStore {
             return .deleted
         }
         held[occurrence.key] = nil
-        let sameDay = sameDayOccurrence(of: occurrence, fetchZone: fetchZone)
-        return .moved(sameDay ?? map(last, depth: .full, fetchZone: fetchZone))
+        let record = sameDayOccurrence(of: occurrence, fetchZone: fetchZone) ?? last
+        return .moved(map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts))
     }
 
     /// The popover for this key closed: drop its object.
@@ -202,17 +203,54 @@ actor CalendarStore {
         calendarsByID = Dictionary(infos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    private struct SeriesIdentity: Hashable {
+        let itemID: String
+        let calendarID: String
+        let externalID: String?
+
+        init(_ fields: EventKitEventFields) {
+            itemID = fields.itemID
+            calendarID = fields.calendarID
+            externalID = fields.externalID
+        }
+    }
+
+    private func seriesStart(for fields: EventKitEventFields, cached: inout [SeriesIdentity: Date?]) -> Date? {
+        guard fields.hasRecurrenceRules || fields.isDetached else { return nil }
+        let identity = SeriesIdentity(fields)
+        if let hit = cached[identity] { return hit }
+        var start: Date?
+        if let first = backend.event(withIdentifier: fields.itemID)?.fields,
+            first.hasRecurrenceRules, !first.isDetached, SeriesIdentity(first) == identity
+        {
+            start = first.start
+        }
+        // Keep negative results too, but only for this read. A later fetch may see changed series data.
+        cached.updateValue(start, forKey: identity)
+        return start
+    }
+
+    private func mapRecords(_ records: [any CalendarEventRecord], depth: CalendarReadDepth, fetchZone: TimeZone)
+        -> [CalendarOccurrence]
+    {
+        var seriesStarts: [SeriesIdentity: Date?] = [:]
+        return records.map { map($0, depth: depth, fetchZone: fetchZone, seriesStarts: &seriesStarts) }
+            .sorted { $0.start < $1.start }
+    }
+
     /// Bulk read cost (review E2): attendees only with `hasAttendees`, notes only with `hasNotes`, never alarms; a
     /// light read takes neither.
-    private func map(_ record: any CalendarEventRecord, depth: CalendarReadDepth, fetchZone: TimeZone)
-        -> CalendarOccurrence
-    {
+    private func map(
+        _ record: any CalendarEventRecord, depth: CalendarReadDepth, fetchZone: TimeZone,
+        seriesStarts: inout [SeriesIdentity: Date?]
+    ) -> CalendarOccurrence {
         let fields = record.fields
         let full = depth == .full
         return CalendarEventMapper.occurrence(
             fields, calendar: calendarsByID[fields.calendarID],
             participants: full && fields.hasAttendees ? record.participants() : nil,
-            notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: fetchZone)
+            notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: fetchZone,
+            seriesStart: full ? seriesStart(for: fields, cached: &seriesStarts) : nil)
     }
 
     /// Exactly this occurrence (review E1): never the first occurrence EventKit returns for an identifier, found by a
@@ -241,7 +279,9 @@ actor CalendarStore {
     }
 
     /// The one occurrence of the same item on the calendar day of `occurrence`'s original date, after a series moved.
-    private func sameDayOccurrence(of occurrence: CalendarOccurrence, fetchZone: TimeZone) -> CalendarOccurrence? {
+    private func sameDayOccurrence(of occurrence: CalendarOccurrence, fetchZone: TimeZone)
+        -> (any CalendarEventRecord)?
+    {
         var calendar = Calendar.current
         calendar.timeZone = fetchZone
         let dayStart = calendar.startOfDay(for: occurrence.occurrenceDate)
@@ -251,7 +291,7 @@ actor CalendarStore {
         let matches = records.filter { $0.fields.itemID == occurrence.key.itemID }
         guard matches.count == 1 else { return nil }
         held[CalendarEventMapper.key(matches[0].fields, fetchZone: fetchZone)] = matches[0]
-        return map(matches[0], depth: .full, fetchZone: fetchZone)
+        return matches[0]
     }
 }
 
