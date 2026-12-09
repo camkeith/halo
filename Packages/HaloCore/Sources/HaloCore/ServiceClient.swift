@@ -31,7 +31,9 @@ public actor ServiceClient {
     }
 
     public func ping() async throws -> PingReply {
-        try await XPCConnection.call(on: activeConnection(), as: (any HaloServiceXPC).self) { service, finish in
+        try await XPCConnection.call(
+            on: activeConnection(), authenticated: peerSigning != nil, as: (any HaloServiceXPC).self
+        ) { service, finish in
             service.ping { @Sendable data in
                 do {
                     finish(.success(try PingReply(jsonData: data)))

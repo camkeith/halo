@@ -18,9 +18,14 @@ import os
         }
         let client = ServiceClient(
             kind: .speech, endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
-        await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+        let error = await #expect(throws: ServiceClientError.self) {
             try await client.ping()
         }
+        guard case .connectionFailed(let description) = error else {
+            Issue.record("expected connectionFailed")
+            return
+        }
+        #expect((description == "xpc_transport") == checkOnClient)
         if !checkOnClient { #expect(responder.received.withLock { $0 } == 0) }
     }
 
@@ -85,8 +90,9 @@ import os
         connection.setCodeSigningRequirement(requirement)
         connection.remoteObjectInterface = NSXPCInterface(with: HaloServiceXPC.self)
         connection.activate()
-        let reply: PingReply = try await XPCConnection.call(on: connection, as: (any HaloServiceXPC).self) {
-            service, finish in
+        let reply: PingReply = try await XPCConnection.call(
+            on: connection, authenticated: true, as: (any HaloServiceXPC).self
+        ) { service, finish in
             service.ping { @Sendable data in
                 if let reply = try? PingReply(jsonData: data) {
                     finish(.success(reply))

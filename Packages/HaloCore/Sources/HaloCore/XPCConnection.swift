@@ -36,10 +36,11 @@ enum XPCConnection {
 
     /// Sends one message with a reply. `send` gets the proxy and a `finish` that resumes the caller exactly once,
     /// whichever of the reply block and the connection's error handler fires first. It runs on the caller's actor,
-    /// which owns `connection`.
+    /// which owns `connection`. Authenticated clients expose only a content-free transport code.
     static func call<Proxy, Value: Sendable>(
         isolation: isolated (any Actor)? = #isolation,
         on connection: NSXPCConnection,
+        authenticated: Bool,
         as _: Proxy.Type,
         _ send: (Proxy, _ finish: @escaping @Sendable (Result<Value, ServiceClientError>) -> Void) -> Void
     ) async throws -> Value {
@@ -52,8 +53,9 @@ enum XPCConnection {
                 }
                 if first { continuation.resume(with: result) }
             }
-            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in
-                finish(.failure(.connectionFailed(description: "xpc_transport")))
+            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
+                let description = authenticated ? "xpc_transport" : error.localizedDescription
+                finish(.failure(.connectionFailed(description: description)))
             }
             guard let service = proxy as? Proxy else {
                 finish(.failure(.badReply(description: "proxy does not conform to \(Proxy.self)")))

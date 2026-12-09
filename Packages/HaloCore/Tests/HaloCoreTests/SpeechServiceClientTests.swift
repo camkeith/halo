@@ -105,9 +105,14 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         }
         for _ in 0..<2 {
             let client = SpeechServiceClient(endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
-            await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+            let error = await #expect(throws: ServiceClientError.self) {
                 try await client.prepare()
             }
+            guard case .connectionFailed(let description) = error else {
+                Issue.record("expected connectionFailed")
+                return
+            }
+            #expect((description == "xpc_transport") == checkOnClient)
         }
         // The outbound requirement authenticates replies; the inbound one must also stop delivery.
         if !checkOnClient { #expect(responder.record.withLock { $0.prepares } == 0) }

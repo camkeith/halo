@@ -129,8 +129,9 @@ public actor LLMServiceClient {
         let reply: LLMReply<Value>
         let active = activeConnection()
         do {
-            reply = try await XPCConnection.call(on: active, as: (any HaloLLMServiceXPC).self) {
-                service, finish in
+            reply = try await XPCConnection.call(
+                on: active, authenticated: peerSigning != nil, as: (any HaloLLMServiceXPC).self
+            ) { service, finish in
                 send(service) { @Sendable data in
                     do {
                         finish(.success(try LLMReply<Value>(jsonData: data)))

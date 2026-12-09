@@ -144,7 +144,9 @@ public actor SpeechServiceClient {
     private func request<Reply: SpeechJSONMessage & Sendable>(
         _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Reply {
-        try await XPCConnection.call(on: activeConnection(), as: (any HaloSpeechServiceXPC).self) { service, finish in
+        try await XPCConnection.call(
+            on: activeConnection(), authenticated: peerSigning != nil, as: (any HaloSpeechServiceXPC).self
+        ) { service, finish in
             send(service) { @Sendable data in
                 do {
                     finish(.success(try Reply(jsonData: data)))
