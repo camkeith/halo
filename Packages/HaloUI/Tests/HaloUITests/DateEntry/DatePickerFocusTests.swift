@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
+import Synchronization
 import Testing
 
 @testable import HaloUI
 
-@Suite @MainActor struct DatePickerFocusTests {
+@Suite(.serialized) @MainActor struct DatePickerFocusTests {
     @Test func sameHostReplacementRetiresTheFirstPickerBeforeWaitingForKey() async throws {
         _ = NSApplication.shared
         let window = PickerKeyWindow(
@@ -38,6 +39,86 @@ import Testing
         let previousReads = range.marksReads
         await Task.yield()
         #expect(range.marksReads == previousReads, "reattaching the anchor must not reopen the dismissed picker")
+    }
+
+    @Test func aMovingClockDoesNotFeedBackThroughTheOpenPickerBinding() async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let calendar = request.state.calendar
+        let today = request.state.today
+        let nextDay = try #require(calendar.date(byAdding: .day, value: 1, to: today))
+        let clock = Mutex(request.state.now)
+        request.context = DatePickerContext(
+            now: {
+                clock.withLock { instant in
+                    defer { instant += 1 }
+                    return instant
+                }
+            }, calendar: { calendar }, increaseContrast: { false }, reduceMotion: { true })
+        let openingRange = request.state.applyValue
+        request.open()
+        try await waitFor("the picker opens") { request.marksReads > 0 }
+
+        let readsBeforeUpdate = request.marksReads
+        let writesBeforeUpdate = request.stateWrites
+        request.echoStateUpdates = true
+        request.update()
+        try await waitFor("the caller update re-reads marks") { request.marksReads > readsBeforeUpdate }
+        #expect(request.marksReads == readsBeforeUpdate + 1)
+        #expect(request.stateWrites == writesBeforeUpdate, "an advancing clock alone must not republish the draft")
+
+        request.marks = [today]
+        request.update()
+        try await waitFor("a new same-day mark is published") { request.state.gridModel.marks == [today] }
+        #expect(request.stateWrites == writesBeforeUpdate + 1)
+
+        request.marks = [nextDay]
+        clock.withLock { $0 = nextDay }
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        #expect(request.state.today == nextDay)
+        #expect(request.state.gridModel.marks == [nextDay])
+        #expect(request.state.applyValue == openingRange)
+    }
+
+    @Test func editingAfterAnIdleClockAdvanceResolvesAgainstTheCurrentInstant() async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let calendar = request.state.calendar
+        let today = request.state.today
+        let morning = try #require(calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today))
+        let noon = try #require(calendar.date(byAdding: .hour, value: 3, to: morning))
+        request.state = DatePickerState(mode: .dateAndTime, value: morning, now: morning, calendar: calendar)
+        let clock = Mutex(morning)
+        request.context = DatePickerContext(
+            now: { clock.withLock { $0 } }, calendar: { calendar }, increaseContrast: { false }, reduceMotion: { true })
+        request.open()
+        try await waitFor("the picker opens") { request.marksReads > 0 }
+
+        clock.withLock { $0 = noon }
+        request.presenter.type("in 30 minutes")
+        let expected = try #require(calendar.date(byAdding: .minute, value: 30, to: noon))
+        #expect(request.state.applyValue == .date(expected))
+        let words = DateEntryFormat.previewText(
+            expected, hasTime: true, timeZone: calendar.timeZone, calendar: calendar, now: noon)
+        #expect(request.state.preview == .resolved(words))
     }
 
     private func waitFor(_ message: Comment, _ condition: () -> Bool) async throws {
@@ -84,6 +165,10 @@ private final class PickerKeyWindow: NSWindow {
     var marksReads = 0
     var applyCount = 0
     var state: DatePickerState
+    var context: DatePickerContext?
+    var echoStateUpdates = false
+    var stateWrites = 0
+    var marks: Set<Date> = []
 
     init(in window: NSWindow, x: CGFloat) {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -102,15 +187,29 @@ private final class PickerKeyWindow: NSWindow {
 
     func open() {
         isPresented = true
+        update()
+    }
+
+    func update() {
         presenter.update(
             DatePickerAnchor(
                 isPresented: Binding(
                     get: { [unowned self] in isPresented }, set: { [unowned self] in isPresented = $0 }),
-                state: Binding(get: { [unowned self] in state }, set: { [unowned self] in state = $0 }),
-                snapshot: state, pickerContext: .fixed(now: state.now, calendar: state.calendar, reduceMotion: true),
+                state: Binding(
+                    get: { [unowned self] in state },
+                    set: { [unowned self] value in
+                        state = value
+                        stateWrites += 1
+                        // Model the next SwiftUI anchor update, with a cap to bound a failing run.
+                        if echoStateUpdates && stateWrites < 10 {
+                            Task { @MainActor [weak self] in self?.update() }
+                        }
+                    }),
+                snapshot: state,
+                pickerContext: context ?? .fixed(now: state.now, calendar: state.calendar, reduceMotion: true),
                 marks: { [weak self] _ in
                     self?.marksReads += 1
-                    return []
+                    return self?.marks ?? []
                 }, focus: nil, apply: { [weak self] _ in self?.applyCount += 1 }), anchor: anchor)
     }
 }

@@ -11,6 +11,7 @@ enum DatePickerClose: Equatable, Sendable {
 /// background: the system popover material runs under it and the arrow as one shape (D6).
 struct DatePickerContent: View {
     @Binding var state: DatePickerState
+    let type: @MainActor (String) -> Void
     /// Apply or Cancel; the presenter reads `state.applyValue` on `.apply`.
     let close: @MainActor (DatePickerClose) -> Void
     /// The shown month changed, so the presenter asks for its marks.
@@ -73,7 +74,7 @@ struct DatePickerContent: View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
         return TextField(
             state.typedPlaceholder,
-            text: Binding(get: { state.typedText }, set: { state.type($0) }),
+            text: Binding(get: { state.typedText }, set: { type($0) }),
             prompt: Text(state.typedPlaceholder).foregroundStyle(colors(HaloTokens.Color.ink2))
         )
         .textFieldStyle(.plain)

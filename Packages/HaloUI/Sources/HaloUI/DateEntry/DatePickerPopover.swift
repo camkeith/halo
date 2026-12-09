@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HaloCore
 import Observation
 import SwiftUI
 
@@ -154,13 +155,14 @@ final class DatePickerAnchorView: NSView {
 
 struct DatePickerPopoverRoot: View {
     @Bindable var box: DatePickerBox
+    let type: @MainActor (String) -> Void
     let close: @MainActor (DatePickerClose) -> Void
     let monthChanged: @MainActor () -> Void
     let postAnnouncement: @MainActor (String) -> Void
 
     var body: some View {
         DatePickerContent(
-            state: $box.state, close: close, monthChanged: monthChanged, postAnnouncement: postAnnouncement)
+            state: $box.state, type: type, close: close, monthChanged: monthChanged, postAnnouncement: postAnnouncement)
     }
 }
 
@@ -279,7 +281,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         previousResponder = window.firstResponder
         let controller = DatePickerHostingController(
             rootView: DatePickerPopoverRoot(
-                box: box, close: { [weak self] in self?.close($0) }, monthChanged: { [weak self] in self?.refresh() },
+                box: box, type: { [weak self] in self?.type($0) }, close: { [weak self] in self?.close($0) },
+                monthChanged: { [weak self] in self?.refresh() },
                 postAnnouncement: config.pickerContext.postAnnouncement))
         controller.sizingOptions = []
         controller.cancel = { [weak self] in self?.close(.cancel) }
@@ -376,16 +379,33 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.refreshScheduled = false
-            if self.isShown { self.refresh() }
+            if self.isShown { self.refresh(anchorUpdate: true) }
         }
+    }
+
+    func type(_ text: String) {
+        guard let config, let box else { return }
+        var state = box.state
+        // Relative time input needs the current instant even when the displayed day has not changed.
+        state.refresh(now: config.pickerContext.now(), calendar: config.pickerContext.calendar())
+        state.type(text)
+        box.state = state
     }
 
     /// Writes the context's clock, calendar and accessibility flags into the state and asks for the shown grid's
     /// marks. Never changes the pending value, the shown month or the popover's size.
-    private func refresh() {
+    private func refresh(anchorUpdate: Bool = false) {
         guard let config, let box else { return }
         var state = box.state
-        state.refresh(now: config.pickerContext.now(), calendar: config.pickerContext.calendar())
+        let now = config.pickerContext.now()
+        let calendar = Calendar.gregorian(matching: config.pickerContext.calendar())
+        // Publishing a new clock sample on every anchor update would schedule another update. Only a
+        // civil-day or calendar change can affect the displayed dates on this path.
+        if !anchorUpdate || calendar != state.calendar || !calendar.isDate(now, inSameDayAs: state.now)
+            || !state.localCalendar.isDate(now, inSameDayAs: state.now)
+        {
+            state.refresh(now: now, calendar: calendar)
+        }
         state.increaseContrast = config.pickerContext.increaseContrast()
         state.reduceMotion = config.pickerContext.reduceMotion()
         state.setMarks(config.marks(state.marksInterval))
