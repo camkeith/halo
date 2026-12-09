@@ -72,7 +72,10 @@ import SwiftUI
     func setVisible(_ shown: Bool) {
         guard shown != sectionShown else { return }
         sectionShown = shown
-        if !shown { model.openPopover = nil }
+        if !shown {
+            model.openPopover = nil
+            popovers.dismissMonthOverflow()
+        }
         if shown && !hasAppeared {
             hasAppeared = true
             now = clock.now
@@ -85,7 +88,10 @@ import SwiftUI
     func setWindowVisible(_ visible: Bool) {
         guard visible != windowVisible else { return }
         windowVisible = visible
-        if !visible { model.openPopover = nil }
+        if !visible {
+            model.openPopover = nil
+            popovers.dismissMonthOverflow()
+        }
         updateSurfaceVisibility()
     }
 
@@ -335,7 +341,7 @@ import SwiftUI
         model.stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
     }
 
-    /// A Month day number, "+N more" or a Year day: Day on that date.
+    /// A Month day number, the overflow header or a Year day: Day on that date.
     func openDay(_ date: Date) {
         show(.day, containing: date)
     }

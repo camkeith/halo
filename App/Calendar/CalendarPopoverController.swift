@@ -3,21 +3,23 @@ import HaloCore
 import HaloUI
 import SwiftUI
 
-/// Presents the Week timed-event path. Other anchors will use the same presenter as they are wired.
+/// Presents Calendar details and overflow at their originating control.
 @MainActor final class CalendarPopoverController: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private var monitor: Any?
     private var onClose: (() -> Void)?
 
     func show(
-        beside anchor: NSView, reduceMotion: Bool, content: CalendarEventPopoverView, onClose: @escaping () -> Void
+        beside anchor: NSView, reduceMotion: Bool, isGridItem: Bool = false, content: some View,
+        onClose: @escaping () -> Void
     )
         -> Bool
     {
         guard !popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return false }
         let width: CGFloat = 320
         let placement = PopoverPlacement(
-            anchor: .block(segments: [anchor.bounds], clicked: 0), visibleRect: anchor.visibleRect,
+            anchor: isGridItem ? .gridItem(anchor.bounds) : .block(segments: [anchor.bounds], clicked: 0),
+            visibleRect: anchor.visibleRect,
             leadingInset: 0, topInset: 0, isFlipped: anchor.isFlipped,
             viewOnScreen: window.convertToScreen(anchor.convert(anchor.bounds, to: nil)),
             screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: width)
@@ -68,12 +70,13 @@ import SwiftUI
     }
 }
 
-/// Serializes the section's Week details and Go to Date without waiting for a SwiftUI update to dismiss either.
+/// Serializes Calendar popovers without waiting for a SwiftUI update to dismiss them.
 @MainActor final class CalendarPopoverCoordinator {
     private let presenter = CalendarPopoverController()
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
+    private var monthOverflowShown = false
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -120,9 +123,86 @@ import SwiftUI
         datePicker?.toggleGoToDate(below: anchor, day: day, trigger: trigger, onClose: onClose)
     }
 
+    func openMonthOverflow(day: Date, keys: [OccurrenceKey], section: CalendarSection, at anchor: NSView) {
+        let model = section.model
+        guard model.period.view == .month, model.service.access == .fullAccess,
+            anchor.window != nil, !anchor.visibleRect.isEmpty
+        else { return }
+        datePicker?.closeGoToDate()
+        presenter.close(immediately: true)
+        let content = CalendarMonthOverflowView(day: day, keys: keys, model: model, calendar: section.calendar) {
+            [weak self, weak section] in
+            self?.dismissMonthOverflow()
+            section?.openDay(day)
+        } close: { [weak self] in
+            self?.dismissMonthOverflow()
+        }
+        monthOverflowShown = presenter.show(
+            beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
+            onClose: { [weak self] in
+                self?.monthOverflowShown = false
+            })
+    }
+
+    func dismissMonthOverflow() {
+        if monthOverflowShown { presenter.close(immediately: true) }
+    }
+
     func dismissEvent(at anchor: NSView?) {
         guard let anchor, eventAnchor === anchor else { return }
         presenter.close()
+    }
+}
+
+private struct CalendarMonthOverflowView: View {
+    let day: Date
+    let keys: [OccurrenceKey]
+    let model: CalendarModel
+    let calendar: Calendar
+    let openDay: () -> Void
+    let close: () -> Void
+    var body: some View {
+        let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+            .weekday(.wide).month(.wide).day()
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Button(action: openDay) {
+                HStack {
+                    Text(day.formatted(dateStyle))
+                        .font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Open in Day View (⌃⌘1)")
+            ScrollView {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                    if model.service.access == .fullAccess {
+                        ForEach(keys, id: \.self) { key in
+                            if let event = model.occurrences[key] {
+                                row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(HaloTokens.Spacing.lg)
+        .onExitCommand(perform: close)
+    }
+
+    private func row(_ event: CalendarOccurrence) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            CalendarSwatchDot(swatch: CalendarBlockContent.swatch(event.color))
+            Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            Text(event.title.isEmpty ? "New Event" : event.title)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .lineLimit(2)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

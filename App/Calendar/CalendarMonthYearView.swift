@@ -27,7 +27,7 @@ nonisolated enum CalendarMonthGrid {
 }
 
 /// Month (D4): the weekday row, then six weeks of cells. A day number opens Day on that date; a pill selects its
-/// event; "+N more" opens Day on that date, where every event has room.
+/// event; "+N more" opens the day's list without leaving Month.
 struct CalendarMonthView: View {
     static let weekColumnWidth: CGFloat = 24
 
@@ -75,6 +75,9 @@ struct CalendarMonthView: View {
             }
         }
         .background(HaloTokens.Color.ground.color)
+        .onChange(of: model.period) { _, _ in section.popovers.dismissMonthOverflow() }
+        .onChange(of: model.service.access) { _, _ in section.popovers.dismissMonthOverflow() }
+        .onDisappear { section.popovers.dismissMonthOverflow() }
     }
 
     private func dayCell(_ day: MonthDayCell<OccurrenceKey>, size: CGSize) -> some View {
@@ -104,8 +107,7 @@ struct CalendarMonthView: View {
                 }
             }
             if let more = day.moreLabel {
-                Button(more) { section.openDay(day.date) }
-                    .buttonStyle(CalendarPlainLinkStyle())
+                CalendarMonthMoreButton(label: more, day: day.date, keys: day.orderedKeys, section: section)
             }
             Spacer(minLength: 0)
         }
@@ -120,6 +122,23 @@ struct CalendarMonthView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { model.selection = nil }
+    }
+}
+
+private struct CalendarMonthMoreButton: View {
+    let label: String
+    let day: Date
+    let keys: [OccurrenceKey]
+    let section: CalendarSection
+    @State private var anchor = CalendarAnchor()
+
+    var body: some View {
+        Button(label) {
+            guard let view = anchor.view else { return }
+            section.popovers.openMonthOverflow(day: day, keys: keys, section: section, at: view)
+        }
+        .buttonStyle(CalendarPlainLinkStyle())
+        .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
     }
 }
 

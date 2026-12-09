@@ -42,6 +42,8 @@ public struct MonthDayCell<Key: Hashable & Sendable>: Equatable, Sendable {
     public var isInMonth: Bool
     public var isToday: Bool
     public var pills: [MonthPill<Key>]
+    /// Every row the overflow popover lists, in the same order as the pills.
+    public var orderedKeys: [Key]
     /// Events of the day with no room in the cell.
     public var hiddenCount: Int
 
@@ -156,7 +158,7 @@ public struct MonthLayout<Key: Hashable & Sendable>: Equatable, Sendable {
         return MonthDayCell(
             date: day.date, dayNumber: day.dayNumber, isInMonth: day.isInPeriod,
             isToday: calendar.isDate(day.date, inSameDayAs: today), pills: Array(pills.prefix(shown)),
-            hiddenCount: pills.count - shown)
+            orderedKeys: entries.map { items[$0.index].key }, hiddenCount: pills.count - shown)
     }
 
     /// A title over at most two lines, wrapped and cut at word boundaries (D28).
