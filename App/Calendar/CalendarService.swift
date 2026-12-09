@@ -61,6 +61,8 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored private var followUp = false
     /// A read started before a purge or visibility filter change cannot publish.
     @ObservationIgnored private var eventDataEpoch = 0
+    /// A grid read started before a disjoint jump or depth change cannot restore the evicted window.
+    @ObservationIgnored private var gridEpoch = 0
     /// A fetch started since the surface last appeared, so appearing need not start another.
     @ObservationIgnored private var fetchedSinceAppear = false
     @ObservationIgnored private var lastFetchCenter: Date?
@@ -123,6 +125,18 @@ nonisolated struct CalendarSyncClock: Sendable {
     func show(_ interval: DateInterval, scale: Scale) {
         let previous = period
         period = (interval, scale)
+        if let previous, previous.interval != interval || previous.scale != scale {
+            let oldWindow = Self.fetchInterval(for: previous.interval, scale: previous.scale)
+            let window = Self.fetchInterval(for: interval, scale: scale)
+            if (previous.scale == .year) != (scale == .year)
+                || CalendarOccurrenceCache.intersection(oldWindow, window) == nil
+            {
+                gridEpoch += 1
+                cache.removeAll()
+                yearCache.removeAll()
+                lastFetchCenter = nil
+            }
+        }
         guard isVisible else { return }
         switch scale {
         case .days:
@@ -357,6 +371,7 @@ nonisolated struct CalendarSyncClock: Sendable {
         let hidden = self.hidden
         let today = self.today
         let epoch = eventDataEpoch
+        let gridEpoch = self.gridEpoch
         fetchedSinceAppear = true
         Task { [weak self, store] in
             do {
@@ -381,12 +396,12 @@ nonisolated struct CalendarSyncClock: Sendable {
                         if todayOccurrences != occurrences { todayOccurrences = occurrences }
                     }
                 }
-                self?.finishFetch(result, scale: scale, epoch: epoch)
+                self?.finishFetch(result, epoch: epoch, gridEpoch: gridEpoch)
             } catch let denied as CalendarReadNotAuthorized {
                 if let self, epoch == eventDataEpoch { _ = apply(denied.check) }
-                self?.finishFetch(nil, scale: scale, epoch: epoch)
+                self?.finishFetch(nil, epoch: epoch, gridEpoch: gridEpoch)
             } catch {
-                self?.finishFetch(nil, scale: scale, epoch: epoch)
+                self?.finishFetch(nil, epoch: epoch, gridEpoch: gridEpoch)
             }
         }
     }
@@ -395,7 +410,7 @@ nonisolated struct CalendarSyncClock: Sendable {
         epoch == eventDataEpoch && isVisible && access == .fullAccess && today == day && self.hidden == hidden
     }
 
-    private func finishFetch(_ result: CalendarFetch?, scale: Scale, epoch: Int) {
+    private func finishFetch(_ result: CalendarFetch?, epoch: Int, gridEpoch: Int) {
         fetching = false
         clearLoadingSkeleton()
         defer {
@@ -405,9 +420,20 @@ nonisolated struct CalendarSyncClock: Sendable {
             }
         }
         expireEventDataIfDue()
-        guard epoch == eventDataEpoch, access == .fullAccess else { return }
-        if let result {
-            if scale == .year { yearCache.apply(result) } else { cache.apply(result) }
+        guard epoch == eventDataEpoch, gridEpoch == self.gridEpoch, access == .fullAccess, let period else { return }
+        if var result {
+            // Keep the previous loaded edge while a nearby swipe's fetch is in flight, then trim to the
+            // current prefetch. An older overlapping read can still fill the part the strip can use.
+            let window = Self.fetchInterval(for: period.interval, scale: period.scale)
+            guard let covered = CalendarOccurrenceCache.intersection(result.interval, window) else { return }
+            result.interval = covered
+            if period.scale == .year {
+                yearCache.apply(result)
+                yearCache.retain(in: window)
+            } else {
+                cache.apply(result)
+                cache.retain(in: window)
+            }
             if result.calendars != calendars { calendars = result.calendars }
             fetchFailed = false
         } else {

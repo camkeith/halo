@@ -42,6 +42,18 @@ nonisolated struct CalendarOccurrenceCache: Sendable {
         self = CalendarOccurrenceCache()
     }
 
+    /// Evict payloads and their bookkeeping together. Events spanning an edge still belong to the window.
+    mutating func retain(in window: DateInterval) {
+        for (key, event) in occurrences where !Self.overlaps(event, window) {
+            occurrences[key] = nil
+            writtenBy[key] = nil
+        }
+        loaded = loaded.compactMap { Self.intersection($0, window) }
+        applied = applied.compactMap { entry in
+            Self.intersection(entry.interval, window).map { (entry.generation, $0) }
+        }
+    }
+
     /// Remove hidden events even outside the current fetch without discarding the other calendars' coverage.
     mutating func removeOccurrences(inCalendars ids: Set<String>) {
         for (key, event) in occurrences where ids.contains(event.calendarID) {
@@ -75,6 +87,12 @@ nonisolated struct CalendarOccurrenceCache: Sendable {
             return occurrence.start >= interval.start && occurrence.start < interval.end
         }
         return occurrence.start < interval.end && occurrence.end > interval.start
+    }
+
+    static func intersection(_ first: DateInterval, _ second: DateInterval) -> DateInterval? {
+        let start = max(first.start, second.start)
+        let end = min(first.end, second.end)
+        return start < end ? DateInterval(start: start, end: end) : nil
     }
 
     /// `interval` minus every interval in `cuts`.

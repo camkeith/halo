@@ -505,6 +505,69 @@ import Testing
 
     // MARK: Cache lifetime
 
+    @Test(arguments: [CalendarService.Scale.days, .month, .year])
+    func distantJumpsKeepOnlyTheCurrentPrefetch(scale: CalendarService.Scale) async throws {
+        let periods = [week, days(1_500, from: week), days(-1_500, from: week)]
+        let today = DateInterval(start: FakeCalendar.date(8), end: FakeCalendar.date(9))
+        service.showToday(today, in: .current)
+        for (index, period) in periods.enumerated() {
+            let prefetch = CalendarService.fetchInterval(for: period, scale: scale)
+            let shown = Calendar.current.date(byAdding: .day, value: 1, to: period.start)!
+            database.add(FakeCalendar.event(FakeCalendar.fields("shown-\(index)", start: shown)))
+            database.add(
+                FakeCalendar.event(
+                    FakeCalendar.fields("prefetched-\(index)", start: prefetch.end.addingTimeInterval(-3_600))))
+        }
+        service.updateVisibility(sectionShown: true, windowVisible: true)
+        for (index, period) in periods.enumerated() {
+            service.show(period, scale: scale)
+            let prefetch = CalendarService.fetchInterval(for: period, scale: scale)
+            try #require(await eventually { (scale == .year ? service.yearCache : service.cache).covers(prefetch) })
+            let active = scale == .year ? service.yearCache : service.cache
+            #expect(active.loaded == [prefetch])
+            #expect(Set(active.occurrences.keys.map(\.itemID)) == ["shown-\(index)", "prefetched-\(index)"])
+            #expect(service.todayOccurrences?.map(\.key.itemID) == ["shown-0"])
+        }
+
+        // Switching scale must not leave an inactive cache holding the last visited range.
+        let other: CalendarService.Scale = scale == .year ? .days : .year
+        service.show(week, scale: other)
+        try #require(await eventually { (other == .year ? service.yearCache : service.cache).covers(week) })
+        let inactive = other == .year ? service.cache : service.yearCache
+        #expect(inactive.occurrences.isEmpty)
+        #expect(inactive.loaded.isEmpty)
+        #expect(inactive.latestGeneration == nil)
+    }
+
+    @Test func aDelayedFetchDoesNotRestoreAnEvictedRange() async throws {
+        let old = OccurrenceKey(itemID: "old", instance: .single)
+        let next = days(-100, from: week)
+        database.add(FakeCalendar.event(FakeCalendar.fields(old.itemID, start: FakeCalendar.date(8, 14))))
+        database.add(FakeCalendar.event(FakeCalendar.fields("next", start: next.start)))
+        await appear()
+        let stale = holdNextEventSnapshot()
+        defer { stale.release.signal() }
+        service.refreshCommand()
+        try #require(await eventually { stale.entered.withLock { $0 } })
+        service.show(next, scale: .days)
+        #expect(service.cache.occurrences[old] == nil)
+        #expect(service.cache.loaded.isEmpty)
+        #expect(service.cache.latestGeneration == nil)
+
+        let fresh = holdNextEventSnapshot()
+        defer { fresh.release.signal() }
+        stale.release.signal()
+        try #require(await eventually { fresh.entered.withLock { $0 } })
+        #expect(service.cache.occurrences.isEmpty)
+        #expect(service.cache.loaded.isEmpty)
+        #expect(service.cache.latestGeneration == nil)
+
+        fresh.release.signal()
+        try #require(await eventually { service.cache.covers(next) })
+        #expect(Set(service.cache.occurrences.keys.map(\.itemID)) == ["next"])
+        #expect(service.cache.loaded == [CalendarService.fetchInterval(for: next, scale: .days)])
+    }
+
     @Test func eventDataIsDropped5MinutesAfterTheLastSurfaceHides() async {
         database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
         await appear()
