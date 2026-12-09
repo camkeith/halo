@@ -58,6 +58,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
 
+    #if DEBUG || HALO_DISTRIBUTION
+        static func requireDistributionPeerSigning(
+            _ policy: PeerSigningPolicy?, quit: () -> Void
+        ) -> PeerSigningPolicy? {
+            guard let policy else {
+                HaloLog.xpc.error("peer configuration invalid")
+                quit()
+                return nil
+            }
+            return policy
+        }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             try HaloFonts.registerBundledFonts()
@@ -72,6 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
             if G0Runner.runIfRequested() { return }
         #endif
+        #if HALO_DISTRIBUTION
+            let policy = Self.requireDistributionPeerSigning(PeerSigningPolicy.distribution()) { NSApp.terminate(nil) }
+            guard let peerSigning = policy else { return }
+        #else
+            let peerSigning: PeerSigningPolicy? = nil
+        #endif
+
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
             openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
@@ -82,15 +102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
-        #if HALO_DISTRIBUTION
-            guard let policy = PeerSigningPolicy.distribution() else {
-                HaloLog.xpc.error("peer configuration invalid")
-                return
-            }
-            let peerSigning: PeerSigningPolicy? = policy
-        #else
-            let peerSigning: PeerSigningPolicy? = nil
-        #endif
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
         Task {
             _ = await ServicePingCheck.run([
