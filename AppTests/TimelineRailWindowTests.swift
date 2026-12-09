@@ -270,6 +270,26 @@ import Testing
         #expect(host.model.state.selection == [latest])
     }
 
+    @Test func subsequentTimelineArrowsMoveTheSelection() async throws {
+        let host = try await RailHost.shown(RailFixture.days(3, perDay: 1))
+        defer { host.close() }
+        let rows = host.model.state.timelineRail.rowIDs
+        let latest = try #require(rows.last)
+        let previous = try #require(rows.dropLast().last)
+        try #require(host.model.state.selection.isEmpty)
+        host.window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        try #require(host.window.makeFirstResponder(host.table))
+
+        host.post(keyCode: 125, character: NSDownArrowFunctionKey)
+        try await waitUntil { host.model.state.selection == [latest] }
+        host.post(keyCode: 126, character: NSUpArrowFunctionKey)
+        try await waitUntil { host.model.state.selection != [latest] }
+        try #require(host.model.state.selection == [previous])
+        host.post(keyCode: 125, character: NSDownArrowFunctionKey)
+        try await waitUntil { host.model.state.selection == [latest] }
+    }
+
     /// VoiceOver starts at now: the now line is one element, labeled "Now" with the time as its value, in the middle
     /// of the list after open and after Scroll to Now. SwiftUI moves the VoiceOver cursor to it through
     /// `@AccessibilityFocusState`, which only acts while VoiceOver runs; an in-process AX client sees neither the

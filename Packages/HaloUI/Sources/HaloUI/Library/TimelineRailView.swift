@@ -76,10 +76,13 @@ struct LibraryTimelineView: View {
                 openFirst(ids, state: &state, canOpen: canOpen)
             }
             .onCopyCommand { copySelection(state: state, actions: actions) }
-            .onMoveCommand { direction in
-                guard direction == .up || direction == .down else { return }
-                selectLatest(proxy)
-            }
+            .onMoveCommand(
+                perform: state.selection.isEmpty
+                    ? { direction in
+                        guard direction == .up || direction == .down else { return }
+                        selectLatest(proxy)
+                    } : nil
+            )
             .onChange(of: state.selection) { old, new in arrowFromEmpty(old: old, new: new, proxy: proxy) }
             .onAppear { position(proxy, visit: !positioned) }
             .onDisappear { recordTop() }
@@ -107,6 +110,7 @@ struct LibraryTimelineView: View {
         switch entry.kind {
         case .day(let header, let date, _):
             DayHeaderRow(header: header, date: date)
+                .selectionDisabled()
         case .row(let row, let cell):
             TimelineRowView(
                 time: row.time, title: AttributedString(row.title),
