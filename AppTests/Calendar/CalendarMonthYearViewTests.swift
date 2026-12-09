@@ -47,6 +47,45 @@ import Testing
         }
     }
 
+    @Test func monthAndYearUseDisplayDaysForFloatingAndAllDayEvents() throws {
+        var fetch = Calendar(identifier: .gregorian)
+        fetch.locale = Locale(identifier: "en_US")
+        fetch.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var display = fetch
+        display.timeZone = try #require(TimeZone(identifier: "Europe/London"))
+        func date(_ day: Int, _ hour: Int = 0, in calendar: Calendar) throws -> Date {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))
+            return try #require(date)
+        }
+        let evening = try date(7, 20, in: fetch)
+        let events = [
+            FakeCalendar.fields("Floating", start: evening, timeZone: nil),
+            FakeCalendar.fields("Zoned", start: evening, timeZone: fetch.timeZone),
+            FakeCalendar.fields("All day", start: try date(7, in: fetch), end: try date(8, in: fetch), allDay: true),
+        ].map {
+            CalendarEventMapper.occurrence($0, calendar: nil, participants: nil, notes: nil, fetchZone: fetch.timeZone)
+        }
+        let december = try date(1, in: display)
+        let seventh = try date(7, in: display)
+        let eighth = try date(8, in: display)
+        let month = CalendarMonthGrid.layout(
+            month: december, occurrences: events, settings: CalendarSettings(), calendar: display, today: seventh,
+            cellSize: CGSize(width: 200, height: 120), measure: FixedMeasure())
+        let first = try #require(month.rows.joined().first { $0.date == seventh })
+        let second = try #require(month.rows.joined().first { $0.date == eighth })
+        #expect(Set(first.pills.map(\.key)) == [events[0].key, events[2].key])
+        #expect(second.pills.map(\.key) == [events[1].key])
+        let floatingTime = CalendarTimeText.time(try date(7, 20, in: display), calendar: display)
+        #expect(first.pills.first { $0.key == events[0].key }?.time == floatingTime)
+
+        let year = CalendarYearGrid.layout(
+            year: december, occurrences: events, settings: CalendarSettings(), calendar: display, today: seventh,
+            width: 1200)
+        let days = year.months[11].days
+        #expect(days.first { $0.date == seventh }?.shade == YearLayout.shade(forCount: 2))
+        #expect(days.first { $0.date == eighth }?.shade == YearLayout.shade(forCount: 1))
+    }
+
     @Test func aPillTitleWrapsToTwoLinesAtAWord() throws {
         let title = "Quarterly planning review"
         let layout = month(

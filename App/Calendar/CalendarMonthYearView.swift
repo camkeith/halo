@@ -12,6 +12,7 @@ nonisolated enum CalendarMonthGrid {
         let items =
             occurrences
             .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
             .sorted { ($0.isAllDay ? 0 : 1, $0.start, $0.title) < ($1.isAllDay ? 0 : 1, $1.start, $1.title) }
             .map {
                 MonthItem(
@@ -170,7 +171,8 @@ nonisolated enum CalendarYearGrid {
         width: CGFloat
     ) -> YearLayout {
         var counts: [Date: Int] = [:]
-        for occurrence in occurrences where settings.showDeclined || occurrence.ownStatus != .declined {
+        for event in occurrences where settings.showDeclined || event.ownStatus != .declined {
+            let occurrence = CalendarWeekGrid.project(event, to: calendar.timeZone)
             var day = calendar.startOfDay(for: occurrence.start)
             let last = occurrence.end > occurrence.start ? occurrence.end.addingTimeInterval(-1) : occurrence.start
             while day <= last {
