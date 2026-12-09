@@ -172,6 +172,7 @@ public struct InputEnvironment: Sendable, Equatable {
     public private(set) var state = DictationState.idle
     /// How the last session ended; stays readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
+    @ObservationIgnored private var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
     /// The most recent transcript (D9); in memory only.
@@ -1111,18 +1112,19 @@ public struct InputEnvironment: Sendable, Equatable {
         lastTranscript?.text = text
     }
 
-    /// A notice's in-place Retry transcribed the last dictation after its transcription failed
-    /// (improve-notch-island D10): its words become the last transcript, so Paste Last inserts them, and the failure
-    /// is no longer the last outcome. Ignored while a dictation runs or once another dictation has settled.
-    public func adoptRetriedTranscript(_ transcript: LastTranscript) {
-        switch state {
-        case .listening, .paused, .finalizing: return
-        case .idle, .inserted, .failed: break
-        }
-        guard lastOutcome == .failed(.transcriptionFailed) else { return }
+    /// A retry result is current only while its own failure is still the last outcome and no dictation is active.
+    public func canFinishRetry(sessionID: UUID) -> Bool {
+        machine.snapshot.isIdle && lastOutcomeSessionID == sessionID && lastOutcome == .failed(.transcriptionFailed)
+    }
+
+    /// Acknowledge adoption only after the retried words become the last transcript for Paste Last.
+    public func adoptRetriedTranscript(_ transcript: LastTranscript) -> Bool {
+        guard let session = transcript.sessionID, canFinishRetry(sessionID: session) else { return false }
         lastTranscript = transcript
         lastOutcome = nil
         lastOutcomeDate = nil
+        lastOutcomeSessionID = nil
+        return true
     }
 
     // MARK: History hand-off (add-dictation-history D3)
@@ -1234,6 +1236,7 @@ public struct InputEnvironment: Sendable, Equatable {
                 cleanupModel: session.cleaned?.modelID))
         lastOutcome = outcome
         lastOutcomeDate = Date()
+        lastOutcomeSessionID = session.id
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))

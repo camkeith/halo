@@ -39,7 +39,11 @@ import Testing
                 calls.append("retry")
                 return retryResult
             }
-            effects.adopt = { [self] in adopted = $0 }
+            effects.canFinishRetry = { _ in true }
+            effects.adopt = { [self] in
+                adopted = $0
+                return true
+            }
             effects.frontmostApp = { "Mail" }
             return effects
         }
@@ -225,16 +229,77 @@ import Testing
         #expect(log.calls == ["retry", "openDictations \(DictationHistory.key(Self.session))"])
     }
 
-    @Test func aDictationSettledSinceKeepsTheRetriedWordsInDictations() async {
+    @MainActor private final class HeldRetry {
+        var canFinish = true
+        var continuation: CheckedContinuation<LastTranscript?, Never>?
+        private var completion: Result<LastTranscript?, Never>?
+
+        func finish(_ words: LastTranscript?) {
+            if let continuation {
+                self.continuation = nil
+                continuation.resume(returning: words)
+            } else {
+                completion = .success(words)
+            }
+        }
+
+        func run() async -> LastTranscript? {
+            if case .success(let words) = completion { return words }
+            return await withCheckedContinuation { continuation = $0 }
+        }
+    }
+
+    @Test(arguments: [true, false]) func retryDoesNotPostWhenTheControllerRefusesCompletion(succeeds: Bool) async {
+        let held = HeldRetry()
         let log = EffectLog()
-        log.retryResult = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false)
-        let rig = NotchRig(effects: log.effects)
+        var effects = log.effects
+        effects.retry = { _ in await held.run() }
+        effects.canFinishRetry = { _ in held.canFinish }
+        effects.adopt = { _ in false }
+        let rig = NotchRig(effects: effects, clock: { 10 })
         rig.notices.dictationEnded(
             .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
-        rig.notices.dictationEnded(.inserted(.verified), sessionID: UUID(), context: .init())
-        await rig.notices.retry(session: Self.session)
+        rig.notices.close()
+        let retry = Task { await rig.notices.retry(session: Self.session) }
+        #expect(await eventually { held.continuation != nil })
+        // A failure can finish before the renderer sees the new capture. A success also needs an adoption receipt.
+        held.canFinish = succeeds
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: Self.session)
+        held.finish(succeeds ? words : nil)
+        await retry.value
+
         #expect(log.adopted == nil)
-        #expect(rig.host.queue.visible?.notice.row != .d13)
+        #expect(rig.notices.queue.visible == nil)
+        #expect(rig.notices.queue.menuLine(at: 10)?.row != .d13)
+        #expect(rig.notices.queue.menuLine(at: 10)?.action?.effect != .openLastDictation)
+        #expect(rig.announcements.texts == [NoticeCatalog.d10(retried: false).announce.text])
+    }
+
+    @Test(arguments: [true, false]) func retryCannotReplaceANewerFailure(succeeds: Bool) async {
+        let held = HeldRetry()
+        let log = EffectLog()
+        var effects = log.effects
+        effects.retry = { _ in await held.run() }
+        let rig = NotchRig(effects: effects)
+        let failure = DictationOutcome.failed(.transcriptionFailed)
+        rig.notices.dictationEnded(
+            failure, sessionID: Self.session, context: .init(audioKept: true))
+        rig.notices.close()
+        let retry = Task { await rig.notices.retry(session: Self.session) }
+        #expect(await eventually { held.continuation != nil })
+        let next = UUID()
+        rig.notices.dictationEnded(failure, sessionID: next, context: .init(audioKept: true))
+        let newer = rig.notices.queue.visible?.notice
+        let words = LastTranscript(
+            text: "Late.", language: .en, time: Date(), cancelled: false, sessionID: Self.session)
+        held.finish(succeeds ? words : nil)
+        await retry.value
+
+        #expect(newer?.sourceSessionID == next)
+        #expect(newer?.action?.effect == .retryTranscription)
+        #expect(log.adopted == nil)
+        #expect(rig.notices.queue.visible?.notice == newer)
     }
 
     // MARK: Hotkey, renderers and announcements (task 9.1)

@@ -562,19 +562,50 @@ struct DictationControllerTests {
         #expect(rig.announcements == ["Dictation cancelled"])
     }
 
-    @Test func aRetriedTranscriptReplacesOnlyAFailedTranscription() async {
+    @Test func aRetriedTranscriptReplacesOnlyItsOwnFailedTranscription() async throws {
         rig.microphone.chunks = 20
         rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
         controller.startListening()
         await dictate()
-        #expect(await eventually { controller.lastOutcome == .failed(.transcriptionFailed) })
-        let words = LastTranscript(text: "Retried words.", language: .en, time: Date(), cancelled: false)
-        controller.adoptRetriedTranscript(words)
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        let stale = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false, sessionID: UUID())
+        #expect(!controller.adoptRetriedTranscript(stale))
+        #expect(controller.lastTranscript == nil)
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(controller.adoptRetriedTranscript(words))
         #expect(controller.lastTranscript == words)
         #expect(controller.lastOutcome == nil)
         // Once the failure is no longer the last outcome, a later retry changes nothing.
-        controller.adoptRetriedTranscript(LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false))
+        #expect(!controller.adoptRetriedTranscript(words))
         #expect(controller.lastTranscript == words)
+    }
+
+    @Test func anActiveDictationPreventsAdoptingThePreviousFailure() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        #expect(controller.canFinishRetry(sessionID: session))
+
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+        #expect(!controller.canFinishRetry(sessionID: session))
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == nil)
+        controller.cancelFromMenu()
+        rig.fnUp()
+        #expect(await rig.waitForIdle())
     }
 
     @Test func keyToAudioUsesTheTimebase() async {

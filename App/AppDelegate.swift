@@ -769,6 +769,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         effects.showHalo = { controller.setHideState(.shown) }
         effects.retry = { [weak self] session in await self?.retryInPlace(session) }
+        effects.canFinishRetry = { controller.canFinishRetry(sessionID: $0) }
         effects.adopt = { controller.adoptRetriedTranscript($0) }
         effects.frontmostApp = {
             guard let app = NSWorkspace.shared.frontmostApplication,

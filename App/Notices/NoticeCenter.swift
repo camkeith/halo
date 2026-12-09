@@ -35,8 +35,10 @@ import QuartzCore
         /// D10's in-place history retry of a dictation; the new last transcript on success, nil on failure. Never
         /// activates Halo.
         var retry: @MainActor (UUID) async -> LastTranscript? = { _ in nil }
-        /// The retried words become the last transcript, so Paste Last inserts them.
-        var adopt: @MainActor (LastTranscript) -> Void = { _ in }
+        /// Consult the controller directly: the renderer's capture and outcome feeds can lag.
+        var canFinishRetry: @MainActor (UUID) -> Bool = { _ in false }
+        /// True only when the retried words became the last transcript.
+        var adopt: @MainActor (LastTranscript) -> Bool = { _ in false }
         /// The frontmost app's name for D13's "Paste into <app>".
         var frontmostApp: @MainActor () -> String? = { nil }
     }
@@ -249,20 +251,20 @@ import QuartzCore
     }
 
     /// D10's Retry: the history pass in place. Success posts D13 with Paste; failure posts D10's `retried` form,
-    /// whose action opens the dictation in Dictations. A dictation settled since keeps the retried words in
-    /// Dictations only.
+    /// whose action opens the dictation in Dictations. Once the controller no longer owns this failure, the
+    /// history pass can still keep its result but must not publish another notice.
     func retry(session: UUID) async {
-        guard session == failedSession, session == latestSession else { return }
+        guard session == failedSession, session == latestSession, deps.effects.canFinishRetry(session) else { return }
         let words = await deps.effects.retry(session)
-        guard session == failedSession, session == latestSession else { return }
+        guard session == failedSession, session == latestSession, deps.effects.canFinishRetry(session) else { return }
         guard let words else {
             var notice = NoticeCatalog.d10(retried: true)
             notice.sourceSessionID = session
             post(notice)
             return
         }
+        guard words.sessionID == session, deps.effects.adopt(words) else { return }
         failedSession = nil
-        deps.effects.adopt(words)
         var notice = NoticeCatalog.d13(app: deps.effects.frontmostApp() ?? "the current app")
         notice.sourceSessionID = session
         post(notice)
