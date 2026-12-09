@@ -107,6 +107,49 @@ import Testing
         #expect(showMyCalendar(in: host) == nil)
     }
 
+    @Test func retryButtonRecoversTheOpenWeekWithoutClearingItsEvents() async throws {
+        _ = NSApplication.shared
+        let event = CalendarModelHarness.event("review", day: 9, hour: 11)
+        let harness = CalendarSectionHarness(events: [event])
+        let section = harness.section
+        let model = section.model
+        let service = model.service
+        let backend = harness.model.backend
+        let key = CalendarModelHarness.key("review")
+        let period = model.period
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        host.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+
+        try #require(await eventually { model.occurrences[key] != nil })
+        let original = try #require(model.occurrences[key])
+        host.layoutSubtreeIfNeeded()
+        #expect(button(titled: "Try Again", in: host) == nil)
+        backend.counters.withLock { $0.failFetches = true }
+        service.refreshCommand()
+        try #require(await eventually { service.fetchFailed })
+        #expect(model.occurrences[key] == original)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return button(titled: "Try Again", in: host) != nil
+            }, "A failed Calendar read must offer Try Again in the open section.")
+
+        backend.database.update(itemID: "review") { $0.fields.title = "Updated review" }
+        backend.counters.withLock { $0.failFetches = false }
+        try #require(button(titled: "Try Again", in: host)).performClick(nil)
+        #expect(await eventually { model.occurrences[key]?.title == "Updated review" })
+        #expect(!service.fetchFailed)
+        #expect(model.period == period)
+        #expect(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return button(titled: "Try Again", in: host) == nil
+            })
+    }
+
     private func showMyCalendar(in view: NSView) -> NSButton? {
         button(titled: "Show My Calendar", in: view)
     }

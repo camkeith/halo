@@ -413,6 +413,11 @@ struct CalendarSectionView: View {
             banner("Halo needs Full Access to show your events.") { recoveryButton }
         case .restricted:
             banner("Calendar access is turned off on this Mac by its administrator.") {}
+        case .fullAccess where section.model.service.fetchFailed:
+            banner("Couldn't read your calendar.", warning: true) {
+                CalendarBannerButton(title: "Try Again") { section.model.service.retry() }
+                    .fixedSize()
+            }
         case .notDetermined, .fullAccess:
             EmptyView()
         }
