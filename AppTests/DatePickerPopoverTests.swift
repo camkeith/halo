@@ -17,39 +17,57 @@ import Testing
 
     @Test(arguments: ["click", "space", "return", "down"])
     func openingFocusesTheTypedLine(_ opener: String) async throws {
-        let rig = try await PickerRig()
+        let host = PickerHost()
+        host.focusStartOnOpen = opener != "click"
+        let rig = try await PickerRig(host: host)
         defer { rig.close() }
-        try await rig.focusField("start")
+        if opener != "click" {
+            try await requirePickerCondition("initial Start focus with no picker open") {
+                rig.window.isKeyWindow && host.startIsFocused && rig.pickerWindow == nil
+            }
+        }
         switch opener {
         case "click": try await rig.click("start")
         case "space": try await rig.press(.space)
         case "return": try await rig.press(.returnKey)
         default: try await rig.press(.down)
         }
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(rig.pickerWindow?.isKeyWindow == true, "\(rig.report)")
+        #expect(rig.editedText == "")
+    }
 
+    @Test func gridStartsOnTheSelectedDay() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await requirePickerCondition { rig.typedLineIsEditing }
         // Move one week from the initial grid focus. Applying the opening value must not satisfy this test.
         try await rig.press(.down)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition("Down Arrow to leave the typed line in the key picker") {
+            rig.pickerWindow?.isKeyWindow == true && !rig.typedLineIsEditing
+        }
         try await rig.press(.up)
         try await rig.press(.space)
-        try await waitUntil {
+        try await requirePickerCondition {
             rig.pickerItems.contains {
                 $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 4, 3:00 PM"
             }
         }
         try await rig.press(.returnKey)
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2026, 12, 4, 15, 0))
+        try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 4, 15, 0) }
     }
 
     @Test func typingOnTheFieldOpensWithTheCharacter() async throws {
-        let rig = try await PickerRig()
+        let host = PickerHost()
+        host.focusStartOnOpen = true
+        let rig = try await PickerRig(host: host)
         defer { rig.close() }
-        try await rig.focusField("start")
+        try await requirePickerCondition("initial Start focus with no picker open") {
+            rig.window.isKeyWindow && host.startIsFocused && rig.pickerWindow == nil
+        }
         try await rig.press(.character("t"))
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(rig.editedText == "t", "\(rig.report)")
         // The caret is after the character, so typing goes on rather than replacing it.
         try await rig.type("omorrow")
@@ -71,7 +89,7 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let apply = try #require(rig.pickerItems.first { $0.id == DatePickerIdentifier.apply })
         #expect(apply.role == "AXButton")
         #expect(apply.label == "Apply Today")
@@ -83,18 +101,21 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.type("tomorrow")
-        try await waitUntil { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
-        try await waitUntil {
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
+        try await requirePickerCondition {
             rig.pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == "Apply Tomorrow" }
         }
         #expect(rig.host.day == D.date(2026, 12, 7))
         let picker = try #require(rig.pickerWindow)
         NSApp.postEvent(Key.returnKey.event(in: picker), atStart: false)
-        try await waitUntil { rig.pickerWindow == nil }
-        // The window can become invisible before AppKit delivers popoverDidClose and the picker commits.
-        try await waitUntil { rig.host.day == D.date(2026, 12, 8) }
+        try await rig.waitForCommit { rig.host.day == D.date(2026, 12, 8) }
+        try await requirePickerCondition("the host window and its Undo action") {
+            rig.window.isKeyWindow && rig.window.undoManager?.undoActionName == "Change Date"
+        }
+        try await rig.press(.commandZ)
+        try await requirePickerCondition("Undo to restore the opening day") { rig.host.day == D.date(2026, 12, 7) }
     }
 
     @Test func seededCharacterSettlesWithoutAnotherKey() async throws {
@@ -102,9 +123,9 @@ import Testing
         defer { rig.close() }
         try await rig.focusField("day")
         try await rig.press(.character("b"))
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(rig.editedText == "b")
-        try await waitUntil { rig.host.announcements == [DatePickerState.unreadableDate] }
+        try await requirePickerCondition { rig.host.announcements == [DatePickerState.unreadableDate] }
         try await rig.press(.returnKey)
         #expect(rig.host.announcements == [DatePickerState.unreadableDate])
         #expect(rig.pickerWindow?.isKeyWindow == true)
@@ -114,7 +135,7 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.type("blue")
         #expect(rig.host.announcements.isEmpty)
         try await rig.press(.returnKey)
@@ -130,18 +151,18 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.type("tomorrow")
-        try await waitUntil { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
         try await rig.type(" blue")
         let message = DatePickerState.unreadableDate
-        try await waitUntil { rig.pickerItems.contains { $0.label == message } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == message } }
 
         try await rig.press(.character("s"))
         #expect(rig.editedText == "tomorrow blues")
         #expect(!rig.pickerItems.contains { $0.label == message })
 
-        try await waitUntil { rig.pickerItems.contains { $0.label == message } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == message } }
         #expect(rig.host.day == D.date(2026, 12, 7))
     }
 
@@ -149,19 +170,18 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.type("Mar 18 2027 3:07pm")
-        try await waitUntil { rig.pickerItems.contains { $0.label == "Apply Thu, Mar 18, 2027, 3:07 PM" } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Apply Thu, Mar 18, 2027, 3:07 PM" } }
         try await rig.press(.down)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
         #expect(!rig.typedLineIsEditing)
         try await rig.press(.space)
         try await rig.press(.returnKey)
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2027, 3, 18, 15, 7))
-        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+        try await rig.waitForCommit { rig.host.start == D.date(2027, 3, 18, 15, 7) }
+        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
         try await rig.press(.commandZ)
-        try await waitUntil { rig.host.start == D.date(2026, 12, 11, 15) }
+        try await requirePickerCondition { rig.host.start == D.date(2026, 12, 11, 15) }
     }
 
     // MARK: Time field (D9)
@@ -171,17 +191,19 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(DatePickerIdentifier.time)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
 
         if action == "restore" {
             try await rig.replaceEditedText(with: "25:99")
             try await rig.press(.returnKey)
-            try await waitUntil { rig.pickerItems.contains { $0.label == "Type a time like 2:30 PM." } }
+            try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Type a time like 2:30 PM." } }
             #expect(rig.host.start == D.date(2026, 12, 11, 15))
             try await rig.clickItem(DatePickerIdentifier.time)
-            try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+            try await requirePickerCondition {
+                rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil
+            }
             try await rig.replaceEditedText(with: "3:00 PM")
         } else {
             try await rig.replaceEditedText(with: action == "tab" ? "3:07p" : "3:07 PM")
@@ -190,14 +212,16 @@ import Testing
         if action == "tab" {
             let timeField = try #require(rig.pickerWindow.flatMap(editedField))
             try await rig.press(.tab)
-            try await waitUntil { rig.focusedIdentifier != nil && rig.focusedIdentifier != DatePickerIdentifier.time }
+            try await requirePickerCondition {
+                rig.focusedIdentifier != nil && rig.focusedIdentifier != DatePickerIdentifier.time
+            }
             // Apply reparses the draft itself. Verify the visible field normalized on blur, before applying.
-            try await waitUntil { timeField.stringValue == "3:07 PM" }
+            try await requirePickerCondition { timeField.stringValue == "3:07 PM" }
             #expect(rig.host.start == D.date(2026, 12, 11, 15))
         }
         let minute = action == "restore" ? 0 : 7
         let time = action == "restore" ? "3:00 PM" : "3:07 PM"
-        try await waitUntil {
+        try await requirePickerCondition {
             rig.pickerItems.contains {
                 $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 11, \(time)"
             }
@@ -207,12 +231,14 @@ import Testing
         } else {
             try await rig.press(.returnKey)
         }
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2026, 12, 11, 15, minute))
+        try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 11, 15, minute) }
         if action == "return" {
-            try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+            try await requirePickerCondition("the host window and its Undo action") {
+                rig.window.isKeyWindow && rig.host.startIsFocused
+                    && rig.window.undoManager?.undoActionName == "Change Date"
+            }
             try await rig.press(.commandZ)
-            try await waitUntil { rig.host.start == D.date(2026, 12, 11, 15) }
+            try await requirePickerCondition { rig.host.start == D.date(2026, 12, 11, 15) }
         }
     }
 
@@ -227,13 +253,13 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(DatePickerIdentifier.time)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
         try await rig.replaceEditedText(with: "3:07 PM")
 
         try await rig.press(key)
-        try await waitUntil {
+        try await requirePickerCondition {
             rig.pickerItems.contains {
                 $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 11, \(time)"
             }
@@ -242,8 +268,7 @@ import Testing
         #expect(rig.host.start == D.date(2026, 12, 11, 15))
 
         try await rig.press(.returnKey)
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2026, 12, 11, hour, minute))
+        try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 11, hour, minute) }
     }
 
     // MARK: Tab order (D7)
@@ -254,7 +279,7 @@ import Testing
         let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
 
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let dateAndTime = try await rig.tabCycle()
         let chips = ["today", "tomorrow", "next-monday", "in-a-week"].map { "date-picker-chip-\($0)" }
         let expected: [String] =
@@ -266,10 +291,10 @@ import Testing
             : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid, DatePickerIdentifier.time]
         #expect(dateAndTime == expected, "\(rig.report)")
         try await rig.press(.escape)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
 
         rig.host.rangeOpen = true
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let range = try await rig.tabCycle()
         let rangeChips = ["today", "this-week", "last-7-days", "this-month", "last-30-days"]
             .map { "date-picker-chip-\($0)" }
@@ -283,10 +308,10 @@ import Testing
         #expect(range == expectedRange, "\(rig.report)")
         #expect(!range.contains(DatePickerIdentifier.time), "a range picker has no time field")
         try await rig.press(.escape)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
 
         try await rig.click("due")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         var expectedOptional = expected
         if fullKeyboardAccess, let cancelIndex = expectedOptional.firstIndex(of: DatePickerIdentifier.cancel) {
             expectedOptional.insert(DatePickerIdentifier.removeDate, at: cancelIndex)
@@ -302,7 +327,7 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         #expect(rig.host.start == D.date(2026, 12, 11, 15))
         switch closer {
@@ -310,23 +335,30 @@ import Testing
         case "cancel": try await rig.clickItem(DatePickerIdentifier.cancel)
         default: try await rig.press(.returnKey)
         }
-        try await waitUntil { rig.pickerWindow == nil }
-        let expected = closer == "return" ? D.date(2026, 12, 10, 15) : D.date(2026, 12, 11, 15)
-        #expect(rig.host.start == expected)
-        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+        if closer == "return" {
+            try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 10, 15) }
+        }
+        try await requirePickerCondition("the picker to close and restore Start focus") {
+            rig.pickerWindow == nil && rig.window.isKeyWindow && rig.host.startIsFocused
+        }
+        if closer != "return" {
+            #expect(rig.host.start == D.date(2026, 12, 11, 15))
+        }
+        // The restored field must receive a key without a click or another focus request from the fixture.
+        try await rig.press(.space)
+        try await requirePickerCondition("Space to reopen the restored field") { rig.typedLineIsEditing }
     }
 
     @Test func removeDateEmptiesTheFieldAndUndoRestoresIt() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("due")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(DatePickerIdentifier.removeDate)
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.due == nil)
-        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await rig.waitForCommit { rig.host.due == nil }
+        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
         try await rig.press(.commandZ)
-        try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+        try await requirePickerCondition { rig.host.due == D.date(2026, 12, 11, 15, 0) }
     }
 
     @Test func deleteOnTheFieldClearsItAndUndoRestoresIt() async throws {
@@ -334,32 +366,31 @@ import Testing
         defer { rig.close() }
         try await rig.focusField("due")
         try await rig.press(.delete)
-        try await waitUntil { rig.host.due == nil }
+        try await requirePickerCondition { rig.host.due == nil }
         #expect(rig.window.undoManager?.undoActionName == "Remove Date")
-        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
         try await rig.press(.commandZ)
-        try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+        try await requirePickerCondition { rig.host.due == D.date(2026, 12, 11, 15, 0) }
     }
 
     @Test func aDayClickInDateModeAppliesAndCloses() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(label: "Wednesday, December 9")
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.day == D.date(2026, 12, 9))
-        try await waitUntil { rig.focusedIdentifier == "field-day" }
+        try await rig.waitForCommit { rig.host.day == D.date(2026, 12, 9) }
+        try await requirePickerCondition { rig.focusedIdentifier == "field-day" }
     }
 
     @Test func aSecondClickOnTheFieldClosesItAndKeepsItClosed() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         try await rig.click("start")
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
         try await Task.sleep(for: .milliseconds(600))
         #expect(rig.pickerWindow == nil, "the click's own tap reopened it")
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
@@ -369,13 +400,13 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         let picker = try #require(rig.pickerWindow)
         let target = try rig.screenFrame("outside")
         try #require(!picker.frame.intersects(target))
         try await rig.click("outside")
-        try await waitUntil {
+        try await requirePickerCondition {
             rig.pickerWindow == nil && rig.window.isKeyWindow && rig.focusedIdentifier == "outside-target"
         }
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
@@ -387,14 +418,16 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let first = try #require(rig.pickerWindow)
         try await rig.type("tomorrow")
-        try await waitUntil { rig.editedText == "tomorrow" }
+        try await requirePickerCondition { rig.editedText == "tomorrow" }
         try #require(first.isKeyWindow && !rig.window.isKeyWindow)
 
         rig.host.rangeOpen = true
-        try await waitUntil { rig.pickerWindows.count == 1 && rig.typedLineIsEditing && rig.mode == .range }
+        try await requirePickerCondition {
+            rig.pickerWindows.count == 1 && rig.typedLineIsEditing && rig.mode == .range
+        }
         #expect(!first.isVisible)
         #expect(rig.focusedIdentifier == DatePickerIdentifier.typedLine)
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
@@ -404,12 +437,12 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         rig.host.rangeOpen = true
-        try await waitUntil { rig.pickerWindow != nil }
+        try await requirePickerCondition { rig.pickerWindow != nil }
         rig.host.showsRange = false
-        try await waitUntil { rig.pickerWindow == nil && !rig.host.rangeOpen }
+        try await requirePickerCondition { rig.pickerWindow == nil && !rig.host.rangeOpen }
         rig.host.frames["range"] = nil
         rig.host.showsRange = true
-        try await waitUntil { rig.host.frames["range"] != nil && rig.window.isKeyWindow }
+        try await requirePickerCondition { rig.host.frames["range"] != nil && rig.window.isKeyWindow }
         #expect(rig.pickerWindow == nil)
     }
 
@@ -420,17 +453,17 @@ import Testing
         defer { rig.close() }
         for (field, mode) in [("day", DatePickerState.Mode.date), ("start", .dateAndTime)] {
             try await rig.click(field)
-            try await waitUntil { rig.typedLineIsEditing }
+            try await requirePickerCondition { rig.typedLineIsEditing }
             let content = try #require(rig.pickerContent)
             #expect(
                 content.frame.size
                     == NSSize(width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: mode)))
             #expect(!content.isOpaque && content.layer?.backgroundColor == nil, "the content draws no background")
             try await rig.press(.escape)
-            try await waitUntil { rig.pickerWindow == nil }
+            try await requirePickerCondition { rig.pickerWindow == nil }
         }
         rig.host.rangeOpen = true
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(
             rig.pickerContent?.frame.size
                 == NSSize(width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: .range)))
@@ -440,22 +473,24 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let frame = try #require(rig.pickerWindow?.frame)
         try await rig.press(.down)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
         for _ in 0..<12 {
             try await rig.press(.pageDown)
             #expect(rig.pickerWindow?.frame == frame)
         }
         #expect(rig.pickerItems.contains { $0.label == "December 2027" }, "\(rig.report)")
         try await rig.clickItem(DatePickerIdentifier.typedLine)
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         for character in "blue moonx" {
             try await rig.press(.character(String(character)))
             #expect(rig.pickerWindow?.frame == frame)
         }
-        try await waitUntil { rig.pickerItems.contains { $0.label.contains("Halo can't read that as a date") } }
+        try await requirePickerCondition {
+            rig.pickerItems.contains { $0.label.contains("Halo can't read that as a date") }
+        }
         #expect(rig.pickerWindow?.frame == frame)
     }
 
@@ -463,7 +498,7 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         rig.host.rangeOpen = true
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let picker = try #require(rig.pickerWindow)
         let start = try rig.pickerDayPoint("Wednesday, December 2")
         let end = try rig.pickerDayPoint("Saturday, December 5")
@@ -472,32 +507,31 @@ import Testing
 
         try await rig.postMouse(.leftMouseDown, at: start, in: picker)
         try await rig.postMouse(.leftMouseDragged, at: end, in: picker)
-        try await waitUntil { rig.host.rangeState.range == expected }
+        try await requirePickerCondition { rig.host.rangeState.range == expected }
         #expect(rig.host.rangeState.dragging)
         #expect(rig.host.rangeState.gridModel.position(of: D.date(2026, 12, 4)) == .inRange)
         try await rig.postMouse(.leftMouseDragged, at: outside, in: picker)
         try await rig.postMouse(.leftMouseUp, at: outside, in: picker)
-        try await waitUntil { !rig.host.rangeState.dragging }
+        try await requirePickerCondition { !rig.host.rangeState.dragging }
         #expect(rig.host.rangeState.rangeLine == "Dec 2 to 5 · 4 days")
         #expect(rig.host.range == nil)
 
         try await rig.press(.returnKey)
-        try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.range == expected)
+        try await rig.waitForCommit { rig.host.range == expected }
     }
 
     @Test func aNewNowAndNewMarksWhileOpenRedrawWithoutResizing() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let frame = try #require(rig.pickerWindow?.frame)
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
 
         rig.host.context = .fixed(now: D.date(2026, 12, 8, 0, 5), calendar: D.calendar)
         rig.host.marks.insert(D.date(2026, 12, 9))
-        try await waitUntil { rig.pickerItems.contains { $0.label == "Tuesday, December 8, today" } }
-        try await waitUntil { rig.pickerItems.contains { $0.label == "Wednesday, December 9, has items" } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Tuesday, December 8, today" } }
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Wednesday, December 9, has items" } }
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, selected, has items" })
         #expect(rig.pickerWindow?.frame == frame)
     }
@@ -511,7 +545,7 @@ import Testing
         let rig = try await PickerRig(host: host)
         defer { rig.close() }
         host.rangeOpen = true
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let frame = try #require(rig.pickerWindow?.frame)
         #expect(host.rangeState.isSelected(.range(.last7Days)))
 
@@ -520,8 +554,8 @@ import Testing
         let mark = west.startOfDay(for: instant)
         host.marks = [mark]
         host.context = .fixed(now: instant, calendar: west, reduceMotion: true)
-        try await waitUntil { host.rangeState.today == mark && host.rangeState.marks.contains(mark) }
-        try await waitUntil {
+        try await requirePickerCondition { host.rangeState.today == mark && host.rangeState.marks.contains(mark) }
+        try await requirePickerCondition {
             rig.pickerItems.contains { $0.label == "Monday, December 7, today, in range, has items" }
         }
         #expect(host.rangeState.applyValue == pending)
@@ -531,10 +565,10 @@ import Testing
         #expect(rig.pickerWindow?.frame == frame)
 
         try await rig.press(.down)
-        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
         try await rig.press(.pageDown)
         let januaryLead = west.date(from: DateComponents(year: 2026, month: 12, day: 27))
-        try await waitUntil { host.rangeMarkRequests.last?.start == januaryLead }
+        try await requirePickerCondition { host.rangeMarkRequests.last?.start == januaryLead }
         #expect(host.rangeState.gridModel.title == "January 2027")
         #expect(host.rangeState.applyValue == pending)
         #expect(rig.pickerWindow?.frame == frame)
@@ -546,11 +580,11 @@ import Testing
         for (name, expected) in [(NSAppearance.Name.darkAqua, NSAppearance.Name.darkAqua), (.aqua, .aqua)] {
             rig.window.appearance = NSAppearance(named: name)
             try await rig.click("start")
-            try await waitUntil { rig.typedLineIsEditing }
+            try await requirePickerCondition { rig.typedLineIsEditing }
             let content = try #require(rig.pickerContent)
             #expect(content.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
             try await rig.press(.escape)
-            try await waitUntil { rig.pickerWindow == nil }
+            try await requirePickerCondition { rig.pickerWindow == nil }
         }
     }
 
@@ -560,8 +594,8 @@ import Testing
         let rig = try await PickerRig(host: host)
         defer { rig.close() }
         rig.host.rangeOpen = true
-        try await waitUntil { rig.pickerWindow != nil }
-        try await waitUntil { rig.host.rangeState.reduceMotion && rig.host.rangeState.increaseContrast }
+        try await requirePickerCondition { rig.pickerWindow != nil }
+        try await requirePickerCondition { rig.host.rangeState.reduceMotion && rig.host.rangeState.increaseContrast }
         #expect(rig.host.rangeState.marks.contains(D.date(2026, 12, 7)), "the marks were asked on open")
     }
 
@@ -575,20 +609,20 @@ import Testing
         let parentWindow = try #require(rig.parentWindow)
 
         try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         try await rig.press(.escape)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
         #expect(parent.isShown, "Esc closed the parent popover too")
-        try await waitUntil { parentWindow.isKeyWindow && rig.focusedIdentifier == "field-inner" }
+        try await requirePickerCondition { parentWindow.isKeyWindow && rig.focusedIdentifier == "field-inner" }
         #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
 
         // A click on the parent closes the picker as a click outside and leaves the parent open.
         try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         try await rig.click(at: NSPoint(x: 20, y: 12), in: parentWindow)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
         #expect(parent.isShown)
         #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
     }
@@ -599,7 +633,7 @@ import Testing
         let rig = try await PickerRig()
         defer { rig.close() }
         try await rig.click("due")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let items = rig.pickerItems
         #expect(items.contains { $0.label == "Pacific Standard Time" })
         #expect(items.contains { $0.label == "Later by 5 minutes" && $0.role == NSAccessibility.Role.button.rawValue })
@@ -618,14 +652,14 @@ import Testing
         #expect(field.children == 0, "the field is one element")
 
         try await rig.click("start")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(rig.pickerItems.first { $0.id == DatePickerIdentifier.grid }?.label == "December 2026")
         #expect(rig.pickerItems.first { $0.id == DatePickerIdentifier.apply }?.label == "Apply Fri, Dec 11, 3:00 PM")
         try await rig.press(.escape)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await requirePickerCondition { rig.pickerWindow == nil }
 
         try await rig.click("day")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
     }
 
@@ -641,7 +675,7 @@ import Testing
         let field = try rig.screenFrame("edge")
         #expect(field.minY - visible.minY < 100, "the field is within 100 pt of the bottom")
         try await rig.click("edge")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
         #expect(popover.minY >= field.maxY - 1, "the popover sits above its field: \(popover) over \(field)")
         #expect(visible.contains(popover), "\(popover) leaves \(visible)")
@@ -657,7 +691,7 @@ import Testing
         let field = try rig.screenFrame("edge")
         #expect(visible.maxX - field.maxX < 40, "the field is within 40 pt of the right edge")
         try await rig.click("edge")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
         #expect(visible.contains(popover), "\(popover) leaves \(visible)")
     }
@@ -672,7 +706,7 @@ import Testing
         let field = try rig.screenFrame("edge")
         #expect(field.minX - visible.minX < 40, "the field is within 40 pt of the left edge")
         try await rig.click("edge")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
         #expect(visible.contains(popover), "\(popover) leaves \(visible)")
     }
@@ -685,7 +719,7 @@ import Testing
         }
         defer { rig.close() }
         try await rig.click("edge")
-        try await waitUntil { rig.typedLineIsEditing }
+        try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
         #expect(!rig.window.frame.contains(popover), "the popover is its own window, never clipped to Halo's")
         #expect(popover.minY < rig.window.frame.minY, "\(popover) does not extend past \(rig.window.frame)")
@@ -765,6 +799,13 @@ import Testing
     /// The shown picker popover windows, innermost last.
     var pickerWindows: [NSWindow] { NSApp.windows.filter { $0.isVisible && Self.isPicker($0) } }
     var pickerWindow: NSWindow? { pickerWindows.last }
+
+    /// The window can become invisible before AppKit's close callback delivers Apply to the binding.
+    func waitForCommit(sourceLocation: SourceLocation = #_sourceLocation, _ isCommitted: () -> Bool) async throws {
+        try await requirePickerCondition("the exact commit after closing", sourceLocation: sourceLocation) {
+            pickerWindow == nil && isCommitted()
+        }
+    }
 
     static func isPicker(_ window: NSWindow) -> Bool {
         guard let content = window.contentView else { return false }
@@ -892,10 +933,10 @@ import Testing
     /// Focuses a field the way a keyboard user comes back to it: open it with a click, close it with Esc.
     func focusField(_ key: String) async throws {
         try await click(key)
-        try await waitUntil { typedLineIsEditing }
+        try await requirePickerCondition { typedLineIsEditing }
         try await press(.escape)
-        try await waitUntil { pickerWindow == nil && window.isKeyWindow }
-        try await waitUntil { focusedIdentifier == "field-\(key)" }
+        try await requirePickerCondition { pickerWindow == nil && window.isKeyWindow }
+        try await requirePickerCondition { focusedIdentifier == "field-\(key)" }
     }
 
     /// A key as the key window receives it, key equivalents first.
@@ -912,7 +953,7 @@ import Testing
     /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
     func typeDifferentStartDraft() async throws {
         try await type("thu")
-        try await waitUntil {
+        try await requirePickerCondition {
             pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == "Apply Thu, Dec 10, 3:00 PM" }
         }
     }
@@ -938,7 +979,7 @@ import Testing
         popover.contentSize = NSSize(width: 280, height: 120)
         popover.show(relativeTo: hosting.bounds.insetBy(dx: 200, dy: 200), of: hosting, preferredEdge: .maxY)
         parentHosting = controller.view
-        try await waitUntil { controller.view.window?.isVisible == true }
+        try await requirePickerCondition { controller.view.window?.isVisible == true }
         controller.view.window?.makeKey()
         try await Task.sleep(for: .milliseconds(400))
         return popover
@@ -951,6 +992,19 @@ import Testing
         let view = try #require(parentHosting)
         return view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
     }
+}
+
+/// Fail at the unmet prerequisite rather than sending the next event to the wrong control.
+@MainActor private func requirePickerCondition(
+    _ expectation: String = "picker condition", sourceLocation: SourceLocation = #_sourceLocation,
+    _ condition: () -> Bool
+) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(5))
+    while !condition(), clock.now < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(condition(), "Timed out waiting for \(expectation)", sourceLocation: sourceLocation)
 }
 
 /// One element of the accessibility tree as VoiceOver reads it.
@@ -1054,6 +1108,8 @@ struct AXItem: CustomStringConvertible {
 
 @MainActor @Observable final class PickerHost {
     var start = PickerRig.date(2026, 12, 11, 15, 0)
+    var focusStartOnOpen = false
+    var startIsFocused = false
     var day = PickerRig.date(2026, 12, 7)
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
@@ -1077,13 +1133,16 @@ struct AXItem: CustomStringConvertible {
 
 struct PickerHostView: View {
     @Bindable var host: PickerHost
+    @FocusState private var startFocused: Bool
 
     var body: some View {
         let marks = host.marks
         VStack(alignment: .leading, spacing: 20) {
-            DateField("Start", selection: $host.start, context: host.context, marks: { _ in marks })
-                .accessibilityIdentifier("field-start")
-                .reportFrame("start", host)
+            DateField(
+                "Start", selection: $host.start, context: host.context, marks: { _ in marks }, focus: $startFocused
+            )
+            .accessibilityIdentifier("field-start")
+            .reportFrame("start", host)
             DateField("Day", selection: $host.day, mode: .date, context: host.recordingContext, marks: { _ in marks })
                 .accessibilityIdentifier("field-day")
                 .reportFrame("day", host)
@@ -1107,6 +1166,8 @@ struct PickerHostView: View {
             }
         }
         .padding(40)
+        .defaultFocus($startFocused, host.focusStartOnOpen)
+        .onChange(of: startFocused, initial: true) { _, focused in host.startIsFocused = focused }
         .frame(width: 560, height: 520, alignment: .topLeading)
         .overlay(alignment: .bottomTrailing) {
             TextField("Outside picker", text: $host.outsideText)
