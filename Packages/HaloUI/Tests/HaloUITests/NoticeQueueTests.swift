@@ -208,6 +208,72 @@ import Testing
         #expect(other.statusFigure(at: 7) == nil)
     }
 
+    // MARK: Deadlines
+
+    @Test(arguments: [\NoticeQueue.Conditions.dialOpen, \.fullScreen, \.locked, \.dictationActive])
+    func aStateBlockedNoticeDoesNotArmATimer(gate: WritableKeyPath<NoticeQueue.Conditions, Bool> & Sendable) {
+        var queue = restingQueue { $0[keyPath: gate] = true }
+        let notice = C.h3()
+        queue.post(notice, at: 1)
+        #expect(queue.nextDeadline == nil)
+
+        queue.tick(at: 10)
+        #expect(queue.visible == nil)
+        #expect(queue.nextDeadline == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
+
+        queue.update(with(queue) { $0[keyPath: gate] = false }, at: 11)
+        if gate == \NoticeQueue.Conditions.dictationActive {
+            #expect(queue.visible == nil)
+            #expect(queue.nextDeadline == 12.5)
+            queue.tick(at: 12.5)
+        }
+        #expect(queue.visible?.notice == notice)
+        #expect(queue.nextDeadline == queue.visible?.deadline)
+        queue.tick(at: 13)
+        #expect(queue.takeAnnouncements() == [notice.announce])
+    }
+
+    @Test func anEqualTierWaitsForTheVisibleNoticeToExpire() {
+        var queue = restingQueue()
+        queue.post(C.h1(), at: 10)
+        queue.post(C.h3(), at: 11)
+        #expect(queue.nextDeadline == 16)
+        queue.tick(at: 16)
+        #expect(queue.visible?.notice.row == .h3)
+        #expect(queue.nextDeadline == 22)
+    }
+
+    @Test func aLowerTierDoesNotArmATimerBehindAnUntimedNotice() {
+        var queue = restingQueue { $0.keepOnScreen = .untilClosed }
+        queue.post(C.d6(), at: 10)
+        queue.post(C.h3(), at: 11)
+        #expect(queue.nextDeadline == nil)
+        queue.close(at: 12)
+        #expect(queue.nextDeadline == 13.5)
+        queue.tick(at: 13.5)
+        #expect(queue.visible?.notice.row == .h3)
+    }
+
+    @Test(arguments: [20.0, 69.0])
+    func aRateLimitedNoticeWaitsForBothThresholds(dictationEndsAt: TimeInterval) {
+        var queue = restingQueue()
+        queue.post(C.m2(modelID: "a", modelName: "A"), at: 10)
+        queue.tick(at: 14)
+        queue.hotkeyDown(at: 15)
+        let notice = C.m2(modelID: "b", modelName: "B")
+        queue.post(notice, at: 16)
+        queue.update(with(queue) { $0.dictationActive = false }, at: dictationEndsAt)
+        let eligibleAt = max(70, dictationEndsAt + 1.5)
+        #expect(queue.nextDeadline == eligibleAt)
+        queue.tick(at: eligibleAt - 0.25)
+        #expect(queue.visible == nil)
+        #expect(queue.nextDeadline == eligibleAt)
+        queue.tick(at: eligibleAt)
+        #expect(queue.visible?.notice == notice)
+        #expect(queue.nextDeadline == eligibleAt + notice.life)
+    }
+
     // MARK: Rate limits
 
     @Test func oneP3PerMinute() {

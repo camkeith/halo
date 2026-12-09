@@ -307,13 +307,16 @@ public struct NoticeQueue: Sendable {
     /// True while a P2 shows or waits for the user's return, so the App polls the idle time once a second.
     public var needsIdlePolling: Bool { !awaitingReturn.isEmpty || visible?.notice.tier == .p2 }
 
-    /// The next time `tick` has work to do, if any.
+    /// The next time `tick` can expire or promote a notice. State-blocked entries wait for input,
+    /// not a timer. A notice that must wait for the visible one uses that notice's expiry, if any.
     public var nextDeadline: TimeInterval? {
         var times: [TimeInterval] = []
         if let deadline = visible?.deadline { times.append(deadline) }
-        if pending.contains(where: { $0.notice.tier >= .p2 }) { times.append(quietSince + Self.quietAfterRest) }
-        if let lastP3At, pending.contains(where: { $0.notice.tier == .p3 }) {
-            times.append(lastP3At + Self.p3Interval)
+        for entry in pending {
+            let notice = entry.notice
+            guard notice.tier >= .p2, gate(notice) == .draw else { continue }
+            if let shown = visible, notice.tier >= shown.notice.tier { continue }
+            times.append(eligibleAt(notice))
         }
         return times.min()
     }
@@ -347,9 +350,14 @@ public struct NoticeQueue: Sendable {
         let notice = entry.notice
         let base = gate(notice)
         guard base == .draw, notice.tier >= .p2 else { return base }
-        if time < quietSince + Self.quietAfterRest { return .wait }
-        if notice.tier == .p3, !notice.neverExpands, let lastP3At, time < lastP3At + Self.p3Interval { return .wait }
-        return .draw
+        return time < eligibleAt(notice) ? .wait : .draw
+    }
+
+    /// The first time a P2 or P3 clears all of its time gates.
+    private func eligibleAt(_ notice: HaloNotice) -> TimeInterval {
+        let quiet = quietSince + Self.quietAfterRest
+        guard notice.tier == .p3, !notice.neverExpands, let lastP3At else { return quiet }
+        return max(quiet, lastP3At + Self.p3Interval)
     }
 
     private mutating func promote(at time: TimeInterval) {
