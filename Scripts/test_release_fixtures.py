@@ -1048,7 +1048,7 @@ class ReleaseInputTests(unittest.TestCase):
             artifact.write_bytes(original)
 
 
-class ApprovalTests(unittest.TestCase):
+class ApprovalFixture(unittest.TestCase):
     def setUp(self):
         fixtures = ROOT / "build"
         fixtures.mkdir(exist_ok=True)
@@ -1089,6 +1089,8 @@ class ApprovalTests(unittest.TestCase):
             "evidence_sha256": evidence,
         })
 
+
+class ApprovalTests(ApprovalFixture):
     def run_gate(self, gate="", mode="fixture"):
         return subprocess.run(["make", "release-verify-approval", f"RELEASE_DIR={self.stage}",
                                f"MODE={mode}", f"GATE={gate}"], cwd=ROOT, capture_output=True, text=True)
@@ -1158,3 +1160,88 @@ class ApprovalTests(unittest.TestCase):
 
     def test_synthetic_receipts_do_not_pass_as_live_approval(self):
         self.assert_refused(self.run_gate(mode=""), "trusted live approval inputs are not registered")
+
+
+class PublishedTests(ApprovalFixture):
+    def setUp(self):
+        from release_lanes import OFFLINE_UPDATER
+
+        super().setUp()
+        self.readback = self.stage / "readback"
+        self.readback.mkdir()
+        self.info = {**OFFLINE_UPDATER, **self.info}
+        self.plist.write_bytes(plistlib.dumps(self.info))
+        self.dmg_url = "https://example.invalid/releases/download/v0.1.0/Halo.dmg"
+        self.routes = {"feed_url": self.info["SUFeedURL"], "dmg_url": self.dmg_url}
+        self.dmg = (self.stage / "Halo.dmg").read_bytes()
+        self.feed = f'''<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+          <channel><item><sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+          <sparkle:version>7</sparkle:version>
+          <enclosure url="{self.dmg_url}" length="{len(self.dmg)}"/>
+          </item></channel></rss>'''.encode()
+        (self.stage / "appcast.xml").write_bytes(self.feed)
+        self.binding["feed_sha256"] = hashlib.sha256(self.feed).hexdigest()
+        hashes = {"privacy.md": "c" * 64, "terms.md": "d" * 64}
+        self.write_gate("legal", legal_hashes={"canonical": hashes, "mounted": hashes})
+        self.write_gate("qa")
+        (self.readback / "appcast.xml").write_bytes(self.feed)
+        (self.readback / "Halo.dmg").write_bytes(self.dmg)
+        (self.readback / "Info.plist").write_bytes(plistlib.dumps(self.info))
+        (self.readback / "responses.json").write_text(json.dumps(self.routes))
+
+    def run_verify(self, *, readback=None):
+        return subprocess.run(["make", "release-verify", "MODE=published", f"RELEASE_DIR={self.stage}",
+                               f"PUBLISHED_READBACK_DIR={self.readback if readback is None else readback}"],
+                              cwd=ROOT, capture_output=True, text=True)
+
+    def assert_refused(self, reason, **kwargs):
+        result = self.run_verify(**kwargs)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(reason, result.stderr)
+
+    def test_exact_readback_passes_without_writes(self):
+        before = {p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}
+        result = self.run_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("published readback fixture only", result.stdout)
+        self.assertEqual({p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}, before)
+
+    def test_refuses_changed_served_bytes(self):
+        for name, content, reason in (("appcast.xml", self.feed, "served feed digest"),
+                                       ("Halo.dmg", self.dmg, "served DMG digest")):
+            with self.subTest(name=name):
+                path = self.readback / name
+                path.write_bytes(b"X" + content[1:])
+                self.assert_refused(reason)
+                path.write_bytes(content)
+        (self.readback / "Halo.dmg").write_bytes(self.dmg[:-1])
+        self.assert_refused("served DMG length")
+
+    def test_refuses_wrong_client_metadata(self):
+        for key, wrong in (("CFBundleVersion", "8"), ("CFBundleShortVersionString", "0.2.0"),
+                           ("SUFeedURL", "https://example.invalid/other.xml"), ("SUPublicEDKey", "wrong"),
+                           ("SURequireSignedFeed", False), ("SUVerifyUpdateBeforeExtraction", 1),
+                           ("SUSignedFeedFailureExpirationInterval", False), ("SUAllowsAutomaticUpdates", True)):
+            with self.subTest(key=key):
+                (self.readback / "Info.plist").write_bytes(plistlib.dumps({**self.info, key: wrong}))
+                self.assert_refused(f"client metadata: {key}")
+
+    def test_refuses_unavailable_or_wrong_url_readback(self):
+        for name in ("responses.json", "appcast.xml", "Halo.dmg", "Info.plist"):
+            with self.subTest(name=name):
+                path = self.readback / name
+                original = path.read_bytes()
+                path.unlink()
+                self.assert_refused("readback unavailable")
+                path.write_bytes(original)
+        for key in ("feed_url", "dmg_url"):
+            with self.subTest(key=key):
+                (self.readback / "responses.json").write_text(json.dumps({**self.routes, key: "https://example.invalid/wrong"}))
+                self.assert_refused("readback unavailable")
+
+    def test_requires_both_approvals_before_using_readback(self):
+        (self.stage / "qa-approval.json").unlink()
+        self.assert_refused("qa-approval.json", readback=self.readback / "absent")
+
+    def test_refuses_live_readback_without_authorized_provider(self):
+        self.assert_refused("trusted live published readback is not registered", readback="")

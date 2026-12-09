@@ -17,6 +17,7 @@ if __name__ == "__main__":
 
 from release_export import check_export, developer_id_requirement, tool_output
 from release_inputs import digest
+from release_published import verify_published_fixture
 
 
 CODESIGN = "/usr/bin/codesign"
@@ -255,6 +256,13 @@ def main():
         if not directory:
             raise ValueError("RELEASE_DIR is required")
         mode = os.environ.get("MODE", "")
+        if args.stage == "release-verify" and mode == "published":
+            readback = os.environ.get("PUBLISHED_READBACK_DIR")
+            if not readback:
+                raise ValueError("trusted live published readback is not registered")
+            verify_published_fixture(Path(directory), Path(readback))
+            print("ok release-verify: published readback fixture only; no live verification or publication")
+            return
         if mode not in ("", "local"):
             raise ValueError("only local verification is available")
         if args.stage != "release-verify":

@@ -111,6 +111,14 @@ SUITES = {
         "test_release_fixtures.ApprovalTests.test_rejects_mismatched_mounted_legal_hashes",
         "test_release_fixtures.ApprovalTests.test_synthetic_receipts_do_not_pass_as_live_approval",
     ),
+    "published": (
+        "test_release_fixtures.PublishedTests.test_exact_readback_passes_without_writes",
+        "test_release_fixtures.PublishedTests.test_refuses_changed_served_bytes",
+        "test_release_fixtures.PublishedTests.test_refuses_wrong_client_metadata",
+        "test_release_fixtures.PublishedTests.test_refuses_unavailable_or_wrong_url_readback",
+        "test_release_fixtures.PublishedTests.test_requires_both_approvals_before_using_readback",
+        "test_release_fixtures.PublishedTests.test_refuses_live_readback_without_authorized_provider",
+    ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
         "test_release_fixtures.ReleaseInputTests.test_exact_retry_keeps_the_persisted_reservation",

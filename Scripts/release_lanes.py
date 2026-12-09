@@ -36,14 +36,17 @@ UPDATE_KEYS = {
     "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction", "SUSignedFeedFailureExpirationInterval",
     "SUAllowsAutomaticUpdates",
 }
-OFFLINE_UPDATER = {
-    "SUFeedURL": "https://example.invalid/halo-offline/appcast.xml",
-    # Public key from RFC 8032 test vector 1, never a production trust root.
-    "SUPublicEDKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+STRICT_UPDATE_KEYS = {
     "SURequireSignedFeed": True,
     "SUVerifyUpdateBeforeExtraction": True,
     "SUSignedFeedFailureExpirationInterval": 0,
     "SUAllowsAutomaticUpdates": False,
+}
+OFFLINE_UPDATER = {
+    **STRICT_UPDATE_KEYS,
+    "SUFeedURL": "https://example.invalid/halo-offline/appcast.xml",
+    # Public key from RFC 8032 test vector 1, never a production trust root.
+    "SUPublicEDKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
     "SUEnableAutomaticChecks": False,
 }
 MACHO_MAGIC = {

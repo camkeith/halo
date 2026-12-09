@@ -78,6 +78,7 @@ def verify_fixture(directory, gates):
             if (not isinstance(canonical, dict) or canonical.keys() != LEGAL_DOCUMENTS
                     or not all(map(is_digest, canonical.values())) or canonical != mounted):
                 raise ValueError("canonical and mounted legal hashes do not match")
+    return checked
 
 
 def main():
