@@ -601,10 +601,13 @@ struct LensBar: View {
         let calendar = snapshot.calendar
         if let now = snapshot.fixedNow { return .fixed(now: now, calendar: calendar) }
         var context = DatePickerContext.system
-        if let now = snapshot.sampledNow {
-            context.now = { now }
+        if snapshot.observedDay != nil {
             context.calendar = { calendar }
         }
+        // This picker resolves whole days. A stable instant within each day avoids a refresh on every redraw.
+        let now = snapshot.clockNow
+        let pickerCalendar = context.calendar
+        context.now = { pickerCalendar().startOfDay(for: now()) }
         return context
     }
 

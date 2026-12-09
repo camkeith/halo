@@ -182,10 +182,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
-    /// A fixed instant for fixtures and tests; nil uses the live clock sample.
+    /// A fixed instant for fixtures and tests; nil uses the live clock.
     public var fixedNow: Date?
-    /// The app's observable civil-clock sample. Standalone states fall back to the current clock.
-    public var sampledNow: Date?
+    /// Invalidates the window when the observed civil day changes. Reads do not use this as a clock.
+    public var observedDay: Date?
+    private var liveClock: LiveClock?
+
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -244,7 +246,26 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.showFineness = showFineness
     }
 
-    public var now: Date { fixedNow ?? sampledNow ?? Date() }
+    private final class LiveClock: Equatable, Sendable {
+        let now: @Sendable () -> Date
+
+        init(_ now: @escaping @Sendable () -> Date) { self.now = now }
+
+        static func == (lhs: LiveClock, rhs: LiveClock) -> Bool { lhs === rhs }
+    }
+
+    /// Installs the live time source. `fixedNow` still overrides it for fixtures.
+    public mutating func useLiveClock(_ now: @escaping @Sendable () -> Date) {
+        liveClock = LiveClock(now)
+    }
+
+    var clockNow: @Sendable () -> Date {
+        if let fixedNow { return { fixedNow } }
+        if let liveClock { return liveClock.now }
+        return { Date() }
+    }
+
+    public var now: Date { clockNow() }
 
     public var section: LibrarySection { destination.section }
 
@@ -318,6 +339,10 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The window's Lens plus the destination's own tag.
     public var effectiveLens: Lens {
+        effectiveLens(at: now)
+    }
+
+    private func effectiveLens(at now: Date) -> Lens {
         var lens = lens
         if let preset = lens.rangePreset { lens.range = preset.interval(now: now, calendar: calendar) }
         if case .tag(let path) = destination { lens.tagPaths.insert(path) }
@@ -341,7 +366,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     var rangePickerState: DatePickerState {
         // The range initializer supplies DateDefaults.rangeOpening and uses the recent preference.
-        DatePickerState(range: effectiveLens.range, now: now, calendar: calendar)
+        let now = fixedNow ?? calendar.startOfDay(for: now)
+        return DatePickerState(range: effectiveLens(at: now).range, now: now, calendar: calendar)
     }
 
     mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {

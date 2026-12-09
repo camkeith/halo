@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -42,6 +43,11 @@ import Testing
         #expect(model.state.showsSearchResults)
 
         clock.now = dec8
+        // A read can happen before macOS delivers its day-change notification.
+        #expect(model.state.now == dec8)
+        #expect(model.state.effectiveLens.range == expected)
+        #expect(model.state.listRows.map(\.itemID) == ["enters", "stays"])
+        #expect(await stub.requests.map(\.range) == [previous, previous])
         center.post(name: .NSCalendarDayChanged, object: nil)
 
         #expect(model.state.effectiveLens.range == expected)
@@ -56,9 +62,11 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(model.state.search?.groups.first?.rows.first?.createdAt == dec2)
 
+        let sameDayState = model.state
         clock.now = try date(8, hour: 1)
         center.post(name: .NSSystemClockDidChange, object: nil)
         #expect(model.state.now == clock.now)
+        #expect(model.state == sameDayState)
         try await Task.sleep(for: .milliseconds(100))
         #expect(await stub.requests.count == 3)
 
@@ -86,13 +94,23 @@ import Testing
     }
 }
 
-@MainActor private final class LensClockInput {
-    var now: Date
-    var calendar: Calendar
+private nonisolated final class LensClockInput: Sendable {
+    private let instant: Mutex<Date>
+    private let civilCalendar: Mutex<Calendar>
+
+    var now: Date {
+        get { instant.withLock { $0 } }
+        set { instant.withLock { $0 = newValue } }
+    }
+
+    var calendar: Calendar {
+        get { civilCalendar.withLock { $0 } }
+        set { civilCalendar.withLock { $0 = newValue } }
+    }
 
     init(now: Date, calendar: Calendar) {
-        self.now = now
-        self.calendar = calendar
+        instant = Mutex(now)
+        civilCalendar = Mutex(calendar)
     }
 }
 

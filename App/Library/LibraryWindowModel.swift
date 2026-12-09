@@ -61,6 +61,7 @@ final class LibraryWindowModel {
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var requestedSearchRange: DateInterval?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
     @ObservationIgnored private var calendarObservers: [(NotificationCenter, any NSObjectProtocol)] = []
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
@@ -93,17 +94,18 @@ final class LibraryWindowModel {
 
     /// Keep Lens bounds and their calendar observable even when the user leaves the library idle.
     func observeCalendar(
-        in center: NotificationCenter = .default, now: @escaping @MainActor () -> Date = { Date() },
+        in center: NotificationCenter = .default, now: @escaping @Sendable () -> Date = { Date() },
         calendar: @escaping @MainActor () -> Calendar = { .current }
     ) {
         guard calendarObservers.isEmpty else { return }
+        state.useLiveClock(now)
         let refresh = { @MainActor [weak self] in
             guard let self else { return }
-            let instant = now()
             let civilCalendar = calendar()
-            guard state.sampledNow != instant || state.calendar != civilCalendar else { return }
+            let day = civilCalendar.startOfDay(for: now())
+            guard state.observedDay != day || state.calendar != civilCalendar else { return }
             var next = state
-            next.sampledNow = instant
+            next.observedDay = day
             next.calendar = civilCalendar
             state = next
         }
@@ -216,8 +218,8 @@ final class LibraryWindowModel {
                 memory.set(mode, for: section)
             }
         }
-        let clockChanged = old.sampledNow != state.sampledNow || old.fixedNow != state.fixedNow
-        let boundsChanged = clockChanged && old.effectiveLens.range != state.effectiveLens.range
+        let clockChanged = old.observedDay != state.observedDay || old.fixedNow != state.fixedNow
+        let boundsChanged = clockChanged && requestedSearchRange != state.effectiveLens.range
         let searchContextChanged = state.isSearching && (old.calendar != state.calendar || boundsChanged)
         if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds
             || searchContextChanged
@@ -283,6 +285,7 @@ final class LibraryWindowModel {
         searchGeneration += 1
         let generation = searchGeneration
         guard state.isSearching else {
+            requestedSearchRange = nil
             if state.search != nil { state.search = nil }
             return
         }
@@ -292,6 +295,7 @@ final class LibraryWindowModel {
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.currentKinds
         let range = state.effectiveLens.range
+        requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
         searchTask = Task { [weak self] in
