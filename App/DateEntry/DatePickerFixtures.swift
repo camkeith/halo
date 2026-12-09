@@ -1,12 +1,16 @@
 #if DEBUG
     import AppKit
-    import HaloUI
+    @_spi(DatePickerSnapshots) import HaloUI
     import SwiftUI
 
     @MainActor
     enum DatePickerFixtures {
         enum Sample: Equatable {
             case standard, typed, pending, unreadable, rolled, timeOnly, timeZone, timeError
+        }
+
+        enum GridSample {
+            case fourRows, sixRows, hover, focus
         }
 
         static func fields() -> NSWindow {
@@ -62,6 +66,32 @@
             }
         }
 
+        static func grid(_ sample: GridSample) -> NSWindow {
+            let dates = FixtureDates()
+            let month =
+                switch sample {
+                case .fourRows: 2
+                case .sixRows: 8
+                case .hover, .focus: 12
+                }
+            var picker = DatePickerState(
+                mode: .date, value: dates.date(9, month: month), now: dates.now, calendar: dates.calendar)
+            switch sample {
+            case .fourRows, .sixRows:
+                break
+            case .hover:
+                picker.hoveredDay = dates.date(12)
+                picker.hoveredChip = .day(.tomorrow)
+            case .focus:
+                picker.focusedDay = dates.date(10)
+                picker.hoveredDay = dates.date(11)
+                picker.showsFixtureGridFocus = true
+            }
+            return window(width: 440, height: 200) {
+                SinglePicker(dates: dates, picker: picker, timeZone: nil)
+            }
+        }
+
         private static func prepare(_ sample: Sample, in picker: inout DatePickerState) {
             switch sample {
             case .standard, .timeZone:
@@ -94,15 +124,22 @@
                 styleMask: [.titled, .closable], backing: .buffered, defer: true)
             window.title = "Date Picker"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(
-                rootView: content()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(HaloTokens.Spacing.lg)
-                    .background(HaloTokens.Color.ground.color))
+            window.contentView = NSHostingView(rootView: FixtureContent(content: content()))
             return window
         }
 
-        private struct FixtureDates {
+        struct FixtureContent<Content: View>: View {
+            let content: Content
+
+            var body: some View {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(HaloTokens.Spacing.lg)
+                    .background(HaloTokens.Color.ground.color)
+            }
+        }
+
+        struct FixtureDates {
             let calendar: Calendar
             let now: Date
 
@@ -117,8 +154,8 @@
 
             var context: DatePickerContext { .fixed(now: now, calendar: calendar) }
 
-            func date(_ day: Int, year: Int = 2026, hour: Int = 0, minute: Int = 0) -> Date {
-                calendar.date(from: DateComponents(year: year, month: 12, day: day, hour: hour, minute: minute))!
+            func date(_ day: Int, month: Int = 12, year: Int = 2026, hour: Int = 0, minute: Int = 0) -> Date {
+                calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
             }
 
             func marks(in interval: DateInterval) -> Set<Date> {
@@ -126,13 +163,13 @@
             }
         }
 
-        private struct SinglePicker: View {
+        struct SinglePicker: View {
             let dates: FixtureDates
             let mode: DatePickerState.Mode
             let optional: Bool
             let timeZone: TimeZone?
             @State private var value: Date?
-            @State private var picker: DatePickerState
+            @State private(set) var picker: DatePickerState
             @State private var presented = true
 
             init(dates: FixtureDates, picker: DatePickerState, timeZone: TimeZone?) {

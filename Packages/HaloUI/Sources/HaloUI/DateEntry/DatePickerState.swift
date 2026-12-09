@@ -77,6 +77,10 @@ public struct DatePickerState: Equatable, Sendable {
     public private(set) var isRemoved = false
     public private(set) var displayedMonth: CalendarGrid
     public var focusedDay: Date
+    #if DEBUG
+        /// Draw the fixture's grid focus ring without taking native focus from the typed line.
+        @_spi(DatePickerSnapshots) public var showsFixtureGridFocus = false
+    #endif
     public private(set) var typedText = ""
     public private(set) var preview = Preview.none
     /// When the typed line last changed.

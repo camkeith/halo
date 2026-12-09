@@ -1,5 +1,7 @@
 #if DEBUG
     import AppKit
+    @_spi(DatePickerSnapshots) import HaloUI
+    import SwiftUI
     import Testing
     @testable import Halo
 
@@ -24,15 +26,47 @@
             try checkRegistration(name)
         }
 
+        @Test(arguments: [
+            ("date-picker-month-four-rows", "February 2026", 4, nil as Int?, nil as Int?),
+            ("date-picker-month-six-rows", "August 2026", 6, nil, nil),
+            ("date-picker-hover", "December 2026", 5, 12, nil),
+            ("date-picker-focused-day", "December 2026", 5, 11, 10),
+        ])
+        func gridPickerFixturesAreRegistered(
+            _ name: String, _ title: String, _ occupiedRows: Int, _ hoverDay: Int?, _ focusDay: Int?
+        ) throws {
+            let window = try makeRegisteredWindow(name)
+            defer { window.close() }
+            typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.SinglePicker>
+            let host = try #require(window.contentView as? NSHostingView<Root>)
+            let picker = host.rootView.content.picker
+            let grid = picker.gridModel
+            #expect(grid.title == title)
+            #expect(grid.rows.count == 6)
+            #expect(grid.rows.filter { $0.contains(where: \.isInPeriod) }.count == occupiedRows)
+            #expect(picker.mode == .date)
+            #expect(picker.showsFixtureGridFocus == (focusDay != nil))
+            let shownDays = grid.grid.days.filter(\.isInPeriod)
+            #expect(shownDays.filter { grid.position(of: $0.date) == .selected }.map(\.dayNumber) == [9])
+            #expect(shownDays.filter { grid.isHovered($0.date) }.map(\.dayNumber) == hoverDay.map { [$0] } ?? [])
+            #expect(shownDays.filter { grid.isFocused($0.date) }.map(\.dayNumber) == [focusDay ?? 9])
+            #expect(picker.hoveredChip == (name == "date-picker-hover" ? .day(.tomorrow) : nil))
+        }
+
         private func checkRegistration(_ name: String) throws {
+            let window = try makeRegisteredWindow(name)
+            window.close()
+        }
+
+        private func makeRegisteredWindow(_ name: String) throws -> NSWindow {
             let entries = WindowSnapshot.windows.filter { $0.name == name }
             try #require(entries.count == 1, "Expected one snapshot registration for \(name)")
             let window = entries[0].make()
-            defer { window.close() }
             #expect(window.title == "Date Picker")
             #expect(window.styleMask.contains(.titled))
             #expect(window.contentView != nil)
             #expect(!window.isVisible)
+            return window
         }
     }
 #endif

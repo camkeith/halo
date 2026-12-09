@@ -156,7 +156,11 @@ struct DatePickerContent: View {
 
     private var grid: some View {
         var model = state.gridModel
-        if !gridFocused { model.focusedDay = nil }
+        var showsGridFocus = gridFocused
+        #if DEBUG
+            showsGridFocus = showsGridFocus || state.showsFixtureGridFocus
+        #endif
+        if !showsGridFocus { model.focusedDay = nil }
         return DatePickerMonthGrid(
             model: model,
             select: { day, modifiers in
