@@ -155,9 +155,16 @@ def swap_bundles(first, second):
 
 
 @contextmanager
-def package_lock(directory):
+def package_lock(directory, expected_identity):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        info = os.fstat(fd)
+        if (info.st_dev, info.st_ino) != expected_identity:
+            raise ValueError("candidate directory changed before packaging")
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("packaging requires an owned private candidate directory (mode 0700)")
+        # The lock serializes cooperating writers. Apple tools still use paths,
+        # so the staging directory and its ancestors must not be moved in use.
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
@@ -167,11 +174,16 @@ def package_lock(directory):
 class PackageRelease:
     def __init__(self, directory, team, *, feed_url, public_key, profile=None, identity=None,
                  tool=tool_output, check_app=check_export):
+        directory = directory.absolute()
+        if any(path.is_symlink() for path in (*reversed(directory.parents), directory)):
+            raise ValueError("RELEASE_DIR must not traverse symlinks")
         if not directory.is_dir():
             raise ValueError("RELEASE_DIR must be an existing candidate directory")
         if not re.fullmatch(r"[A-Z0-9]{10}", team):
             raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
+        info = directory.stat()
         self.directory = directory.resolve()
+        self.directory_identity = (info.st_dev, info.st_ino)
         self.team = team
         self.feed_url = feed_url
         self.public_key = public_key
@@ -224,7 +236,7 @@ class PackageRelease:
     def notarize_app(self):
         if not self.profile:
             raise ValueError("NOTARY_PROFILE is required")
-        with package_lock(self.directory):
+        with package_lock(self.directory, self.directory_identity):
             return self.complete_app()
 
     def complete_app(self):
@@ -308,10 +320,13 @@ class PackageRelease:
             raise ValueError("DMG signature is missing a secure timestamp")
 
     def readback(self, image, app_sha256, notices_sha256, *, canonical_legal=None):
+        scratch = Path(tempfile.gettempdir()).resolve()
+        if scratch == self.directory or self.directory in scratch.parents:
+            raise ValueError("mount scratch must be outside RELEASE_DIR")
         self.check_signed_dmg(image)
         self.run(XCRUN, "stapler", "validate", image)
         self.run(HDIUTIL, "verify", image)
-        with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
+        with tempfile.TemporaryDirectory(prefix="halo-release-mount-", dir=scratch) as temporary:
             mount = Path(temporary) / "mount"
             mount.mkdir()
             self.run(HDIUTIL, "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
@@ -337,7 +352,7 @@ class PackageRelease:
     def package_dmg(self):
         if not self.profile or not self.identity or self.identity == "-":
             raise ValueError("NOTARY_PROFILE and DMG_SIGN_IDENTITY are required")
-        with package_lock(self.directory):
+        with package_lock(self.directory, self.directory_identity):
             return self.complete_dmg()
 
     def complete_dmg(self):

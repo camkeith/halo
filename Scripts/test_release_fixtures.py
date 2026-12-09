@@ -1576,6 +1576,59 @@ class PackageTests(unittest.TestCase):
                     self.assertIn("requires the owner-authorized release preflight", stderr.getvalue())
                     release.assert_not_called()
 
+    def test_local_verify_refuses_redirected_candidate_directory(self):
+        _, path, _ = self.fixture()
+        external = path / "external"
+        candidate = external / "candidate"
+        candidate.mkdir(parents=True)
+        sentinel = candidate / "sentinel"
+        sentinel.write_bytes(b"untouched")
+        alias = path / "alias"
+        for target, suffix in ((candidate, ""), (external, "candidate")):
+            with self.subTest(target=target):
+                alias.symlink_to(target, target_is_directory=True)
+                result = subprocess.run(
+                    ["/usr/bin/make", "-s", "release-verify", "MODE=local", f"RELEASE_DIR={alias / suffix}",
+                     "TEAM_ID=ABCDE12345", f"COMMIT={self.candidate_commit()}",
+                     f"RELEASE_FEED_URL={ExportTests.FEED_URL}", f"RELEASE_PUBLIC_ED_KEY={ExportTests.PUBLIC_KEY}"],
+                    cwd=ROOT, capture_output=True, text=True,
+                )
+                alias.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("RELEASE_DIR must not traverse symlinks", result.stderr)
+                self.assertEqual(set(candidate.iterdir()), {sentinel})
+                self.assertEqual(sentinel.read_bytes(), b"untouched")
+
+    def test_package_writers_refuse_shared_or_replaced_candidate_root(self):
+        for operation in ("notarize_app", "package_dmg"):
+            with self.subTest(operation=operation):
+                release, path, calls = self.fixture()
+                path.chmod(0o770)
+                with self.assertRaisesRegex(ValueError, "owned private candidate directory"):
+                    getattr(release, operation)()
+                self.assertEqual(calls, [])
+                path.chmod(0o700)
+                with tempfile.TemporaryDirectory(dir=path.parent) as parked:
+                    original = Path(parked) / "original"
+                    path.rename(original)
+                    path.mkdir(mode=0o700)
+                    with self.assertRaisesRegex(ValueError, "candidate directory changed"):
+                        getattr(release, operation)()
+                    self.assertEqual(calls, [])
+                    self.assertEqual(list(path.iterdir()), [])
+
+    def test_readback_refuses_scratch_inside_candidate(self):
+        release, path, calls = self.fixture()
+        release.notarize_app()
+        release.package_dmg()
+        calls.clear()
+        entries = set(path.iterdir())
+        with patch("release_package.tempfile.gettempdir", return_value=str(path)):
+            with self.assertRaisesRegex(ValueError, "mount scratch must be outside RELEASE_DIR"):
+                release.verify(commit=self.candidate_commit())
+        self.assertFalse(any(call[:2] == ("/usr/bin/hdiutil", "attach") for call in calls))
+        self.assertEqual(set(path.iterdir()), entries)
+
     def test_local_verify_dispatches_without_notary_authorization(self):
         from release_package import main
 
@@ -1596,7 +1649,10 @@ class PackageTests(unittest.TestCase):
         export_calls = [call for call in calls if call[0] == "check export"]
         self.assertEqual(len(export_calls), 2)
         self.assertEqual(export_calls[0][1], path.resolve() / "Halo.app")
-        self.assertEqual(export_calls[1][1].parent.name, "mount")
+        mounted_app = export_calls[1][1]
+        self.assertEqual(mounted_app.parent.name, "mount")
+        self.assertNotIn(path.resolve(), mounted_app.parents)
+        self.assertFalse(mounted_app.parent.parent.exists())
         for _, _, _, trust in export_calls:
             self.assertEqual(trust, {"feed_url": ExportTests.FEED_URL, "public_key": ExportTests.PUBLIC_KEY})
         self.assertIn("ok release-verify: local package only", stdout.getvalue())
