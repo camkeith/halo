@@ -87,22 +87,6 @@ def tool_output(tool, *args):
     return subprocess.check_output([tool, *args], stderr=subprocess.STDOUT).decode(errors="replace")
 
 
-def lane_freshness_problems(root, app):
-    changed_at = int(tool_output(
-        "/usr/bin/git", "-C", root, "log", "-1", "--format=%ct", "HEAD", "--",
-        "App", "Services", "Packages", "project.yml", ".xcode-version",
-        "Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
-    ))
-    problems = []
-    for name, (location, _) in HALO_BUNDLES.items():
-        executable = app / location / "Contents/MacOS" / name
-        if not executable.is_file():
-            problems.append(f"{name}: missing executable")
-        elif executable.stat().st_mtime < changed_at:
-            problems.append(f"{name}: executable predates committed build inputs; rebuild the lane")
-    return problems
-
-
 def inspect_lane(app):
     metadata, nested, images = {}, set(), {}
     for name, (location, _) in HALO_BUNDLES.items():

@@ -678,47 +678,37 @@ class OfflinePreflightTests(unittest.TestCase):
 
 
 class BuiltLaneTests(unittest.TestCase):
-    def test_stale_product_is_rejected_before_layout_inspection(self):
-        import os
+    def test_recent_product_without_same_source_evidence_is_rejected(self):
         from unittest.mock import patch
-        from release_lanes import HALO_BUNDLES
 
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as temporary:
-            app = Path(temporary) / "Halo.app"
-            paths = {}
-            for name, (location, _) in HALO_BUNDLES.items():
-                executable = app / location / "Contents/MacOS" / name
-                executable.parent.mkdir(parents=True)
-                executable.touch()
-                os.utime(executable, (200, 200))
-                paths[name] = executable
-            os.utime(paths["HaloSpeech"], (100, 100))
-            with patch("release_lanes.tool_output", return_value="150\n"), \
+            root = Path(temporary)
+            app = root / "build/DerivedData/Build/Products/Release/Halo.app"
+            app.parent.mkdir(parents=True)
+            app.mkdir()
+            with patch("release_lane_evidence.clean_commit", return_value="a" * 40), \
                  patch("release_lanes.inspect_lane", return_value=LanePolicyTests().fixture("Release")) as inspect:
-                with self.assertRaisesRegex(AssertionError, "HaloSpeech.*predates.*build inputs"):
-                    self.check_lane("Release", app)
+                with self.assertRaisesRegex(ValueError, "no Release evidence"):
+                    self.check_lane("Release", root=root)
                 inspect.assert_not_called()
-                os.utime(paths["HaloSpeech"], (200, 200))
-                self.check_lane("Release", app)
-                inspect.assert_called_once_with(app)
 
-    def check_lane(self, lane, path):
-        from release_lanes import inspect_lane, lane_freshness_problems, lane_problems
+    def check_lane(self, lane, *, root=ROOT):
+        from release_lane_evidence import verify_lane_evidence
+        from release_lanes import inspect_lane, lane_problems
 
-        self.assertTrue(path.is_dir(), f"missing {lane} fixture: {path}")
-        self.assertEqual(lane_freshness_problems(ROOT, path), [])
+        path = verify_lane_evidence(root, lane)
         self.assertEqual(lane_problems(lane, *inspect_lane(path)), [])
-        print(f"ok {lane}: inspected {path.relative_to(ROOT)}", flush=True)
+        print(f"ok {lane}: inspected unsigned layout {path.relative_to(root)}", flush=True)
 
     def test_debug(self):
-        self.check_lane("Debug", ROOT / "build/DerivedData/Build/Products/Debug/Halo.app")
+        self.check_lane("Debug")
 
-    def test_ad_hoc_release_layout(self):
-        self.check_lane("Release", ROOT / "build/DerivedData/Build/Products/Release/Halo.app")
+    def test_unsigned_release_layout(self):
+        self.check_lane("Release")
 
     def test_unsigned_distribution_archive(self):
-        self.check_lane("Distribution", ROOT / "build/release-lanes/Distribution.xcarchive/Products/Applications/Halo.app")
+        self.check_lane("Distribution")
 
 
 class ExportTests(unittest.TestCase):

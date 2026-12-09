@@ -33,7 +33,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
-	release-promote release-feed-draft release-plan
+	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -163,12 +163,22 @@ release-plan:
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.
 # Set the shipping condition at the same scope so it reaches HaloCore, not just the project targets.
+LANE_DERIVED := build/release-lanes/DerivedData
+LANE_ARCHIVE := build/release-lanes/Distribution.xcarchive
 release-lane-archive:
 	xcodebuild archive -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
-		-destination 'platform=macOS,arch=arm64' -derivedDataPath build/release-lanes/DerivedData \
-		-archivePath build/release-lanes/Distribution.xcarchive -clonedSourcePackagesDirPath .spm \
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(LANE_DERIVED)" \
+		-archivePath "$(LANE_ARCHIVE)" -clonedSourcePackagesDirPath .spm \
 		-onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates -packageAuthorizationProvider netrc \
 		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+
+# Fresh unsigned layout product for the current clean commit, with no launch or promotion.
+release-lane-evidence:
+	$(PYTHON) -I -B Scripts/release_lane_evidence.py "$$LANE"
+
+# Unlike build, this never invokes the development signing identity lookup.
+release-lane-build:
+	xcodebuild build $(XCODEBUILD_FLAGS) -skipPackageUpdates -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's

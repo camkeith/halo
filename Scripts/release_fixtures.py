@@ -50,7 +50,11 @@ SUITES = {
         "test_release_fixtures.DistributionPinTests.test_staged_sparkle_assets_match_reviewed_hashes_and_licenses",
     ),
     "lane-policy": (
-        "test_release_fixtures.BuiltLaneTests.test_stale_product_is_rejected_before_layout_inspection",
+        "test_release_fixtures.BuiltLaneTests.test_recent_product_without_same_source_evidence_is_rejected",
+        "test_release_lane_evidence.LaneEvidenceTests.test_same_source_configurations_have_distinct_receipts",
+        "test_release_lane_evidence.LaneEvidenceTests.test_refuses_recent_replacement_and_previous_commit",
+        "test_release_lane_evidence.LaneEvidenceTests.test_dirty_build_inputs_refuse_before_build",
+        "test_release_lane_evidence.LaneEvidenceTests.test_changed_source_during_build_leaves_no_receipt",
         "test_release_fixtures.LanePolicyTests.test_three_clean_lanes",
         "test_release_fixtures.LanePolicyTests.test_distribution_rejects_xctest_environment_path",
         "test_release_fixtures.LanePolicyTests.test_development_retains_xctest_environment_path",
@@ -62,7 +66,7 @@ SUITES = {
     ),
     "lanes": (
         "test_release_fixtures.BuiltLaneTests.test_debug",
-        "test_release_fixtures.BuiltLaneTests.test_ad_hoc_release_layout",
+        "test_release_fixtures.BuiltLaneTests.test_unsigned_release_layout",
         "test_release_fixtures.BuiltLaneTests.test_unsigned_distribution_archive",
     ),
     "location-confinement": (
