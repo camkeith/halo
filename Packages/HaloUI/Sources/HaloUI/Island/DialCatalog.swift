@@ -28,7 +28,7 @@ public enum DialAction: Sendable, Equatable {
     case chooseMicrophone
     case showMore
     case closeNotice
-    case notice(HaloNotice)
+    case notice(HaloNotice, presentationID: UUID? = nil)
     /// Swap the status figure's notice in place.
     case showPendingNotice
     case showNoticeFigure(HaloNotice)
@@ -219,7 +219,7 @@ public enum DialCatalog {
     }
 
     /// Eight entries; nil is an empty, reserved slot.
-    public static func slots(for inputs: DialInputs) -> [DialSlot?] {
+    public static func slots(for inputs: DialInputs, noticePresentationID: UUID? = nil) -> [DialSlot?] {
         var row = [DialSlot?](repeating: nil, count: slotCount)
         switch inputs.layout {
         case .rest:
@@ -254,7 +254,8 @@ public enum DialCatalog {
         case .notice(let notice):
             if let action = notice.action {
                 row[6] = DialSlot(
-                    id: .noticeAction, symbol: action.symbol, label: action.verb, action: .notice(notice))
+                    id: .noticeAction, symbol: action.symbol, label: action.verb,
+                    action: .notice(notice, presentationID: noticePresentationID))
             }
             row[7] = DialSlot(id: .close, symbol: "xmark", label: "Close", action: .closeNotice)
         }

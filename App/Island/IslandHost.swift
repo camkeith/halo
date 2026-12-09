@@ -926,7 +926,12 @@ struct NotchEnvironment: Equatable {
         switch action {
         case .closeNotice:
             deps.notices.close()
-        case .notice(let notice):
+        case .notice(let notice, let presentationID):
+            guard environment.notchDraws, let shown = notchNotice, shown.form == .expanded,
+                shown.notice == notice, shown.presentationID == presentationID,
+                committedContent?.noticePresentationID == presentationID,
+                shown.deadline.map({ now < $0 }) ?? true
+            else { return }
             deps.notices.act(on: notice)
         case .toggleRecent:
             guard
@@ -1381,7 +1386,10 @@ struct NotchEnvironment: Equatable {
             } else {
                 state.trailing = notice.trailing.map(Self.trailing)
             }
-            if shown.form == .expanded { state.body = .notice(notice) }
+            if shown.form == .expanded {
+                state.body = .notice(notice)
+                state.noticePresentationID = shown.presentationID
+            }
             return state
         }
         switch shape {

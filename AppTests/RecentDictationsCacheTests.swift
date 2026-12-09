@@ -340,6 +340,7 @@ import Testing
         let outcome: DictationOutcome = .failed(.copiedInstead(.couldNotType, appName: "Notes"))
         rig.notices.dictationEnded(outcome, sessionID: session, context: .init(saved: true))
         let notice = try #require(rig.notices.queue.visible?.notice)
+        let notchAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         rig.notices.hotkeyDown()
         rig.update { _ in }
         #expect(rig.notices.queue.menuLine(at: 10) == notice)
@@ -362,7 +363,7 @@ import Testing
         #expect(rig.notices.queue.statusFigure(at: 10) == nil)
         #expect(menuAction.isHidden)
         #expect(NSApp.sendAction(selector, to: target, from: retainedMenuAction))
-        rig.host.perform(.notice(notice))
+        canvasActions.perform(notchAction)
         canvasActions.performTranscript(paste, session)
         canvasActions.performTranscript(copy, session)
         #expect(pasted.isEmpty)

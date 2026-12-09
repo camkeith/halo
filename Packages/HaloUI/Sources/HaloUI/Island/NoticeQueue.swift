@@ -54,6 +54,7 @@ public struct NoticeQueue: Sendable {
     }
 
     public struct Shown: Sendable, Equatable {
+        public fileprivate(set) var presentationID = UUID()
         public var notice: HaloNotice
         public var form: Form
         public var surface: Surface
@@ -135,6 +136,7 @@ public struct NoticeQueue: Sendable {
         let entry = Entry(notice: notice, surface: surface ?? conditions.surface, returnShow: false)
         if var shown = visible, shown.notice.key == notice.key {
             if gate(notice, fromStatusFigure: shown.openedFromStatusFigure) == .draw {
+                shown.presentationID = UUID()
                 shown.notice = notice
                 if notice.tier <= .p1 { shown.form = .expanded }
                 if notice.neverExpands { shown.form = .compact }

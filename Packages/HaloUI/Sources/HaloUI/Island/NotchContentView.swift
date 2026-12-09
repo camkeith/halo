@@ -91,6 +91,8 @@ public struct NotchContentState: Sendable, Equatable {
     /// Compact capture under the pointer: the reading lifts from ink-2 to ink (D10).
     public var trailingLifted: Bool
     public var body: Body
+    /// The queue presentation that owns the notice action, not just the notice's copy.
+    public var noticePresentationID: UUID?
     /// From the panel's tracking area, never a SwiftUI hover handler (D10).
     public var hoveredControl: DialControlID?
     public var hoveredRow: String?
@@ -159,7 +161,7 @@ public struct NotchContentState: Sendable, Equatable {
     /// The notice body's slots: the action in slot 7 and Close in slot 8 (D12).
     public var noticeSlots: [DialSlot?] {
         guard case .notice(let notice) = body else { return [] }
-        return DialCatalog.slots(for: DialInputs(layout: .notice(notice)))
+        return DialCatalog.slots(for: DialInputs(layout: .notice(notice)), noticePresentationID: noticePresentationID)
     }
 
     /// Slot geometry relative to the controls row. Notice buttons follow the trailing edge of the measured column.

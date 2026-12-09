@@ -58,11 +58,11 @@ import Testing
 
     /// The visible notice's action button, as the dial sends it.
     private static func chooseAction(_ rig: NotchRig) {
-        guard let notice = rig.host.queue.visible?.notice, notice.action != nil else {
+        guard let action = rig.canvas.commits.last?.content.noticeSlots[6]?.action else {
             Issue.record("no visible notice with an action")
             return
         }
-        rig.host.perform(.notice(notice))
+        rig.host.perform(action)
     }
     private static let ultra = ModelRegistry.parakeetUltra.id
     private static let cleanup = ModelRegistry.s1MiniQ4KM.id
@@ -142,12 +142,70 @@ import Testing
         #expect(rig.host.queue.visible == nil)
     }
 
+    enum CardChange: CaseIterable {
+        case dismissed, presenting, locked, replaced, expired, movedToBar, reopened
+    }
+
+    @Test(arguments: CardChange.allCases)
+    func retainedNotchPasteRequiresTheCurrentCard(change: CardChange) throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { clock.now })
+        let outcome = DictationOutcome.failed(.copiedInstead(.couldNotType, appName: "Notes"))
+        rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init())
+        let shown = try #require(rig.notices.queue.visible)
+        let retained = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
+        let dispatch = try #require(rig.canvas.actions?.perform)
+
+        switch change {
+        case .dismissed: rig.host.perform(.closeNotice)
+        case .presenting: rig.update { $0.hide = .hiddenWhilePresenting }
+        case .locked: rig.update { $0.locked = true }
+        case .replaced:
+            var replacement = NoticeCatalog.d1(app: "Mail")
+            replacement.sourceSessionID = Self.session
+            rig.notices.post(replacement)
+            try #require(rig.notices.queue.visible?.notice == replacement)
+        case .expired: clock.now = try #require(shown.deadline)
+        case .movedToBar:
+            rig.update {
+                $0.surface = .floatingBar
+                $0.metrics = nil
+            }
+            try #require(rig.notices.queue.visible?.surface == .floatingBar)
+        case .reopened:
+            rig.host.perform(.closeNotice)
+            rig.notices.post(shown.notice)
+            try #require(rig.notices.queue.visible?.notice == shown.notice)
+        }
+
+        let current = rig.notices.queue.visible
+        dispatch(retained)
+        #expect(log.calls.isEmpty)
+        #expect(rig.notices.queue.visible == current)
+
+        switch change {
+        case .dismissed:
+            let menuNotice = try #require(rig.notices.queue.menuLine(at: clock.now))
+            rig.notices.actOnMenuLine(menuNotice, openHome: false)
+            #expect(log.calls == ["pasteLast"])
+        case .replaced, .reopened:
+            let action = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
+            dispatch(action)
+            #expect(log.calls == ["pasteLast"])
+            #expect(rig.notices.queue.visible == nil)
+        default: break
+        }
+    }
+
     @Test func anUnseenPasteNoticeDoesNotPasteTheNextDictation() throws {
         let log = EffectLog()
         let rig = NotchRig(effects: log.effects, clock: { 10 })
         let outcome = DictationOutcome.failed(.copiedInstead(.couldNotType, appName: "Notes"))
         rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init())
         let old = try #require(rig.notices.queue.visible?.notice)
+        let oldAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         rig.notices.hotkeyDown()
         #expect(rig.notices.queue.statusFigure(at: 10) == old)
 
@@ -156,7 +214,7 @@ import Testing
         rig.notices.dictationEnded(.inserted(.verified), sessionID: next, context: .init())
         #expect(rig.notices.queue.statusFigure(at: 10) == nil)
         #expect(rig.notices.queue.menuLine(at: 10) == nil)
-        rig.host.perform(.notice(old))
+        rig.host.perform(oldAction)
         #expect(log.calls.isEmpty)
         #expect(log.inserted.isEmpty)
     }
@@ -166,18 +224,18 @@ import Testing
         let rig = NotchRig(effects: log.effects)
         let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: "Notes"))
         rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init(saved: true))
-        let old = try #require(rig.notices.queue.visible?.notice)
+        let oldAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
 
         let next = UUID()
         rig.notices.dictationEnded(outcome, sessionID: next, context: .init(saved: true))
-        rig.host.perform(.notice(old))
+        rig.host.perform(oldAction)
         #expect(!log.calls.contains("openDictations \(DictationHistory.key(next))"))
         log.calls.removeAll()
         Self.chooseAction(rig)
         #expect(log.calls == ["openDictations \(DictationHistory.key(next))"])
     }
 
-    @Test func retrySucceedsInPlaceAndPasteInsertsTheNewWords() async {
+    @Test func retrySucceedsInPlaceAndPasteInsertsTheNewWords() async throws {
         let log = EffectLog()
         let words = LastTranscript(
             text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: Self.session)
@@ -192,6 +250,7 @@ import Testing
         Self.chooseAction(rig)
         #expect(await eventually { rig.host.queue.visible?.notice.row == .d13 })
         let d13 = rig.host.queue.visible?.notice
+        let retriedAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         #expect(d13?.action?.verb == "Paste into Mail")
         #expect(log.adopted == words)
         #expect(!log.calls.contains { EffectLog.activatesHalo.contains(String($0.split(separator: " ")[0])) })
@@ -203,7 +262,7 @@ import Testing
         let next = UUID()
         log.adopted = LastTranscript(text: "New words.", language: .en, time: Date(), cancelled: false, sessionID: next)
         rig.notices.dictationEnded(.inserted(.verified), sessionID: next, context: .init())
-        if let d13 { rig.host.perform(.notice(d13)) }
+        rig.host.perform(retriedAction)
         #expect(log.calls == ["retry", "pasteLast"])
         #expect(log.inserted == ["Retried words."])
     }
@@ -678,7 +737,7 @@ import Testing
         .integrity(.sizeMismatch(path: "fixture", expected: 1, actual: 2)),
         .insufficientSpace(requiredBytes: 2, availableBytes: 1),
     ])
-    func onlyTheCurrentRenderedModelFailureCanAct(failure: ModelStoreFailure) {
+    func onlyTheCurrentRenderedModelFailureCanAct(failure: ModelStoreFailure) throws {
         let log = EffectLog()
         let rig = NotchRig(effects: log.effects, clock: { 10 })
         let failed = [Self.ultra: ModelReadiness.failed(failure)]
@@ -688,9 +747,10 @@ import Testing
             Issue.record("the notch did not draw the first failure")
             return
         }
+        let oldAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         rig.notices.readiness([Self.ultra: .downloading(completedBytes: 1, totalBytes: 2)])
         #expect(rig.host.queue.visible == nil)
-        rig.host.perform(.notice(old))
+        rig.host.perform(oldAction)
         #expect(log.calls.isEmpty)
 
         rig.notices.readiness(failed)
@@ -701,12 +761,13 @@ import Testing
         }
         #expect(current.title == old.title)
         #expect(current.detail == old.detail)
-        rig.host.perform(.notice(old))
+        rig.host.perform(oldAction)
         #expect(log.calls.isEmpty)
         #expect(rig.host.queue.visible?.notice == current)
 
-        rig.host.perform(.notice(current))
-        rig.host.perform(.notice(current))
+        let currentAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
+        rig.host.perform(currentAction)
+        rig.host.perform(currentAction)
         #expect(log.calls == [current.row == .m4 ? "openModels" : "downloadModel \(Self.ultra)"])
     }
 
@@ -719,8 +780,9 @@ import Testing
         let notice = try #require(rig.host.queue.visible?.notice)
         #expect(notice.row == .m3)
 
+        let action = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         live = .verifying
-        rig.host.perform(.notice(notice))
+        rig.host.perform(action)
         #expect(log.calls.isEmpty)
 
         rig.notices.readiness([Self.ultra: live])
