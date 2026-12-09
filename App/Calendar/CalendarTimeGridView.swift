@@ -111,10 +111,39 @@ struct CalendarDayColumnView: View {
                 CalendarClusterMoreButton(more: more, day: day.date, context: context)
                     .offset(x: more.frame.minX, y: more.frame.minY)
             }
+            if grid.settings.haloKinds.contains(.dictation) {
+                dictationLane(on: day.date, in: calendar)
+            }
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+
+    private func dictationLane(on day: Date, in calendar: Calendar) -> some View {
+        let dictations = context.model.haloItems.filter {
+            $0.kind == .dictation && calendar.isDate($0.start, inSameDayAs: day)
+        }
+        let clusters = DictationCalendarSource.clusters(dictations, calendar: calendar)
+        return ForEach(clusters, id: \.first?.id) { cluster in
+            if let first = cluster.first, let last = cluster.last {
+                let y =
+                    CalendarTimeRules.wallClockMinute(of: first.start, in: calendar)
+                    * context.grid.layout.hourHeight / 60
+                let tooltip =
+                    cluster.count == 1
+                    ? first.title
+                    : "\(cluster.count) dictations, \(CalendarTimeText.range(first.start, last.start, calendar: calendar))"
+                Capsule()
+                    .fill(HaloTokens.Color.ink3.color)
+                    .frame(width: cluster.count == 1 ? 2 : 4, height: 8)
+                    .frame(width: 6)
+                    .contentShape(Rectangle())
+                    .help(tooltip)
+                    .accessibilityLabel(tooltip)
+                    .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
+            }
+        }
     }
 }
 
