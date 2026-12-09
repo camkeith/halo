@@ -3,17 +3,27 @@ import HaloCore
 
 /// The object `HaloLLM.xpc` exports (add-llm-service D3). Each call decodes its JSON, runs on the `ModelManager`
 /// and replies an `LLMReply`; a request that does not decode replies `malformedSpec` and never crashes the service.
-/// Guard messages go to the `GPUGate` in the order NSXPC delivers them; a connection's end releases the gate.
+/// Each connection gets its own responder. Guard updates and teardown reach the shared `GPUGate` in wire order.
 public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConnectionObserver, Sendable {
     private let ping: PingResponder
     private let manager: ModelManager
-    private let gate: GPUGate
+    private let guardUpdates: AsyncStream<(held: Bool, sequence: UInt64)>.Continuation
 
     public init(ping: PingResponder, manager: ModelManager, gate: GPUGate) {
         self.ping = ping
         self.manager = manager
-        self.gate = gate
+        let (updates, continuation) = AsyncStream<(held: Bool, sequence: UInt64)>.makeStream()
+        guardUpdates = continuation
+        let session = UUID()
+        Task(priority: .userInitiated) {
+            for await (held, sequence) in updates {
+                await gate.setGuard(held: held, sequence: sequence, session: session)
+            }
+            await gate.connectionInvalidated(session: session)
+        }
     }
+
+    deinit { guardUpdates.finish() }
 
     public func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
         ping.ping(withReply: reply)
@@ -49,9 +59,7 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     }
 
     public func setDictationGuard(held: Bool, sequence: UInt64) {
-        // Tasks may start out of order; the gate ignores a message older than the last one it accepted.
-        let gate = gate
-        Task(priority: .userInitiated) { await gate.setGuard(held: held, sequence: sequence) }
+        guardUpdates.yield((held, sequence))
     }
 
     public func quickCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
@@ -89,8 +97,7 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     }
 
     public func connectionEnded() {
-        let gate = gate
-        Task { await gate.connectionInvalidated() }
+        guardUpdates.finish()
     }
 
     private static func reply<Value: Codable & Sendable>(

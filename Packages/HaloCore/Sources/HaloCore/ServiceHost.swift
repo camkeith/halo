@@ -14,6 +14,21 @@ public enum ServiceHost {
         interface: @escaping @Sendable () -> NSXPCInterface,
         makeResponder: (PingResponder) -> any HaloServiceXPC & Sendable
     ) -> Never {
+        run(
+            kind: kind, peerSigning: peerSigning, interface: interface,
+            makeResponderFactory: { ping in
+                let responder = makeResponder(ping)
+                return { responder }
+            })
+    }
+
+    /// Use a factory when the exported responder owns connection-local state.
+    public static func run(
+        kind: ServiceKind,
+        peerSigning: PeerSigningPolicy? = nil,
+        interface: @escaping @Sendable () -> NSXPCInterface,
+        makeResponderFactory: (PingResponder) -> ServiceListenerDelegate.ResponderFactory
+    ) -> Never {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = info?["CFBundleVersion"] as? String ?? "unknown"
@@ -27,8 +42,9 @@ public enum ServiceHost {
         )
 
         // A local, not a global: the function never returns, so it lives as long as the process.
-        let responder = makeResponder(PingResponder(kind: kind, version: version, build: build))
-        let delegate = ServiceListenerDelegate(responder: responder, peerSigning: peerSigning, makeInterface: interface)
+        let factory = makeResponderFactory(PingResponder(kind: kind, version: version, build: build))
+        let delegate = ServiceListenerDelegate(
+            makeResponder: factory, peerSigning: peerSigning, makeInterface: interface)
         let listener = NSXPCListener.service()
         listener.delegate = delegate  // weak
         // The optimizer may otherwise end the local's lifetime before resume(), which never returns.
@@ -39,17 +55,27 @@ public enum ServiceHost {
 
 /// Exports a responder on every connection a service accepts.
 public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
-    private let responder: any HaloServiceXPC & Sendable
+    public typealias ResponderFactory = @Sendable () -> any HaloServiceXPC & Sendable
+
+    private let makeResponder: ResponderFactory
     private let peerSigning: PeerSigningPolicy?
     // A factory, not an interface: neither `NSXPCInterface` nor the ObjC `Protocol` is `Sendable`.
     private let makeInterface: @Sendable () -> NSXPCInterface
 
-    public init(
+    public convenience init(
         responder: any HaloServiceXPC & Sendable,
         peerSigning: PeerSigningPolicy? = nil,
         makeInterface: @escaping @Sendable () -> NSXPCInterface = { NSXPCInterface(with: HaloServiceXPC.self) }
     ) {
-        self.responder = responder
+        self.init(makeResponder: { responder }, peerSigning: peerSigning, makeInterface: makeInterface)
+    }
+
+    public init(
+        makeResponder: @escaping ResponderFactory,
+        peerSigning: PeerSigningPolicy? = nil,
+        makeInterface: @escaping @Sendable () -> NSXPCInterface
+    ) {
+        self.makeResponder = makeResponder
         self.peerSigning = peerSigning
         self.makeInterface = makeInterface
     }
@@ -59,6 +85,7 @@ public final class ServiceListenerDelegate: NSObject, NSXPCListenerDelegate, Sen
         if let peerSigning {
             connection.setCodeSigningRequirement(peerSigning.appRequirement)
         }
+        let responder = makeResponder()
         connection.exportedInterface = makeInterface()
         connection.exportedObject = responder
         if let observer = responder as? any ServiceConnectionObserver {

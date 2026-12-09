@@ -52,6 +52,30 @@ import Testing
         #expect(await gate.isHeld)
     }
 
+    @Test func replacementHoldSurvivesOldOwnerTeardownAndIgnoresItsOwnStaleRelease() async {
+        let old = UUID()
+        let replacement = UUID()
+        await gate.setGuard(held: true, sequence: 100, session: old)
+        await gate.setGuard(held: true, sequence: 2, session: replacement)
+        await gate.connectionInvalidated(session: old)
+        await gate.setGuard(held: false, sequence: 1, session: replacement)
+        #expect(gate.flag.isHeld)
+        await gate.connectionInvalidated(session: replacement)
+        #expect(!gate.flag.isHeld)
+    }
+
+    @Test func aDifferentConnectionCannotRenewAnExpiredHold() async {
+        let owner = UUID()
+        let unrelated = UUID()
+        await gate.setGuard(held: true, sequence: 1, session: owner)
+        clock.advance(by: GPUGate.silenceRelease)
+        await gate.setGuard(held: true, sequence: 1, session: unrelated)
+        await gate.checkSilence()
+        #expect(gate.flag.isHeld)
+        await gate.connectionInvalidated(session: unrelated)
+        #expect(!gate.flag.isHeld)
+    }
+
     @Test func waitUntilOpenReturnsAtOnceWhenOpenAndOnRelease() async {
         #expect(await gate.waitUntilOpen() == false)
         await gate.setGuard(held: true, sequence: 1)

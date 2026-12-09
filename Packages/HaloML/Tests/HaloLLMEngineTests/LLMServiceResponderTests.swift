@@ -14,10 +14,12 @@ import Testing
 
     init() async throws {
         harness = try await Harness()
-        let responder = LLMServiceResponder(
-            ping: PingResponder(kind: .llm, version: "1", build: "1"), manager: harness.manager, gate: harness.gate)
+        let manager = harness.manager
+        let gate = harness.gate
+        let ping = PingResponder(kind: .llm, version: "1", build: "1")
         delegate = ServiceListenerDelegate(
-            responder: responder, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+            makeResponder: { LLMServiceResponder(ping: ping, manager: manager, gate: gate) },
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
         listener = NSXPCListener.anonymous()
         listener.delegate = delegate
         listener.resume()
@@ -91,6 +93,60 @@ import Testing
         await eventually { await gate.isHeld }
         connection.invalidate()
         await eventually("a dropped connection did not release the gate") { !(await gate.isHeld) }
+    }
+
+    @Test func closingAnUnrelatedConnectionDoesNotReleaseTheGuard() async throws {
+        let owner = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        owner.remoteObjectInterface = NSXPCInterface(with: HaloLLMServiceXPC.self)
+        owner.activate()
+        defer { owner.invalidate() }
+        let proxy = try #require(owner.remoteObjectProxy as? any HaloLLMServiceXPC)
+        proxy.setDictationGuard(held: true, sequence: 100)
+        let gate = harness.gate
+        await eventually { await gate.isHeld }
+
+        let unrelated = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        unrelated.remoteObjectInterface = NSXPCInterface(with: HaloLLMServiceXPC.self)
+        unrelated.activate()
+        defer { unrelated.invalidate() }
+        let otherProxy = try #require(unrelated.remoteObjectProxy as? any HaloLLMServiceXPC)
+        await withCheckedContinuation { continuation in
+            otherProxy.ping { _ in continuation.resume() }
+        }
+        unrelated.invalidate()
+        // Teardown has no wire reply. Observe the hold across the asynchronous invalidation callback.
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(await gate.isHeld, "an unrelated disconnect released the owner's guard")
+
+        owner.invalidate()
+        await eventually("closing the owner did not release its guard") { !(await gate.isHeld) }
+    }
+
+    @Test func refusedPeerCannotReleaseTheGuard() async throws {
+        _ = try await client.status()
+        await client.setGuard(held: true)
+        let gate = harness.gate
+        await eventually { await gate.isHeld }
+
+        let manager = harness.manager
+        let ping = PingResponder(kind: .llm, version: "1", build: "1")
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let rejectingDelegate = ServiceListenerDelegate(
+            makeResponder: { LLMServiceResponder(ping: ping, manager: manager, gate: gate) },
+            peerSigning: policy, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let rejectingListener = NSXPCListener.anonymous()
+        rejectingListener.delegate = rejectingDelegate
+        rejectingListener.resume()
+        defer {
+            rejectingListener.invalidate()
+            withExtendedLifetime(rejectingDelegate) {}
+        }
+
+        let refused = ServiceClient(kind: .llm, endpoint: rejectingListener.endpoint)
+        await #expect(throws: ServiceClientError.self) { try await refused.ping() }
+        #expect(await gate.isHeld)
+        await client.setGuard(held: false)
+        await eventually { !(await gate.isHeld) }
     }
 
     #if DEBUG

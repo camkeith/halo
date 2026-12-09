@@ -4,10 +4,8 @@ import HaloCore
 /// The service side of the dictation guard (add-llm-service D9). While held, no new GPU work starts: generation
 /// waits at its next step boundary, loader threads park between chunks and verification pauses between reads.
 ///
-/// Messages are ordered by sequence number and an older sequence is ignored. A repeated `held` with the same
-/// sequence is the app's heartbeat (every 20 s). The gate releases only on a `released` message, on the
-/// connection's invalidation, or after two missed heartbeats (45 s with no guard message), each with a notice;
-/// there is no elapsed-time release while heartbeats arrive, so a long hands-free dictation stays protected.
+/// Sequences and heartbeats belong to one connection. The gate remains held while any connection holds it;
+/// release, invalidation and missed heartbeats (45 s without an update) affect only that connection.
 public actor GPUGate {
     /// Two missed 20 s heartbeats (D9).
     public static let silenceRelease: Duration = .seconds(45)
@@ -18,8 +16,13 @@ public actor GPUGate {
     private let now: @Sendable () -> ContinuousClock.Instant
     private let watchdogInterval: Duration?
     private var held = false
-    private var sequence: UInt64 = 0
-    private var lastMessage: ContinuousClock.Instant
+    private struct Hold {
+        var sequence: UInt64
+        var held: Bool
+        var lastMessage: ContinuousClock.Instant
+    }
+
+    private var holds: [UUID?: Hold] = [:]
     private var heldSince: ContinuousClock.Instant?
     private var heldTotal: Duration = .zero
     private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -31,7 +34,6 @@ public actor GPUGate {
     ) {
         self.now = now
         self.watchdogInterval = watchdogInterval
-        lastMessage = now()
     }
 
     public var isHeld: Bool { held }
@@ -42,26 +44,34 @@ public actor GPUGate {
         heldTotal + (heldSince.map { now() - $0 } ?? .zero)
     }
 
-    /// A guard message from the app. A message older than the last one accepted is ignored.
-    public func setGuard(held newHeld: Bool, sequence newSequence: UInt64) {
-        guard newSequence >= sequence else { return }
-        sequence = newSequence
-        lastMessage = now()
-        update(held: newHeld)
+    /// Ignore messages older than the last accepted sequence on this connection.
+    func setGuard(held: Bool, sequence: UInt64, session: UUID? = nil) {
+        guard sequence >= (holds[session]?.sequence ?? 0) else { return }
+        holds[session] = Hold(sequence: sequence, held: held, lastMessage: now())
+        refreshHeldState()
     }
 
-    /// The app's connection ended: release, and accept the next client's sequence from zero.
-    public func connectionInvalidated() {
-        sequence = 0
-        if held { HaloLog.llm.notice("llm guard released reason=invalidated") }
-        update(held: false)
+    /// Forget only the invalidated connection, never a different hold or its sequence.
+    func connectionInvalidated(session: UUID? = nil) {
+        guard holds.removeValue(forKey: session)?.held == true else { return }
+        if refreshHeldState() { HaloLog.llm.notice("llm guard released reason=invalidated") }
     }
 
-    /// Releases a held gate that has heard nothing for 45 s.
+    /// Drop silent holds without resetting their sequence or expiring another connection's heartbeat.
     public func checkSilence() {
-        guard held, now() - lastMessage >= Self.silenceRelease else { return }
-        HaloLog.llm.notice("llm guard released reason=missedHeartbeats")
-        update(held: false)
+        guard held else { return }
+        let instant = now()
+        for (session, hold) in holds where hold.held && instant - hold.lastMessage >= Self.silenceRelease {
+            holds[session]?.held = false
+        }
+        if refreshHeldState() { HaloLog.llm.notice("llm guard released reason=missedHeartbeats") }
+    }
+
+    @discardableResult
+    private func refreshHeldState() -> Bool {
+        let wasHeld = held
+        update(held: holds.values.contains { $0.held })
+        return wasHeld && !held
     }
 
     /// Returns at once when open; otherwise when the gate opens or the task is cancelled. True when it waited.
