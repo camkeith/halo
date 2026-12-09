@@ -6,6 +6,9 @@ import hashlib
 import re
 import sqlite3
 
+STABLE_VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+POSITIVE_BUILD = r"[1-9][0-9]*"
+
 
 @dataclass(frozen=True)
 class ReleaseInputs:
@@ -14,9 +17,9 @@ class ReleaseInputs:
     commit: str
 
     def __post_init__(self):
-        if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", self.tag):
+        if not re.fullmatch("v" + STABLE_VERSION, self.tag):
             raise ValueError("TAG must be a stable vMAJOR.MINOR.PATCH")
-        if not re.fullmatch(r"[1-9][0-9]*", self.build):
+        if not re.fullmatch(POSITIVE_BUILD, self.build):
             raise ValueError("BUILD must be a positive decimal integer")
         if not re.fullmatch(r"[0-9a-f]{40}", self.commit):
             raise ValueError("COMMIT must be a full lowercase commit SHA")

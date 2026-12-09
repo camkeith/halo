@@ -2590,6 +2590,19 @@ class PublishedTests(ApprovalFixture):
                     self.bind_feed(self.feed.replace(element(correct), replacement, 1))
                     self.assert_refused(field)
 
+    def test_refuses_newer_or_noncanonical_history_even_when_hashes_match(self):
+        older = self.feed[self.feed.rindex(b"<item>"):self.feed.index(b"</channel>")]
+        for replacement, reason in (
+            (older.replace(b">6<", b">10<"), "build exceeds the approved build"),
+            (older.replace(b">6<", b">06<"), "canonical stable version and build"),
+            (older.replace(b">0.0.1<", b">0.0.1-beta<"), "canonical stable version and build"),
+            (older + older.replace(b">0.0.1<", b">0.0.2<"), "duplicate appcast build"),
+            (older + older.replace(b">6<", b">5<"), "duplicate appcast version"),
+        ):
+            with self.subTest(reason=reason, replacement=replacement):
+                self.bind_feed(self.feed.replace(older, replacement, 1))
+                self.assert_refused(reason)
+
     def test_refuses_noncanonical_enclosure_even_when_hashes_and_route_match(self):
         for url in (self.dmg_url.replace("Halo.dmg", "Other.dmg"),
                     self.dmg_url.replace("v0.1.0/", "v0.1.0/subdir/"),
@@ -2731,8 +2744,12 @@ class PromotionTests(ApprovalFixture):
     def test_refuses_ineligible_approved_feed_before_mutating_store(self):
         from release_promotion import FixturePromotionStore, promote_fixture
 
+        item = self.feed[self.feed.index(b"<item>"):self.feed.index(b"</channel>")]
+        newer = item.replace(b"0.1.0", b"0.2.0").replace(b">7<", b">10<")
         for feed, reason in ((b"not an appcast", "approved appcast is not valid XML"),
-                             (self.feed.replace(b">arm64<", b">x86_64<"), "hardwareRequirements")):
+                             (self.feed.replace(b">arm64<", b">x86_64<"), "hardwareRequirements"),
+                             (self.feed.replace(b"</channel>", newer + b"</channel>"),
+                              "build exceeds the approved build")):
             with self.subTest(reason=reason):
                 self.bind_feed(feed)
                 for mode in ("fixture", "fixture-transaction"):

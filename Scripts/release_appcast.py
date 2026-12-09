@@ -4,6 +4,8 @@ import re
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
+from release_inputs import POSITIVE_BUILD, STABLE_VERSION, build_order
+
 
 SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
@@ -40,12 +42,35 @@ def approved_enclosure(data, inputs, dmg_size):
     # Consider either identifier, so a second item cannot shadow the approved one.
     identifiers = {SPARKLE_NS + "version": inputs.build,
                    SPARKLE_NS + "shortVersionString": inputs.version}
-    items = [item for item in channel.findall("item")
-             if any(node.text == identifiers.get(node.tag) for node in item if node.tag in identifiers)]
-    if len(items) != 1:
+    items = channel.findall("item")
+    candidates = [item for item in items
+                  if any(node.text == identifiers.get(node.tag) for node in item if node.tag in identifiers)]
+    if len(candidates) != 1:
         raise ValueError("expected one appcast item for the approved version and build")
-    item, = items
-    return validate_candidate_item(item, inputs, dmg_size)
+    candidate, = candidates
+    url = validate_candidate_item(candidate, inputs, dmg_size)
+    builds, versions = {inputs.build}, {inputs.version}
+    for item in items:
+        if item is candidate:
+            continue
+        version = canonical_item_field(item, "shortVersionString", STABLE_VERSION)
+        build = canonical_item_field(item, "version", POSITIVE_BUILD)
+        if build in builds:
+            raise ValueError("duplicate appcast build")
+        if version in versions:
+            raise ValueError("duplicate appcast version")
+        if build_order(build) > build_order(inputs.build):
+            raise ValueError("appcast item build exceeds the approved build")
+        builds.add(build)
+        versions.add(version)
+    return url
+
+
+def canonical_item_field(item, field, pattern):
+    nodes = item.findall(SPARKLE_NS + field)
+    if len(nodes) != 1 or len(nodes[0]) or not re.fullmatch(pattern, nodes[0].text or ""):
+        raise ValueError(f"appcast item must have a canonical stable version and build: invalid {field}")
+    return nodes[0].text
 
 
 def eligibility_fields(inputs):

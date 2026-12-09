@@ -227,6 +227,7 @@ SUITES = {
         "test_release_fixtures.PublishedTests.test_refuses_wrong_client_metadata",
         "test_release_fixtures.PublishedTests.test_refuses_malformed_feed_url_even_when_approved_metadata_and_route_match",
         "test_release_fixtures.PublishedTests.test_refuses_wrong_or_duplicate_eligibility_even_when_hashes_match",
+        "test_release_fixtures.PublishedTests.test_refuses_newer_or_noncanonical_history_even_when_hashes_match",
         "test_release_fixtures.PublishedTests.test_refuses_noncanonical_enclosure_even_when_hashes_and_route_match",
         "test_release_fixtures.PublishedTests.test_refuses_ambiguous_candidate_or_enclosure_even_when_hashes_match",
         "test_release_fixtures.PublishedTests.test_refuses_unavailable_or_wrong_url_readback",
