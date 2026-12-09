@@ -419,6 +419,90 @@ import Testing
         #expect(cache.occurrences.keys.map(\.itemID) == ["b"])
     }
 
+    @Test(.serialized, arguments: [false, true])
+    func hidingCalendarDropsVisibleDetailsAndRejectsAnOlderFetch(identifierChanged: Bool) async throws {
+        _ = NSApplication.shared
+        let personal = FakeCalendar.calendar("personal", title: "Personal")
+        let work = identifierChanged ? FakeCalendar.calendar("work-new", title: "Work") : FakeCalendar.work
+        database.state.withLock { $0.calendars = [work, personal] }
+        let review = OccurrenceKey(itemID: "review", instance: .single)
+        let neighbor = OccurrenceKey(itemID: "neighbor", instance: .single)
+        let kept = OccurrenceKey(itemID: "kept", instance: .single)
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields("review", calendar: work.id, start: FakeCalendar.date(8, 14), hasAttendees: true),
+                participants: .init(
+                    organizer: nil, attendees: [FakeCalendar.person("Guest", email: "guest@example.com")])),
+            FakeCalendar.event(FakeCalendar.fields("neighbor", calendar: work.id, start: FakeCalendar.date(2, 14))),
+            FakeCalendar.event(FakeCalendar.fields("kept", calendar: personal.id, start: FakeCalendar.date(8, 15))))
+        let model = CalendarModel(
+            service: service, period: CalendarPeriod(view: .week, interval: week),
+            accessibility: { CalendarAccessibility(reduceMotion: true, increaseContrast: false) })
+        let defaults = try #require(UserDefaults(suiteName: "CalendarSyncTests.\(UUID())"))
+        let section = CalendarSection(
+            model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: LocalMinuteClock(date: { FakeCalendar.date(8, 14) }),
+            router: CalendarFixtureRouter(), datePicker: SystemCalendarDatePickerProvider())
+        await appear()
+        try #require(
+            await eventually {
+                Set(model.occurrences.keys) == [review, neighbor, kept] && service.todayOccurrences?.count == 2
+            })
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 320, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
+        try #require(window.contentView).addSubview(anchor)
+        window.orderFront(nil)
+        defer {
+            section.popovers.dismissEvent(at: anchor)
+            window.close()
+        }
+        try #require(await eventually { window.isVisible })
+        model.selection = .event(review)
+        let event = try #require(model.occurrences[review])
+        section.popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: anchor)
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let detail = CalendarEventPopoverView(
+            model: model, source: .week(review), calendar: section.calendar, close: {})
+        try #require(await eventually { model.presentedEventDetail?.invitees.map(\.displayName) == ["Guest"] })
+        #expect(detail.currentEvent?.key == review)
+
+        let stale = holdNextEventSnapshot()
+        defer { stale.release.signal() }
+        service.refreshCommand()
+        try #require(await eventually { stale.entered.withLock { $0 } })
+        var clickedCalendar = try #require(service.calendars.first { $0.id == work.id })
+        if identifierChanged { clickedCalendar.id = FakeCalendar.work.id }
+        CalendarVisibility.click(clickedCalendar, .plain, in: section)
+        #expect(Set(service.cache.occurrences.keys) == [kept])
+        #expect(service.cache.covers(week))
+        #expect(Set(model.occurrences.keys) == [kept])
+        #expect(model.selection == nil)
+        #expect(model.openPopover == nil)
+        #expect(model.presentedEventDetail == nil)
+        #expect(detail.currentEvent == nil)
+        #expect(!child.isVisible)
+
+        // The old control's action may arrive before SwiftUI removes the block.
+        section.popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: anchor)
+        #expect(model.openPopover == nil)
+        #expect(window.childWindows?.contains(where: \.isVisible) != true)
+
+        database.update(itemID: "kept") { $0.fields.title = "Fresh personal event" }
+        let fresh = holdNextEventSnapshot()
+        defer { fresh.release.signal() }
+        stale.release.signal()
+        try #require(await eventually { fresh.entered.withLock { $0 } })
+        #expect(Set(service.cache.occurrences.keys) == [kept])
+        #expect(Set(model.occurrences.keys) == [kept])
+        #expect(model.presentedEventDetail == nil)
+        fresh.release.signal()
+        try #require(await eventually { model.occurrences[kept]?.title == "Fresh personal event" })
+        #expect(Set(model.occurrences.keys) == [kept])
+    }
+
     // MARK: Cache lifetime
 
     @Test func eventDataIsDropped5MinutesAfterTheLastSurfaceHides() async {

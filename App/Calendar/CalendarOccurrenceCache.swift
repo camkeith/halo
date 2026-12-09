@@ -42,6 +42,14 @@ nonisolated struct CalendarOccurrenceCache: Sendable {
         self = CalendarOccurrenceCache()
     }
 
+    /// Remove hidden events even outside the current fetch without discarding the other calendars' coverage.
+    mutating func removeOccurrences(inCalendars ids: Set<String>) {
+        for (key, event) in occurrences where ids.contains(event.calendarID) {
+            occurrences[key] = nil
+            writtenBy[key] = nil
+        }
+    }
+
     /// Whether every moment of `interval` was covered by an applied fetch.
     func covers(_ interval: DateInterval) -> Bool {
         loaded.contains { $0.start <= interval.start && $0.end >= interval.end }

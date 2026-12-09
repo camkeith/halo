@@ -89,6 +89,7 @@ import SwiftUI
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         let target = CalendarObjectKey.event(event.key)
         guard model.period.view == .week, model.service.access == .fullAccess, model.openPopover != target,
+            model.occurrences[event.key] != nil,
             let root = anchor.window?.contentView, !anchor.visibleRect.isEmpty
         else { return }
         datePicker?.closeGoToDate()
@@ -174,6 +175,10 @@ import SwiftUI
         guard let anchor, eventAnchor === anchor else { return }
         presenter.close()
     }
+
+    func dismissEventImmediately() {
+        if eventAnchor != nil { presenter.close(immediately: true) }
+    }
 }
 
 private struct CalendarOverflowView: View {
@@ -257,6 +262,7 @@ struct CalendarTimedEventInteraction: ViewModifier {
     }
 
     private func activate(_ target: CalendarObjectKey) {
+        guard model.occurrences[event.key] != nil else { return }
         select(target)
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
         beforeOpen()

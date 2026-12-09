@@ -151,7 +151,14 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     var sourcedKinds: Set<CalendarHaloKind> { Set(haloSources.map(\.kind)) }
 
     func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
+        guard hidden != service.hidden else { return }
         service.setHidden(hidden)
+        if case .event(let key)? = openPopover, let event = occurrences[key],
+            service.hiddenCalendarIDs.contains(event.calendarID)
+        {
+            openPopover = nil
+        }
+        reload()
     }
 
     /// Shows another period or view. A period change is its own transition (D24, D27), so the drawn occurrences are

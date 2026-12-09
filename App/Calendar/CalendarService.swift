@@ -59,7 +59,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored private var fetching = false
     @ObservationIgnored private var skeletonTask: Task<Void, Never>?
     @ObservationIgnored private var followUp = false
-    /// A read started before an event-data purge cannot publish, even after the surface or access returns.
+    /// A read started before a purge or visibility filter change cannot publish.
     @ObservationIgnored private var eventDataEpoch = 0
     /// A fetch started since the surface last appeared, so appearing need not start another.
     @ObservationIgnored private var fetchedSinceAppear = false
@@ -138,8 +138,20 @@ nonisolated struct CalendarSyncClock: Sendable {
     func setHidden(_ hidden: Set<HiddenCalendar>) {
         guard hidden != self.hidden else { return }
         self.hidden = hidden
+        eventDataEpoch += 1
+        let hiddenIDs = hiddenCalendarIDs
+        cache.removeOccurrences(inCalendars: hiddenIDs)
+        yearCache.removeOccurrences(inCalendars: hiddenIDs)
         todayOccurrences = nil
         refetch()
+    }
+
+    var hiddenCalendarIDs: Set<String> {
+        var ids = Set(hidden.map(\.id))
+        for calendar in calendars where hidden.contains(where: { $0.matches(calendar) }) {
+            ids.insert(calendar.id)
+        }
+        return ids
     }
 
     private struct DisplayDay: Equatable {

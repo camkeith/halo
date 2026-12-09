@@ -25,7 +25,11 @@ import SwiftUI
         case .only:
             hidden = Set(calendars.filter { $0.id != calendar.id }.map(HiddenCalendar.init))
         }
+        let wasShowingEvent = section.model.openPopover
         section.model.setHiddenCalendars(hidden)
+        if case .event? = wasShowingEvent, section.model.openPopover == nil {
+            section.popovers.dismissEventImmediately()
+        }
     }
 
     static func toggle(_ kind: CalendarHaloKind, in section: CalendarSection) {
