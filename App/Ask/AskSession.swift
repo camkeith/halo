@@ -320,9 +320,11 @@ import Observation
     private func saveFork(_ fork: AskVersion, from versionID: String, closingEdit: UUID? = nil) async {
         let model = modelForNextReply()
         await changeVersion(of: versionID) { [self] chatID in
-            try await store.addVersion(turnID: fork.turnID, version: fork, attachments: [], select: true)
+            let epoch = try await runner.prepareAdmission()
+            try await store.addVersion(
+                turnID: fork.turnID, version: fork, attachments: [], select: true, startsReply: true)
             if edit?.id == closingEdit { edit = nil }
-            try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model)
+            try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model, epoch: epoch)
         }
     }
 
@@ -387,13 +389,15 @@ import Observation
             guard finishing.versionID == parent.id else { return }
             await runner.waitForReply(in: chatID)
         }
-        guard chatRead == read, transcript?.thread.selectedPath().last?.id == parent.id else { return }
         do {
+            let epoch = try await runner.prepareAdmission()
+            guard chatRead == read, transcript?.thread.selectedPath().last?.id == parent.id else { return }
             try await store.appendTurn(
-                conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft))
+                conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft),
+                startsReply: true)
             if draft == text { draft = "" }
             draftFiles.removeAll()
-            try await runner.enqueue(chatID: chatID, versionID: version.id, model: model)
+            try await runner.enqueue(chatID: chatID, versionID: version.id, model: model, epoch: epoch)
         } catch StoreError.invalidAttachment {
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
         } catch {
@@ -441,15 +445,16 @@ import Observation
         isSending = true
         defer { isSending = false }
         do {
+            let epoch = try await runner.prepareAdmission()
             let id = try await store.createConversation(
-                id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now)
+                id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
             if draft == text { draft = "" }
             draftFiles.removeAll()
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil
             open(id)
-            try await runner.enqueue(chatID: id, versionID: version.id, model: model)
+            try await runner.enqueue(chatID: id, versionID: version.id, model: model, epoch: epoch)
             await refreshRecent()
         } catch StoreError.invalidAttachment {
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."

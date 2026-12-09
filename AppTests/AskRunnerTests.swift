@@ -1,6 +1,7 @@
-import Foundation
+import AppKit
 import HaloCore
 import HaloData
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -289,7 +290,7 @@ import Testing
             #expect(reply.text == partial)
         }
         let queued = try await fixture.store.conversation(id: third.0)
-        #expect(queued?.version(id: third.1)?.reply == nil)
+        #expect(queued?.version(id: third.1)?.reply?.state == .stopped)
     }
 
     enum FollowUpAction: CaseIterable {
@@ -378,7 +379,8 @@ import Testing
         let runner = AskRunner(store: store, service: service, tier: .essentials) { chat, parent, version, drafts in
             if !committed { await gate.hold() }
             try await store.appendTurn(
-                conversationID: chat, parentVersionID: parent, version: version, attachments: drafts)
+                conversationID: chat, parentVersionID: parent, version: version, attachments: drafts,
+                startsReply: true)
             if committed { await gate.hold() }
         }
         try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
@@ -404,9 +406,9 @@ import Testing
         let clearedAdmission = try await eventually { await runner.queuePosition(in: otherChat) == nil }
         #expect(clearedAdmission)
         #expect(await !service.stopReturned)
-        await #expect(throws: StoreError.invalidChat) {
-            try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
-        }
+        let session = await AskSession(store: store, runner: runner, resolveModel: { model })
+        await MainActor.run { session.draft = "A first question sent while Stop All drains" }
+        await session.sendFirst { _ in }
         await gate.release()
         await stop.value
         await runner.waitForReply(in: otherChat)
@@ -421,10 +423,17 @@ import Testing
         #expect(pending?.version.text == (committed ? nil : followUp.text))
         #expect(pending?.attachments.map(\.hash) == (committed ? nil : [draft.hash]))
         #expect(await service.requests.count == 1)
-        #expect(try await store.conversation(id: otherChat)?.version(id: otherVersion)?.reply == nil)
+        #expect(try await store.conversation(id: otherChat)?.version(id: otherVersion)?.reply?.state == .stopped)
+        let firstSend = try #require(await session.transcript?.thread)
+        let savedFirst = try #require(try await store.conversation(id: firstSend.id)?.selectedPath().first)
+        #expect(savedFirst.reply?.state == .stopped)
         if committed {
-            #expect(path?.last?.reply == nil)
+            #expect(path?.last?.reply?.state == .stopped)
             #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+            await store.close()
+            let reopened = try await fixture.reopened()
+            try await retryStoppedQuestion(followUp, in: chatID, store: reopened, service: service)
+            await reopened.close()
             return
         }
 
@@ -454,6 +463,90 @@ import Testing
         #expect(await service.requests.count == 3)
         #expect(await runner.queuedMessage(in: chatID) == nil)
         #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+    }
+
+    @MainActor private func retryStoppedQuestion(
+        _ original: AskVersion, in chatID: String, store: LocalStore, service: Service
+    ) async throws {
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        #expect(try await runner.start() == 0)
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try #require(try await eventually { session.transcript?.thread.selectedPath().last?.id == original.id })
+        let transcript = try #require(session.transcript)
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        // The earlier answer has its own Retry. Look only at the final mounted reply.
+        func menus(in view: NSView) -> [NSMenu] {
+            (view.menu.map { [$0] } ?? []) + view.subviews.flatMap { menus(in: $0) }
+        }
+        func retryMenus() -> [NSMenu] {
+            content.layoutSubtreeIfNeeded()
+            return menus(in: content).filter { $0.item(withTitle: "Retry") != nil }
+        }
+        try #require(try await eventually { retryMenus().count == 2 })
+        let menu = try #require(retryMenus().last)
+        let retry = try #require(menu.item(withTitle: "Retry"))
+        let action = try #require(retry.action)
+        #expect(menu.items.filter { $0.title == "Retry" }.count == 1)
+        #expect(NSApp.sendAction(action, to: retry.target, from: retry))
+        try #require(
+            try await eventually {
+                session.transcript?.thread.selectedPath().last?.reply?.state == .searchOnly
+            })
+        await runner.waitForReply(in: chatID)
+        let thread = try #require(try await store.conversation(id: chatID))
+        let retried = try #require(thread.selectedPath().last)
+        #expect(retried.id != original.id)
+        #expect(thread.turns.first { $0.id == original.turnID }?.versions.map(\.id) == [original.id, retried.id])
+        #expect(thread.version(id: original.id)?.reply?.state == .stopped)
+        #expect(thread.version(id: original.id)?.attachments == original.attachments)
+        #expect(retried.text == original.text)
+        #expect(retried.lookIn == original.lookIn)
+        #expect(retried.attachments == original.attachments)
+        let hash = try #require(original.attachments.first?.blobHash)
+        #expect(try await store.blobData(hash: hash) == Data("Planning notes".utf8))
+        #expect(await service.requests.count == 1)
+        watch.cancel()
+        await watch.value
+    }
+
+    @Test(arguments: [false, true])
+    func savedWaitingQuestionSurvivesStopAllOrRelaunch(relaunchBeforeAdmission: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let epoch = try await runner.prepareAdmission()
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Saved before admission", sentAt: date,
+            lookIn: .init(shipped: [.dictations]))
+        let chat = try await fixture.store.createConversation(
+            firstVersion: version, attachments: [], at: date, startsReply: true)
+        #expect(try await fixture.store.conversation(id: chat)?.version(id: version.id)?.reply?.state == .waiting)
+        if !relaunchBeforeAdmission {
+            await runner.stopAll()
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model, epoch: epoch)
+            await runner.waitForReply(in: chat)
+        }
+        await fixture.store.close()
+        let reopened = try await fixture.reopened()
+        let restarted = AskRunner(store: reopened, service: service, tier: .essentials)
+        #expect(try await restarted.start() == (relaunchBeforeAdmission ? 1 : 0))
+        let saved = try #require(try await reopened.conversation(id: chat)?.selectedPath().first)
+        #expect(saved.id == version.id)
+        #expect(saved.reply?.state == .stopped)
+        #expect(await service.requests.isEmpty)
+        await reopened.close()
     }
 
     private actor AppendGate {
@@ -489,7 +582,9 @@ import Testing
         #expect(details?.failure == "interrupted")
     }
 
-    private func eventually(_ predicate: () async -> Bool) async throws -> Bool {
+    private func eventually(
+        isolation: isolated (any Actor)? = #isolation, _ predicate: () async -> Bool
+    ) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
             if await predicate() { return true }

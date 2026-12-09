@@ -86,7 +86,8 @@ actor AskRunner {
         self.appendTurn =
             appendTurn ?? { chat, parent, version, attachments in
                 try await store.appendTurn(
-                    conversationID: chat, parentVersionID: parent, version: version, attachments: attachments)
+                    conversationID: chat, parentVersionID: parent, version: version, attachments: attachments,
+                    startsReply: true)
             }
     }
 
@@ -105,12 +106,22 @@ actor AskRunner {
         }
     }
 
-    /// Starts work for a version the caller has already saved. A chat can have only one run at a time.
-    func enqueue(chatID: String, versionID: String, model: Model?) async throws {
-        guard stoppingAll == 0 else { throw StoreError.invalidChat }
-        let epoch = admissionEpoch
+    /// Capture the Stop All boundary before saving. Recovery must finish before the new waiting row is written.
+    func prepareAdmission() async throws -> UUID {
+        let epoch = stoppingAll == 0 ? admissionEpoch : UUID()
         try await start()
-        guard stoppingAll == 0, admissionEpoch == epoch, runs[chatID] == nil else { throw StoreError.invalidChat }
+        return epoch
+    }
+
+    /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
+    func enqueue(chatID: String, versionID: String, model: Model?, epoch: UUID? = nil) async throws {
+        let ticket: UUID
+        if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
+        if runs[chatID]?.versionID == versionID { return }
+        guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil else {
+            try await store.stopUnadmittedReply(versionID: versionID, at: .now)
+            return
+        }
         runs[chatID] = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
         admission.enqueue(chatID)
         startAdmitted()
@@ -184,9 +195,7 @@ actor AskRunner {
     }
 
     func stop(chatID: String) async {
-        let task = runs[chatID]?.task
-        requestStop(chatID: chatID)
-        await task?.value
+        await requestStop(chatID: chatID)?.value
     }
 
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
@@ -194,39 +203,53 @@ actor AskRunner {
         stoppingAll += 1
         admissionEpoch = UUID()
         defer { stoppingAll -= 1 }
-        for id in admission.queued {
-            requestStop(chatID: id)
-        }
         let running = admission.running
         for id in running {
             runs[id]?.suppressFollowUp = true
             runs[id]?.followUpSave?.cancel()
         }
-        let tasks = running.compactMap { runs[$0]?.task }
-        for id in running { requestStop(chatID: id) }
+        let tasks = runs.keys.sorted().compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
         for task in tasks {
             await task.value
         }
     }
 
-    private func requestStop(chatID: String) {
-        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return }
+    private func requestStop(chatID: String) -> Task<Void, Never>? {
+        guard let run = runs[chatID] else { return nil }
+        guard !run.stopping, !run.finalizing else { return run.task }
         guard let task = run.task else {
             admission.cancel(chatID)
-            runs[chatID] = nil
-            publishPreview(in: chatID)
-            if stoppingAll == 0 { startAdmitted() }
-            return
+            runs[chatID]?.stopping = true
+            let settle = Task {
+                await settleUnadmittedReply(run.versionID)
+                runs[chatID] = nil
+                publishPreview(in: chatID)
+                startAdmitted()
+            }
+            runs[chatID]?.task = settle
+            return settle
         }
         runs[chatID]?.stopping = true
         run.producer?.cancel()
         task.cancel()
         // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
         Task { [service, requestID = run.requestID] in await service.cancel(requestID: requestID) }
+        return task
+    }
+
+    private func settleUnadmittedReply(_ versionID: String) async {
+        // An admitted task can also reach this path if Stop cancelled its initial store read.
+        let terminal = Task { [store] in try await store.stopUnadmittedReply(versionID: versionID, at: .now) }
+        do {
+            try await terminal.value
+        } catch {
+            log(AskLogLine.failed(.libraryUnavailable))
+        }
     }
 
     private func startAdmitted() {
+        guard stoppingAll == 0 else { return }
         // Changing the service's second slot can evict a resident model. Drain replies using another model first.
         let models = runs.mapValues { $0.model?.id }
         for id in admission.start(while: { next, running in
@@ -263,8 +286,14 @@ actor AskRunner {
             let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
             if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
                 followUp = try await saveQueuedMessage(in: chatID, after: run)
+                if let versionID = followUp?.version.id, runs[chatID]?.suppressFollowUp == true {
+                    // The append finished committing before Stop All could cancel it.
+                    await settleUnadmittedReply(versionID)
+                    followUp = nil
+                }
             }
         } catch {
+            if runs[chatID]?.stopping == true { await settleUnadmittedReply(run.versionID) }
             log(AskLogLine.failed(.libraryUnavailable))
         }
     }

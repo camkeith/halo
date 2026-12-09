@@ -14,13 +14,13 @@ extension LocalStore {
     @discardableResult
     public func createConversation(
         id: String? = nil, title: String? = nil, firstVersion: AskVersion, attachments: [AskDraftAttachment],
-        at time: Date
+        at time: Date, startsReply: Bool = false
     ) async throws -> String {
         let chatID = id ?? Self.newID()
         let chatTitle = title ?? AskThread.title(from: firstVersion.text, attachments: firstVersion.attachments)
         let stamp = StoreTime.string(from: time)
         try await exclusive {
-            try await self.writeVersion(firstVersion, drafts: attachments) { db in
+            try await self.writeVersion(firstVersion, drafts: attachments, startsReply: startsReply) { db in
                 try db.execute(
                     sql: """
                         INSERT INTO ask_conversation (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
@@ -37,10 +37,11 @@ extension LocalStore {
 
     /// Sends a message after `parentVersionID` (nil only for a chat's first turn) as a new turn, selected.
     public func appendTurn(
-        conversationID: String, parentVersionID: String?, version: AskVersion, attachments: [AskDraftAttachment]
+        conversationID: String, parentVersionID: String?, version: AskVersion, attachments: [AskDraftAttachment],
+        startsReply: Bool = false
     ) async throws {
         try await exclusive {
-            try await self.writeVersion(version, drafts: attachments) { db in
+            try await self.writeVersion(version, drafts: attachments, startsReply: startsReply) { db in
                 let turns =
                     try Int.fetchOne(
                         db,
@@ -68,11 +69,12 @@ extension LocalStore {
     /// Adds an edit or retry of `turnID` (rules 1 and 2). Its ordinal is the turn's next one; with `select` it becomes
     /// the turn's shown version. Turns that followed another version stay attached to it.
     public func addVersion(
-        turnID: String, version: AskVersion, attachments: [AskDraftAttachment], select: Bool
+        turnID: String, version: AskVersion, attachments: [AskDraftAttachment], select: Bool, startsReply: Bool = false
     ) async throws {
         guard version.turnID == turnID else { throw StoreError.invalidChat }
         try await exclusive {
-            try await self.writeVersion(version, drafts: attachments, selected: select) { db in
+            try await self.writeVersion(version, drafts: attachments, selected: select, startsReply: startsReply) {
+                db in
                 guard
                     let chat = try String.fetchOne(
                         db, sql: "SELECT conversation_id FROM ask_turn WHERE id = ?", arguments: [turnID])
@@ -153,23 +155,49 @@ extension LocalStore {
 
     // MARK: Replies
 
-    /// Starts the reply to a version as `waiting` and returns its id.
+    /// Starts the reply to a version or returns the id of its existing waiting reply. Never restarts a final reply.
     @discardableResult
     public func beginReply(versionID: String, at time: Date) async throws -> String {
         let id = Self.newID()
         let stamp = StoreTime.string(from: time)
-        try await exclusive {
+        return try await exclusive {
             try await self.write { db in
                 guard
                     try String.fetchOne(db, sql: "SELECT id FROM ask_version WHERE id = ?", arguments: [versionID])
                         != nil
                 else { throw StoreError.invalidChat }
                 try db.execute(
-                    sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
+                    sql: """
+                        INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)
+                        ON CONFLICT(version_id) DO NOTHING
+                        """,
                     arguments: [id, versionID, stamp])
+                guard
+                    let waiting = try String.fetchOne(
+                        db, sql: "SELECT id FROM ask_reply WHERE version_id = ? AND state = 'waiting'",
+                        arguments: [versionID])
+                else { throw StoreError.invalidChat }
+                return waiting
             }
         }
-        return id
+    }
+
+    /// Settles an unadmitted version without changing a reply that already started writing or finished.
+    public func stopUnadmittedReply(versionID: String, at time: Date) async throws {
+        let id = Self.newID()
+        let stamp = StoreTime.string(from: time)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO ask_reply (id, version_id, state, started_at, finished_at)
+                        SELECT ?, id, 'stopped', ?, ? FROM ask_version WHERE id = ?
+                        ON CONFLICT(version_id) DO UPDATE SET state = 'stopped', finished_at = excluded.finished_at
+                        WHERE ask_reply.state = 'waiting'
+                        """,
+                    arguments: [id, stamp, stamp, versionID])
+            }
+        }
     }
 
     /// Records what the reply looked at (the evidence line), as soon as search returns.
@@ -630,17 +658,23 @@ extension LocalStore {
     /// off and returns its ordinal), the version, the blob rows and the links in one transaction. Files written for a
     /// transaction that failed are removed; content another write stored first is not duplicated.
     private func writeVersion(
-        _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true,
+        _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true, startsReply: Bool,
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
         let pending = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
         let created = StoreTime.string(from: version.sentAt)
+        let replyID = startsReply ? Self.newID() : nil
         do {
             let duplicates = try await write { db -> [String] in
                 let ordinal = try rows(db)
                 let duplicates = try AskStore.insertBlobs(db, pending, createdAt: created)
                 try AskStore.insertVersion(db, version, ordinal: ordinal, selected: selected)
                 try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
+                if let replyID {
+                    try db.execute(
+                        sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
+                        arguments: [replyID, version.id, created])
+                }
                 return duplicates
             }
             try? removePurgedAskAttachments(duplicates)
