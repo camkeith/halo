@@ -20,6 +20,7 @@ import Observation
     private var preferredModelID: ModelSpec.ID?
     private static let modelKey = "ask.model"
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
+    @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
     @ObservationIgnored private var chatRead = UUID()
     var draft = ""
     struct DraftFile: Identifiable {
@@ -58,6 +59,7 @@ import Observation
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults? = nil,
         openModels: (() -> Void)? = nil,
+        writeReplyToPasteboard: ((String) -> Bool)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
         self.store = store
@@ -67,7 +69,18 @@ import Observation
         self.languageModels = languageModels
         self.defaults = defaults
         self.openModels = openModels
+        self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
         preferredModelID = defaults?.string(forKey: Self.modelKey)
+    }
+
+    private static func writeToGeneralPasteboard(_ text: String) -> Bool {
+        let board = NSPasteboard.general
+        board.clearContents()
+        return board.setString(text, forType: .string)
+    }
+
+    func copyReply(_ text: String) -> Bool {
+        !text.isEmpty && writeReplyToPasteboard(text)
     }
 
     private func modelForNextReply() -> AskRunner.Model? {

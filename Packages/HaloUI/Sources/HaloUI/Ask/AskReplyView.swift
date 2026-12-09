@@ -100,6 +100,7 @@ public struct AskReplyInput {
     public var readAloudAvailable: Bool
     public var reading: Bool
     public var retryAvailable: Bool
+    public var copyAvailable: Bool
     public var ordinal: Int
     public var count: Int
 
@@ -108,7 +109,7 @@ public struct AskReplyInput {
         result: AskReplyResult,
         workLine: String, evidence: [String], time: String, timeTooltip: String, spokenText: String,
         spokenValue: String, last: Bool, readAloudAvailable: Bool, reading: Bool = false,
-        ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true
+        ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true, copyAvailable: Bool = true
     ) {
         self.versionID = versionID
         self.completed = completed
@@ -127,10 +128,11 @@ public struct AskReplyInput {
         self.ordinal = ordinal
         self.count = count
         self.retryAvailable = retryAvailable
+        self.copyAvailable = copyAvailable
     }
 
     var actions: [AskReplyAction] {
-        [.copy] + (retryAvailable ? [.retry] : [])
+        (copyAvailable ? [.copy] : []) + (retryAvailable ? [.retry] : [])
             + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
     }
     var timeLabel: String { result == .stopped ? "Stopped \(time)" : time }
@@ -142,11 +144,12 @@ public struct AskReplyView: View {
 
     public init(
         reply: AskReplyInput, appearance: AskAppearance, recover: @escaping (AskReplyRecovery) -> Void,
+        copy: @escaping () -> Bool = { false },
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void
     ) {
         version = VersionReplyView(
-            reply: reply, appearance: appearance, recover: recover, perform: perform,
+            reply: reply, appearance: appearance, recover: recover, copy: copy, perform: perform,
             selectVersion: selectVersion, citation: citation)
     }
 
@@ -157,6 +160,7 @@ private struct VersionReplyView: View {
     let reply: AskReplyInput
     let appearance: AskAppearance
     let recover: (AskReplyRecovery) -> Void
+    let copy: () -> Bool
     let perform: (AskReplyAction) -> Void
     let selectVersion: (Int) -> Void
     let citation: (Int, NSView) -> Void
@@ -169,12 +173,14 @@ private struct VersionReplyView: View {
 
     public init(
         reply: AskReplyInput, appearance: AskAppearance, recover: @escaping (AskReplyRecovery) -> Void,
+        copy: @escaping () -> Bool,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void
     ) {
         self.reply = reply
         self.appearance = appearance
         self.recover = recover
+        self.copy = copy
         self.perform = perform
         self.selectVersion = selectVersion
         self.citation = citation
@@ -305,8 +311,7 @@ private struct VersionReplyView: View {
         case .showWork:
             expanded = true
         case .copy:
-            perform(action)
-            copyToken = UUID()
+            copyToken = reply.copyAvailable && copy() ? UUID() : nil
         default: perform(action)
         }
     }

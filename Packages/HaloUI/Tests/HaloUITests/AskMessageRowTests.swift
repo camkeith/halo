@@ -25,6 +25,8 @@ import Testing
         #expect(input.visibleHallmark == "on this Mac · Qwen")
         input.readAloudAvailable = false
         #expect(!input.actions.contains(.readAloud))
+        input.copyAvailable = false
+        #expect(!input.actions.contains(.copy))
         input.result = .stopped
         #expect(input.visibleHallmark == nil)
         #expect(input.timeLabel == "Stopped 3:06 PM")
@@ -60,6 +62,10 @@ import Testing
         func row(_ input: AskReplyInput) -> AskReplyView {
             AskReplyView(
                 reply: input, appearance: .init(reduceMotion: true), recover: { recoveryActions.append($0) },
+                copy: {
+                    called.append(.copy)
+                    return true
+                },
                 perform: { called.append($0) }, selectVersion: { _ in }, citation: { _, _ in })
         }
         var input = reply()
@@ -137,7 +143,7 @@ import Testing
             input.evidence = ["First passage", "Second passage", "Third passage"]
             return AskReplyView(
                 reply: input, appearance: .init(reduceMotion: true), recover: { _ in },
-                perform: { _ in }, selectVersion: { _ in }, citation: { _, _ in })
+                copy: { true }, perform: { _ in }, selectVersion: { _ in }, citation: { _, _ in })
         }
         let host = NSHostingView(rootView: row("v1"))
         let window = NSWindow(

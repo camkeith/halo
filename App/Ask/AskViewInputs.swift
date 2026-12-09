@@ -159,12 +159,14 @@ enum AskViewInputs {
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
-                retryAvailable: canChangeVersion && edit == nil && result != .working)
+                retryAvailable: canChangeVersion && edit == nil && result != .working,
+                copyAvailable: !text.isEmpty)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", finished: result != .working
             ) {
                 AskReplyView(
                     reply: input, appearance: appearance, recover: { _ in },
+                    copy: { session.copyReply(text) },
                     perform: { action in
                         switch action {
                         case .retry: Task { await session.retry(version.id) }
