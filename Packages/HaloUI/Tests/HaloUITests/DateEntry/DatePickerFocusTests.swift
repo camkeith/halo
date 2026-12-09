@@ -281,7 +281,8 @@ import Testing
         try #require(condition(), message)
     }
 
-    @Test func aMenuFocusRequestThatDidNotTakeEffectRestoresThePreviousResponder() throws {
+    @Test(arguments: [nil, "library-lens-range"] as [String?])
+    func aFocusRequestThatDidNotTakeEffectRestoresThePreviousResponder(_ menuIdentifier: String?) throws {
         _ = NSApplication.shared
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 200), styleMask: [.titled],
@@ -290,14 +291,16 @@ import Testing
         defer { window.close() }
         let previous = NSButton(title: "Previous control", target: nil, action: nil)
         let other = NSButton(title: "Other control", target: nil, action: nil)
+        let anchor = DatePickerAnchorView(frame: NSRect(x: 20, y: 100, width: 120, height: 28))
         let content = try #require(window.contentView)
         content.addSubview(previous)
         content.addSubview(other)
+        content.addSubview(anchor)
         try #require(window.makeFirstResponder(other))
         try #require(window.firstResponder === other)
 
         DatePickerPresenter.restorePreviousResponder(
-            previous, in: window, focusRequested: true, menuIdentifier: "library-lens-range")
+            previous, in: window, unlessFocused: anchor, menuIdentifier: menuIdentifier)
 
         #expect(window.firstResponder === previous)
     }

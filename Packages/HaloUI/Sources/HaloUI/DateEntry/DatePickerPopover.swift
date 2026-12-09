@@ -78,7 +78,7 @@ extension View {
             menuIdentifier: nil, onApply: onApply)
     }
 
-    /// A menu anchor uses K9 restoration rather than treating its FocusState request as acknowledgement.
+    /// A menu anchor identifies its focused accessibility element by identifier (K9).
     func dateRangePickerPopover(
         isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext,
         marks: @escaping (DateInterval) -> Set<Date>, focus: FocusState<Bool>.Binding?, menuIdentifier: String?,
@@ -478,36 +478,44 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         if reason != .outside { returnFocus() }
     }
 
-    /// A menu cannot take focus with Full Keyboard Access off. When it is on, check actual accessibility focus
-    /// after SwiftUI handles the request. A focus binding set to true does not prove the menu got focus (K9).
+    /// A focus binding is a request, not proof that the anchor took focus. A menu cannot take it with Full
+    /// Keyboard Access off, so skip the request in that case (K9).
     private func returnFocus() {
         guard let window = anchor?.window, let config else { return }
         window.makeKey()
         let previous = previousResponder
         let menuIdentifier = config.menuIdentifier
         if menuIdentifier != nil, !NSApp.isFullKeyboardAccessEnabled {
-            Self.restorePreviousResponder(previous, in: window, focusRequested: false, menuIdentifier: nil)
+            Self.restorePreviousResponder(previous, in: window, unlessFocused: nil)
             return
         }
         config.focus?.wrappedValue = true
         Task { @MainActor [weak self] in
-            guard let self, self.anchor?.window === window, window.isKeyWindow, !self.isShown else { return }
+            guard let self, let anchor = self.anchor, anchor.window === window, window.isKeyWindow, !self.isShown
+            else { return }
             Self.restorePreviousResponder(
-                previous, in: window, focusRequested: self.config?.focus?.wrappedValue == true,
-                menuIdentifier: menuIdentifier)
+                previous, in: window, unlessFocused: anchor, menuIdentifier: menuIdentifier)
         }
     }
 
     static func restorePreviousResponder(
-        _ previous: NSResponder?, in window: NSWindow, focusRequested: Bool, menuIdentifier: String?
+        _ previous: NSResponder?, in window: NSWindow, unlessFocused anchor: DatePickerAnchorView?,
+        menuIdentifier: String? = nil
     ) {
-        let anchorHasFocus =
-            menuIdentifier.map { identifier in
-                let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol
-                return focused?.accessibilityIdentifier() == identifier
-            } ?? focusRequested
-        guard !anchorHasFocus, let previous, previous === window || (previous as? NSView)?.window === window else {
-            return
+        guard let previous, previous === window || (previous as? NSView)?.window === window else { return }
+        if let anchor, anchor.window === window,
+            let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol,
+            focused.accessibilityWindow() as? NSWindow === window
+        {
+            if let menuIdentifier {
+                guard focused.accessibilityIdentifier() != menuIdentifier else { return }
+            } else {
+                // SwiftUI controls can share one AppKit responder. Match the actual AX element to the anchor's
+                // screen rect rather than accepting that hosting view or requiring a caller-specific identifier.
+                let frame = focused.accessibilityFrame()
+                let anchorFrame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+                guard frame.isEmpty || !anchorFrame.contains(NSPoint(x: frame.midX, y: frame.midY)) else { return }
+            }
         }
         window.makeFirstResponder(previous)
     }
