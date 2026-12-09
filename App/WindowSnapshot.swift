@@ -4,6 +4,21 @@
     import HaloUI
     import ScreenCaptureKit
 
+    @MainActor
+    protocol SnapshotPlacement {
+        func place(on screen: NSScreen)
+    }
+
+    extension SnapshotGeometry {
+        static func place(_ window: NSWindow, on screen: NSScreen?) {
+            if let fixture = window as? SnapshotPlacement, let screen {
+                fixture.place(on: screen)
+            } else {
+                window.center()
+            }
+        }
+    }
+
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
     /// (fix-main-window-chrome D5, D6).
@@ -239,6 +254,7 @@
             case missingScreen
             case missingWindow
             case missingDisplay
+            case emptyCapture
             case missingPNG
         }
 
@@ -267,26 +283,19 @@
             return true
         }
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
-        /// and child windows (a popover) where they lie over it (add-personalization D19).
+        /// The window and its visible attachments as composited on its display, at backing scale in sRGB,
+        /// clipped to the display and without shadows.
         static func capture(_ window: NSWindow) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                     as? CGDirectDisplayID
             else { throw SnapshotError.missingScreen }
-            let frame = window.frame
-            // ScreenCaptureKit measures from the display's top-left corner.
-            let sourceRect = CGRect(
-                x: frame.minX - screen.frame.minX,
-                y: screen.frame.maxY - frame.maxY,
-                width: frame.width,
-                height: frame.height
-            )
-            let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
+            let capture = SnapshotGeometry.capture(window, on: screen.frame)
+            guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
             return try await grab(
-                windowIDs: ([window] + attached).map { CGWindowID($0.windowNumber) },
+                windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
                 displayID: displayID,
-                sourceRect: sourceRect,
+                sourceRect: capture.sourceRect,
                 scale: window.backingScaleFactor
             )
         }
@@ -338,7 +347,7 @@
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
-                    window.center()
+                    SnapshotGeometry.place(window, on: NSScreen.main)
                     window.makeKeyAndOrderFront(nil)
                     NSApp.activate()
                     window.contentView?.layoutSubtreeIfNeeded()
@@ -348,8 +357,7 @@
                     // The Settings guide never becomes key by design (D15), so its line says so instead.
                     let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
                     // With a sheet or a popover open, that window is key in place of its parent.
-                    let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
-                    let isKey = window.isKeyWindow || attached.contains(where: \.isKeyWindow)
+                    let isKey = SnapshotGeometry.visibleTree(rootedAt: window).contains(where: \.isKeyWindow)
                     let key = isGuide ? "panel" : "\(isKey)"
                     let image = try await capture(window)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
@@ -357,7 +365,11 @@
                     let file = "\(entry.name)-\(label).png"
                     try png.write(to: directory.appending(path: file))
                     // The file name only, never the folder.
-                    let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    var line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    if let child = window.childWindows?.first(where: \.isVisible) {
+                        let size = child.frame.size
+                        line += " popover=\(Int(size.width))x\(Int(size.height))"
+                    }
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
                     dismiss(window)
