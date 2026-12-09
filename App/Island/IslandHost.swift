@@ -1290,10 +1290,9 @@ struct NotchEnvironment: Equatable {
         if shape.isExpanded, from?.isExpanded != true {
             clickGate = BodyClickGate()
             clickGate.openStarted = now
-        } else if shape.isExpanded, let old = committedContent,
-            Self.layoutKind(old.body) != Self.layoutKind(content.body)
-        {
+        } else if shape.isExpanded, let old = committedContent, Self.swapsControls(from: old.body, to: content.body) {
             clickGate.swappedAt = now
+            canvas?.acceptsBodyClicks = false
         }
         gateTask?.cancel()
         gateTask = nil
@@ -1312,11 +1311,15 @@ struct NotchEnvironment: Equatable {
         }
     }
 
-    private static func layoutKind(_ body: NotchContentState.Body) -> Int {
-        switch body {
-        case .none: 0
-        case .notice: 1
-        case .dial: 2
+    private static func swapsControls(from old: NotchContentState.Body, to new: NotchContentState.Body) -> Bool {
+        switch (old, new) {
+        case (.dial(let oldDial), .dial(let newDial)):
+            // Compare what each slot does, not its timer, caption, hover state or glyph.
+            return oldDial.slots.map { $0?.action } != newDial.slots.map { $0?.action }
+        case (.notice, .notice), (.none, .none):
+            return false
+        default:
+            return true
         }
     }
 

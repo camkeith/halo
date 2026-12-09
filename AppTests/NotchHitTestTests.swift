@@ -305,6 +305,81 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents == false)
     }
 
+    @Test func aMountedDialGuardsInsertAfterTheSlotsSwapUnderAStillPointer() async throws {
+        final class Probe {
+            var now: TimeInterval = 10
+            var actions: NotchContentActions?
+            var calls: [DialAction] = []
+        }
+        let probe = Probe()
+        let pointer = NotchTestPointer()
+        let metrics = NotchMetrics.thisMac
+        var noticeDeps = NoticeCenter.Dependencies()
+        noticeDeps.defaults = NotchRig.scratchDefaults()
+        var deps = IslandHost.Dependencies(
+            makeCanvas: { metrics, actions in
+                probe.actions = actions
+                return LiveNotchCanvas(metrics: metrics, level: { -100 }, actions: actions, sensor: { _ in })
+            },
+            notices: NoticeCenter(noticeDeps))
+        deps.clock = { probe.now }
+        deps.pointer = pointer.provider
+        deps.monitors = pointer.monitors
+        deps.popUpMenuOnScreen = { false }
+        deps.perform = { probe.calls.append($0) }
+        let host = IslandHost(deps)
+        defer { host.setScreenSuppressed(true) }
+        var snapshot = IslandHost.Snapshot()
+        snapshot.surface = .island
+        snapshot.metrics = metrics
+        snapshot.reduceMotion = true
+        host.update(snapshot)
+        pointer.location = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        host.pointer(.leftDown, NotchPointer(location: pointer.location, buttons: 1))
+        let canvas = try #require(host.canvas as? LiveNotchCanvas)
+        let actions = try #require(probe.actions)
+        let rest = try #require(host.committed)
+        #expect(rest == .dial(withText: false))
+        let dial = NotchContentState(metrics: metrics, shape: rest)
+        let primary = dial.controlSlotFrame(0)
+        let primaryPoint = CGPoint(
+            x: metrics.cx - dial.panelSize.width / 2 + dial.column.x + primary.x + primary.width / 2,
+            y: metrics.top - metrics.t - NotchContentState.rowTop - 14)
+        pointer.location = primaryPoint
+        probe.now = 10.5
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.acceptsBodyClicks }
+
+        // Start through the menu path, which can replace the open dial's Start slot in place.
+        probe.now = 11
+        snapshot.state = .listening(.toggle, sessionID: UUID())
+        host.update(snapshot)
+        #expect(host.committed == .capturingDial)
+        #expect(canvas.panel.isVisible)
+        let insert = try #require(DialCatalog.slots(for: host.dialInputs(now: 11))[0])
+        #expect(insert.action == .insertNow)
+
+        func clickInsert() {
+            pointer.send(.leftDown, to: primaryPoint)
+            // AppKit's hosting view admits the pointer before SwiftUI dispatches this button callback.
+            if canvas.panel.content.host.acceptsClicks { actions.perform(insert.action) }
+        }
+        probe.now = 11.29
+        snapshot.increaseContrast = true
+        host.update(snapshot)
+        clickInsert()
+        #expect(probe.calls.isEmpty, "the replacement slot must ignore the early click")
+
+        probe.now = 11.31
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.acceptsBodyClicks }
+        clickInsert()
+        #expect(probe.calls == [.insertNow])
+
+        probe.now = 17
+        host.captureElapsedTick()
+        #expect(host.capture == .listening)
+        #expect(canvas.acceptsBodyClicks, "a normal timer update must not re-arm the swap gate")
+    }
+
     @Test func clickOutsideClosesExpandedView() async {
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
