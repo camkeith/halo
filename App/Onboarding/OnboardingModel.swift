@@ -184,19 +184,13 @@ import Observation
     var inputs: OnboardingInputs {
         OnboardingInputs(
             step: step, report: monitor.report, skipped: skipped, appName: appName,
-            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: presentedMicrophoneCheck,
+            requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
-    }
-
-    /// Keep the check's proof for auto-advance, but don't present it while a loud hold waits for the new device.
-    private var presentedMicrophoneCheck: MicrophoneCheck.Result {
-        if microphoneCheck == .heard, levelVerdict == nil, advanceHeld { return .listening }
-        return microphoneCheck
     }
 
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
@@ -867,7 +861,9 @@ import Observation
             // A new device starts a fresh verdict, also after "Heard you" (onboarding-live-mark D6).
             tracker.reset()
             setLevelVerdict(nil)
-            guard microphoneCheck != .heard else { return }
+            // During a loud hold, the old device's proof must not release the advance for the new device.
+            guard microphoneCheck != .heard || advanceHeld else { return }
+            advanceHeld = false
             check = MicrophoneCheck()
             microphoneCheck = .listening
         case .noInputDevice:
@@ -892,8 +888,8 @@ import Observation
     }
 
     /// Stores the verdict. After "Heard you" on Microphone, too loud holds the automatic advance, and the next verdict
-    /// that is not too loud schedules it once. A device change clears the verdict without releasing the hold, so the
-    /// step waits for a reading from the new device (onboarding-live-mark D6).
+    /// that is not too loud schedules it once. Clearing the verdict on a device change does not schedule an
+    /// advance; the replacement device must earn its own "Heard you" (onboarding-live-mark D6).
     private func setLevelVerdict(_ verdict: LevelVerdict?) {
         guard verdict != levelVerdict else { return }
         levelVerdict = verdict

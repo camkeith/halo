@@ -863,7 +863,7 @@ import Testing
     }
 
     /// Changing devices during a loud hold clears the verdict and hides the success row and announcement.
-    /// The step stays open until the new device produces a verdict that is not too loud.
+    /// The step stays open until the new device is heard at a level that is not too loud.
     @Test func verdictResetsOnDeviceChangeAfterHeard() async throws {
         let clock = TestClock()
         let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
@@ -881,8 +881,41 @@ import Testing
         #expect(await run(clock) { clock.now.offset >= changedAt + .seconds(2) })
         #expect(harness.model.state.currentStep == .microphone)
         harness.capture.level = -24
-        try #require(await run(clock) { harness.model.state.levelVerdict == .good })
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.levelVerdict == .good)
         #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(harness.model.state.announcement == "Heard you")
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
+    }
+
+    @Test func quietReplacementMicrophoneMustBeHeardBeforeAdvancing() async throws {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooLoud)
+
+        harness.capture.level = -55
+        harness.capture.emit(.deviceChanged)
+        try #require(await eventually { harness.model.state.levelVerdict == nil })
+        let changedAt = clock.now.offset
+        var showedHeard = false
+        var announcedHeard = false
+        try #require(
+            await run(clock) {
+                let state = harness.model.state
+                showedHeard = showedHeard || state.microphoneStatus?.text == "Heard you"
+                announcedHeard = announcedHeard || state.announcement == "Heard you"
+                return clock.now.offset >= changedAt + .seconds(4) || state.currentStep != .microphone
+            })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooQuiet)
+        #expect(!showedHeard)
+        #expect(!announcedHeard)
+        try #require(harness.model.state.currentStep == .microphone)
+
+        harness.capture.level = -24
+        try #require(await run(clock) { harness.model.state.microphoneStatus?.text == "Heard you" })
         #expect(harness.model.state.announcement == "Heard you")
         try await expectAdvanceAfterLoudHold(harness, clock: clock)
     }
