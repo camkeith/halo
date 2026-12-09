@@ -110,15 +110,12 @@ import Testing
                 label = "Last 7 days"
             }
             try await waitUntil { self.lensRangeButton(in: window, titled: label) != nil }
-            let focused = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-            if fullKeyboardAccess {
-                #expect(focused.accessibilityLabel() == label)
-                #expect(focused.accessibilityIdentifier() == "library-lens-range")
-            } else {
-                #expect(focused.isEqual(previous), "\(responderReport(window))")
-            }
+            try expectLensRangeFocus(
+                in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: previous)
         }
 
+        try #require(window.makeFirstResponder(table))
+        let previous = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
         let picker = try await openCustomLensRange(in: window, label: "Last 7 days")
         let chip = try #require(pickerItems(in: picker).first { $0.id == "date-picker-chip-last-30-days" })
         let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
@@ -131,12 +128,45 @@ import Testing
             NSApp.postEvent(event, atStart: false)
             try await Task.sleep(for: .milliseconds(60))
         }
-        try await waitUntil { !picker.isVisible && model.state.lens.rangePreset == .last30Days }
+        try await waitUntil { window.isKeyWindow && !picker.isVisible && model.state.lens.rangePreset == .last30Days }
+        let label = "Last 30 days"
+        try await waitUntil { self.lensRangeButton(in: window, titled: label) != nil }
+        try expectLensRangeFocus(in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: previous)
+
+        let range = try #require(lensRangeButton(in: window, titled: label))
+        #expect(trackLensRangeMenu(range) == [label])
+    }
+
+    private func expectLensRangeFocus(
+        in window: NSWindow, label: String, fullKeyboardAccess: Bool, previous: any NSAccessibilityProtocol
+    ) throws {
+        let focused = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+        if fullKeyboardAccess {
+            #expect(focused.accessibilityLabel() == label)
+            #expect(focused.accessibilityIdentifier() == "library-lens-range")
+        } else {
+            #expect(focused.isEqual(previous), "\(responderReport(window))")
+        }
     }
 
     private func openCustomLensRange(in window: NSWindow, label: String) async throws -> NSWindow {
         let range = try #require(lensRangeButton(in: window, titled: label))
         let anchor = window.convertToScreen(range.convert(range.bounds, to: nil))
+        trackLensRangeMenu(range, choosing: "Custom…")
+        try await waitUntil { NSApp.keyWindow.map(PickerRig.isPicker) == true }
+        let picker = try #require(NSApp.keyWindow)
+        try #require(PickerRig.isPicker(picker))
+        try await waitUntil { editedField(picker) != nil }
+        let focus = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+        #expect(focus.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
+        #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
+        #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
+        return picker
+    }
+
+    @discardableResult
+    private func trackLensRangeMenu(_ range: NSPopUpButton, choosing title: String? = nil) -> [String]? {
+        let selection = MenuSelection()
         // SwiftUI builds the native menu on tracking, not when it creates the pop-up button.
         let tracking = NotificationCenter.default.addObserver(
             forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
@@ -144,7 +174,10 @@ import Testing
             guard let menu = notification.object as? NSMenu else { return }
             let tracked = MainActorMenu(menu)
             MainActor.assumeIsolated {
-                let index = tracked.value.indexOfItem(withTitle: "Custom…")
+                guard tracked.value.indexOfItem(withTitle: "Custom…") >= 0 else { return }
+                let index = title.map { tracked.value.indexOfItem(withTitle: $0) } ?? -1
+                // SwiftUI can expose the checkmark as an item image rather than a native on state.
+                selection.markedTitles = tracked.value.items.filter { $0.image != nil || $0.state == .on }.map(\.title)
                 RunLoop.main.perform(inModes: [.eventTracking, .default]) {
                     MainActor.assumeIsolated {
                         tracked.value.cancelTracking()
@@ -155,15 +188,11 @@ import Testing
         }
         defer { NotificationCenter.default.removeObserver(tracking) }
         range.performClick(nil)
-        try await waitUntil { NSApp.keyWindow.map(PickerRig.isPicker) == true }
-        let picker = try #require(NSApp.keyWindow)
-        try #require(PickerRig.isPicker(picker))
-        try await waitUntil { editedField(picker) != nil }
-        let focus = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-        #expect(focus.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
-        #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
-        #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
-        return picker
+        return selection.markedTitles
+    }
+
+    @MainActor private final class MenuSelection {
+        var markedTitles: [String]?
     }
 
     private func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
