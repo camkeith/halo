@@ -123,6 +123,7 @@ struct IslandFullScreenState {
         var hasRetryAudio: @MainActor (UUID) async -> Bool = { _ in false }
         /// Consulted only for a settled no-field dictation.
         var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
+        var silenceClock: any InsertionClock = SystemInsertionClock()
     }
 
     struct FullScreenSource {
@@ -410,7 +411,7 @@ struct IslandFullScreenState {
         return .serviceFailed
     }
 
-    /// S4: the microphone stayed digitally silent for 2.2 s while listening.
+    /// S4: the capture meter qualifies 2.5 s of digital silence. Count only time spent in this listening segment.
     private func armSilence(state: DictationState, microphone: String?) {
         let session: UUID? = if case .listening(_, let id) = state { id } else { nil }
         guard session != silenceSession else { return }
@@ -419,33 +420,31 @@ struct IslandFullScreenState {
         silenceSession = session
         guard let session else { return }
         let name = microphone ?? "the microphone"
+        let clock = sources.silenceClock
+        let minimumSilence = Duration.seconds(CaptureMeter.digitalSilenceSeconds)
+        var earliestCue = clock.now + minimumSilence
         silenceTask = Task { @MainActor [weak self] in
-            var silentSince: ContinuousClock.Instant?
             var reported = false
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
+                await clock.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled else { return }
                 // State changes before the observation callback can cancel this task.
                 guard case .listening(_, let current) = self.sources.controller.state, current == session else {
-                    silentSince = nil
+                    earliestCue = clock.now + minimumSilence
                     reported = false
                     continue
                 }
                 let silent = self.sources.controller.meterReading.digitalSilence
                 if silent {
-                    let since = silentSince ?? .now
-                    silentSince = since
-                    if !reported, ContinuousClock.now - since >= .milliseconds(2_200) {
+                    // The hub's shared meter can already be silent when a dictation starts or resumes.
+                    if !reported, clock.now >= earliestCue {
                         reported = true
                         self.host.silence(microphone: name)
                         self.sources.controller.announcer.noInput(microphone: name)
                     }
-                } else {
-                    silentSince = nil
-                    if reported {
-                        reported = false
-                        self.host.silenceCleared()
-                    }
+                } else if reported {
+                    reported = false
+                    self.host.silenceCleared()
                 }
             }
         }

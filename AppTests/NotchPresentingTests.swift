@@ -402,6 +402,76 @@ import Testing
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
+    @Test func liveSilenceReportsOnceAtTwoPointFiveSecondsPerListeningStretch() async throws {
+        let clock = TestClock()
+        let announcements = PresentationAnnouncement()
+        var noInputCount = 0
+        announcements.record = { if $0.hasPrefix("No microphone input from ") { noInputCount += 1 } }
+        let fixture = BarFixture(captureAnnouncements: announcements)
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), silenceClock: SilenceClock(clock: clock), read: { .normalWindow })
+        defer {
+            fixture.dictation.cancelFromMenu()
+            link.host.setScreenSuppressed(true)
+        }
+        link.start()
+        fixture.dictation.startFromMenu()
+        try #require(await eventually { clock.sleepers == 1 })
+
+        var meter = CaptureMeter()
+        let quiet = [Float](repeating: 0, count: 160)
+        func sample(_ seconds: Double) {
+            fixture.capture.meterReading = meter.process(samples: quiet, durationSeconds: seconds)
+        }
+        func poll(after duration: Duration = .milliseconds(250)) async throws {
+            clock.advance(by: duration)
+            try #require(await eventually { clock.sleepers == 1 })
+        }
+        func qualifySilence(previousCount: Int) async throws {
+            for _ in 0..<9 {
+                sample(0.25)
+                try await poll()
+            }
+            sample(0.24)
+            clock.advance(by: .milliseconds(240))
+            #expect(noInputCount == previousCount)
+            sample(0.01)
+            try await poll(after: .milliseconds(10))
+            #expect(noInputCount == previousCount + 1)
+        }
+
+        try await qualifySilence(previousCount: 0)
+        for _ in 0..<10 { try await poll() }
+        #expect(noInputCount == 1)
+
+        fixture.dictation.togglePause()
+        try #require(await eventually { clock.sleepers == 0 && link.host.capture == .paused })
+        clock.advance(by: .seconds(5))
+        #expect(noInputCount == 1)
+
+        // Another capture client can keep the shared meter at digital silence through Pause and Resume.
+        fixture.dictation.togglePause()
+        try #require(await eventually { clock.sleepers == 1 && link.host.capture == .listening })
+        for _ in 0..<9 { try await poll() }
+        clock.advance(by: .milliseconds(240))
+        #expect(noInputCount == 1)
+        try await poll(after: .milliseconds(10))
+        #expect(noInputCount == 2)
+
+        fixture.capture.meterReading = meter.process(samples: [Float](repeating: 1, count: 160), durationSeconds: 0.25)
+        try await poll()
+        meter.reset()
+        try await qualifySilence(previousCount: 2)
+        try await poll()
+        #expect(noInputCount == 3)
+    }
+
+    private struct SilenceClock: InsertionClock {
+        let clock: TestClock
+        var now: Duration { clock.now.offset }
+        func sleep(for duration: Duration) async { try? await clock.sleep(for: duration) }
+    }
+
     enum RetryAudio: CaseIterable, Sendable {
         case missing, unreadable, readable
     }
@@ -501,6 +571,7 @@ import Testing
         let host: IslandHost
         let notices: NoticeCenter
         let dictation: DictationController
+        let capture = OnboardingModelTests.FakeCapture()
         let canvas = FakeNotchCanvas()
         let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
@@ -512,7 +583,8 @@ import Testing
         init(
             noticeClock: TestClock? = nil, displays: BarDisplays? = nil,
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
-            effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false
+            effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false,
+            captureAnnouncements: PresentationAnnouncement? = nil
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
@@ -527,7 +599,7 @@ import Testing
                 .init(
                     source: KeyEventTap(), hotkeys: { _ in NoSessionKeys() }, shortcuts: .fixed(),
                     settings: DictationSettings(defaults: defaults, globe: { .doNothing }),
-                    capture: OnboardingModelTests.FakeCapture(), microphoneAccess: { .granted },
+                    capture: capture, microphoneAccess: { .granted },
                     inputs: { InputEnvironment(defaultInput: nil, devices: [], lidClosed: false) },
                     transcriber: speech
                         ?? DictationTranscriber(
@@ -540,7 +612,8 @@ import Testing
                         return FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
                     }, isActive: { false }, voiceOverRunning: { false },
                     announcer: DictationAnnouncer(
-                        post: { _ in }, playTone: {}, isVoiceOverEnabled: { false }, isHeadphones: { false },
+                        post: { captureAnnouncements?.record($0.text) }, playTone: {},
+                        isVoiceOverEnabled: { false }, isHeadphones: { false },
                         setting: { .headphonesElseTone }, clock: clock), clock: clock, history: history))
             let announcement = PresentationAnnouncement()
             var deps = NoticeCenter.Dependencies()
@@ -583,6 +656,7 @@ import Testing
             workspace: NotificationCenter, keeps: @escaping @MainActor () -> Bool = { false },
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
+            silenceClock: any InsertionClock = SystemInsertionClock(),
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
@@ -591,7 +665,8 @@ import Testing
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
                     speech: { nil }, keepsDictations: keeps, shortcuts: .fixed(), perform: { _ in },
-                    notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript),
+                    notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
+                    silenceClock: silenceClock),
                 fullScreenSource: .init(workspace: workspace, read: read))
         }
 
@@ -634,14 +709,14 @@ import Testing
             dictation.cancelFromMenu()
         }
 
-        private final class PresentationAnnouncement {
-            var record: (String) -> Void = { _ in }
-        }
-
         private final class NoSessionKeys: HotkeyRegistering {
             func register(_ key: SessionHotkey) -> Bool { true }
             func unregister(_ key: SessionHotkey) {}
         }
+    }
+
+    @MainActor private final class PresentationAnnouncement {
+        var record: (String) -> Void = { _ in }
     }
 
     @Test func presentingOnDrawsNothingAndCommitsNoFrame() async {
