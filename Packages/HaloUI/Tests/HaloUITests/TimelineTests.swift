@@ -88,6 +88,18 @@ import Testing
         #expect(days[0].rows.map(\.title) == ["Late", "Early"])
     }
 
+    @Test func timelineCallsTheDayBeforeASkippedMidnightYesterday() {
+        let calendar = LibraryTestSupport.calendar("America/Sao_Paulo")
+        let sunday = LibraryTestSupport.local(calendar, 2018, 11, 4, 12)
+        let snapshot = LibrarySnapshot(dictations: [
+            dictation("sunday", sunday, "Sunday item"),
+            dictation("saturday", LibraryTestSupport.local(calendar, 2018, 11, 3, 12), "Saturday item"),
+            dictation("friday", LibraryTestSupport.local(calendar, 2018, 11, 2, 12), "Friday item"),
+        ])
+        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: calendar, now: sunday)
+        #expect(days.map(\.header) == ["Today", "Yesterday", "Friday"])
+    }
+
     @Test func tagInTheLensMatchesDescendants() {
         let tags = [
             LibraryTag(id: "t1", path: "project"), LibraryTag(id: "t2", path: "project/halo"),
