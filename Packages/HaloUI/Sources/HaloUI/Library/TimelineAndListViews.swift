@@ -530,8 +530,7 @@ struct LensBar: View {
     var body: some View {
         let snapshot = state
         let selected = snapshot.rangeOption
-        let context: DatePickerContext =
-            snapshot.fixedNow.map { .fixed(now: $0, calendar: snapshot.calendar) } ?? .system
+        let context = pickerContext(for: snapshot)
         HStack(spacing: HaloTokens.Spacing.md) {
             Menu {
                 ForEach(LensRangeOption.allCases, id: \.self) { option in
@@ -596,6 +595,17 @@ struct LensBar: View {
         .padding(.vertical, HaloTokens.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(HaloTokens.Color.ground.color)
+    }
+
+    private func pickerContext(for snapshot: LibraryWindowState) -> DatePickerContext {
+        let calendar = snapshot.calendar
+        if let now = snapshot.fixedNow { return .fixed(now: now, calendar: calendar) }
+        var context = DatePickerContext.system
+        if let now = snapshot.sampledNow {
+            context.now = { now }
+            context.calendar = { calendar }
+        }
+        return context
     }
 
     private func choose(_ option: LensRangeOption) {

@@ -182,8 +182,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
-    /// A fixed instant for fixtures and tests; nil is the clock.
+    /// A fixed instant for fixtures and tests; nil uses the live clock sample.
     public var fixedNow: Date?
+    /// The app's observable civil-clock sample. Standalone states fall back to the current clock.
+    public var sampledNow: Date?
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -242,7 +244,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.showFineness = showFineness
     }
 
-    public var now: Date { fixedNow ?? Date() }
+    public var now: Date { fixedNow ?? sampledNow ?? Date() }
 
     public var section: LibrarySection { destination.section }
 

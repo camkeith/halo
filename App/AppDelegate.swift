@@ -369,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeLibraryModel() -> LibraryWindowModel {
         let model = LibraryWindowModel(store: localStore)
+        model.observeCalendar()
         model.host = LibraryWindowModel.Host(
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
