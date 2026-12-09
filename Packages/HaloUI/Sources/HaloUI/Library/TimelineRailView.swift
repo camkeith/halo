@@ -177,13 +177,14 @@ struct LibraryTimelineView: View {
             guard !Task.isCancelled else { return }
             // `.top` puts the row under the pinned day, which covers the band below the Lens bar (D7).
             if let restore { viewport.place(restore, underPinnedBandIn: rail) }
-            let delays = visit && restore == nil ? drawInDelays(rail) : [:]
+            viewport.updatePinnedDay(in: rail)
+            let rows = visibleItemRows(in: rail)
+            let delays = visit && restore == nil ? drawInDelays(rows) : [:]
             drawIn = delays
             positioned = true
             if state.timelineTopID != nil { state.timelineTopID = nil }
-            viewport.updatePinnedDay(in: rail)
             viewport.updateNow(in: rail)
-            markSeen(rail)
+            markSeen(rows)
             if restore == nil && rail.containsNow { nowFocused = true }
             if !delays.isEmpty {
                 try? await Task.sleep(for: .seconds(RailMotion.bound))
@@ -259,12 +260,13 @@ struct LibraryTimelineView: View {
     private func railChanged(_ proxy: ScrollViewProxy) {
         guard positioned else { return }
         viewport.updatePinnedDay(in: state.timelineRail)
-        markSeen(state.timelineRail)
         // Where the now line was before this rebuild, kept as the list scrolls.
-        guard !viewport.paging, state.timelineRail.containsNow, let place = viewport.nowPlace else { return }
-        withTransaction(Self.still) {
-            proxy.scrollTo(RailEntry.nowID, anchor: UnitPoint(x: 0, y: place))
+        if !viewport.paging, state.timelineRail.containsNow, let place = viewport.nowPlace {
+            withTransaction(Self.still) {
+                proxy.scrollTo(RailEntry.nowID, anchor: UnitPoint(x: 0, y: place))
+            }
         }
+        markSeen(visibleItemRows(in: state.timelineRail))
     }
 
     /// Opening an item records the first entry fully under the pinned day, so Back returns there (D2).
@@ -275,28 +277,22 @@ struct LibraryTimelineView: View {
 
     // MARK: Draw-in (D8)
 
-    /// The rows that fit the column nearest to now, those not yet seen, nearest first with the stagger.
-    private func drawInDelays(_ rail: TimelineRail) -> [String: TimeInterval] {
-        let count = RailMotion.visibleCount(viewport: visibleArea.height)
-        var rows: [TimelineRow] = []
-        for entry in rail.entries.reversed() {
-            guard case .row(let row, _) = entry.kind else { continue }
-            if rail.containsNow && row.createdAt > state.now { continue }
-            rows.append(row)
-            if rows.count == count { break }
-        }
+    private func visibleItemRows(in rail: TimelineRail) -> [TimelineRow] {
+        RailMotion.visitRows(in: viewport.visibleEntries(in: rail), now: rail.containsNow ? state.now : nil)
+    }
+
+    /// Stagger the visible rows that have not yet been seen, nearest first.
+    private func drawInDelays(_ rows: [TimelineRow]) -> [String: TimeInterval] {
         let fresh = rows.filter { RailMotion.drawsIn(createdAt: $0.createdAt, seenThrough: state.railSeenThrough) }
         let delays = RailMotion.drawInDelays(visibleCount: fresh.count, reduceMotion: state.reduceMotion)
         return Dictionary(zip(fresh.map(\.id), delays), uniquingKeysWith: { first, _ in first })
     }
 
-    /// The newest item on the rail has been drawn.
-    private func markSeen(_ rail: TimelineRail) {
-        let newest = rail.entries.lazy.reversed().compactMap { entry -> Date? in
-            guard case .row(let row, _) = entry.kind else { return nil }
-            return row.createdAt
-        }.first
-        guard let newest, newest > (state.railSeenThrough ?? .distantPast) else { return }
+    /// An item outside the readable area has not been drawn.
+    private func markSeen(_ rows: [TimelineRow]) {
+        guard let newest = rows.lazy.map(\.createdAt).max(), newest > (state.railSeenThrough ?? .distantPast) else {
+            return
+        }
         state.railSeenThrough = newest
     }
 
@@ -404,6 +400,20 @@ private struct RailFilter: Equatable {
     /// The top of the readable area in the table: the clip's top under the top inset.
     private static func readableTop(_ scrollView: NSScrollView) -> CGFloat {
         scrollView.contentView.bounds.minY + scrollView.contentInsets.top
+    }
+
+    /// Rows intersecting the readable area, excluding anything fully covered by the pinned day.
+    func visibleEntries(in rail: TimelineRail) -> ArraySlice<RailEntry> {
+        guard case (let scrollView, let table)? = list(for: rail) else { return [] }
+        let clip = scrollView.contentView.bounds
+        let top = Self.readableTop(scrollView) + (pinnedDay == nil ? 0 : Self.pinnedBand)
+        let bottom = clip.maxY - scrollView.contentInsets.bottom
+        guard top < bottom else { return [] }
+        let visibleRect = CGRect(x: table.bounds.minX, y: top, width: table.bounds.width, height: bottom - top)
+        let rows = table.rows(in: visibleRect)
+        guard rows.length > 0, rail.entries.indices.contains(rows.lowerBound), rows.upperBound <= rail.entries.count
+        else { return [] }
+        return rail.entries[rows.lowerBound..<rows.upperBound]
     }
 
     /// The anchor for `rail` as the list is now drawn, or nil before the scroll view is found.

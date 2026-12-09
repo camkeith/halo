@@ -27,8 +27,18 @@ enum RailMotion {
     static let bound: TimeInterval = 0.4
     /// The draw-in stagger between neighbouring rows.
     static let stagger: TimeInterval = 0.02
-    /// The row height the visible count assumes, in points.
-    static let rowHeight: CGFloat = 44
+
+    /// Rank the visible items by distance from Now. In a past range, start at the newest visible item instead.
+    static func visitRows(in entries: ArraySlice<RailEntry>, now: Date?) -> [TimelineRow] {
+        let newestFirst = entries.reversed().compactMap { entry -> TimelineRow? in
+            guard case .row(let row, _) = entry.kind else { return nil }
+            return row
+        }
+        guard let now else { return newestFirst }
+        return newestFirst.sorted {
+            abs($0.createdAt.timeIntervalSince(now)) < abs($1.createdAt.timeIntervalSince(now))
+        }
+    }
 
     /// A live arrival: extend, then mark, then text (370 ms); with Reduce Motion one 120 ms fade.
     static func arrival(reduceMotion: Bool) -> [Step] {
@@ -59,11 +69,6 @@ enum RailMotion {
     static func drawsIn(createdAt: Date, seenThrough: Date?) -> Bool {
         guard let seenThrough else { return true }
         return createdAt > seenThrough
-    }
-
-    /// How many rows a viewport of `viewport` points shows.
-    static func visibleCount(viewport: CGFloat) -> Int {
-        max(0, Int((viewport / rowHeight).rounded(.up)))
     }
 }
 

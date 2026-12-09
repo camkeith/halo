@@ -63,11 +63,24 @@ import Testing
         #expect(RailMotion.drawsIn(createdAt: seen.addingTimeInterval(1), seenThrough: seen))
     }
 
-    @Test func visibleCountRoundsUpByRowHeight() {
-        #expect(RailMotion.visibleCount(viewport: 0) == 0)
-        #expect(RailMotion.visibleCount(viewport: 44) == 1)
-        #expect(RailMotion.visibleCount(viewport: 45) == 2)
-        #expect(RailMotion.visibleCount(viewport: 560) == 13)
+    @Test func visitDrawsVisibleItemsOnBothSidesOfNowInTimeDistanceOrder() {
+        let now = LibraryTestSupport.now
+        let view = LibraryViewState(
+            section: .home,
+            snapshot: LibrarySnapshot(dictations: [
+                item("offscreen-past", minutesAgo: 30),
+                item("past", minutesAgo: 2),
+                item("next", minutesAgo: -1),
+                item("later", minutesAgo: -4),
+                item("offscreen-future", minutesAgo: -40),
+            ]))
+        let rail = view.rail(
+            lens: .allTime, kinds: [.dictation], calendar: LibraryTestSupport.calendar("America/Los_Angeles"), now: now)
+        let visible = Set(["dictation:past", RailEntry.nowID, "dictation:next", "dictation:later"])
+        let entries = rail.entries.filter { visible.contains($0.id) }
+
+        let rows = RailMotion.visitRows(in: entries[...], now: now)
+        #expect(rows.map(\.id) == ["dictation:next", "dictation:past", "dictation:later"])
     }
 
     @Test func aNewDictationArrives() {
