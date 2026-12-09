@@ -265,7 +265,7 @@ import SwiftUI
         scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1, stripPeriod: stripPeriod)
     }
 
-    /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
+    /// The title button: Go to Date below it (D17).
     func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
         guard let anchor else { return }
         let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
@@ -282,11 +282,18 @@ import SwiftUI
         }
     }
 
-    /// Go to a civil day without changing the current view; Year focuses the day in place.
+    /// Go to a civil day; Year focuses the day in place.
     func goToDate(_ date: Date) {
-        let view = model.period.view
+        let view = viewForDateDestination(date)
         show(view, containing: date)
         if view == .year { yearDateFocus = calendar.startOfDay(for: date) }
+    }
+
+    /// A five-day Week has no weekend columns. Use Day for that destination without changing the setting.
+    private func viewForDateDestination(_ date: Date) -> CalendarViewKind {
+        let view = model.period.view
+        if view == .week && settings.weekdaysOnly && calendar.isDateInWeekend(date) { return .day }
+        return view
     }
 
     /// The now and next line (U5) is independent of the period. Wait for a successful read of today.
@@ -376,7 +383,7 @@ import SwiftUI
     }
 
     func goToToday() {
-        show(model.period.view, containing: now)
+        show(viewForDateDestination(now), containing: now)
     }
 
     private func goToMovedWeekEvent(_ event: CalendarOccurrence) {

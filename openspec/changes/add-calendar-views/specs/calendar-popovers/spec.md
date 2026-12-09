@@ -451,11 +451,15 @@ In the overflow popover, ↑ ↓ SHALL move a row selection; Return or a click S
 - **THEN** the popover's height does not change
 
 ### Requirement: Go to Date keyboard
-In Go to Date, Return (or Go) SHALL go to the date in the current view (Year stays in Year with that day focused; Day and Week move the strip there), Esc SHALL cancel and return focus to the period title, and arrows SHALL move days. With the shared picker, T SHALL choose today, Page Up and Page Down SHALL move months and Tab SHALL follow its order (typed line, chips, month buttons, grid, Cancel, Apply).
+In Go to Date, Return (or Go) SHALL go to the date in the current view (Year stays in Year with that day focused; Day and Week move the strip there), except that a weekend date in five-day Week SHALL open in Day view. Esc SHALL cancel and return focus to the period title, and arrows SHALL move days. With the shared picker, T SHALL choose today, Page Up and Page Down SHALL move months and Tab SHALL follow its order (typed line, chips, month buttons, grid, Cancel, Apply).
 
 #### Scenario: Typed date
 - **WHEN** add-date-picker has merged and the user presses ⇧⌘T, types "first week of March" and presses Return
 - **THEN** the resolved date showed under the typed line before Return, and the view moves to that week
+
+#### Scenario: A weekend date in five-day Week
+- **WHEN** the user applies a weekend date from Go to Date in five-day Week
+- **THEN** Calendar shows the chosen date in Day view without changing the five-day Week setting
 
 ### Requirement: Interim Go to Date keyboard
 With the interim system picker, Tab SHALL move through the grid, Today, Cancel and Go with Keyboard navigation on, and SHALL stay on the grid with it off, where Return SHALL be Go, Esc Cancel and T Today.

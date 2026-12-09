@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -60,6 +61,65 @@ import Testing
         #expect(picker.view.performKeyEquivalent(with: event))
         #expect(!provider.isGoToDateShown)
         #expect(section.model.period == period)
+    }
+
+    @Test(arguments: [false, true])
+    func weekendNavigationShowsTheRequestedDayFromFiveDayWeek(useToday: Bool) async throws {
+        let harness = CalendarSectionHarness {
+            $0.daysPerWeek = 5
+            $0.firstWeekday = 2
+            $0.swipeByWeek = true
+        }
+        let section = harness.section
+        let saturday = FakeCalendar.date(12)
+        let sunday = FakeCalendar.date(13)
+        harness.clock.now = FakeCalendar.date(12, 14, 18)
+        section.show(.week, containing: FakeCalendar.date(11))
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 480)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return section.activatePeriodTitle != nil && self.strip(in: host)?.configuration.periodColumns == 5
+            })
+        let previousScroll = section.scrollRequest.id
+
+        if useToday {
+            section.perform(.today)
+        } else {
+            section.activatePeriodTitle?()
+            let provider = try #require(section.datePicker as? SystemCalendarDatePickerProvider)
+            let picker = try #require(provider.goToDateContent)
+            picker.picker.dateValue = saturday
+            picker.goButton.performClick(nil)
+            #expect(!provider.isGoToDateShown)
+        }
+
+        try #require(section.model.period.view == .day)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return self.strip(in: host)?.configuration.periodColumns == 1
+            })
+        let day = try #require(strip(in: host))
+        #expect(section.model.stripPosition.leadingDay == saturday)
+        #expect(section.settings.daysPerWeek == 5)
+        if useToday {
+            #expect(section.scrollRequest.id == previousScroll + 1)
+            let nearNow = CGFloat(13 * 60 + 18) / 60 * section.settings.hourHeight
+            #expect(abs(day.contentView.bounds.minY - nearNow) < 0.001)
+        }
+        // Settle the real strip one column each way. A header-only change would land on the wrong days.
+        #expect(day.accessibilityScroll(towardLaterDays: true))
+        day.finishSpring()
+        #expect(section.model.period.interval.start == sunday)
+        #expect(day.accessibilityScroll(towardLaterDays: false))
+        day.finishSpring()
+        #expect(section.model.period.interval.start == saturday)
+    }
+
+    private func strip(in view: NSView) -> DayStripScrollView? {
+        (view as? DayStripScrollView) ?? view.subviews.lazy.compactMap { strip(in: $0) }.first
     }
 
     @Test func applyingADateKeepsYearAndReopensOnTheChosenDay() throws {

@@ -69,6 +69,10 @@ The toolbar subtitle SHALL count the events the period shows. In Day and Week th
 - **WHEN** Week of today shows, scrolled to 6:00 AM at 2:18 PM, and the user clicks Today
 - **THEN** the hours scroll so about 1:18 PM is at the top, and the period does not change
 
+#### Scenario: Today on a weekend in five-day Week
+- **WHEN** the user clicks Today in five-day Week and today is a weekend day
+- **THEN** Calendar shows that date in Day view, scrolled to about an hour before now, without changing the five-day Week setting
+
 #### Scenario: Subtitle count
 - **WHEN** the visible week holds 14 events
 - **THEN** the toolbar subtitle reads "14 events this week"
