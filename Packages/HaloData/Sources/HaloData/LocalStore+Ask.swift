@@ -203,8 +203,8 @@ extension LocalStore {
         }
     }
 
-    /// Ends a reply in a final state with its text, model, duration and cited sources in one transaction, and marks
-    /// the chat's last activity.
+    /// Ends a waiting or writing reply with its text, model, duration and cited sources in one transaction, and
+    /// marks the chat's last activity. An already-final reply throws `invalidChat` without changing the chat.
     public func finishReply(
         id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
         sources: [AskSourceRecord], failure: String? = nil, at time: Date
@@ -228,9 +228,10 @@ extension LocalStore {
                     sql: """
                         UPDATE ask_reply
                         SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?
-                        WHERE id = ?
+                        WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [text, state.rawValue, stamp, modelID, durationMs, failure, id])
+                guard db.changesCount == 1 else { throw StoreError.invalidChat }
                 try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
                 for source in sources {
                     try AskStore.insertSource(db, replyID: id, source)

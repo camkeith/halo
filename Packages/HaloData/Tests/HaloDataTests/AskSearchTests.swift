@@ -53,6 +53,39 @@ import Testing
         }
     }
 
+    @Test(arguments: [AskReplyState.done, .stopped, .failed, .searchOnly])
+    func finalReplyRejectsLateFinishWithoutChangingStoredAnswer(state: AskReplyState) async throws {
+        try await withAskStore { store, _ in
+            let thread = AskThread.start(text: "question", lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            try await store.updateReplyText(id: reply, text: "originalword so far")
+            let source = AskSourceRecord(number: 1, kind: "dictation", itemID: "original-source", excerpt: "original")
+            let finishTime = askEpoch.addingTimeInterval(1)
+            try await store.finishReply(
+                id: reply, state: state, text: "originalword saved", modelID: "original-model", durationMs: 1_000,
+                sources: [source], at: finishTime)
+            let savedThread = try #require(try await store.conversation(id: thread.id))
+            let savedDetails = try await store.replyDetails(conversationID: thread.id)
+            let savedRows = try await store.recentConversations(limit: 1)
+            #expect(savedDetails[version.id]?.sources == [source])
+
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.finishReply(
+                    id: reply, state: .done, text: "lateword replacement", modelID: "late-model", durationMs: 2_000,
+                    sources: [], at: finishTime.addingTimeInterval(1))
+            }
+
+            #expect(try await store.conversation(id: thread.id) == savedThread)
+            #expect(try await store.replyDetails(conversationID: thread.id) == savedDetails)
+            #expect(try await store.recentConversations(limit: 1) == savedRows)
+            let original = try await store.searchLibrary(query("originalword"), kinds: [.chat], calendar: calendar)
+            #expect(original.groups.first?.hits.map(\.versionID) == [version.id])
+            #expect(try await store.searchLibrary(query("lateword"), kinds: [.chat], calendar: calendar).isEmpty)
+        }
+    }
+
     @Test func trashedChatsAreLeftOut() async throws {
         try await withAskStore { store, _ in
             let chat = try await askChat(store, text: "bilbyword question", answer: "bilbyword answer")
