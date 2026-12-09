@@ -13,8 +13,10 @@ enum FloatingBarStateMap {
         case shows
         /// The notch island is the surface; the bar stays hidden.
         case yieldsToIsland
-        /// Hide While Presenting, or Halo hidden: nothing.
+        /// Halo hidden by the user: the bar dismisses normally.
         case hidden
+        /// Hide While Presenting: order out at once, without a farewell frame.
+        case presenting
         /// The screen is locked or asleep: order out at once, without a fade or input.
         case screenUnavailable
         /// Presenting or hidden while Halo's status item is hidden behind the housing: only a capturing
@@ -27,7 +29,7 @@ enum FloatingBarStateMap {
     /// (improve-notch-island D16).
     static func inputKind(_ state: DictationState, presentation: Presentation = .shows) -> FloatingBarInput.Kind {
         switch presentation {
-        case .yieldsToIsland, .hidden, .screenUnavailable:
+        case .yieldsToIsland, .hidden, .presenting, .screenUnavailable:
             return .idle
         case .captureOnly:
             switch state {
@@ -111,6 +113,10 @@ enum FloatingBarStateMap {
     func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
         guard self.presentation != presentation else { return }
         self.presentation = presentation
+        if presentation == .captureOnly {
+            // Retire the previous frame before installing the mark-only view.
+            panel?.orderOutImmediately()
+        }
         sync()
     }
 
@@ -124,11 +130,8 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
-        if presentation == .screenUnavailable {
-            model = .hidden
-            writingTask?.cancel()
-            writingTask = nil
-            panel?.orderOutImmediately()
+        if presentation == .screenUnavailable || presentation == .presenting {
+            hideImmediately()
             return
         }
         if presentation == .yieldsToIsland || presentation == .hidden {
@@ -141,6 +144,10 @@ enum FloatingBarStateMap {
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             at: Date())
+        if presentation == .captureOnly, input.kind == .idle {
+            hideImmediately()
+            return
+        }
         if let snapshot = listeningSnapshot(before: input) {
             model = FloatingBarReducer.step(model, snapshot)
         }
@@ -159,6 +166,14 @@ enum FloatingBarStateMap {
         } else {
             present(model)
         }
+    }
+
+    private func hideImmediately() {
+        model = .hidden
+        writingTask?.cancel()
+        writingTask = nil
+        panel?.orderOutImmediately()
+        panel?.update(model: .hidden, level: { FloatingBarMotion.loudnessFloorDBFS }, pause: {}, hide: {}, open: {})
     }
 
     private func scheduleWritingCheck() {
@@ -189,12 +204,16 @@ enum FloatingBarStateMap {
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
             open: { [weak self] in
-                guard case .notice(let notice) = model.kind else { return }
-                self?.notices.act(on: notice)
+                guard let self, self.presentation == .shows, case .notice(let notice) = model.kind,
+                    self.notice == notice
+                else { return }
+                self.notices.act(on: notice)
             })
         panel.place(model: model)
         if !panel.isVisible || panel.isDismissing {
-            panel.present(reduceMotion: model.reduceMotion)
+            panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
+        } else {
+            panel.ignoresMouseEvents = model.markOnly
         }
     }
 
@@ -279,9 +298,9 @@ enum FloatingBarStateMap {
         setFrame(frame, display: true)
     }
 
-    func present(reduceMotion: Bool) {
+    func present(reduceMotion: Bool, interactive: Bool) {
         let fromHidden = !isVisible
-        ignoresMouseEvents = false
+        ignoresMouseEvents = !interactive
         isDismissing = false
         presentation += 1
         let frame = self.frame

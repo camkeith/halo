@@ -62,7 +62,9 @@ struct NotchEnvironment: Equatable {
     /// while Halo's status item is itself hidden behind the housing (O16).
     var bar: FloatingBarStateMap.Presentation {
         if locked { return .screenUnavailable }
-        if presenting || hiddenByUser { return statusItemHidden && capturing ? .captureOnly : .hidden }
+        if (presenting || hiddenByUser) && statusItemHidden && capturing { return .captureOnly }
+        if presenting { return .presenting }
+        if hiddenByUser { return .hidden }
         return surface == .island ? .yieldsToIsland : .shows
     }
 }
@@ -307,6 +309,7 @@ struct NotchEnvironment: Equatable {
         c1Seen = false
         if new == .hiddenWhilePresenting {
             // Nothing is drawn, P0 included, and no farewell frame (D8).
+            deps.bar?.setPresentation(environment.bar)
             canvas?.orderOut()
             canvas?.sensorActive = false
             committed = nil

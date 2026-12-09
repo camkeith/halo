@@ -5,10 +5,147 @@ import Testing
 
 @testable import Halo
 
-/// Hide While Presenting and Halo's hidden status item (improve-notch-island D7, D8), with fakes for the panel,
-/// sensor, floating bar, status item and the announcement poster.
+/// Hide While Presenting and Halo's hidden status item (improve-notch-island D7, D8).
 @MainActor @Suite struct NotchPresentingTests {
     private static let session = UUID()
+
+    @Test(arguments: [false, true]) func visibleBarOrdersOutSynchronouslyForPresentingOrLock(lock: Bool) throws {
+        let fixture = BarFixture()
+        defer { fixture.stop() }
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        #expect(fixture.notices.queue.visible?.notice.row == .b2)
+        let panel = try fixture.visiblePanel()
+
+        if lock {
+            fixture.host.setScreenSuppressed(true)
+        } else {
+            fixture.setPresenting(true)
+            #expect(fixture.visibilityAtPresentingAnnouncement == false)
+        }
+        #expect(!panel.isVisible && panel.ignoresMouseEvents)
+        #expect(fixture.notices.queue.visible == nil)
+
+        if lock {
+            fixture.host.setScreenSuppressed(false)
+        } else {
+            fixture.setPresenting(false)
+        }
+        fixture.notices.close()
+        fixture.beginCapture()
+        #expect(try fixture.visiblePanel() === panel)
+        if lock {
+            fixture.host.setScreenSuppressed(true)
+        } else {
+            fixture.setPresenting(true)
+            #expect(fixture.visibilityAtPresentingAnnouncement == false)
+        }
+        #expect(!panel.isVisible && panel.ignoresMouseEvents)
+    }
+
+    @Test func presentingReplacesTheVisibleCaptureWithOnlyTheHiddenItemIndicator() throws {
+        let fixture = BarFixture()
+        defer { fixture.stop() }
+        fixture.host.setStatusItemHidden(true)
+        fixture.beginCapture()
+        let panel = try fixture.visiblePanel()
+        let markSize = FloatingBarFrame.panelFrame(around: CGRect(x: 0, y: 0, width: 112, height: 36)).size
+        #expect(panel.frame.size != markSize)
+        #expect(!panel.ignoresMouseEvents)
+
+        fixture.setPresenting(true)
+        #expect(fixture.sizeAtPresentingAnnouncement == markSize)
+        #expect(panel.isVisible && panel.frame.size == markSize && panel.ignoresMouseEvents)
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        #expect(fixture.notices.queue.visible == nil)
+        #expect(panel.isVisible && panel.frame.size == markSize)
+        fixture.host.setScreenSuppressed(true)
+        #expect(!panel.isVisible && panel.ignoresMouseEvents)
+    }
+
+    @MainActor private final class BarFixture {
+        let bar: FloatingBarController
+        let host: IslandHost
+        let notices: NoticeCenter
+        let dictation: DictationController
+        private let pasteboard = NSPasteboard.withUniqueName()
+        private weak var panel: FloatingBarPanel?
+        var visibilityAtPresentingAnnouncement: Bool?
+        var sizeAtPresentingAnnouncement: CGSize?
+
+        init() {
+            let defaults = NotchRig.scratchDefaults()
+            let clock = SystemInsertionClock()
+            let accessibility = LiveAccessibilityClient()
+            let inserter = TextInserter(
+                accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: ""),
+                snapshotter: ClipboardSnapshotter(name: pasteboard.name), poster: KeyPoster(), clock: clock,
+                scope: { .notGranted }, trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
+            dictation = DictationController(
+                .init(
+                    source: KeyEventTap(), hotkeys: { _ in NoSessionKeys() }, shortcuts: .fixed(),
+                    settings: DictationSettings(defaults: defaults, globe: { .doNothing }),
+                    capture: OnboardingModelTests.FakeCapture(), microphoneAccess: { .granted },
+                    inputs: { InputEnvironment(defaultInput: nil, devices: [], lidClosed: false) },
+                    transcriber: DictationTranscriber(
+                        prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
+                        finish: { _ in historyTranscript("Synthetic words") }, cancel: { _ in }),
+                    cleaner: .passThrough, cleanupSettings: CleanupSettings(defaults: defaults), lowPower: { false },
+                    inserter: inserter, accessibility: accessibility, scope: { .notGranted }, trusted: { _ in false },
+                    frontmost: { nil }, isActive: { false }, voiceOverRunning: { false },
+                    announcer: DictationAnnouncer(
+                        post: { _ in }, playTone: {}, isVoiceOverEnabled: { false }, isHeadphones: { false },
+                        setting: { .headphonesElseTone }, clock: clock), clock: clock))
+            let announcement = PresentationAnnouncement()
+            var deps = NoticeCenter.Dependencies()
+            deps.defaults = defaults
+            deps.announce = { value in announcement.record(value.text) }
+            deps.idleSeconds = { 0 }
+            notices = NoticeCenter(deps)
+            bar = FloatingBarController(dictation: dictation, notices: notices)
+            notices.bar = bar
+            host = IslandHost(.init(makeCanvas: { _, _ in FakeNotchCanvas() }, bar: bar, status: nil, notices: notices))
+            host.update(IslandHost.Snapshot())
+            announcement.record = { [weak self] text in
+                guard let self, text == IslandHost.presentingOn else { return }
+                self.visibilityAtPresentingAnnouncement = self.panel?.isVisible
+                self.sizeAtPresentingAnnouncement = self.panel?.frame.size
+            }
+        }
+
+        func visiblePanel() throws -> FloatingBarPanel {
+            let visible = try #require(NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first { $0.isVisible })
+            panel = visible
+            return visible
+        }
+
+        func beginCapture() {
+            dictation.startFromMenu()
+            var snapshot = host.snapshot
+            snapshot.state = dictation.state
+            host.update(snapshot)
+            bar.start()
+        }
+
+        func setPresenting(_ on: Bool) {
+            var snapshot = host.snapshot
+            snapshot.hide = on ? .hiddenWhilePresenting : .shown
+            host.update(snapshot)
+        }
+
+        func stop() {
+            host.setScreenSuppressed(true)
+            dictation.cancelFromMenu()
+        }
+
+        private final class PresentationAnnouncement {
+            var record: (String) -> Void = { _ in }
+        }
+
+        private final class NoSessionKeys: HotkeyRegistering {
+            func register(_ key: SessionHotkey) -> Bool { true }
+            func unregister(_ key: SessionHotkey) {}
+        }
+    }
 
     @Test func presentingOnDrawsNothingAndCommitsNoFrame() async {
         let rig = NotchRig()
@@ -20,7 +157,7 @@ import Testing
         #expect(!rig.canvas.isShown)
         #expect(rig.canvas.orderOuts >= 1)
         #expect(!rig.canvas.sensorActive)
-        #expect(rig.bar.presentation == .hidden)
+        #expect(rig.bar.presentation == .presenting)
         #expect(rig.status.badged)
         #expect(rig.announcements.texts.last == IslandHost.presentingOn)
         #expect(rig.announcements.texts.filter { $0 == IslandHost.presentingOn }.count == 1)
@@ -108,7 +245,7 @@ import Testing
         let rig = NotchRig()
         rig.update { $0.hide = .hiddenWhilePresenting }
         rig.update { $0.state = .listening(.pushToTalk, sessionID: Self.session) }
-        #expect(rig.bar.presentation == .hidden)
+        #expect(rig.bar.presentation == .presenting)
         #expect(!rig.canvas.isShown)
     }
 
