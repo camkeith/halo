@@ -353,6 +353,7 @@ struct CalendarEventPopoverView: View {
     var goThere: ((CalendarOccurrence) -> Void)? = nil
     var currentTime: () -> Date = { .now }
     let close: () -> Void
+    @State private var copyConfirmation: UUID? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
@@ -400,8 +401,7 @@ struct CalendarEventPopoverView: View {
                         title: "Join", help: help, isPrimary: event.start.timeIntervalSince(currentTime()) <= 600
                     ) {
                         Task { @MainActor in
-                            let latest = if case .ledger = source { model.dayLedgerEvent } else { currentEvent }
-                            guard let latest, latest.key == event.key, joinAction(for: latest) == action
+                            guard let latest = liveEvent, latest.key == event.key, joinAction(for: latest) == action
                             else { return }
                             await router.perform(action)
                         }
@@ -415,6 +415,13 @@ struct CalendarEventPopoverView: View {
         .onExitCommand(perform: close)
         .onChange(of: isWeekPopoverOpen) { _, shown in
             if !shown { close() }
+        }
+        .onChange(of: currentEvent?.key) { copyConfirmation = nil }
+        .onChange(of: currentEvent?.callLinkURL) { copyConfirmation = nil }
+        .task(id: copyConfirmation) { [confirmation = copyConfirmation] in
+            guard let confirmation else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled, copyConfirmation == confirmation { copyConfirmation = nil }
         }
     }
 
@@ -452,11 +459,18 @@ struct CalendarEventPopoverView: View {
         }
     }
 
-    private func joinAction(for event: CalendarOccurrence) -> CalendarAction? {
-        guard isPresenting(event.key), !event.isAllDay, event.status != .canceled, currentTime() < event.end,
-            let url = event.callLinkURL
+    private var liveEvent: CalendarOccurrence? {
+        if case .ledger = source { model.dayLedgerEvent } else { currentEvent }
+    }
+
+    private func activeCallLink(for event: CalendarOccurrence) -> URL? {
+        guard isPresenting(event.key), !event.isAllDay, event.status != .canceled, currentTime() < event.end
         else { return nil }
-        return .join(url)
+        return event.callLinkURL
+    }
+
+    private func joinAction(for event: CalendarOccurrence) -> CalendarAction? {
+        activeCallLink(for: event).map(CalendarAction.join)
     }
 
     @ViewBuilder private func details(for event: CalendarOccurrence) -> some View {
@@ -482,6 +496,7 @@ struct CalendarEventPopoverView: View {
                         Text(location)
                     }
                 }
+                copyCallLink(for: event)
                 if let detail = model.presentedEventDetail, detail.key == event.key {
                     if let organizer = detail.organizerName { Text("From \(organizer).") }
                     if !detail.invitees.isEmpty {
@@ -503,6 +518,21 @@ struct CalendarEventPopoverView: View {
     private var detailInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink).color }
     private var detailLabelInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink2).color }
 
+    @ViewBuilder private func copyCallLink(for event: CalendarOccurrence) -> some View {
+        if let url = activeCallLink(for: event), let router,
+            case .shown(let help) = router.availability(.copyLink(url))
+        {
+            CalendarDetailActionButton(title: copyConfirmation == nil ? "Copy Link" : "Copied", help: help) {
+                Task { @MainActor in
+                    guard let latest = liveEvent, latest.key == event.key, activeCallLink(for: latest) == url
+                    else { return }
+                    if await router.perform(.copyLink(url)) { copyConfirmation = UUID() }
+                }
+            }
+            .fixedSize()
+        }
+    }
+
     private func time(_ date: Date) -> String {
         date.formatted(
             Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
@@ -523,6 +553,7 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
+        button.title = title
         button.isBordered = isPrimary
         button.bezelColor = isPrimary ? HaloTokens.Color.graphite.nsColor : nil
         button.keyEquivalent = isPrimary ? "\r" : ""

@@ -101,12 +101,22 @@ import Testing
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
         pasteboard.setString("earlier", forType: .rtf)
-        await router.perform(.copyLink(zoom))
+        #expect(await router.perform(.copyLink(zoom)))
         #expect(pasteboard.string(forType: .URL) == zoom.absoluteString)
         #expect(pasteboard.string(forType: .string) == zoom.absoluteString)
         // One item, the link alone: what was there before is gone.
         #expect(pasteboard.pasteboardItems?.count == 1)
         #expect(pasteboard.data(forType: .rtf) == nil)
+    }
+
+    @Test func copyLinkRefusesCredentialsWithoutReplacingTheClipboard() async {
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("earlier", forType: .string)
+        let action = CalendarAction.copyLink(URL(string: "https://alice:secret@zoom.us/j/123")!)
+        #expect(router.availability(action) == .hidden)
+        #expect(await !router.perform(action))
+        #expect(pasteboard.string(forType: .string) == "earlier")
     }
 
     @Test func openInDictationsSelectsDictationsAndPushesTheItem() async {

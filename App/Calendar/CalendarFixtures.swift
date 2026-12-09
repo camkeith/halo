@@ -91,7 +91,7 @@
 
         func isRecordIntentOn(_ key: OccurrenceKey) -> Bool { armed.contains(key) }
 
-        func perform(_ action: CalendarAction) async {
+        @discardableResult func perform(_ action: CalendarAction) async -> Bool {
             performed.append(action)
             switch action {
             case .setRecordIntent(let key, let on):
@@ -101,6 +101,7 @@
             default:
                 break
             }
+            return true
         }
     }
 #endif

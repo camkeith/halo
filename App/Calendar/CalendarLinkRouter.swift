@@ -40,7 +40,8 @@ protocol CalendarLinkRouter: AnyObject {
     func availability(_ action: CalendarAction) -> CalendarActionAvailability
     /// Whether the Record intent is on for `key`; asked only when `.recordIntent(key)` is shown.
     func isRecordIntentOn(_ key: OccurrenceKey) -> Bool
-    func perform(_ action: CalendarAction) async
+    /// Whether the action was dispatched. For Copy Link, true means the pasteboard accepted the item.
+    @discardableResult func perform(_ action: CalendarAction) async -> Bool
 }
 
 /// What the default router needs from `NSWorkspace`; tests pass a fake.
@@ -93,17 +94,15 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         case .openCalendarAccessSettings:
             .shown(help: "Opens Privacy & Security › Calendars")
         case .join(let url):
-            if CallLinkHost.provider(for: url) != nil, url.user(percentEncoded: true) == nil,
-                url.password(percentEncoded: true) == nil, let destination = opener(for: url)
-            {
+            if CallLinkHost.provider(for: url) != nil, Self.isCopyableWebLink(url), let destination = opener(for: url) {
                 .shown(help: "Opens the call \(destination)")
             } else {
                 .hidden
             }
         case .openURL(let url):
             opener(for: url).map { .shown(help: "Opens \($0)") } ?? .hidden
-        case .copyLink:
-            .shown(help: "Copies the link")
+        case .copyLink(let url):
+            Self.isCopyableWebLink(url) ? .shown(help: "Copies the link") : .hidden
         case .openDictation:
             .shown(help: "Opens in Dictations")
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
@@ -113,26 +112,36 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
 
     func isRecordIntentOn(_ key: OccurrenceKey) -> Bool { false }
 
-    func perform(_ action: CalendarAction) async {
-        guard availability(action).isShown else { return }
+    @discardableResult func perform(_ action: CalendarAction) async -> Bool {
+        guard availability(action).isShown else { return false }
         switch action {
         case .openInCalendar:
-            if let app = workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) {
-                workspace.openApplication(at: app)
-            }
+            guard let app = workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) else { return false }
+            workspace.openApplication(at: app)
         case .openCalendarAccessSettings:
             workspace.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
         case .join(let url), .openURL(let url):
             workspace.open(url)
         case .copyLink(let url):
+            let item = NSPasteboardItem()
+            guard item.setString(url.absoluteString, forType: .URL),
+                item.setString(url.absoluteString, forType: .string)
+            else { return false }
             pasteboard.clearContents()
-            pasteboard.setString(url.absoluteString, forType: .URL)
-            pasteboard.setString(url.absoluteString, forType: .string)
+            return pasteboard.writeObjects([item])
         case .openDictation(let id):
             library.showDictations(selecting: id)
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
-            break
+            return false
         }
+        return true
+    }
+
+    private static func isCopyableWebLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+            let host = url.host(percentEncoded: true), !host.isEmpty
+        else { return false }
+        return url.user(percentEncoded: true) == nil && url.password(percentEncoded: true) == nil
     }
 
     /// "in your browser" when the link's handler is the default browser (the handler of a plain https URL), else "in"

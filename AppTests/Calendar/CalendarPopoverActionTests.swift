@@ -79,6 +79,40 @@ import Testing
         #expect(fixture.workspace.opened.isEmpty)
     }
 
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func copyLinkWritesOneItemAndConfirmsInPlace(_ view: CalendarViewKind) async throws {
+        let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
+        defer { fixture.closeDetails() }
+        fixture.workspace.handlers = [:]
+        fixture.pasteboard.clearContents()
+        fixture.pasteboard.setString("earlier", forType: .rtf)
+        let surface = try await fixture.openDetails(in: view)
+        let copy = try #require(await openButton(in: surface, title: "Copy Link"))
+        #expect(copy.toolTip == "Copies the link")
+        #expect(copy.keyEquivalent.isEmpty)
+        #expect(fixture.pasteboard.string(forType: .rtf) == "earlier")
+
+        copy.performClick(nil)
+
+        _ = try #require(await openButton(in: surface, title: "Copied"))
+        let items = try #require(fixture.pasteboard.pasteboardItems)
+        #expect(items.count == 1)
+        let item = try #require(items.first)
+        #expect(Set(item.types) == [.URL, .string])
+        #expect(item.string(forType: .URL) == Fixture.callLink.absoluteString)
+        #expect(item.string(forType: .string) == Fixture.callLink.absoluteString)
+        #expect(fixture.workspace.opened.isEmpty)
+        #expect(fixture.workspace.launched.isEmpty)
+
+        fixture.clock.tick(to: FakeCalendar.date(9, 12))
+        try #require(
+            await eventually {
+                surface.layoutSubtreeIfNeeded()
+                return findOpenButton(in: surface, title: "Copied") == nil
+                    && findOpenButton(in: surface, title: "Copy Link") == nil
+            })
+    }
+
     @Test(arguments: ["no handler", "canceled", "all day", "embedded credentials", "wrong host", "wrong scheme"])
     func weekDoesNotOfferUnavailableJoin(_ reason: String) async throws {
         let link: String =
@@ -119,6 +153,7 @@ import Testing
         let clock: FakeCalendarClock
         let key = CalendarModelHarness.key("review")
         let workspace = FakeCalendarWorkspace()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("CalendarPopoverActionTests.\(UUID())"))
         let section: CalendarSection
         let window: NSWindow
         let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
@@ -140,7 +175,8 @@ import Testing
                 model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults),
                 clock: clock,
                 router: CalendarDefaultRouter(
-                    workspace: workspace, library: LibraryWindowModel(store: nil, defaults: defaults)),
+                    workspace: workspace, pasteboard: pasteboard,
+                    library: LibraryWindowModel(store: nil, defaults: defaults)),
                 datePicker: SystemCalendarDatePickerProvider())
             window = NSWindow(
                 contentRect: NSRect(x: 240, y: 240, width: 480, height: 360), styleMask: [.titled], backing: .buffered,
@@ -175,6 +211,7 @@ import Testing
             section.setVisible(false)
             section.popovers.dismissEvent(at: anchor)
             window.close()
+            pasteboard.releaseGlobally()
         }
     }
 }
