@@ -182,14 +182,12 @@ import SwiftUI
         show(view, containing: anchor)
     }
 
-    /// Today (review M11): always enabled. Away from today's period it goes there; on it, it scrolls the hours to
-    /// about an hour before now and selects nothing.
+    /// Today (review M11): always enabled. Return to today's period, then bring the current hours into view
+    /// in Day and Week without selecting an event.
     func today() {
-        if model.period.interval.contains(now) {
-            scrollNearNow()
-        } else {
-            goToToday()
-        }
+        if !model.period.interval.contains(now) { goToToday() }
+        let view = model.period.view
+        if view == .day || view == .week { scrollNearNow() }
     }
 
     private func scrollNearNow() {

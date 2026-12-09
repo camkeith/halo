@@ -161,6 +161,18 @@ import Testing
         #expect(model.period.view == .month && model.period.interval.contains(section.now))
     }
 
+    @Test func todayReturnsFromADistantWeekToTheCurrentHours() {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        section.show(.week, containing: FakeCalendar.date(23))
+        harness.model.model.scrollAnchor.minute = 6 * 60
+
+        section.today()
+
+        #expect(harness.model.model.period.interval.contains(section.now))
+        #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: 1))
+    }
+
     @Test func theNowAndNextLineJumpsToItsEvents() async throws {
         let harness = CalendarSectionHarness(events: [
             CalendarModelHarness.event("design", title: "Design review", day: 9, hour: 10, minutes: 90),
