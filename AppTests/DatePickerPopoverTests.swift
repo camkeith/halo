@@ -282,8 +282,15 @@ import Testing
         defer { rig.close() }
         try await rig.click("start")
         try await waitUntil { rig.typedLineIsEditing }
+        let first = try #require(rig.pickerWindow)
+        try await rig.type("tomorrow")
+        try await waitUntil { rig.editedText == "tomorrow" }
+        try #require(first.isKeyWindow && !rig.window.isKeyWindow)
+
         rig.host.rangeOpen = true
         try await waitUntil { rig.pickerWindows.count == 1 && rig.typedLineIsEditing && rig.mode == .range }
+        #expect(!first.isVisible)
+        #expect(rig.focusedIdentifier == DatePickerIdentifier.typedLine)
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
     }
 
@@ -293,7 +300,11 @@ import Testing
         rig.host.rangeOpen = true
         try await waitUntil { rig.pickerWindow != nil }
         rig.host.showsRange = false
-        try await waitUntil { rig.pickerWindow == nil }
+        try await waitUntil { rig.pickerWindow == nil && !rig.host.rangeOpen }
+        rig.host.frames["range"] = nil
+        rig.host.showsRange = true
+        try await waitUntil { rig.host.frames["range"] != nil && rig.window.isKeyWindow }
+        #expect(rig.pickerWindow == nil)
     }
 
     // MARK: Size, surface, appearance and motion (D6)
@@ -905,7 +916,9 @@ struct PickerHostView: View {
                         marks: { interval in
                             host.rangeMarkRequests.append(interval)
                             return marks
-                        }, onApply: { host.range = $0 })
+                        }, onApply: { host.range = $0 }
+                    )
+                    .reportFrame("range", host)
             }
         }
         .padding(40)

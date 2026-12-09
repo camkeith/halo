@@ -265,12 +265,15 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
 
     private func open() {
         guard let config, config.isPresented, !isShown, let anchor, let window = anchor.window, let box else { return }
+        // A child picker can hold the key window that this host needs in order to open its replacement.
+        // Retire that child before waiting, but leave unrelated windows alone until this host is key.
+        if !window.isKeyWindow { closeOtherPickers(around: window, sameHostOnly: true) }
         guard window.isKeyWindow else {
             waitForKey(window)
             return
         }
         stopWaitingForKey()
-        closeOtherPickers(around: window)
+        closeOtherPickers(around: window, sameHostOnly: false)
         refresh()
 
         previousResponder = window.firstResponder
@@ -313,8 +316,14 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     /// Closes every other picker popover, except the ones this anchor sits inside (D6, K10).
-    private func closeOtherPickers(around window: NSWindow) {
+    private func closeOtherPickers(around window: NSWindow, sameHostOnly: Bool) {
         let others = Self.shown.values.compactMap(\.presenter).filter { $0 !== self }
+        if sameHostOnly {
+            for other in others where other.anchor?.window === window {
+                other.closeSilently()
+            }
+            return
+        }
         var parents: [DatePickerPresenter] = []
         var current: NSWindow? = window
         while let inner = current, let parent = others.first(where: { $0.popoverWindow === inner }) {
