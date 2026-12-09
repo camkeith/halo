@@ -18,6 +18,7 @@ if __name__ == "__main__":
 
 from release_inputs import ReleaseInputs, SourceReceipt, check_build, check_bundle_builds, digest
 from release_lanes import OFFLINE_UPDATER, inspect_lane, lane_problems
+from release_plan import fixture_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -264,7 +265,7 @@ def stage_source(commit, destination):
     path.write_bytes(plistlib.dumps({**info, **OFFLINE_UPDATER}))
 
 
-def build_fixture(action, inputs, lock_bytes, receipt, stage, cache):
+def build_fixture(action, inputs, lock_bytes, receipt, stage, cache, *, version_settings):
     source = stage / "source"
     stage_source(inputs.commit, source)
     subprocess.run([str(ROOT / ".tools/xcodegen/bin/xcodegen"), "generate", "--no-env",
@@ -275,7 +276,8 @@ def build_fixture(action, inputs, lock_bytes, receipt, stage, cache):
                                                    "lastKnownFileType = folder.iconcomposer.icon;"))
     staged_lock = source / LOCK
     check_lock(staged_lock, lock_bytes)
-    command = xcode_command(project, stage / "DerivedData", cache)
+    command = [*xcode_command(project, stage / "DerivedData", cache),
+               *(f"{key}={value}" for key, value in version_settings.items())]
     try:
         settings = json.loads(output(*command, "-showBuildSettings", "-json", cwd=source))
         if [item.get("target") for item in settings] != ["HaloDistribution"]:
@@ -321,6 +323,14 @@ def main(action):
 def build_offline(action, stage):
     os.chdir(ROOT)
     inputs = release_inputs()
+    version_settings = {}
+    if plan_path := os.environ.get("RELEASE_PLAN"):
+        plan = json.loads(Path(plan_path).read_bytes())
+        expected = fixture_plan(inputs)
+        if plan != expected or plan["promotable"] is not False:
+            raise ValueError("fixture plan does not match requested release inputs")
+        # Only the two known settings derived from validated inputs reach xcodebuild.
+        version_settings = expected["bundle_settings"]
     lock = compiler_inputs(inputs.commit)
     cache = stage / "SourcePackages"
     stage_cache(cache)
@@ -329,7 +339,7 @@ def build_offline(action, stage):
     receipt = {"mode": "offline-fixture", "promotable": False, "tag": inputs.tag,
                "build": inputs.build, "commit": inputs.commit, "lockSHA256": source.lock_sha256,
                "updater": "non-production-fixture", "xcode": source.xcode, "metal": source.metal}
-    build_fixture(action, inputs, lock, receipt, stage, cache)
+    build_fixture(action, inputs, lock, receipt, stage, cache, version_settings=version_settings)
     print(json.dumps(receipt, sort_keys=True))
     print(f"ok {action}: non-promotable, pinned inputs; lock unchanged")
 

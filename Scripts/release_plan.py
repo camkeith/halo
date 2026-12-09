@@ -11,6 +11,13 @@ if __name__ == "__main__":
 
 from release_inputs import ReleaseInputs, reserve
 
+def fixture_plan(candidate):
+    return {
+        "mode": "fixture", "promotable": False,
+        "tag": candidate.tag, "build": candidate.build, "commit": candidate.commit,
+        "bundle_settings": {"MARKETING_VERSION": candidate.version, "CURRENT_PROJECT_VERSION": candidate.build},
+        "appcast": {"shortVersionString": candidate.version, "version": candidate.build},
+    }
 
 def main():
     try:
@@ -25,12 +32,7 @@ def main():
     except (OSError, ValueError, sqlite3.Error) as error:
         sys.exit(f"release-plan: {error}")
 
-    print(json.dumps({
-        "mode": "fixture", "promotable": False,
-        "tag": candidate.tag, "build": candidate.build, "commit": candidate.commit,
-        "bundle_settings": {"MARKETING_VERSION": candidate.version, "CURRENT_PROJECT_VERSION": candidate.build},
-        "appcast": {"shortVersionString": candidate.version, "version": candidate.build},
-    }, sort_keys=True))
+    print(json.dumps(fixture_plan(candidate), sort_keys=True))
 
 
 if __name__ == "__main__":

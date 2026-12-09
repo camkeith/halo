@@ -1711,6 +1711,78 @@ class ReleaseInputTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT tag, build, sha FROM reservations").fetchall(),
                              [("v0.1.0", "9", self.commit)])
 
+    def test_offline_archive_uses_reserved_nondefault_bundle_settings(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import os
+        from unittest.mock import patch
+        import release_preflight as offline
+
+        tag, build = "v1.2.3", "49"
+        reservation = self.run_plan(tag=tag, build=build)
+        self.assertEqual(reservation.returncode, 0, reservation.stderr)
+        plan = self.stage / "plan.json"
+        plan.write_text(reservation.stdout)
+        stage = self.stage / "workspace"
+        lock = (ROOT / offline.LOCK).read_bytes()
+        settings = ["MARKETING_VERSION=1.2.3", "CURRENT_PROJECT_VERSION=49"]
+        metadata = {name: {"CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "49"}
+                    for name in ("Halo", "HaloSpeech", "HaloLLM")}
+
+        def stage_source(commit, source):
+            self.assertEqual(commit, self.commit)
+            (source / offline.LOCK).parent.mkdir(parents=True)
+            (source / offline.LOCK).write_bytes(lock)
+            (source / "Halo.xcodeproj/project.pbxproj").write_text("")
+
+        def show_settings(*command, cwd):
+            self.assertEqual(list(command[-4:]), [*settings, "-showBuildSettings", "-json"])
+            return json.dumps([{"target": "HaloDistribution", "buildSettings": {
+                "MARKETING_VERSION": "1.2.3", "CURRENT_PROJECT_VERSION": "49",
+            }}]).encode()
+
+        def invoke(command, **kwargs):
+            if "-archivePath" in command:
+                self.assertEqual(command[-7:-5], settings)
+                self.assertIn("CODE_SIGNING_ALLOWED=NO", command)
+                command[-1].mkdir()
+            if "-dv" in command:
+                return subprocess.CompletedProcess(command, 0, stderr="TeamIdentifier=not set\nSignature=adhoc")
+            return subprocess.CompletedProcess(command, 1 if "--verify" in command else 0)
+
+        with patch.dict(os.environ, TAG=tag, BUILD=build, COMMIT=self.commit, RELEASE_PLAN=str(plan)), \
+                patch.object(offline, "compiler_inputs", return_value=lock), \
+                patch.object(offline, "stage_cache"), patch.object(offline, "verify_cache"), \
+                patch.object(offline, "toolchain", return_value={"xcode": "fixture", "metal": "fixture"}), \
+                patch.object(offline, "stage_source", side_effect=stage_source), \
+                patch.object(offline, "output", side_effect=show_settings), \
+                patch.object(offline, "inspect_lane", return_value=(metadata, {}, {})), \
+                patch.object(offline, "lane_problems", return_value=[]), \
+                patch.object(subprocess, "run", side_effect=invoke), redirect_stdout(StringIO()):
+            offline.build_offline("release-offline", stage)
+        receipt = json.loads((stage / "OfflineFixture.xcarchive/NON-PROMOTABLE.json").read_bytes())
+        self.assertIs(receipt["promotable"], False)
+        self.assertEqual((receipt["tag"], receipt["build"], receipt["commit"]), (tag, build, self.commit))
+
+    def test_offline_refuses_plan_that_does_not_match_requested_reservation(self):
+        import os
+        from unittest.mock import patch
+        import release_preflight as offline
+
+        result = self.run_plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reserved = json.loads(result.stdout)
+        plan = self.stage / "plan.json"
+        for invalid in (reserved, {**reserved, "build": "10", "promotable": True},
+                        {**reserved, "build": "10", "promotable": 0},
+                        {**reserved, "build": "10"}):
+            with self.subTest(plan=invalid):
+                plan.write_text(json.dumps(invalid))
+                with patch.dict(os.environ, TAG="v0.1.0", BUILD="10", COMMIT=self.commit, RELEASE_PLAN=str(plan)), \
+                        patch.object(offline, "compiler_inputs", side_effect=AssertionError("preparation started")):
+                    with self.assertRaisesRegex(ValueError, "fixture plan does not match"):
+                        offline.build_offline("release-offline", self.stage / "workspace")
+
     def test_plan_refuses_retag_and_stale_build_without_emitting_candidate(self):
         first = self.run_plan()
         self.assertEqual(first.returncode, 0, first.stderr)

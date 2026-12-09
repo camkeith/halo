@@ -217,6 +217,8 @@ SUITES = {
     ),
     "inputs": (
         "test_release_fixtures.ReleaseInputTests.test_plan_reserves_once_and_reuses_exact_bundle_and_feed_inputs",
+        "test_release_fixtures.ReleaseInputTests.test_offline_archive_uses_reserved_nondefault_bundle_settings",
+        "test_release_fixtures.ReleaseInputTests.test_offline_refuses_plan_that_does_not_match_requested_reservation",
         "test_release_fixtures.ReleaseInputTests.test_plan_refuses_retag_and_stale_build_without_emitting_candidate",
         "test_release_fixtures.ReleaseInputTests.test_plan_requires_fixture_mode_and_explicit_ledger_and_watermark",
         "test_release_fixtures.ReleaseInputTests.test_rejects_malformed_release_inputs",
