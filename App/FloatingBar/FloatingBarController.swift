@@ -226,6 +226,9 @@ enum FloatingBarStateMap {
         } else {
             panel.ignoresMouseEvents = model.markOnly
         }
+        panel.trackNotice(model.notice) { [weak self] hovering, notice in
+            self?.notices.setFloatingHover(hovering, for: notice)
+        }
     }
 
     /// The writing hold freezes `model.fill`. Record the live level on the first finalizing sample,
@@ -332,6 +335,7 @@ enum FloatingBarStateMap {
     }
 
     func dismiss(reduceMotion: Bool) {
+        trackNotice(nil)
         guard isVisible else { return }
         isDismissing = true
         presentation += 1
@@ -350,10 +354,15 @@ enum FloatingBarStateMap {
     }
 
     func orderOutImmediately() {
+        trackNotice(nil)
         presentation += 1
         isDismissing = false
         ignoresMouseEvents = true
         orderOut(nil)
+    }
+
+    fileprivate func trackNotice(_ notice: HaloNotice?, onHover: ((Bool, HaloNotice) -> Void)? = nil) {
+        hosting.trackNotice(notice, onHover: onHover)
     }
 
     /// The visible alpha, including a fade that has not finished. The window's model value is already the target.
@@ -407,13 +416,83 @@ enum FloatingBarStateMap {
 /// The panel never becomes key on its own, so Pause and Hide take the first click.
 /// The shadow margin is not part of the bar: a click there goes to the app underneath.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    private var noticeTracker: NoticeHoverTracker?
+    private var noticeArea: NSTrackingArea?
+    private var notice: HaloNotice?
+    private var onNoticeHover: ((Bool, HaloNotice) -> Void)?
+
+    private var barBounds: CGRect {
+        bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
+    }
+
+    func trackNotice(_ notice: HaloNotice?, onHover: ((Bool, HaloNotice) -> Void)?) {
+        if self.notice?.key != notice?.key {
+            noticeTracker?.setHovering(false)
+            if let noticeArea { removeTrackingArea(noticeArea) }
+            noticeArea = nil
+            noticeTracker = notice.map { _ in
+                NoticeHoverTracker { [weak self] tracker, hovering in
+                    guard let self, tracker === self.noticeTracker, let notice = self.notice else { return }
+                    self.onNoticeHover?(hovering, notice)
+                }
+            }
+        }
+        self.notice = notice
+        onNoticeHover = onHover
+        updateNoticeArea()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        updateNoticeArea()
+    }
+
+    private func updateNoticeArea() {
+        let rect = barBounds
+        if let noticeArea, let noticeTracker, noticeArea.owner === noticeTracker, noticeArea.rect == rect { return }
+        if let noticeArea { removeTrackingArea(noticeArea) }
+        noticeArea = nil
+        guard let noticeTracker, !rect.isEmpty else { return }
+        let area = NSTrackingArea(
+            rect: rect, options: [.activeAlways, .mouseEnteredAndExited], owner: noticeTracker,
+            userInfo: ["floatingNotice": true])
+        addTrackingArea(area)
+        noticeArea = area
+        if noticeTracker.hovering, let window,
+            !rect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        {
+            noticeTracker.setHovering(false)
+        }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        let bar = bounds.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
-        guard bar.contains(local) else { return nil }
+        guard barBounds.contains(local) else { return nil }
         return super.hitTest(point)
+    }
+}
+
+/// A queued exit or enter for a retired card cannot affect the next one.
+private final class NoticeHoverTracker: NSResponder {
+    private let change: (NoticeHoverTracker, Bool) -> Void
+    private(set) var hovering = false
+
+    init(change: @escaping (NoticeHoverTracker, Bool) -> Void) {
+        self.change = change
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    func setHovering(_ hovering: Bool) {
+        guard self.hovering != hovering else { return }
+        self.hovering = hovering
+        change(self, hovering)
     }
 }
 

@@ -245,6 +245,11 @@ import QuartzCore
         sync()
     }
 
+    func setFloatingHover(_ hovering: Bool, for notice: HaloNotice) {
+        guard let shown = queue.visible, shown.surface == .floatingBar, shown.notice == notice else { return }
+        setHovering(hovering)
+    }
+
     func expand() {
         queue.expand(at: deps.clock())
         sync()

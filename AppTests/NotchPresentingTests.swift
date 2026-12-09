@@ -88,6 +88,56 @@ import Testing
         #expect(!panel.isVisible && fixture.notices.queue.visible == nil)
     }
 
+    @Test func floatingCardHoverSurvivesAnInPlaceUpdateAndResumesOnExit() async throws {
+        let clock = TestClock()
+        let fixture = BarFixture(noticeClock: clock)
+        defer { fixture.stop() }
+        let notice = NoticeCatalog.b1()
+        fixture.host.post(notice)
+        let panel = try fixture.visiblePanel()
+        let hosting = try #require(panel.contentView)
+        let area = try #require(hosting.trackingAreas.first { $0.userInfo?["floatingNotice"] != nil })
+        let owner = try #require(area.owner as? NSResponder)
+        let margin = FloatingBarFrame.shadowMargin
+        #expect(area.rect == hosting.bounds.insetBy(dx: margin, dy: margin))
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(7.5))
+        owner.mouseEntered(with: try hoverEvent(.mouseEntered, panel: panel))
+        #expect(fixture.notices.queue.visible?.pausedRemaining == 0.5)
+        #expect(fixture.notices.scheduledTimerCount == 0)
+        clock.advance(by: .seconds(1))
+        #expect(fixture.notices.queue.visible?.notice == notice)
+        #expect(panel.isVisible)
+
+        var updated = notice
+        updated.title = "Microphone not allowed."
+        fixture.host.post(updated)
+        #expect(try fixture.visiblePanel() === panel)
+        #expect(fixture.notices.queue.visible?.notice == updated)
+        #expect(fixture.notices.queue.visible?.pausedRemaining == 0.5)
+        #expect(fixture.notices.scheduledTimerCount == 0)
+        owner.mouseExited(with: try hoverEvent(.mouseExited, panel: panel))
+        #expect(fixture.notices.queue.visible?.deadline == 9.5)
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(1))
+        try #require(await eventually { fixture.notices.queue.visible == nil })
+        #expect(fixture.notices.scheduledTimerCount == 0)
+        #expect(!hosting.trackingAreas.contains { $0 === area })
+
+        fixture.selectSurface(.island)
+        fixture.host.post(notice)
+        owner.mouseEntered(with: try hoverEvent(.mouseEntered, panel: panel))
+        #expect(fixture.notices.queue.visible?.surface == .notch)
+        #expect(fixture.notices.queue.visible?.deadline == 17.5)
+    }
+
+    private func hoverEvent(_ type: NSEvent.EventType, panel: FloatingBarPanel) throws -> NSEvent {
+        try #require(
+            NSEvent.enterExitEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+    }
+
     private static func panelSize(for content: CGSize) -> CGSize {
         FloatingBarFrame.panelFrame(around: CGRect(origin: .zero, size: content)).size
     }

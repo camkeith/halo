@@ -140,8 +140,10 @@ public struct NoticeQueue: Sendable {
                 shown.notice = notice
                 if notice.tier <= .p1 { shown.form = .expanded }
                 if notice.neverExpands { shown.form = .compact }
-                shown.deadline = deadline(for: notice, form: shown.form, from: time)
-                shown.pausedRemaining = nil
+                let renewed = deadline(for: notice, form: shown.form, from: time)
+                // A copy update must not restart a countdown under the pointer.
+                if renewed == nil { shown.pausedRemaining = nil }
+                shown.deadline = shown.pausedRemaining == nil ? renewed : nil
                 visible = shown
                 outbox.append(notice.announce)
                 return
