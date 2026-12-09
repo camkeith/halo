@@ -196,9 +196,22 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         /// else along the strip.
         func follow(period: CalendarPeriod, strip: CalendarStripState, layoutChanged: Bool) {
             guard let view else { return }
-            let column = strip.window.column(of: period.interval.start)
+            let start = period.interval.start
+            let needsRebase = !strip.window.contains(start)
+            if needsRebase {
+                strip.window = strip.window.rebased(around: start)
+                lastColumn = nil
+            }
+            let column = strip.window.column(of: start)
             let target = CGFloat(column) * strip.columnWidth
             defer { shownPeriod = period }
+            if needsRebase {
+                view.jump(to: target)
+                strip.offset = target
+                crossed(offset: target, strip: strip)
+                strip.fades += 1
+                return
+            }
             if shownPeriod == nil || layoutChanged || shownPeriod?.view != period.view {
                 view.jump(to: target)
                 strip.offset = target

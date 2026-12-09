@@ -254,6 +254,41 @@ import Testing
         }
     }
 
+    @Test(arguments: [CalendarViewKind.day, .week])
+    func goToDateRebasesTheStripBeyondItsDocument(view: CalendarViewKind) throws {
+        _ = NSApplication.shared
+        let harness = CalendarSectionHarness { $0.firstWeekday = 2 }
+        let section = harness.section
+        let calendar = section.calendar
+        let originalDay = FakeCalendar.date(7)
+        section.show(view, containing: originalDay)
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: originalDay, weekdaysOnly: false, calendar: calendar))
+        let scrollView = DayStripScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 400))
+        let coordinator = CalendarStripRepresentable.Coordinator()
+        coordinator.view = scrollView
+        coordinator.calendar = calendar
+        coordinator.follow(period: section.model.period, strip: strip, layoutChanged: false)
+
+        let chosen = try #require(calendar.date(byAdding: .year, value: 6, to: originalDay))
+        try #require(!strip.window.contains(chosen))
+        let anchor = NSView()
+        section.toggleGoToDate(below: anchor)
+        let provider = try #require(section.datePicker as? SystemCalendarDatePickerProvider)
+        let picker = try #require(provider.goToDateContent)
+        picker.picker.dateValue = chosen
+        picker.go()
+        let period = section.model.period
+        #expect(period.view == view)
+        #expect(period.interval.contains(chosen))
+        coordinator.follow(period: period, strip: strip, layoutChanged: false)
+
+        #expect(strip.window.base == period.interval.start)
+        #expect(strip.offset == 0)
+        #expect(strip.fades == 1)
+        #expect(strip.realizedDays.contains(chosen))
+    }
+
     @Test func theNowAndNextLineJumpsToItsEvents() async throws {
         let harness = CalendarSectionHarness(events: [
             CalendarModelHarness.event("design", title: "Design review", day: 9, hour: 10, minutes: 90),
