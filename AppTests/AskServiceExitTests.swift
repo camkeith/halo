@@ -86,6 +86,80 @@ import Testing
         await reopened.close()
     }
 
+    @Test func interruptedRepliesExplainTheQuitAndOfferExplicitRetry() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = ExitingService()
+        let date = Date.now
+        let partial = "We agreed to plant"
+        var saved: [(chat: String, version: AskVersion)] = []
+        for question in ["What did we decide about the orchard?", "When did we order the trees?"] {
+            let thread = AskThread.start(text: question, lookIn: AskScope(shipped: [.dictations, .chats]), at: date)
+            let version = try #require(thread.selectedPath().first)
+            let chat = try await fixture.store.createConversation(firstVersion: version, attachments: [], at: date)
+            let reply = try await fixture.store.beginReply(versionID: version.id, at: date)
+            try await fixture.store.updateReplyText(id: reply, text: partial)
+            saved.append((chat, version))
+        }
+        await fixture.store.close()
+        let store = try await fixture.reopened()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        #expect(try await runner.start() == 2)
+
+        let session = AskSession(store: store, runner: runner)
+        let first = try #require(saved.first)
+        let watch = Task { await session.watchChat(first.chat) }
+        defer { watch.cancel() }
+        try await waitFor { session.transcript?.thread.id == first.chat }
+        let transcript = try #require(session.transcript)
+        for (chat, version) in saved {
+            let reply = try #require(try await store.conversation(id: chat)?.version(id: version.id)?.reply)
+            let details = try await store.replyDetails(conversationID: chat)[version.id]
+            #expect(reply.state == .stopped)
+            #expect(reply.text == partial)
+            #expect(details?.failure == "interrupted")
+            let result = AskViewInputs.replyResult(reply, details: details, canRetry: true)
+            #expect(result.notice?.message == "Halo quit while this was writing.")
+            #expect(result.notice?.recovery == .retry)
+            #expect(AskViewInputs.replyResult(reply, details: details, canRetry: false).notice?.recovery == nil)
+            #expect(AskViewInputs.replyResult(reply, details: nil, canRetry: true) == .stopped)
+        }
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        func retryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).first { $0.item(withTitle: "Retry") != nil }
+        }
+        try await waitFor { retryMenu() != nil }
+        let menu = try #require(retryMenu())
+        let retry = try #require(menu.item(withTitle: "Retry"))
+        let action = try #require(retry.action)
+        #expect(menu.items.filter { $0.title == "Retry" }.count == 1)
+        #expect(await service.received.isEmpty)
+        #expect(NSApp.sendAction(action, to: retry.target, from: retry))
+        try await waitFor {
+            session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly
+        }
+        let after = try #require(try await store.conversation(id: first.chat))
+        let retried = try #require(after.selectedPath().first)
+        #expect(after.turns.first?.versions.map(\.id) == [first.version.id, retried.id])
+        #expect(retried.id != first.version.id)
+        #expect(retried.text == first.version.text)
+        #expect(after.version(id: first.version.id)?.reply?.text == partial)
+        watch.cancel()
+        await watch.value
+        await store.close()
+    }
+
     private func descendants(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }

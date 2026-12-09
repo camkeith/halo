@@ -35,6 +35,22 @@ public enum AskReplyResult: Equatable {
     case working, stopped, searchOnly
     case generated(model: String, mode: String)
     case failed(String, recovery: AskReplyRecovery? = nil)
+    case interrupted(String, recovery: AskReplyRecovery? = nil)
+
+    public var notice: (message: String, recovery: AskReplyRecovery?)? {
+        switch self {
+        case .failed(let message, let recovery), .interrupted(let message, let recovery): (message, recovery)
+        default: nil
+        }
+    }
+
+    var isStopped: Bool {
+        switch self {
+        case .stopped, .interrupted: true
+        default: false
+        }
+    }
+
     var provenance: String? {
         switch self {
         case .generated(let model, _): "on this Mac · \(model)"
@@ -135,7 +151,7 @@ public struct AskReplyInput {
         (copyAvailable ? [.copy] : []) + (retryAvailable ? [.retry] : [])
             + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
     }
-    var timeLabel: String { result == .stopped ? "Stopped \(time)" : time }
+    var timeLabel: String { result.isStopped ? "Stopped \(time)" : time }
     var visibleHallmark: String? { last ? result.provenance : nil }
 }
 
@@ -196,9 +212,9 @@ private struct VersionReplyView: View {
                 ForEach(reply.completed.indices, id: \.self) { block(reply.completed[$0]) }
                 if let open = reply.open { block(open) }
             }
-            if case .failed(let reason, let recovery) = reply.result {
-                Text(reason)
-                if let recovery { Button(recovery.title) { recover(recovery) }.askRowFocus() }
+            if let notice = reply.result.notice {
+                Text(notice.message)
+                if let recovery = notice.recovery { Button(recovery.title) { recover(recovery) }.askRowFocus() }
             }
             if !reply.sources.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {
@@ -275,14 +291,14 @@ private struct VersionReplyView: View {
                 name: action.rawValue,
                 symbol: action == .showWork ? nil : (action == .copy && copyToken != nil ? "checkmark" : action.symbol))
         }
-        if case .failed(_, let recovery?) = reply.result, !items.contains(where: { $0.name == recovery.title }) {
+        if let recovery = reply.result.notice?.recovery, !items.contains(where: { $0.name == recovery.title }) {
             items.append(.init(name: recovery.title, symbol: nil))
         }
         return items
     }
 
     private func invokeNamed(_ name: String) {
-        if case .failed(_, let recovery?) = reply.result, name == recovery.title {
+        if let recovery = reply.result.notice?.recovery, name == recovery.title {
             recover(recovery)
         } else if let action = AskReplyAction(rawValue: name) {
             invoke(action)

@@ -154,7 +154,7 @@ enum AskViewInputs {
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
-                retryAvailable: canRetry && result != .working && !hasRecovery(result),
+                retryAvailable: canRetry && result != .working && result.notice?.recovery == nil,
                 copyAvailable: !text.isEmpty)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", finished: result != .working
@@ -187,6 +187,8 @@ enum AskViewInputs {
     static func replyResult(_ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool) -> AskReplyResult {
         switch reply?.state {
         case .searchOnly: .searchOnly
+        case .stopped where details?.failure == "interrupted":
+            .interrupted("Halo quit while this was writing.", recovery: canRetry ? .retry : nil)
         case .stopped: .stopped
         case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
         case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
@@ -194,11 +196,6 @@ enum AskViewInputs {
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }
-    }
-
-    private static func hasRecovery(_ result: AskReplyResult) -> Bool {
-        if case .failed(_, .some) = result { return true }
-        return false
     }
 
     private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {
