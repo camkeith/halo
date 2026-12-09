@@ -34,6 +34,7 @@ AUDIO_INPUT = "com.apple.security.device.audio-input"
 PAYLOAD_MANIFEST = Path(__file__).with_name("release_export_payload.txt")
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLED_NOTICES = {
+    "Contents/Resources/Sparkle-LICENSE.txt": "docs/third-party/Sparkle-LICENSE.txt",
     **{f"Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts/{name}":
        f"Packages/HaloUI/Sources/HaloUI/Resources/Fonts/{name}"
        for name in ("OFL-Archivo.txt", "OFL-MartianMono.txt")},

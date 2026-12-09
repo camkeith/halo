@@ -147,6 +147,23 @@ class DistributionGraphTests(unittest.TestCase):
         # instead tries to copy a nonexistent bare product named Sparkle during archive.
         self.assertEqual(embeds, [])
 
+    def test_only_distribution_copies_the_pinned_sparkle_license(self):
+        notice = ROOT / "docs/third-party/Sparkle-LICENSE.txt"
+        targets = []
+        for target in self.objects.values():
+            if target["isa"] != "PBXNativeTarget":
+                continue
+            for key in target["buildPhases"]:
+                phase = self.objects[key]
+                if phase["isa"] != "PBXResourcesBuildPhase":
+                    continue
+                for file_id in phase.get("files", []):
+                    reference = self.objects[self.objects[file_id]["fileRef"]]
+                    if Path(reference.get("path", "")).name == notice.name:
+                        targets.append(target["name"])
+        self.assertEqual(targets, ["HaloDistribution"])
+        self.assertEqual(hashlib.sha256(notice.read_bytes()).hexdigest(), SPARKLE_LICENSE_SHA256)
+
     def test_peer_admission_sources_compile_in_the_halo_test_host(self):
         host_tests = next(target for target in self.objects.values()
                           if target["isa"] == "PBXNativeTarget" and target["name"] == "HaloAppTests")
@@ -1037,6 +1054,14 @@ class ExportTests(unittest.TestCase):
             write(f"{fonts}/{notice}", source.read_bytes())
         speech_license = "Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE"
         write(speech_license, (ROOT / "Packages/HaloML/Vendor/LlamaCPU/LICENSE").read_bytes())
+        sparkle_license = "Contents/Resources/Sparkle-LICENSE.txt"
+        sparkle_source = ROOT / "docs/third-party/Sparkle-LICENSE.txt"
+        write(sparkle_license, sparkle_source.read_bytes())
+        if payload == "missing Sparkle notice":
+            (app / sparkle_license).unlink()
+        elif payload == "Sparkle-LICENSE.txt":
+            original = (app / sparkle_license).read_bytes()
+            write(sparkle_license, bytes([original[0] ^ 1]) + original[1:])
         # Exercise the real filesystem inventory and static inspection for the payload cases.
         if payload is not None:
             for name, (location, _) in HALO_BUNDLES.items():
@@ -1077,7 +1102,8 @@ class ExportTests(unittest.TestCase):
         calls = []
 
         def tool(executable, *args):
-            if payload in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE"):
+            if payload in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE",
+                           "Sparkle-LICENSE.txt", "missing Sparkle notice"):
                 self.fail("signature inspection ran on a candidate with a changed notice")
             calls.append((executable, *args))
             path = args[-1].relative_to(app).as_posix()
@@ -1217,6 +1243,13 @@ class ExportTests(unittest.TestCase):
         for notice in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE"):
             with self.subTest(notice=notice), self.assertRaisesRegex(ValueError, rf"bundled notice differs: .*/{notice}$"):
                 self.check_export(payload=notice)
+
+    def test_export_requires_the_pinned_sparkle_notice(self):
+        with self.assertRaisesRegex(ValueError, r"missing payload: Contents/Resources/Sparkle-LICENSE\.txt$"):
+            self.check_export(payload="missing Sparkle notice")
+        with self.assertRaisesRegex(ValueError, r"bundled notice differs: Contents/Resources/Sparkle-LICENSE\.txt$"):
+            self.check_export(payload="Sparkle-LICENSE.txt")
+        self.assertEqual(sum("-R" in call for call in self.check_export(payload="approved")), 8)
 
     def test_make_export_verify_uses_candidate_directory_and_independent_inputs(self):
         with tempfile.TemporaryDirectory(prefix="export fixture ") as directory:

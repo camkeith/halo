@@ -52,6 +52,7 @@ Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle/Contents/Resources
 Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle/Contents/Resources/zh-Hans.lproj/Localizable.strings
 Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle/Contents/Resources/zh-TW.lproj/Localizable.strings
 Contents/Resources/ModelCatalog.json
+Contents/Resources/Sparkle-LICENSE.txt
 Contents/Resources/halo-menubar-18.png
 Contents/Resources/halo-menubar-18@2x.png
 Contents/Resources/halo-menubar-listening-18.png

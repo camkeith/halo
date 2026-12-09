@@ -110,6 +110,9 @@ targets:
   HaloDistribution:
     templates: [HaloApplication]
     productName: Halo
+    sources:
+      - path: docs/third-party/Sparkle-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: Halo

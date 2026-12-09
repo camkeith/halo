@@ -45,6 +45,7 @@ SUITES = {
     "distribution-graph": (
         "test_release_fixtures.DistributionGraphTests.test_distribution_archives_only_the_shipping_app",
         "test_release_fixtures.DistributionGraphTests.test_only_shipping_app_links_and_embeds_sparkle",
+        "test_release_fixtures.DistributionGraphTests.test_only_distribution_copies_the_pinned_sparkle_license",
         "test_release_fixtures.DistributionGraphTests.test_peer_admission_sources_compile_in_the_halo_test_host",
         "test_release_fixtures.DistributionGraphTests.test_resolve_accepts_distribution_without_changing_default",
     ),
@@ -137,11 +138,13 @@ SUITES = {
         "test_release_fixtures.ExportTests.test_export_checks_real_payload_inventory",
         "test_release_fixtures.ExportTests.test_export_requires_built_payload_resources",
         "test_release_fixtures.ExportTests.test_export_requires_canonical_bundled_notices",
+        "test_release_fixtures.ExportTests.test_export_requires_the_pinned_sparkle_notice",
         "test_release_fixtures.ExportTests.test_make_export_verify_uses_candidate_directory_and_independent_inputs",
         "test_release_fixtures.ExportTests.test_make_archive_and_export_require_authorized_preflight",
     ),
     "notices": (
         "test_release_fixtures.ExportTests.test_export_requires_canonical_bundled_notices",
+        "test_release_fixtures.ExportTests.test_export_requires_the_pinned_sparkle_notice",
     ),
     "package": (
         "test_release_fixtures.PackageTests.test_make_targets_require_explicit_candidate_directory",
