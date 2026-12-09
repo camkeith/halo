@@ -238,6 +238,12 @@ import Testing
         #expect(abs(silhouette.boundingBoxOfPath.midX - 9) < 0.001)
     }
 
+    @Test func silhouetteReusesTheParsedPath() throws {
+        let first = try #require(HourglassPath.silhouette())
+        let second = try #require(HourglassPath.silhouette())
+        #expect(first === second)
+    }
+
     // MARK: Rendition and colour scheme (task 2.5)
 
     @Test func renditionChoosesByHeight() {

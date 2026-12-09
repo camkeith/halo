@@ -19,6 +19,11 @@ public enum HourglassPath {
     /// to the box of `ribbon()`: y from 0 to 18, centred on x 9. Read from the bundled `halo-mark-thick.svg`, so a
     /// large live mark keeps the glossy mark's weight. Nil if the file cannot be read.
     public static func silhouette() -> CGPath? {
+        cachedSilhouette
+    }
+
+    // The transformed copy is immutable; Core Graphics does not declare CGPath Sendable.
+    nonisolated(unsafe) private static let cachedSilhouette: CGPath? = {
         guard let url = Bundle.module.url(forResource: "halo-mark-thick", withExtension: "svg", subdirectory: "Brand"),
             let svg = try? String(contentsOf: url, encoding: .utf8),
             let match = svg.firstMatch(of: /<path d="([^"]*)" fill="url\(#halo-gold\)"/)
@@ -31,7 +36,7 @@ public enum HourglassPath {
         var transform = CGAffineTransform(
             a: k, b: 0, c: 0, d: -k, tx: canvas / 2 - box.midX * k, ty: canvas / 2 + box.midY * k)
         return raw.copy(using: &transform)
-    }
+    }()
 
     /// Absolute `M`, `L`, `C` and `Z` with space-separated numbers, the only path syntax the brand generator writes.
     static func parse(_ d: String) -> CGPath {
