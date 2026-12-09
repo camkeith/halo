@@ -1031,6 +1031,12 @@ class ExportTests(unittest.TestCase):
         for relative in PAYLOAD_MANIFEST.read_text().splitlines():
             if relative and not relative.startswith(("#", "? ")):
                 write(relative, b"fixture resource")
+        fonts = "Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts"
+        for notice in ("OFL-Archivo.txt", "OFL-MartianMono.txt"):
+            source = ROOT / "Packages/HaloUI/Sources/HaloUI/Resources/Fonts" / notice
+            write(f"{fonts}/{notice}", source.read_bytes())
+        speech_license = "Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE"
+        write(speech_license, (ROOT / "Packages/HaloML/Vendor/LlamaCPU/LICENSE").read_bytes())
         # Exercise the real filesystem inventory and static inspection for the payload cases.
         if payload is not None:
             for name, (location, _) in HALO_BUNDLES.items():
@@ -1041,7 +1047,6 @@ class ExportTests(unittest.TestCase):
                 write(path, bytes.fromhex("cffaedfe"))
             write("Contents/Resources/ModelCatalog.json", b"{}")
             write(f"{SPARKLE_VERSION}/Resources/Base.lproj/Sparkle.strings", b"strings")
-            write("Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE", b"notice")
             (app / SPARKLE / "Versions/Current").symlink_to("B")
             (app / SPARKLE / "Resources").symlink_to("Versions/Current/Resources")
             (app / SPARKLE / "Updater.app").symlink_to("Versions/Current/Updater.app")
@@ -1064,10 +1069,16 @@ class ExportTests(unittest.TestCase):
             elif payload == "missing service resource":
                 resources = app / SERVICE_DIR / "HaloLLM.xpc/Contents/Resources"
                 (resources / "mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib").unlink()
+            elif payload in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE"):
+                relative = speech_license if payload == "LICENSE" else f"{fonts}/{payload}"
+                original = (app / relative).read_bytes()
+                write(relative, bytes([original[0] ^ 1]) + original[1:])
         speech = f"{SERVICE_DIR}/HaloSpeech.xpc"
         calls = []
 
         def tool(executable, *args):
+            if payload in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE"):
+                self.fail("signature inspection ran on a candidate with a changed notice")
             calls.append((executable, *args))
             path = args[-1].relative_to(app).as_posix()
             if executable == "/usr/bin/lipo":
@@ -1200,6 +1211,12 @@ class ExportTests(unittest.TestCase):
                                   ("missing service resource", "default.metallib")):
             with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, rf"missing payload.*{filename}"):
                 self.check_export(payload=payload)
+
+    def test_export_requires_canonical_bundled_notices(self):
+        self.assertEqual(sum("-R" in call for call in self.check_export(payload="approved")), 8)
+        for notice in ("OFL-Archivo.txt", "OFL-MartianMono.txt", "LICENSE"):
+            with self.subTest(notice=notice), self.assertRaisesRegex(ValueError, rf"bundled notice differs: .*/{notice}$"):
+                self.check_export(payload=notice)
 
     def test_make_export_verify_uses_candidate_directory_and_independent_inputs(self):
         with tempfile.TemporaryDirectory(prefix="export fixture ") as directory:

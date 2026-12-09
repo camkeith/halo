@@ -32,6 +32,13 @@ FORBIDDEN = {
 }
 AUDIO_INPUT = "com.apple.security.device.audio-input"
 PAYLOAD_MANIFEST = Path(__file__).with_name("release_export_payload.txt")
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLED_NOTICES = {
+    **{f"Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts/{name}":
+       f"Packages/HaloUI/Sources/HaloUI/Resources/Fonts/{name}"
+       for name in ("OFL-Archivo.txt", "OFL-MartianMono.txt")},
+    f"{HALO_BUNDLES['HaloSpeech'][0]}/Contents/Resources/LICENSE": "Packages/HaloML/Vendor/LlamaCPU/LICENSE",
+}
 SPARKLE_ALIASES = {
     f"{SPARKLE}/Versions/Current": "B",
     **{f"{SPARKLE}/{name}": f"Versions/Current/{name}"
@@ -123,6 +130,12 @@ def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
     check_payload(app)
+    for bundled, source in BUNDLED_NOTICES.items():
+        expected = (ROOT / source).read_bytes()
+        # Compare at most one byte beyond the canonical size.
+        with (app / bundled).open("rb") as actual:
+            if not expected or actual.read(len(expected) + 1) != expected:
+                raise ValueError(f"Distribution layout: bundled notice differs: {bundled}")
     layout = inspect(app)
     problems = lane_problems("Distribution", *layout, updater_profile="shipping",
                              feed_url=feed_url, public_key=public_key)
@@ -162,7 +175,7 @@ def main():
         check_export(args.app, args.team, feed_url=args.feed_url, public_key=args.public_ed_key)
     except (ValueError, OSError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
         parser.exit(1, f"release-export-check: {error}\n")
-    print("ok release-export-check: layout, payload paths and signing invariants only; profiles and approval unverified")
+    print("ok release-export-check: layout, bundled copies and signing invariants only; profiles and approval unverified")
 
 
 if __name__ == "__main__":
