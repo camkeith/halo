@@ -58,6 +58,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
 
+    static func runLaunch(distribution: Bool, start: () -> Void) -> Bool {
+        // Remove this stop only once protected storage and the shared startup gates are wired.
+        guard !distribution else {
+            HaloLog.app.error("distribution startup blocked: protected storage unavailable")
+            return false
+        }
+        start()
+        return true
+    }
+
     #if DEBUG || HALO_DISTRIBUTION
         static func requireDistributionPeerSigning(
             _ policy: PeerSigningPolicy?, quit: () -> Void
