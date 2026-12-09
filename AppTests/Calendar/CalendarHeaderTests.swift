@@ -88,6 +88,29 @@ import Testing
         #expect(state.subtitle == "2 events this week")
     }
 
+    @Test func theSubtitleCountsTheDaysAtLeastHalfVisible() async {
+        let harness = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("leaving", day: 7, hour: 10),
+            CalendarModelHarness.event("staying", day: 9, hour: 10),
+            CalendarModelHarness.event("arriving-first", day: 14, hour: 9),
+            CalendarModelHarness.event("arriving-second", day: 14, hour: 11),
+        ])
+        #expect(await harness.model.drawn(["leaving", "staying", "arriving-first", "arriving-second"]))
+        let model = harness.model.model
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: .current))
+        strip.columnWidth = 100
+        let coordinator = CalendarStripRepresentable.Coordinator()
+        coordinator.model = model
+
+        coordinator.crossed(offset: 40, strip: strip)
+        #expect(harness.section.subtitle == "2 events this week")
+        coordinator.crossed(offset: 60, strip: strip)
+        #expect(harness.section.subtitle == "3 events this week")
+        // The count must move before the strip settles and commits its new period.
+        #expect(model.period.interval == CalendarModelHarness.week)
+    }
+
     @Test func theTitleNamesTheDaysAtLeastHalfVisible() {
         #expect(CalendarHeaderText.visibleColumns(offset: 0, columnWidth: 100, count: 7) == 0...6)
         #expect(CalendarHeaderText.visibleColumns(offset: 40, columnWidth: 100, count: 7) == 0...6)

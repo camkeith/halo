@@ -131,11 +131,21 @@ import SwiftUI
 
     /// The events the period shows, for the toolbar subtitle (D3).
     var periodEventCount: Int {
-        let interval = model.period.interval
-        return model.occurrences.values.filter {
-            $0.start < interval.end && ($0.end > interval.start || $0.start >= interval.start)
-                && (settings.showDeclined || $0.ownStatus != .declined)
-        }.count
+        let days = visibleDays
+        let displayCalendar = calendar
+        guard !days.isEmpty else {
+            return model.occurrences.values.count {
+                (settings.showDeclined || $0.ownStatus != .declined)
+                    && CalendarOccurrenceCache.overlaps($0, model.period.interval)
+            }
+        }
+        // The strip can cross a weekend in a five-day Week without displaying either weekend day.
+        let intervals = days.compactMap { displayCalendar.dateInterval(of: .day, for: $0) }
+        return model.occurrences.values.count { event in
+            guard settings.showDeclined || event.ownStatus != .declined else { return false }
+            let projected = CalendarWeekGrid.project(event, to: displayCalendar.timeZone)
+            return intervals.contains { CalendarOccurrenceCache.overlaps(projected, $0) }
+        }
     }
 
     var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
