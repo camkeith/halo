@@ -183,19 +183,19 @@ actor CalendarStore {
     /// `refresh()` is false (E2); when `refresh()` succeeds the event still exists, so it moved: a whole series moved
     /// changes every `occurrenceDate`, and the occurrence is the one of the same item on the same day (review E4),
     /// else the refreshed object itself.
-    func resolve(_ occurrence: CalendarOccurrence) -> PopoverResolve {
+    func resolve(_ occurrence: CalendarOccurrence, holdForResolve: Bool = true) -> PopoverResolve {
         guard hasReadAccess() else { return .accessLost }
-        let result = resolveAuthorizedOccurrence(occurrence)
+        let result = resolveAuthorizedOccurrence(occurrence, holdForResolve: holdForResolve)
         return hasReadAccess() ? result : .accessLost
     }
 
-    private func resolveAuthorizedOccurrence(_ occurrence: CalendarOccurrence) -> PopoverResolve {
+    private func resolveAuthorizedOccurrence(_ occurrence: CalendarOccurrence, holdForResolve: Bool) -> PopoverResolve {
         let fetchZone = TimeZone.current
         var seriesStarts: [SeriesIdentity: Date?] = [:]
         let match = locate(occurrence, fetchZone: fetchZone)
         guard hasReadAccess() else { return .accessLost }
         if let record = match {
-            held[occurrence.key] = record
+            if holdForResolve { held[occurrence.key] = record }
             let now = map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts)
             if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
             if now.isReadOnly && !occurrence.isReadOnly { return .readOnly(now) }

@@ -8,21 +8,22 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarPopoverLiveTests {
-    @Test(arguments: [9, 10]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
+    @Test(arguments: [9, 10, 17, 31]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
         _ = NSApplication.shared
-        let harness = CalendarModelHarness(events: [fixture()])
+        let fixture = CalendarSectionHarness(
+            events: [fixture()],
+            configure: {
+                $0.firstWeekday = 2
+                $0.hourHeight = 64
+            })
+        let section = fixture.section
+        let harness = fixture.model
         try #require(await harness.drawn(["review"]))
         let model = harness.model
         let key = CalendarModelHarness.key("review")
         harness.setAccessibility(reduceMotion: true)
-        model.scrollAnchor.minute = 8 * 60
-        var settings = CalendarSettings()
-        settings.hourHeight = 60
-        let popovers = CalendarPopoverCoordinator()
-        let host = NSHostingView(
-            rootView: CalendarDayWeekView(
-                model: model, settings: settings, calendar: .current, now: FakeCalendar.date(9, 11),
-                isFocused: true, popovers: popovers))
+        let popovers = section.popovers
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
         let screen = try #require(NSScreen.main).visibleFrame
         let window = NSWindow(
             contentRect: NSRect(x: screen.midX - 448, y: screen.midY - 310, width: 896, height: 540),
@@ -34,6 +35,7 @@ import Testing
         host.autoresizingMask = [.width, .height]
         root.addSubview(host)
         window.orderFront(nil)
+        section.setWindowVisible(true)
         defer {
             popovers.dismissEventImmediately()
             window.close()
@@ -47,14 +49,14 @@ import Testing
         try #require(laidOut, "The Week hours document must fill the viewport before measuring the blocks.")
         let strip = try #require(findStrip(in: host))
         let document = try #require(strip.documentView)
-        strip.contentView.scroll(to: NSPoint(x: 0, y: 8 * 60))
+        strip.contentView.scroll(to: NSPoint(x: 0, y: 8 * 64))
         strip.reflectScrolledClipView(strip.contentView)
         let y = strip.contentView.bounds.minY
         let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
-        let point = document.convert(NSPoint(x: x, y: document.isFlipped ? 630 : document.bounds.height - 630), to: nil)
+        let point = gridPoint(x: x, hour: 10.5, in: document)
         let block = try #require(blockAnchor(in: document, at: point))
         model.selection = .event(key)
-        popovers.openWeekEvent(try #require(model.occurrences[key]), in: model, calendar: .current, at: block)
+        popovers.openWeekEvent(try #require(model.occurrences[key]), in: model, calendar: section.calendar, at: block)
         try #require(await eventually { model.openPopover == .event(key) })
         let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
         let original = child.frame
@@ -77,24 +79,56 @@ import Testing
         gate.release.signal()
         released = true
 
+        if day >= 17 {
+            let originalPeriod = model.period
+            let button = try #require(await goThereButton(in: child), "A move offscreen needs a Go There action.")
+            #expect(child.isVisible && child.frame == original)
+            #expect(model.period == originalPeriod)
+            #expect(strip.contentView.bounds.minY == y)
+            #expect(button.keyEquivalent == "\r")
+            button.performClick(nil)
+            try #require(await eventually { section.visibleDays.contains(section.calendar.startOfDay(for: start)) })
+        }
+
         try #require(await eventually { model.occurrences[key]?.start == start })
         let followed = await eventually {
             host.layoutSubtreeIfNeeded()
-            let newX = x + CGFloat(day - 9) * strip.configuration.columnWidth
-            let newPoint = document.convert(
-                NSPoint(x: newX, y: document.isFlipped ? 690 : document.bounds.height - 690), to: nil)
+            let column = section.visibleDays.firstIndex { section.calendar.isDate($0, inSameDayAs: start) }
+            guard let column else { return false }
+            let newX = TimeGutterView.width + (CGFloat(column) + 0.5) * strip.configuration.columnWidth
+            let newPoint = gridPoint(x: newX, hour: 11.5, in: document)
             guard let newBlock = blockAnchor(in: document, at: newPoint) else { return false }
             let frame = window.convertToScreen(newBlock.convert(newBlock.bounds, to: nil))
             // The arrow can be on either side, depending on the screen edge.
             let gap = min(abs(child.frame.minX - frame.maxX), abs(child.frame.maxX - frame.minX))
             return window.childWindows?.first(where: \.isVisible) === child
-                && child.frame.minY < original.minY - 40 && gap < 35
+                && child.frame != original && gap < 35
         }
         #expect(followed, "Native child frame: \(original) to \(child.frame); visible: \(child.isVisible)")
         #expect(model.openPopover == .event(key))
         #expect(model.weekPopoverEvent(for: key, in: .current)?.start == start)
         #expect(await eventually { guests(in: model) == ["New guest"] })
-        #expect(strip.contentView.bounds.minY == y)
+        if day < 17 { #expect(strip.contentView.bounds.minY == y) }
+        #expect(child.contentView.flatMap { findButton("Go There", in: $0) } == nil)
+    }
+
+    private func gridPoint(x: CGFloat, hour: CGFloat, in document: NSView) -> NSPoint {
+        let y = hour * 64
+        return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
+    }
+
+    private func goThereButton(in child: NSWindow) async -> NSButton? {
+        guard let content = child.contentView else { return nil }
+        _ = await eventually {
+            content.layoutSubtreeIfNeeded()
+            return findButton("Go There", in: content) != nil
+        }
+        return findButton("Go There", in: content)
+    }
+
+    private func findButton(_ title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap { findButton(title, in: $0) }.first
     }
 
     private func findStrip(in view: NSView) -> DayStripScrollView? {
@@ -103,7 +137,7 @@ import Testing
     }
 
     private func blockAnchor(in view: NSView, at point: NSPoint) -> NSView? {
-        if type(of: view) == NSView.self, view.subviews.isEmpty, view.bounds.height == 60,
+        if type(of: view) == NSView.self, view.subviews.isEmpty, view.bounds.height == 64,
             view.bounds.intersection(view.visibleRect).contains(view.convert(point, from: nil))
         {
             return view

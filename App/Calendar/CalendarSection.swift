@@ -54,6 +54,7 @@ import SwiftUI
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now
+        popovers.goToWeekEvent = { [weak self] event in self?.goToMovedWeekEvent(event) }
         updateTodayInterval()
         let ticks = clock.ticks()
         tickTask = Task { [weak self] in
@@ -369,6 +370,13 @@ import SwiftUI
         show(model.period.view, containing: now)
     }
 
+    private func goToMovedWeekEvent(_ event: CalendarOccurrence) {
+        let period = Self.period(.week, containing: event.start, settings: settings, calendar: calendar)
+        model.show(period, keepingWeekEvent: event.key)
+        let time = calendar.dateComponents([.hour, .minute], from: event.start)
+        requestScroll(to: max(0, (time.hour ?? 0) * 60 + (time.minute ?? 0) - 60))
+    }
+
     /// The palette's and the menus' period commands (D20).
     func perform(_ command: PaletteCommand) {
         switch command {
@@ -494,10 +502,11 @@ struct CalendarSectionView: View {
     }
 }
 
-private struct CalendarBannerButton: NSViewRepresentable {
+struct CalendarBannerButton: NSViewRepresentable {
     let title: String
     var enabled = true
     var help: String? = nil
+    var keyEquivalent = ""
     let action: () -> Void
 
     func makeNSView(context: Context) -> NSButton {
@@ -511,6 +520,7 @@ private struct CalendarBannerButton: NSViewRepresentable {
         button.title = title
         button.isEnabled = enabled
         button.toolTip = help
+        button.keyEquivalent = keyEquivalent
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }

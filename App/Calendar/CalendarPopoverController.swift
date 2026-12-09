@@ -92,6 +92,7 @@ import SwiftUI
     private weak var eventPositioning: NSView?
     private var eventSpan: DateInterval?
     private var overflowShown = false
+    var goToWeekEvent: ((CalendarOccurrence) -> Void)?
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -114,7 +115,7 @@ import SwiftUI
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
         let content = CalendarEventPopoverView(
-            model: model, source: .week(event.key), calendar: calendar, router: router
+            model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent
         ) { [weak self] in
             self?.presenter.close()
         }
@@ -142,6 +143,7 @@ import SwiftUI
         let visible = anchor.bounds.intersection(anchor.visibleRect)
         guard let positioning = eventPositioning, let root = positioning.superview,
             let window = anchor.window, window === root.window, !visible.isEmpty,
+            model.weekPopoverMove(for: event.key, in: calendar) == nil,
             let current = model.weekPopoverEvent(for: event.key, in: calendar),
             self.span(of: current) == span, eventSpan != span
         else { return }
@@ -149,6 +151,7 @@ import SwiftUI
         eventSpan = span
         positioning.frame = anchor.convert(visible, to: root)
         presenter.reposition(beside: positioning)
+        model.weekPopoverNavigation = nil
     }
 
     private func span(of event: CalendarOccurrence) -> DateInterval {
@@ -303,6 +306,11 @@ struct CalendarTimedEventInteraction: ViewModifier {
             .onDisappear {
                 // Revocation removes the block, but its open popover must show the access-lost state.
                 guard model.service.access == .fullAccess else { return }
+                if model.openPopover == target,
+                    model.occurrences[event.key] == nil || model.weekPopoverNavigation == event.key
+                {
+                    return
+                }
                 if let moved = model.weekPopoverEvent(for: event.key, in: calendar),
                     moved.start != event.start || moved.end != event.end
                 {
@@ -340,6 +348,7 @@ struct CalendarEventPopoverView: View {
     let source: Source
     let calendar: Calendar
     var router: (any CalendarLinkRouter)? = nil
+    var goThere: ((CalendarOccurrence) -> Void)? = nil
     let close: () -> Void
 
     var body: some View {
@@ -347,12 +356,23 @@ struct CalendarEventPopoverView: View {
             if model.service.access != .fullAccess {
                 Text("Halo can't see your calendar anymore.")
                     .foregroundStyle(HaloTokens.Color.ink.color)
+            } else if let move = movedEvent {
+                let day = move.start.formatted(
+                    Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+                        .weekday(.abbreviated).month(.abbreviated).day())
+                Text("Moved to \(day), \(time(move.start)).")
+                    .foregroundStyle(HaloTokens.Color.ink.color)
             } else if let currentEvent {
                 details(for: currentEvent)
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer(minLength: 0)
-                if let event = currentEvent, let router,
+                if movedEvent != nil, let goThere {
+                    CalendarBannerButton(title: "Go There", keyEquivalent: "\r") {
+                        if let move = movedEvent { goThere(move) }
+                    }
+                    .fixedSize()
+                } else if let event = currentEvent, let router,
                     case .shown(let help) = router.availability(.openInCalendar)
                 {
                     CalendarOpenAppButton(help: help) {
@@ -376,6 +396,11 @@ struct CalendarEventPopoverView: View {
     private var isWeekPopoverOpen: Bool {
         guard case .week(let key) = source else { return false }
         return model.openPopover == .event(key)
+    }
+
+    private var movedEvent: CalendarOccurrence? {
+        guard case .week(let key) = source else { return nil }
+        return model.weekPopoverMove(for: key, in: calendar)
     }
 
     private func isPresenting(_ key: OccurrenceKey) -> Bool {

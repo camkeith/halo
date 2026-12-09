@@ -73,9 +73,16 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// The object whose popover is open; a reload never closes it (D14).
     var openPopover: CalendarObjectKey? {
         didSet {
-            if oldValue != openPopover { readPresentedEvent() }
+            if oldValue != openPopover {
+                lastWeekEvent = nil
+                resolvedWeekMove = nil
+                weekPopoverNavigation = nil
+                readPresentedEvent()
+            }
         }
     }
+    private(set) var resolvedWeekMove: CalendarOccurrence?
+    var weekPopoverNavigation: OccurrenceKey?
     private(set) var presentedEventDetail: CalendarEventDetail?
     var scrollAnchor: CalendarScrollAnchor
     var stripPosition: CalendarStripPosition
@@ -99,6 +106,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored private var detailRead: Task<Void, Never>?
     @ObservationIgnored private var detailKey: OccurrenceKey?
     @ObservationIgnored private var detailGeneration: Int?
+    @ObservationIgnored private var lastWeekEvent: CalendarOccurrence?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
     @ObservationIgnored private let workspaceCenter: NotificationCenter
@@ -153,7 +161,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
         guard hidden != service.hidden else { return }
         service.setHidden(hidden)
-        if case .event(let key)? = openPopover, let event = occurrences[key],
+        if case .event(let key)? = openPopover, let event = occurrences[key] ?? resolvedWeekMove ?? lastWeekEvent,
             service.hiddenCalendarIDs.contains(event.calendarID)
         {
             openPopover = nil
@@ -164,9 +172,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// Shows another period or view. A period change is its own transition (D24, D27), so the drawn occurrences are
     /// replaced without block motion; the selection, strip position, scroll minute, all-day state, slot cursor and
     /// query stay.
-    func show(_ period: CalendarPeriod) {
+    func show(_ period: CalendarPeriod, keepingWeekEvent key: OccurrenceKey? = nil) {
         guard period != self.period else { return }
-        openPopover = nil
+        if let key, period.view == .week, openPopover == .event(key), service.access == .fullAccess {
+            weekPopoverNavigation = key
+        } else {
+            openPopover = nil
+        }
         self.period = period
         scrollAnchor.periodStart = period.interval.start
         service.show(period.interval, scale: Self.scale(period.view))
@@ -217,6 +229,15 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         return CalendarWeekGrid.project(event, to: calendar.timeZone)
     }
 
+    func weekPopoverMove(for key: OccurrenceKey, in calendar: Calendar) -> CalendarOccurrence? {
+        guard service.access == .fullAccess, period.view == .week, openPopover == .event(key) else { return nil }
+        if let event = weekPopoverEvent(for: key, in: calendar) {
+            return CalendarOccurrenceCache.overlaps(event, period.interval) ? nil : event
+        }
+        guard let resolvedWeekMove, resolvedWeekMove.key == key else { return nil }
+        return CalendarWeekGrid.project(resolvedWeekMove, to: calendar.timeZone)
+    }
+
     /// Reads every Halo item source over the drawn interval; a source that fails keeps the items it had.
     func reloadHaloItems() async {
         haloGeneration += 1
@@ -243,10 +264,12 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private func readPresentedEvent() {
         let next: OccurrenceKey?
         if service.access != .fullAccess {
+            lastWeekEvent = nil
+            if resolvedWeekMove != nil { resolvedWeekMove = nil }
             next = nil
         } else if period.view == .day {
             next = dayLedgerEvent?.key
-        } else if case .event(let key)? = openPopover, occurrences[key] != nil {
+        } else if case .event(let key)? = openPopover, period.view == .week {
             next = key
         } else {
             next = nil
@@ -257,8 +280,31 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         detailKey = next
         detailGeneration = generation
         detailRead?.cancel()
-        guard let next, let occurrence = occurrences[next] else { return }
+        guard let next else { return }
         let store = service.store
+        guard let occurrence = occurrences[next] else {
+            // A far move has no block in the prefetch. Absence alone says nothing about what happened.
+            guard let previous = lastWeekEvent, previous.key == next else { return }
+            detailRead = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                let result = await store.resolve(previous, holdForResolve: false)
+                guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
+                let move: CalendarOccurrence?
+                if case .moved(let moved) = result, moved.key == next,
+                    !service.hiddenCalendarIDs.contains(moved.calendarID)
+                {
+                    move = moved
+                } else {
+                    move = nil
+                }
+                if resolvedWeekMove != move { resolvedWeekMove = move }
+            }
+            return
+        }
+        if period.view == .week {
+            lastWeekEvent = occurrence
+            if resolvedWeekMove != nil { resolvedWeekMove = nil }
+        }
         detailRead = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let detail = await store.detail(for: occurrence, holdForResolve: false)

@@ -139,7 +139,9 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         }
         view.onMoving = { [weak strip] moving in
             strip?.isMoving = moving
-            if moving { coordinator.model?.openPopover = nil }
+            if moving, coordinator.view?.isUserMoving == true || coordinator.model?.weekPopoverNavigation == nil {
+                coordinator.model?.openPopover = nil
+            }
             if !moving, let strip { coordinator.settled(strip: strip) }
         }
         view.onFade = { [weak strip] in strip?.fades += 1 }
