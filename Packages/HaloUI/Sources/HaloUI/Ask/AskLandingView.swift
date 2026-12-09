@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct AskLandingState: Sendable {
@@ -111,11 +112,8 @@ public struct AskLandingView<Composer: View>: View {
                         VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
                             if !state.visibleStarters.isEmpty {
                                 VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(state.visibleStarters.enumerated()), id: \.offset) { _, question in
-                                        AskLedgerButton(action: { fillStarter(question) }) {
-                                            Text(question).haloTextStyle(HaloTokens.Typography.body)
-                                        }
-                                        .foregroundStyle(HaloTokens.Color.ink2.color)
+                                    ForEach(state.visibleStarters, id: \.self) { question in
+                                        AskStarterRow(question: question) { fillStarter(question) }
                                     }
                                 }
                             }
@@ -162,6 +160,69 @@ public struct AskLandingView<Composer: View>: View {
             }
             .allowsHitTesting(!leaving)
             .accessibilityHidden(leaving)
+    }
+}
+
+private struct AskStarterRow: View {
+    let question: String
+    let activate: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Text(question)
+            .haloTextStyle(HaloTokens.Typography.body)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .padding(.horizontal, HaloTokens.Spacing.sm)
+            .padding(.vertical, HaloTokens.Spacing.xs)
+            .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.compactRow, alignment: .leading)
+            .background {
+                if hovered { RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).fill(HaloTokens.Color.sunken.color) }
+            }
+            .accessibilityHidden(true)
+            .overlay { StarterButton(label: question, activate: activate) }
+            .onHover { hovered = $0 }
+    }
+}
+
+private struct StarterButton: NSViewRepresentable {
+    let label: String
+    let activate: () -> Void
+
+    func makeNSView(context: Context) -> Control {
+        let control = Control(title: "", target: nil, action: #selector(Control.press))
+        control.target = control
+        control.isBordered = false
+        control.setAccessibilityElement(true)
+        control.setAccessibilityRole(.button)
+        return control
+    }
+
+    func updateNSView(_ control: Control, context: Context) {
+        control.setAccessibilityLabel(label)
+        control.activate = activate
+    }
+
+    static func dismantleNSView(_ control: Control, coordinator: ()) {
+        control.activate = nil
+    }
+
+    final class Control: NSButton {
+        var activate: (() -> Void)?
+        @objc func press() { activate?() }
+
+        override func accessibilityPerformPress() -> Bool {
+            guard isEnabled, activate != nil else { return false }
+            press()
+            return true
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if event.charactersIgnoringModifiers == "\r", isEnabled { press() } else { super.keyDown(with: event) }
+        }
+
+        override func draw(_ dirtyRect: NSRect) {}
+        override func drawFocusRingMask() { bounds.fill() }
+        override var focusRingMaskBounds: NSRect { bounds }
     }
 }
 

@@ -18,6 +18,28 @@ nonisolated struct AskRetriever: Sendable {
     private var passageLimit: Int { tier == .gigabytes48 ? 16 : 12 }
     private static let searchLimit = 40
 
+    func landingStarters(facts: AskStarters.Facts, recentDictationIDs: [String], now: Date, calendar: Calendar)
+        async throws -> [String]
+    {
+        guard !recentDictationIDs.isEmpty else { return [] }
+        let texts = try await store.dictationTexts(ids: recentDictationIDs, shown: true)
+        let recent = recentDictationIDs.compactMap { texts[$0] }.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        var candidates = facts
+        if let newest = recent.first {
+            candidates.recentTerm = AskStarters.distinctiveTerm(in: newest, background: Array(recent.dropFirst()))
+        }
+        // Even a dated summary row may have no transcript. Only offer questions that find passages.
+        let scope = AskScope(shipped: [.dictations])
+        var grounded: [String] = []
+        for question in AskStarters.starters(candidates) {
+            let result = try await retrieve(question, scope: scope, now: now, calendar: calendar)
+            if !result.passages.isEmpty { grounded.append(question) }
+        }
+        return grounded
+    }
+
     func retrieve(
         _ question: String, scope: AskScope, excluding conversationID: String? = nil,
         attachments: [AskPrompt.AttachmentChunk] = [], attachmentBudget: Int = 0,

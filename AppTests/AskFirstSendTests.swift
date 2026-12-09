@@ -7,6 +7,73 @@ import Testing
 
 @testable import Halo
 
+@Suite(.serialized) @MainActor struct AskLandingStarterTests {
+    @Test(arguments: [false, true]) func landingStarterFillsTheComposerWithoutSending(hasDictations: Bool) async throws
+    {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let yesterday = try #require(calendar.date(byAdding: .hour, value: -12, to: today))
+        let quote = "Yesterday we approved the orchard plan."
+        var sourceID: String?
+        if hasDictations {
+            sourceID = try await store.insertDictation(
+                rawText: quote, cleanedText: nil, bundleID: nil, createdAt: yesterday)
+            _ = try await store.insertDictation(
+                rawText: "Today we reviewed the greenhouse.", cleanedText: nil, bundleID: nil, createdAt: today)
+        }
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = AskFirstSendTests.RecordingService()
+        let session = AskSession(store: store, runner: AskRunner(store: store, service: service, tier: .essentials))
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let question = "Summarize yesterday's dictations"
+        try await AskFirstSendTests.waitForAsk {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).contains { $0 is AskComposerTextView }
+        }
+        guard let sourceID else {
+            #expect(starterButton(in: content, label: question) == nil)
+            #expect(starterButton(in: content, label: "What did I dictate this morning?") == nil)
+            #expect(try await store.recentConversations(limit: 1).isEmpty)
+            #expect(await service.requests == 0)
+            return
+        }
+        try await AskFirstSendTests.waitForAsk { starterButton(in: content, label: question) != nil }
+        let starter = try #require(starterButton(in: content, label: question))
+        #expect(starter.accessibilityRole() == .button)
+        #expect(starter.accessibilityPerformPress())
+        let composer = try #require(allViews(in: content).compactMap { $0 as? AskComposerTextView }.first)
+        try await AskFirstSendTests.waitForAsk { composer.string == question && window.firstResponder === composer }
+        #expect(library.state.path.isEmpty)
+        #expect(try await store.recentConversations(limit: 1).isEmpty)
+
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await AskFirstSendTests.waitForAsk {
+            session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly
+        }
+        let thread = try #require(session.transcript?.thread)
+        let version = try #require(thread.selectedPath().first)
+        #expect(version.text == question)
+        let details = try await store.replyDetails(conversationID: thread.id)[version.id]
+        #expect(details?.sources.map(\.itemID) == [sourceID])
+        #expect(details?.sources.map(\.excerpt) == [quote])
+        #expect(await service.requests == 0)
+    }
+
+    private func starterButton(in content: NSView, label: String) -> NSButton? {
+        content.layoutSubtreeIfNeeded()
+        return allViews(in: content).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == label }
+    }
+}
+
 @Suite(.serialized) @MainActor struct AskFirstSendTests {
     @Test func firstSendKeepsTheComposerAndShowsLocalEvidence() async throws {
         let fixture = try await TemporaryStore()
@@ -533,7 +600,7 @@ import Testing
         try await Self.waitForAsk(condition, sourceLocation: sourceLocation)
     }
 
-    private static func waitForAsk(
+    fileprivate static func waitForAsk(
         _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let ready = try await askIsReady(condition)
@@ -551,7 +618,7 @@ import Testing
         return condition()
     }
 
-    private actor RecordingService: AskStreamingService {
+    fileprivate actor RecordingService: AskStreamingService {
         private(set) var requests = 0
 
         func streamAsk(_ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)

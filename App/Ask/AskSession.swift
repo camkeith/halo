@@ -184,6 +184,13 @@ import Observation
         if let rows = try? await store.recentConversations(limit: 5), !Task.isCancelled { recent = rows }
     }
 
+    func landingStarters(facts: AskStarters.Facts, recentDictationIDs: [String], now: Date, calendar: Calendar)
+        async -> [String]
+    {
+        (try? await AskRetriever(store: store).landingStarters(
+            facts: facts, recentDictationIDs: recentDictationIDs, now: now, calendar: calendar)) ?? []
+    }
+
     func watchChat(_ id: String, revealing versionID: String? = nil) async {
         let read = UUID()
         chatRead = read

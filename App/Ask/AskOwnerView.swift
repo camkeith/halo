@@ -11,6 +11,27 @@ struct AskOwnerView: View {
     @State private var field = AskComposerFieldHandle()
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
+    @State private var starterResult: (inputs: StarterInputs, questions: [String])?
+
+    private struct StarterInputs: Equatable {
+        let dictations: [HaloUI.LibraryItem]
+        let day: Date
+        let calendar: Calendar
+
+        var facts: AskStarters.Facts {
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: day)
+            let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day)
+            var counts = AskStarters.Facts()
+            for item in dictations {
+                if let yesterday, item.createdAt < day, calendar.isDate(item.createdAt, inSameDayAs: yesterday) {
+                    counts.yesterdayDictations += 1
+                } else if let noon, item.createdAt >= day, item.createdAt < noon {
+                    counts.thisMorningDictations += 1
+                }
+            }
+            return counts
+        }
+    }
 
     private struct ChatTarget: Equatable {
         let id: String
@@ -75,9 +96,17 @@ struct AskOwnerView: View {
     }
 
     private func landing(_ appearance: AskAppearance) -> some View {
+        let now = library.state.now
+        let calendar = Calendar.current
+        let dictations = library.state.snapshot.dictations
+        let canSuggest = chatID == nil && session.scope.kinds.contains(.dictations)
+        let inputs =
+            canSuggest
+            ? StarterInputs(dictations: dictations, day: calendar.startOfDay(for: now), calendar: calendar) : nil
         let state = AskLandingState(
-            kinds: [.dictations], hasLibraryItems: !library.state.snapshot.dictations.isEmpty,
-            dictationKey: library.state.dictationKeyName, starters: [],
+            kinds: [.dictations], hasLibraryItems: !dictations.isEmpty,
+            dictationKey: library.state.dictationKeyName,
+            starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [],
             chats: session.recent.map { .init(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) })
         return AskLandingView(
             state: state, appearance: appearance, leaving: chatID != nil,
@@ -88,7 +117,18 @@ struct AskOwnerView: View {
             composer: {
                 Color.clear.frame(height: composerHeight)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("askColumn")) }) { landingFrame = $0 }
-            })
+            }
+        )
+        .task(id: inputs) {
+            guard let inputs else {
+                starterResult = nil
+                return
+            }
+            let questions = await session.landingStarters(
+                facts: inputs.facts, recentDictationIDs: inputs.dictations.prefix(5).map(\.id),
+                now: now, calendar: calendar)
+            if !Task.isCancelled { starterResult = (inputs, questions) }
+        }
     }
 
     private func composer(_ appearance: AskAppearance) -> some View {
