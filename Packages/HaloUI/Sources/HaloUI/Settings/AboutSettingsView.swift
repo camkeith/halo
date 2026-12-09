@@ -49,17 +49,20 @@ public struct AboutSettingsActions: Sendable {
     public var openTerms: @MainActor @Sendable () -> Void
     public var openSource: @MainActor @Sendable () -> Void
     public var openIssues: @MainActor @Sendable () -> Void
+    public var openSparkleNotice: (@MainActor @Sendable () -> Void)?
 
     public init(
         openPolicy: @escaping @MainActor @Sendable () -> Void = {},
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openSource: @escaping @MainActor @Sendable () -> Void = {},
-        openIssues: @escaping @MainActor @Sendable () -> Void = {}
+        openIssues: @escaping @MainActor @Sendable () -> Void = {},
+        openSparkleNotice: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.openPolicy = openPolicy
         self.openTerms = openTerms
         self.openSource = openSource
         self.openIssues = openIssues
+        self.openSparkleNotice = openSparkleNotice
     }
 }
 
@@ -72,6 +75,7 @@ public struct AboutSettingsView: View {
     public static let issuesTitle = "Open Halo issues"
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
+    public static let sparkleNoticeTitle = "Sparkle License and Notices"
 
     public init(state: AboutSettingsViewState, actions: AboutSettingsActions) {
         self.state = state
@@ -111,6 +115,9 @@ public struct AboutSettingsView: View {
                             .foregroundStyle(HaloTokens.Color.ink.color)
                         SettingsLine(text: credit.detail)
                     }
+                }
+                if let openNotice = actions.openSparkleNotice {
+                    Button(Self.sparkleNoticeTitle, action: openNotice)
                 }
             } header: {
                 Text("Acknowledgements")

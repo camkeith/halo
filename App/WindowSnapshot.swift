@@ -222,6 +222,15 @@
             ("settings-models-boosting", { S.modelsBoostingWindow(installed: false) }),
             ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
             ("settings-about-attribution", { S.aboutBottomWindow() }),
+            ("settings-about-sparkle-notice", { S.aboutSparkleNoticeWindow() }),
+            (
+                "legal-sparkle-notice",
+                {
+                    LegalWindowController.makeSparkleNoticeWindow(
+                        "Copyright (c) 2006-2013 Andy Matuschak.\nCopyright (c) 2009-2013 Elgato Systems GmbH.\n\n"
+                            + "[Notice excerpt for this snapshot]")
+                }
+            ),
             ("dictations-replacements", { D.window(.replacements) }),
             ("dictations-changes", { D.window(.changes) }),
             ("dictations-replacement-popover", { D.window(.replacementPopover) }),

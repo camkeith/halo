@@ -24,7 +24,7 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, showsSparkleNotice: Bool = false
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -50,7 +50,9 @@
                 actions: ModelsSettingsActions(), languageModels: language?.input)
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
-            let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
+            var aboutActions = AboutSettingsActions()
+            if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
+            let about = AboutSettingsView(state: aboutState, actions: aboutActions)
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
@@ -116,6 +118,12 @@
         static func privacyWindow() -> NSWindow { paneWindow(6) }
         static func advancedWindow() -> NSWindow { paneWindow(7) }
         static func aboutWindow() -> NSWindow { paneWindow(8) }
+
+        static func aboutSparkleNoticeWindow() -> NSWindow {
+            let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 8
+            return window
+        }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {

@@ -2,8 +2,8 @@ import AppKit
 import HaloUI
 import SwiftUI
 
-/// The bundled Privacy Policy and Terms, one window each, opened from Settings, Help and onboarding. Off-Mac links
-/// go to the browser and the document says so.
+/// One window per bundled legal document. Privacy and Terms mark links that open in a browser; bundled notices
+/// render as plain text.
 @MainActor
 final class LegalWindowController {
     static let shared = LegalWindowController()
@@ -22,12 +22,41 @@ final class LegalWindowController {
     }
 
     private var windows: [Document: NSWindow] = [:]
+    private var sparkleNoticeWindow: NSWindow?
 
     func show(_ document: Document) {
         let window = windows[document] ?? make(document)
         windows[document] = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    func showSparkleNotice(_ notice: String) {
+        let window = sparkleNoticeWindow ?? Self.makeSparkleNoticeWindow(notice)
+        sparkleNoticeWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    static func makeSparkleNoticeWindow(_ notice: String) -> NSWindow {
+        let title = AboutSettingsView.sparkleNoticeTitle
+        return window(
+            title: title,
+            content: ScrollView {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                    Text(title)
+                        .haloTextStyle(HaloTokens.Typography.titleEmpty)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(verbatim: notice)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .textSelection(.enabled)
+                }
+                .foregroundStyle(HaloTokens.Color.ink.color)
+                .frame(maxWidth: HaloTokens.Layout.readingMeasure, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(HaloTokens.Spacing.xl2)
+            }
+            .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all))
     }
 
     /// A window of fixed Markdown, for snapshots. It does not open the browser.
@@ -56,10 +85,13 @@ final class LegalWindowController {
         title: String, document: LegalDocument, select: @escaping @MainActor (String) -> Void,
         openBrowser: @escaping @MainActor (URL) -> Void
     ) -> NSWindow {
+        window(title: title, content: LegalDocumentView(document: document, select: select, openBrowser: openBrowser))
+    }
+
+    private static func window(title: String, content: some View) -> NSWindow {
         let width = HaloTokens.Layout.readingMeasure + HaloTokens.Spacing.xl2 * 2
         let size = NSSize(width: width, height: 640)
-        let hosting = NSHostingController(
-            rootView: LegalDocumentView(document: document, select: select, openBrowser: openBrowser))
+        let hosting = NSHostingController(rootView: content)
         hosting.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
