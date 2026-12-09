@@ -304,6 +304,63 @@ import Testing
 
     // MARK: Hotkey, renderers and announcements (task 9.1)
 
+    @MainActor private final class DeadlineInput {
+        var lastInput: TimeInterval = 0
+        var samples: [TimeInterval] = []
+    }
+
+    @Test(arguments: [false, true])
+    func noticeDeadlineDistinguishesIdleFromActiveBeforeTheNextPoll(wasIdle: Bool) async throws {
+        let clock = TestClock()
+        let start = clock.now
+        let suite = "HaloTests.NoticeDeadline.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var announcements: [HaloNotice.Announcement] = []
+
+        let now: @MainActor () -> TimeInterval = {
+            let parts = start.duration(to: clock.now).components
+            return 10 + Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        }
+        let input = DeadlineInput()
+        let center = NoticeCenter(
+            .init(
+                clock: now, announce: { announcements.append($0) },
+                idleSeconds: {
+                    input.samples.append(now())
+                    return now() - input.lastInput
+                },
+                sleep: { try await clock.sleep(for: $0) }, defaults: defaults))
+        let notice = NoticeCatalog.h1()
+        defer { center.resolve(key: notice.key) }
+        center.post(notice)
+        #expect(center.queue.visible?.notice == notice)
+        try #require(await eventually { clock.sleepers == 2 })
+
+        clock.advance(by: .milliseconds(5_500))
+        try #require(await eventually { input.samples == [15.5] && clock.sleepers == 2 })
+        // Input since the previous poll must count even when the deadline fires first.
+        if !wasIdle { input.lastInput = now() }
+        clock.advance(by: .milliseconds(500))
+        try #require(await eventually { center.queue.visible == nil })
+        #expect(input.samples == [15.5, 16])
+        #expect(center.queue.needsIdlePolling == wasIdle)
+        #expect(announcements == [notice.announce])
+
+        clock.advance(by: .milliseconds(250))
+        input.lastInput = now()
+        clock.advance(by: .milliseconds(250))
+        if wasIdle {
+            try #require(await eventually { center.queue.visible?.notice == notice })
+            #expect(announcements == [notice.announce, notice.announce])
+            center.close()
+        }
+        center.post(notice)
+        #expect(center.queue.visible == nil)
+        #expect(!center.queue.needsIdlePolling)
+        #expect(announcements.count == (wasIdle ? 2 : 1))
+    }
+
     @Test func hotkeyWithoutMicrophonePostsB1() {
         let rig = NotchRig()
         rig.host.hotkey(modelCold: false, microphoneReady: false, appName: nil)

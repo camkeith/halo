@@ -47,8 +47,10 @@ import QuartzCore
     struct Dependencies {
         var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
         var announce: @MainActor (HaloNotice.Announcement) -> Void = NoticeCenter.postAnnouncement
-        /// Seconds since the user's last input, read once a second only while `NoticeQueue.needsIdlePolling`.
+        /// Seconds since the user's last input, sampled at notice deadlines and by the 1 Hz return poll
+        /// only while `NoticeQueue.needsIdlePolling`.
         var idleSeconds: @MainActor () -> TimeInterval = NoticeCenter.liveIdleSeconds
+        var sleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         var defaults: UserDefaults = .standard
         /// Keys whose fact a visible Halo window already shows (onboarding's ledger, Settings › Models, Dictations).
         var shownByHaloWindow: @MainActor () -> Set<String> = { [] }
@@ -344,10 +346,12 @@ import QuartzCore
         noticeTask = nil
         guard let deadline = queue.nextDeadline else { return }
         let delay = max(0, deadline - now)
-        noticeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+        noticeTask = Task { @MainActor [weak self, sleep = deps.sleep] in
+            try? await sleep(.seconds(delay))
             guard let self, !Task.isCancelled else { return }
-            self.queue.tick(at: self.deps.clock())
+            let now = self.deps.clock()
+            let idleSeconds = self.queue.needsIdlePolling ? self.deps.idleSeconds() : 0
+            self.queue.tick(at: now, idleSeconds: idleSeconds)
             self.changed()
         }
     }
@@ -360,9 +364,9 @@ import QuartzCore
             return
         }
         guard idleTask == nil else { return }
-        idleTask = Task { @MainActor [weak self] in
+        idleTask = Task { @MainActor [weak self, sleep = deps.sleep] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await sleep(.seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.queue.tick(at: self.deps.clock(), idleSeconds: self.deps.idleSeconds())
                 guard self.queue.needsIdlePolling else {
