@@ -71,6 +71,41 @@ import Testing
         #expect(changes.first?.0 == nil)
     }
 
+    @Test func environmentRefreshMakesTheOldWingTargetClickThroughUntilConfirmed() async throws {
+        let metrics = NotchMetrics.thisMac
+        let edge = metrics.housing.maxX
+        let oldItem = Self.item(edge + 100, edge + 130)
+        let newItem = Self.item(edge + 25, edge + 55)
+        let reads = Reads([[oldItem], [oldItem], [newItem], [newItem]])
+        let clock = TestClock()
+        let gaps = MenuBarGaps(
+            reader: reads.next, sleep: { try? await clock.sleep(for: $0) },
+            primaryHeight: { metrics.frame.height })
+        let rig = NotchRig()
+        gaps.onChange = { [weak host = rig.host] left, right in
+            host?.setGaps(left: left ?? 0, right: right ?? 0)
+        }
+        rig.pointer.location = rig.global(x: metrics.n / 2 + 12, y: metrics.h / 2)
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        #expect(rig.canvas.ignoresMouseEvents)
+
+        gaps.refresh(metrics: metrics)
+        try #require(await eventually { reads.count == 1 && clock.sleepers == 1 })
+        clock.advance(by: MenuBarGaps.confirmDelay)
+        try #require(await eventually { gaps.right == 100 })
+        #expect(!rig.canvas.ignoresMouseEvents)
+
+        // A Space or app change need not change screen metrics. The old hit target is still unsafe.
+        gaps.refresh(metrics: metrics)
+        #expect(gaps.right == nil)
+        #expect(rig.canvas.ignoresMouseEvents)
+        try #require(await eventually { reads.count == 3 && clock.sleepers == 1 })
+        #expect(rig.canvas.ignoresMouseEvents, "one new read must not re-enable the wing")
+        clock.advance(by: MenuBarGaps.confirmDelay)
+        try #require(await eventually { gaps.right == 25 })
+        #expect(!rig.canvas.ignoresMouseEvents)
+    }
+
     /// `NotchFirstFrameTests` part 1: from rest to the first wing frame the hotkey path reads no window list; the
     /// periodic read starts only after its 5 s interval.
     @Test func hotkeyPathMakesZeroReads() async {

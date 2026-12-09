@@ -89,14 +89,17 @@ import HaloUI
         return first
     }
 
-    /// Reads now (off the main thread), then caches and reports a change.
+    /// An environment change invalidates the click mask before any fresh window list can arrive.
     func refresh(metrics: NotchMetrics?) {
         self.metrics = metrics
+        store(right: nil)
+        readGaps()
+    }
+
+    /// Recheck off the main thread. Periodic reads in the same environment keep the confirmed gap until replaced.
+    private func readGaps() {
         refreshTask?.cancel()
-        guard let metrics else {
-            store(right: nil)
-            return
-        }
+        guard let metrics else { return }
         let strip = Strip(metrics: metrics, primaryHeight: primaryHeight())
         let reader = reader
         let sleep = sleep
@@ -122,7 +125,7 @@ import HaloUI
             while !Task.isCancelled {
                 await sleep(Self.periodicInterval)
                 guard let self, !Task.isCancelled else { return }
-                self.refresh(metrics: self.metrics)
+                self.readGaps()
             }
         }
     }
